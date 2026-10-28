@@ -1,0 +1,232 @@
+{
+  "cacheVersion": "D20240927T193831",
+  "outputFile": "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src/ps3_main",
+  "outputLastModificationTime": "",
+  "compile": [
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sexceptions.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sexceptions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sexceptions.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdigitsutils.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdigitsutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdigitsutils.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sassertions.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sassertions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sassertions.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdragonbox.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdragonbox.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdragonbox.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sschubfach.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sschubfach.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sschubfach.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sformatfloat.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sformatfloat.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sformatfloat.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sdollars.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sdollars.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sdollars.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@stypedthreads.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@stypedthreads.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@stypedthreads.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@ssyncio.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@ssyncio.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@ssyncio.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@poptions.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@poptions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@poptions.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparseutils.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparseutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparseutils.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@punicode.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@punicode.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@punicode.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pmath.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pmath.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pmath.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@palgorithm.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@palgorithm.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@palgorithm.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrutils.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrutils.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstreams.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstreams.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstreams.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@sfileio.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@sfileio.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@sfileio.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@phashes.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@phashes.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@phashes.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@senvvars.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@senvvars.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@senvvars.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrtabs.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrtabs.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrtabs.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@ptables.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@ptables.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@ptables.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@plexbase.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@plexbase.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@plexbase.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsexml.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsexml.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsexml.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmltree.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmltree.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmltree.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmlparser.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmlparser.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmlparser.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scalendar.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scalendar.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scalendar.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsejson.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsejson.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsejson.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pjson.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pjson.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pjson.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@sdata.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@sdata.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@sdata.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sitems.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sitems.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sitems.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@srng.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@srng.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@srng.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scrops.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scrops.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scrops.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@smodel.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@smodel.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@smodel.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssave_xml.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssave_xml.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssave_xml.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@smap.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@smap.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@smap.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scollision.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scollision.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scollision.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sworld.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sworld.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sworld.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@stexture.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@stexture.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@stexture.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sappearance.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sappearance.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sappearance.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sscene.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sscene.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sscene.nim.c"
+    ],
+    [
+      "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mps3_main.nim.c",
+      "gcc -c  -w -fmax-errors=3 -fno-strict-aliasing -pthread   -I/usr/lib/nim/lib -I/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mps3_main.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mps3_main.nim.c"
+    ]
+  ],
+  "link": [
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sexceptions.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdigitsutils.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sassertions.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdragonbox.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sschubfach.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sformatfloat.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sdollars.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@stypedthreads.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@ssyncio.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@poptions.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparseutils.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@punicode.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pmath.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@palgorithm.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrutils.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstreams.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@sfileio.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@phashes.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@senvvars.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrtabs.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@ptables.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@plexbase.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsexml.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmltree.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmlparser.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scalendar.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsejson.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pjson.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@sdata.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sitems.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@srng.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scrops.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@smodel.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssave_xml.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@smap.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scollision.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sworld.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@stexture.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sappearance.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sscene.nim.c.o",
+    "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mps3_main.nim.c.o"
+  ],
+  "linkcmd": "gcc   -o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/src/ps3_main /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sexceptions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdigitsutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sassertions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sdragonbox.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sprivate@sschubfach.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@sformatfloat.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem@sdollars.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@stypedthreads.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@ssyncio.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@psystem.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@poptions.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparseutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@punicode.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pmath.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@palgorithm.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrutils.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstreams.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@sfileio.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@phashes.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstd@senvvars.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pstrtabs.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@ptables.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@plexbase.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsexml.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmltree.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pxmlparser.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scalendar.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pparsejson.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@pjson.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@sdata.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sitems.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@srng.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scrops.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@smodel.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssave_xml.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@scontent@smap.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@scollision.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@ssim@sworld.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@stexture.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sappearance.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mstardew_ps3@srender@sscene.nim.c.o /home/folou/.local/arch-dev/projects/Stardew-Valley-PS3/build/ps3/nimcache_x/@mps3_main.nim.c.o  -pthread -pthread -lm -lm   -ldl",
+  "extraCmds": [],
+  "configFiles": [
+    "/etc/nim/nim.cfg",
+    "/etc/nim/config.nims"
+  ],
+  "stdinInput": false,
+  "projectIsCmd": false,
+  "cmdInput": "",
+  "currentDir": "/home/folou/.local/arch-dev/projects/Stardew-Valley-PS3",
+  "cmdline": "",
+  "depfiles": [],
+  "nimexe": ""
+}

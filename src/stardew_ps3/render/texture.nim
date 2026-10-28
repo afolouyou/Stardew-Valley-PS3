@@ -1,0 +1,75 @@
+## Texture loading for the converted SDVTEX1 files written by assetdump.
+## The file is intentionally trivial so the same loader works on the host and
+## on the PS3; no image codec or platform graphics API is involved here.
+
+import std/[streams, strutils]
+
+type
+  Texture* = object
+    width*: int
+    height*: int
+    rgba*: seq[uint8]
+
+  TextureBank* = array[8, Texture]
+
+const
+  Magic = "SDVTEX1"
+
+proc readU32Le(data: string, offset: int): uint32 =
+  if offset + 4 > data.len:
+    return 0
+  uint32(uint8(data[offset])) or
+    (uint32(uint8(data[offset + 1])) shl 8) or
+    (uint32(uint8(data[offset + 2])) shl 16) or
+    (uint32(uint8(data[offset + 3])) shl 24)
+
+proc loadTexture*(path: string): Texture =
+  ## Returns an empty texture when the file is absent or truncated. Callers
+  ## should treat width/height 0 as "slot not bound" and skip those quads.
+  let stream = newFileStream(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let data = stream.readAll()
+  if data.len < 15 or data[0 ..< Magic.len] != Magic:
+    return
+  let width = int(readU32Le(data, 7))
+  let height = int(readU32Le(data, 11))
+  if width <= 0 or height <= 0 or width > 8192 or height > 8192:
+    return
+  let bytes = width * height * 4
+  if data.len < 15 + bytes:
+    return
+  result.width = width
+  result.height = height
+  result.rgba = newSeq[uint8](bytes)
+  for i in 0 ..< bytes:
+    result.rgba[i] = uint8(data[15 + i])
+
+proc sampleRgba*(texture: Texture, x, y: int,
+                 outR, outG, outB, outA: var uint8) =
+  if x < 0 or y < 0 or x >= texture.width or y >= texture.height:
+    outR = 0
+    outG = 0
+    outB = 0
+    outA = 0
+    return
+  let offset = (y * texture.width + x) * 4
+  outR = texture.rgba[offset]
+  outG = texture.rgba[offset + 1]
+  outB = texture.rgba[offset + 2]
+  outA = texture.rgba[offset + 3]
+
+proc textureName*(image: string): string =
+  ## assetdump replaces both path separators with underscores and strips the
+  ## extension, leaving a stable cross-platform file name.
+  result = image
+  for i in 0 ..< result.len:
+    if result[i] == '/' or result[i] == '\\':
+      result[i] = '_'
+  let dot = result.rfind('.')
+  let slash = result.rfind('_')
+  if dot > slash and dot + 1 < result.len:
+    let extension = result[dot + 1 .. ^1].toLowerAscii
+    if extension in ["png", "xnb", "bmp"]:
+      result.setLen(dot)

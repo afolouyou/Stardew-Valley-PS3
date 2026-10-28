@@ -1,0 +1,311 @@
+## Converted Data/Crops and Data/Objects tables. The conversion is done offline
+## by tools/assetdump from the user's own installation; no game data is stored
+## in the repository.
+
+import std/[json, options, strutils, tables]
+import ../sim/calendar
+
+type
+  CropData* = object
+    seedItemId*: string
+    seasons*: set[Season]
+    daysInPhase*: seq[int]
+    regrowDays*: int
+    isRaised*: bool
+    isPaddyCrop*: bool
+    needsWatering*: bool
+    harvestItemId*: string
+    harvestMinStack*: int
+    harvestMaxStack*: int
+    harvestMaxIncreasePerFarmingLevel*: int
+    extraHarvestChance*: float64
+    harvestMethod*: int
+    harvestMinQuality*: int
+    harvestMaxQuality*: Option[int]
+    texture*: string
+    spriteIndex*: int
+    tintColors*: seq[string]
+    customFields*: Table[string, string]
+
+  ObjectData* = object
+    itemId*: string
+    name*: string
+    displayName*: string
+    kind*: string
+    category*: int
+    price*: int
+    edibility*: int
+    texture*: string
+    spriteIndex*: int
+    isDrink*: bool
+    contextTags*: seq[string]
+
+  QuantityModifier* = object
+    modification*: string   ## "Add", "Multiply" or "Set"
+    amount*: float64
+    condition*: string      ## empty means unconditional
+
+  ShopItemDef* = object
+    entryId*: string        ## Data/Shops Id (dedupe key)
+    itemId*: string         ## qualified-ish id like "(O)472", or a query token
+    queryId*: string        ## non-empty for dynamic queries we do not resolve
+    condition*: string      ## GameStateQuery string; empty = always available
+    perItemCondition*: string
+    price*: int             ## -1 means derive from item sale price
+    tradeItemId*: string    ## empty when none
+    tradeItemAmount*: int
+    availableStock*: int    ## -1 means infinite
+    availableStockLimit*: string
+    ignoreShopPriceModifiers*: bool
+    useObjectDataPrice*: bool
+    isRecipe*: bool
+    quality*: int           ## -1 default
+    minStack*, maxStack*: int
+    avoidRepeat*: bool
+    applyProfitMargins*: Option[bool]
+    priceModifiers*: seq[QuantityModifier]
+    actionsOnPurchase*: seq[string]
+
+  ShopOwnerDef* = object
+    id*: string
+    condition*: string
+    closedMessage*: string
+
+  ShopDef* = object
+    currency*: int
+    applyProfitMargins*: Option[bool]
+    priceModifiers*: seq[QuantityModifier]
+    owners*: seq[ShopOwnerDef]
+    items*: seq[ShopItemDef]
+
+  ContentData* = object
+    crops*: Table[string, CropData]
+    objects*: Table[string, ObjectData]
+    shops*: Table[string, ShopDef]
+
+proc jsonInt(node: JsonNode, key: string, default = 0): int =
+  if node.isNil or not node.hasKey(key):
+    return default
+  let value = node[key]
+  case value.kind
+  of JInt: value.getInt
+  of JFloat: int(value.getFloat)
+  of JString:
+    try: parseInt(value.getStr)
+    except ValueError: default
+  else: default
+
+proc jsonFloat(node: JsonNode, key: string, default = 0.0): float64 =
+  if node.isNil or not node.hasKey(key):
+    return default
+  let value = node[key]
+  case value.kind
+  of JFloat: value.getFloat
+  of JInt: float64(value.getInt)
+  of JString:
+    try: parseFloat(value.getStr)
+    except ValueError: default
+  else: default
+
+proc jsonBool(node: JsonNode, key: string, default = false): bool =
+  if node.isNil or not node.hasKey(key):
+    return default
+  let value = node[key]
+  case value.kind
+  of JBool: value.getBool
+  of JString: value.getStr.toLowerAscii == "true"
+  else: default
+
+proc jsonString(node: JsonNode, key: string): string =
+  if node.isNil or not node.hasKey(key) or node[key].kind != JString:
+    return ""
+  node[key].getStr
+
+proc jsonStringSet(node: JsonNode, key: string): Table[string, string] =
+  result = initTable[string, string]()
+  if node.isNil or not node.hasKey(key) or node[key].kind != JObject:
+    return
+  for k, value in node[key]:
+    if value.kind == JString:
+      result[k] = value.getStr
+    else:
+      result[k] = $value
+
+proc intArray(node: JsonNode, key: string): seq[int] =
+  if node.isNil or not node.hasKey(key) or node[key].kind != JArray:
+    return @[]
+  for value in node[key]:
+    if value.kind == JInt:
+      result.add value.getInt
+
+proc stringArray(node: JsonNode, key: string): seq[string] =
+  if node.isNil or not node.hasKey(key) or node[key].kind != JArray:
+    return @[]
+  for value in node[key]:
+    if value.kind == JString:
+      result.add value.getStr
+
+proc parseCrop(seedItemId: string, node: JsonNode): CropData =
+  result.seedItemId = seedItemId
+  for value in intArray(node, "Seasons"):
+    if value in 0 .. 3:
+      result.seasons.incl Season(value)
+  result.daysInPhase = intArray(node, "DaysInPhase")
+  result.regrowDays = jsonInt(node, "RegrowDays", -1)
+  result.isRaised = jsonBool(node, "IsRaised")
+  result.isPaddyCrop = jsonBool(node, "IsPaddyCrop")
+  result.needsWatering = jsonBool(node, "NeedsWatering", true)
+  result.harvestItemId = jsonString(node, "HarvestItemId")
+  result.harvestMinStack = jsonInt(node, "HarvestMinStack", 1)
+  result.harvestMaxStack = jsonInt(node, "HarvestMaxStack", 1)
+  result.harvestMaxIncreasePerFarmingLevel =
+    jsonInt(node, "HarvestMaxIncreasePerFarmingLevel")
+  result.extraHarvestChance = jsonFloat(node, "ExtraHarvestChance")
+  result.harvestMethod = jsonInt(node, "HarvestMethod")
+  result.harvestMinQuality = jsonInt(node, "HarvestMinQuality")
+  if node.hasKey("HarvestMaxQuality") and node["HarvestMaxQuality"].kind == JInt:
+    result.harvestMaxQuality = some(node["HarvestMaxQuality"].getInt)
+  result.texture = jsonString(node, "Texture")
+  result.spriteIndex = jsonInt(node, "SpriteIndex")
+  result.tintColors = stringArray(node, "TintColors")
+  result.customFields = jsonStringSet(node, "CustomFields")
+
+proc parseObject(itemId: string, node: JsonNode): ObjectData =
+  result.itemId = itemId
+  result.name = jsonString(node, "Name")
+  result.displayName = jsonString(node, "DisplayName")
+  result.kind = jsonString(node, "Type")
+  result.category = jsonInt(node, "Category")
+  result.price = jsonInt(node, "Price")
+  result.edibility = jsonInt(node, "Edibility", -300)
+  result.texture = jsonString(node, "Texture")
+  result.spriteIndex = jsonInt(node, "SpriteIndex")
+  result.isDrink = jsonBool(node, "IsDrink")
+  result.contextTags = stringArray(node, "ContextTags")
+
+proc jsonOptBool(node: JsonNode, key: string): Option[bool] =
+  ## Data/Shops stores ApplyProfitMargins as either null or a real bool. A
+  ## missing/null field means "inherit from the shop", so it stays none.
+  if node.isNil or not node.hasKey(key):
+    return none(bool)
+  let value = node[key]
+  case value.kind
+  of JBool: some(value.getBool)
+  of JNull: none(bool)
+  else: none(bool)
+
+proc jsonStringOrNull(node: JsonNode, key: string): string =
+  ## Condition/trade-id fields are absent or JSON null when unset; both map to
+  ## the empty string consumed by the shop model.
+  if node.isNil or not node.hasKey(key):
+    return ""
+  let value = node[key]
+  case value.kind
+  of JString: value.getStr
+  of JNull: ""
+  else: ""
+
+proc parseQuantityModifiers(node: JsonNode, key: string): seq[QuantityModifier] =
+  result = @[]
+  if node.isNil or not node.hasKey(key) or node[key].kind != JArray:
+    return
+  for entry in node[key]:
+    if entry.kind != JObject:
+      continue
+    result.add QuantityModifier(
+      modification: jsonString(entry, "modification"),
+      amount: jsonFloat(entry, "amount"),
+      condition: jsonStringOrNull(entry, "condition")
+    )
+
+proc parseShopItem(node: JsonNode): ShopItemDef =
+  result.entryId = jsonString(node, "entry_id")
+  result.itemId = jsonString(node, "item_id")
+  result.queryId = jsonStringOrNull(node, "query_id")
+  result.condition = jsonStringOrNull(node, "condition")
+  result.perItemCondition = jsonStringOrNull(node, "per_item_condition")
+  result.price = jsonInt(node, "price", -1)
+  result.tradeItemId = jsonStringOrNull(node, "trade_item_id")
+  result.tradeItemAmount = jsonInt(node, "trade_item_amount", 1)
+  result.availableStock = jsonInt(node, "available_stock", -1)
+  result.availableStockLimit = jsonString(node, "available_stock_limit")
+  result.ignoreShopPriceModifiers =
+    jsonBool(node, "ignore_shop_price_modifiers")
+  result.useObjectDataPrice = jsonBool(node, "use_object_data_price")
+  result.isRecipe = jsonBool(node, "is_recipe")
+  result.quality = jsonInt(node, "quality", -1)
+  result.minStack = jsonInt(node, "min_stack", -1)
+  result.maxStack = jsonInt(node, "max_stack", -1)
+  result.avoidRepeat = jsonBool(node, "avoid_repeat")
+  result.applyProfitMargins = jsonOptBool(node, "apply_profit_margins")
+  result.priceModifiers = parseQuantityModifiers(node, "price_modifiers")
+  result.actionsOnPurchase = stringArray(node, "actions_on_purchase")
+
+proc parseShopOwner(node: JsonNode): ShopOwnerDef =
+  result.id = jsonString(node, "id")
+  result.condition = jsonStringOrNull(node, "condition")
+  result.closedMessage = jsonStringOrNull(node, "closed_message")
+
+proc parseShop(node: JsonNode): ShopDef =
+  result.currency = jsonInt(node, "currency")
+  result.applyProfitMargins = jsonOptBool(node, "apply_profit_margins")
+  result.priceModifiers = parseQuantityModifiers(node, "price_modifiers")
+  if node.hasKey("owners") and node["owners"].kind == JArray:
+    for entry in node["owners"]:
+      if entry.kind == JObject:
+        result.owners.add parseShopOwner(entry)
+  if node.hasKey("items") and node["items"].kind == JArray:
+    for entry in node["items"]:
+      if entry.kind == JObject:
+        result.items.add parseShopItem(entry)
+
+proc loadShops*(path: string): Table[string, ShopDef] =
+  ## shops.json is optional at runtime: an install without it simply has no
+  ## data-driven shops, exactly like a shop whose Data/Shops row is missing.
+  result = initTable[string, ShopDef]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/Shops must be an object: " & path)
+  for key, node in root:
+    if node.kind == JObject:
+      result[key] = parseShop(node)
+
+proc loadCrops*(path: string): Table[string, CropData] =
+  let root = parseFile(path)
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/Crops must be an object: " & path)
+  result = initTable[string, CropData]()
+  for key, node in root:
+    result[key] = parseCrop(key, node)
+
+proc loadObjects*(path: string): Table[string, ObjectData] =
+  let root = parseFile(path)
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/Objects must be an object: " & path)
+  result = initTable[string, ObjectData]()
+  for key, node in root:
+    result[key] = parseObject(key, node)
+
+proc loadContent*(dataDirectory: string): ContentData =
+  result.crops = loadCrops(dataDirectory & "/crops.json")
+  result.objects = loadObjects(dataDirectory & "/objects.json")
+  result.shops = loadShops(dataDirectory & "/shops.json")
+
+proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
+  if content.crops.hasKey(seedItemId):
+    some(content.crops[seedItemId])
+  else:
+    none(CropData)
+
+proc objectById*(content: ContentData, itemId: string): Option[ObjectData] =
+  if content.objects.hasKey(itemId):
+    some(content.objects[itemId])
+  else:
+    none(ObjectData)
+
+proc isSeed*(content: ContentData, itemId: string): bool =
+  content.crops.hasKey(itemId)

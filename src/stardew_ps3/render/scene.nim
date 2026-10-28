@@ -1,0 +1,417 @@
+## Presentation-independent scene construction for the Farm MVP.
+##
+## The output is submission-ordered quads in screen pixels. The PS3 runtime
+## turns each quad into one ps3_rsx2d command; the host preview rasterizes the
+## exact same list. Keeping that conversion in one place is what makes the
+## emulator screenshot and the host preview comparable.
+
+import std/[algorithm, options, strutils]
+import ../content/map
+import ../sim/[crops, model, world]
+import ./[appearance, texture]
+
+type
+  SceneQuadKind* = enum
+    quadSprite
+    quadFill
+    quadBlend
+
+  SceneQuad* = object
+    kind*: SceneQuadKind
+    slot*: int
+    dstX*, dstY*, dstW*, dstH*: int
+    srcX*, srcY*, srcW*, srcH*: int
+    texW*, texH*: int
+    color*: uint32       ## RGB tint for sprites, ARGB for fill/blend.
+    alpha*: uint8
+    flipX*: bool
+
+  FarmView* = object
+    quads*: seq[SceneQuad]
+    bank*: TextureBank
+    mapSlots*: seq[int]
+    playerSlot*: int
+    cropSlot*: int
+    dirtSlot*: int
+    furnitureSlot*: int
+    buildingSlot*: int
+    hasPants*: bool
+    hasShirt*: bool
+    hasHair*: bool
+    cameraX*: int
+    cameraY*: int
+    viewportWidth*: int
+    viewportHeight*: int
+    error*: string
+
+const
+  PlayerSlot = 0
+  CropSlot = 1
+  DirtSlot = 6
+  FurnitureSlot = 7
+  BuildingSlot = 7
+
+proc bindTexture(bank: var TextureBank, slot: int, path: string): bool =
+  if slot < 0 or slot >= bank.len:
+    return false
+  bank[slot] = loadTexture(path)
+  bank[slot].width > 0 and bank[slot].height > 0
+
+proc seasonalImageName(image, season: string): string =
+  ## GameLocation.GetSeasonalTilesheetName: any sheet whose file name starts
+  ## with a season prefix is swapped for the current outdoor season.
+  if season.len == 0:
+    return image
+  let slash = max(image.rfind('/'), image.rfind('\\'))
+  let directory = if slash >= 0: image[0 .. slash] else: ""
+  let base = if slash >= 0: image[slash + 1 .. ^1] else: image
+  for prefix in ["spring_", "summer_", "fall_", "winter_"]:
+    if base.startsWith(prefix):
+      return directory & season & base[prefix.len - 1 .. ^1]
+  image
+
+proc loadFarmView*(assetDirectory: string, map: GameMap,
+                   indoor = false, farmer = FarmerState(),
+                   mapSlotStart = 2, loadFarmTextures = true,
+                   season = ""): FarmView =
+  result.playerSlot = PlayerSlot
+  result.cropSlot = if loadFarmTextures: CropSlot else: -1
+  result.dirtSlot = if loadFarmTextures: DirtSlot else: -1
+  result.furnitureSlot =
+    if loadFarmTextures and indoor: FurnitureSlot else: -1
+  result.buildingSlot =
+    if loadFarmTextures and not indoor: BuildingSlot else: -1
+  result.mapSlots = newSeq[int](map.tileSheets.len)
+  for i in 0 ..< result.mapSlots.len:
+    result.mapSlots[i] = -1
+
+  let textureDirectory = assetDirectory & "/textures/"
+  let appearance = composeFarmerAppearance(textureDirectory, farmer)
+  if appearance.hasBase:
+    result.bank[PlayerSlot] = appearance.texture
+    result.hasPants = appearance.hasPants
+    result.hasShirt = appearance.hasShirt
+    result.hasHair = appearance.hasHair
+  elif not result.bank.bindTexture(PlayerSlot,
+      textureDirectory & "Characters_Farmer_farmer_base.rgba"):
+    result.error = "missing farmer_base.rgba"
+  if loadFarmTextures:
+    if not result.bank.bindTexture(CropSlot,
+        textureDirectory & "TileSheets_crops.rgba"):
+      result.error = "missing crops.rgba"
+    if not result.bank.bindTexture(DirtSlot,
+        textureDirectory & "TerrainFeatures_hoeDirt.rgba"):
+      result.error = "missing hoeDirt.rgba"
+    if indoor:
+      discard result.bank.bindTexture(FurnitureSlot,
+          textureDirectory & "TileSheets_furniture.rgba")
+    else:
+      discard result.bank.bindTexture(BuildingSlot,
+          textureDirectory & "Buildings_farm_atlas.rgba")
+
+  for i in 0 ..< map.tileSheets.len:
+    let slot = mapSlotStart + i
+    if slot >= result.bank.len:
+      result.error = "too many map sheets for the texture bank"
+      break
+    let name = textureName(seasonalImageName(map.tileSheets[i].image,
+                                             season))
+    if not result.bank.bindTexture(slot, textureDirectory & name & ".rgba"):
+      result.error = "missing map sheet " & name & ".rgba"
+      continue
+    result.mapSlots[i] = slot
+
+proc addSprite*(view: var FarmView, slot: int,
+                dstX, dstY, dstW, dstH: int,
+                srcX, srcY, srcW, srcH: int,
+                alpha = 255'u8, tint = 0x00FFFFFF'u32,
+                flipX = false) =
+  if slot < 0 or slot >= view.bank.len or view.bank[slot].width <= 0:
+    return
+  if dstW <= 0 or dstH <= 0 or srcW <= 0 or srcH <= 0:
+    return
+  view.quads.add SceneQuad(
+    kind: quadSprite,
+    slot: slot,
+    dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH,
+    srcX: srcX, srcY: srcY, srcW: srcW, srcH: srcH,
+    texW: view.bank[slot].width, texH: view.bank[slot].height,
+    color: tint, alpha: alpha, flipX: flipX
+  )
+
+proc addFill*(view: var FarmView, x, y, w, h: int, color: uint32) =
+  if w > 0 and h > 0:
+    view.quads.add SceneQuad(kind: quadFill, dstX: x, dstY: y,
+                             dstW: w, dstH: h, color: color)
+
+proc addBlend*(view: var FarmView, x, y, w, h: int, color: uint32) =
+  if w > 0 and h > 0:
+    view.quads.add SceneQuad(kind: quadBlend, dstX: x, dstY: y,
+                             dstW: w, dstH: h, color: color)
+
+proc cameraTarget(map: GameMap, world: FarmWorld,
+                  viewportWidth, viewportHeight: int): tuple[x, y: int] =
+  let mapWidth = map.width * map.tileWidth
+  let mapHeight = map.height * map.tileHeight
+  let centreX = int(world.state.farmer.positionX) + 32
+  let centreY = int(world.state.farmer.positionY) + 32
+  if mapWidth <= viewportWidth:
+    result.x = (mapWidth - viewportWidth) div 2
+  else:
+    result.x = clamp(centreX - viewportWidth div 2, 0, mapWidth - viewportWidth)
+  if mapHeight <= viewportHeight:
+    result.y = (mapHeight - viewportHeight) div 2
+  else:
+    result.y = clamp(centreY - viewportHeight div 2, 0, mapHeight - viewportHeight)
+
+proc drawTileLayer(view: var FarmView, map: GameMap, layerId: string) =
+  let index = map.findLayer(layerId)
+  if index < 0:
+    return
+  let layer = map.layers[index]
+  let tileW = map.tileWidth
+  let tileH = map.tileHeight
+  let camX = view.cameraX
+  let camY = view.cameraY
+  let firstX = max(0, camX div tileW - 1)
+  let firstY = max(0, camY div tileH - 1)
+  let lastX = min(layer.width - 1, (camX + view.viewportWidth) div tileW + 1)
+  let lastY = min(layer.height - 1, (camY + view.viewportHeight) div tileH + 1)
+  for y in firstY .. lastY:
+    for x in firstX .. lastX:
+      let tile = decodeTile(layer.tileCode(x, y))
+      if not tile.present or tile.sheet < 0 or tile.sheet >= view.mapSlots.len:
+        continue
+      let slot = view.mapSlots[tile.sheet]
+      if slot < 0:
+        continue
+      let sheet = map.tileSheets[tile.sheet]
+      let srcX = (tile.index mod sheet.sheetWidth) * sheet.tileWidth
+      let srcY = (tile.index div sheet.sheetWidth) * sheet.tileHeight
+      view.addSprite(slot,
+                     x * tileW - camX, y * tileH - camY, tileW, tileH,
+                     srcX, srcY, sheet.tileWidth, sheet.tileHeight)
+
+proc cropSourceRect(crop: CropState, tileX, tileY: int): tuple[x, y, w, h: int] =
+  if crop.dead:
+    let number = tileX * 7 + tileY * 11
+    return (192 + (number mod 4) * 16, 384, 16, 32)
+  let number = crop.rowInSpriteSheet
+  var phase = crop.currentPhase
+  if crop.phaseToShow != -1:
+    phase = crop.phaseToShow
+  let phaseColumn =
+    if crop.fullyGrown:
+      (if crop.dayOfCurrentPhase <= 0: 6 else: 7)
+    else:
+      phase + 1 + (if phase == 0 and number mod 2 == 0: -1 else: 0)
+  let sourceX = min(240, phaseColumn * 16 + (if number mod 2 != 0: 128 else: 0))
+  let sourceY = number div 2 * 32
+  (sourceX, sourceY, 16, 32)
+
+proc drawDirt(view: var FarmView, state: GameSave) =
+  let camX = view.cameraX
+  let camY = view.cameraY
+  for dirt in state.farm.terrain:
+    if dirt.state == DirtInvisible:
+      continue
+    let x = dirt.tileX * 64 - camX
+    let y = dirt.tileY * 64 - camY
+    view.addSprite(view.dirtSlot, x, y, 64, 64, 0, 0, 16, 16)
+    if dirt.state == DirtWatered:
+      view.addSprite(view.dirtSlot, x, y, 64, 64, 64, 0, 16, 16)
+
+type BuildingSprite = object
+  sourceX, sourceY, sourceW, sourceH: int
+  offsetX, offsetY: float
+  sortOffset: float
+
+proc farmBuildingSprite(buildingType: string): tuple[found: bool,
+                                                     sprite: BuildingSprite] =
+  ## The four vanilla buildings present on the standard farm. Source rects
+  ## come from Data/Buildings and are packed, in this order, into
+  ## Buildings_farm_atlas.rgba by tools/assetdump + the build recipe.
+  case buildingType
+  of "Farmhouse":
+    (true, BuildingSprite(sourceX: 0, sourceY: 0, sourceW: 160,
+                          sourceH: 144, offsetX: -16, offsetY: 2,
+                          sortOffset: 2))
+  of "Greenhouse":
+    (true, BuildingSprite(sourceX: 0, sourceY: 144, sourceW: 112,
+                          sourceH: 160, offsetX: 0, offsetY: 0,
+                          sortOffset: 0))
+  of "Shipping Bin":
+    (true, BuildingSprite(sourceX: 160, sourceY: 0, sourceW: 32,
+                          sourceH: 32, offsetX: 0, offsetY: 0,
+                          sortOffset: 0))
+  of "Pet Bowl":
+    (true, BuildingSprite(sourceX: 192, sourceY: 0, sourceW: 32,
+                          sourceH: 32, offsetX: 0, offsetY: 0,
+                          sortOffset: 1))
+  else:
+    (false, BuildingSprite())
+
+proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
+                        includeCrops = true, includeBuildings = true,
+                        includeFurniture = true) =
+  type Entry = object
+    sortY: int
+    order: int
+    dirtIndex: int
+    furnitureIndex: int
+    buildingIndex: int
+
+  var entries: seq[Entry]
+  if includeBuildings:
+    for i, building in state.buildings:
+      let lookup = farmBuildingSprite(building.buildingType)
+      if not lookup.found:
+        continue
+      let sprite = lookup.sprite
+      let sortY = int((float(building.tileY + building.tilesHigh) -
+                       sprite.sortOffset) * 64.0)
+      entries.add Entry(sortY: sortY, order: 0, dirtIndex: -1,
+                        furnitureIndex: -1, buildingIndex: i)
+  if includeFurniture:
+    for i, furniture in state.furniture:
+      # Keep a farmer standing on a bed in front of it: a small bias below the
+      # furniture's mid-line absorbs the few pixels collision correction can
+      # move the farmer while preserving normal north/south sorting.
+      entries.add Entry(sortY: furniture.boxY + furniture.boxH div 2 - 8,
+                        order: 0, dirtIndex: -1, furnitureIndex: i,
+                        buildingIndex: -1)
+  if includeCrops:
+    for i, dirt in state.farm.terrain:
+      if dirt.crop.isNone:
+        continue
+      entries.add Entry(sortY: dirt.tileY * 64 + 32, order: 1,
+                        dirtIndex: i, furnitureIndex: -1,
+                        buildingIndex: -1)
+  entries.add Entry(sortY: int(state.farmer.positionY) + 32, order: 2,
+                    dirtIndex: -1, furnitureIndex: -1,
+                    buildingIndex: -1)
+  entries.sort(proc (a, b: Entry): int =
+    result = cmp(a.sortY, b.sortY)
+    if result == 0:
+      result = cmp(a.order, b.order))
+
+  let camX = view.cameraX
+  let camY = view.cameraY
+  for entry in entries:
+    if entry.buildingIndex >= 0:
+      let building = state.buildings[entry.buildingIndex]
+      let lookup = farmBuildingSprite(building.buildingType)
+      if not lookup.found:
+        continue
+      let sprite = lookup.sprite
+      let drawW = sprite.sourceW * 4
+      let drawH = sprite.sourceH * 4
+      let drawX = building.tileX * 64 + int(sprite.offsetX * 4.0)
+      let drawY = building.tileY * 64 + building.tilesHigh * 64 +
+        int(sprite.offsetY * 4.0) - drawH
+      view.addSprite(view.buildingSlot, drawX - camX, drawY - camY,
+                     drawW, drawH, sprite.sourceX, sprite.sourceY,
+                     sprite.sourceW, sprite.sourceH)
+      continue
+    if entry.furnitureIndex >= 0:
+      let furniture = state.furniture[entry.furnitureIndex]
+      let drawW = furniture.sourceW * 4
+      let drawH = furniture.sourceH * 4
+      let drawX = furniture.boxX
+      let drawY = furniture.boxY - (drawH - furniture.boxH)
+      view.addSprite(view.furnitureSlot, drawX - camX, drawY - camY,
+                     drawW, drawH, furniture.sourceX, furniture.sourceY,
+                     furniture.sourceW, furniture.sourceH,
+                     flipX = furniture.flipped)
+      continue
+    if entry.dirtIndex < 0:
+      let direction = state.farmer.facing
+      let playerX = int(state.farmer.positionX) - camX
+      let playerY = int(state.farmer.positionY) - 128 - camY
+      let baseX =
+        case direction
+        of 0: BaseUpX
+        of 2: BaseDownX
+        else: BaseSideX
+      let flip = direction == 3
+      view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
+                     baseX, 0, 16, 32, flipX = flip)
+      if view.hasPants:
+        view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
+                       baseX, PantsY, 16, 32, flipX = flip)
+      if view.hasShirt:
+        let shirtX =
+          case direction
+          of 0: 24
+          of 1: 8
+          of 3: 16
+          else: 0
+        view.addSprite(view.playerSlot, playerX + 16, playerY + 56, 32, 32,
+                       shirtX, ShirtY, 8, 8)
+      if view.hasHair:
+        view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
+                       baseX, HairY, 16, 32, flipX = flip)
+      continue
+    let dirt = state.farm.terrain[entry.dirtIndex]
+    if dirt.crop.isNone:
+      continue
+    let crop = dirt.crop.get
+    let source = cropSourceRect(crop, dirt.tileX, dirt.tileY)
+    view.addSprite(view.cropSlot,
+                   dirt.tileX * 64 - camX, dirt.tileY * 64 - 64 - camY,
+                   64, 128, source.x, source.y, source.w, source.h,
+                   flipX = crop.flip)
+
+proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
+                viewportHeight: int) =
+  let slots = min(12, state.farmer.inventory.slots.len)
+  if slots <= 0:
+    return
+  let slotSize = 56
+  let gap = 8
+  let total = slots * slotSize + (slots - 1) * gap
+  let startX = (viewportWidth - total) div 2
+  let y = viewportHeight - slotSize - 14
+  let selectedIndex = state.farmer.currentToolIndex
+  view.addBlend(startX - 10, y - 10, total + 20, slotSize + 20, 0xA0101010'u32)
+  for i in 0 ..< slots:
+    let x = startX + i * (slotSize + gap)
+    let selected = i == selectedIndex
+    view.addBlend(x, y, slotSize, slotSize,
+                  if selected: 0xC0E8C870'u32 else: 0x80202020'u32)
+    if state.farmer.inventory.slots[i].isSome:
+      let item = state.farmer.inventory.slots[i].get
+      let colour =
+        if item.itemType == "Hoe": 0xFFB08040'u32
+        elif item.itemType == "WateringCan": 0xFF4080C0'u32
+        else: 0xFF60B060'u32
+      view.addBlend(x + 12, y + 12, slotSize - 24, slotSize - 24, colour)
+
+proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
+  ## xTile layers are drawn by their effective Draw group. This covers
+  ## Back2/Back3, Buildings2 and AlwaysFront2/3 on the town maps without
+  ## hard-coding one layer-id list per location.
+  for layer in map.layers:
+    if layer.drawGroup == group:
+      view.drawTileLayer(map, layer.id)
+
+proc buildFarmScene*(view: var FarmView, world: FarmWorld,
+                     viewportWidth = 1280, viewportHeight = 720,
+                     showFarmFeatures = true, showBuildings = true,
+                     showFurniture = true) =
+  view.quads.setLen(0)
+  view.viewportWidth = viewportWidth
+  view.viewportHeight = viewportHeight
+  let camera = cameraTarget(world.map, world, viewportWidth, viewportHeight)
+  view.cameraX = camera.x
+  view.cameraY = camera.y
+
+  view.drawLayerGroup(world.map, "Back")
+  view.drawLayerGroup(world.map, "Buildings")
+  if showFarmFeatures:
+    view.drawDirt(world.state)
+  view.drawCropsAndPlayer(world.state, showFarmFeatures,
+                          showBuildings, showFurniture)
+  view.drawLayerGroup(world.map, "Front")
+  view.drawLayerGroup(world.map, "AlwaysFront")
+  view.drawHotbar(world.state, viewportWidth, viewportHeight)

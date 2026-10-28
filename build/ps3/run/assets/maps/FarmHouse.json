@@ -1,0 +1,811 @@
+{
+  "format": "sdv-map-1",
+  "width": 12,
+  "height": 12,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {
+    "Warp": "3 12 Farm 64 15",
+    "WallIDs": "Bedroom",
+    "FloorIDs": "Bedroom"
+  },
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "indoor",
+      "image": "Maps/townInterior",
+      "sheetWidth": 32,
+      "sheetHeight": 66,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 2112,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "untitled tile sheet",
+      "image": "Maps/farmhouse_tiles",
+      "sheetWidth": 12,
+      "sheetHeight": 20,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 240,
+      "tileProperties": {}
+    },
+    {
+      "index": 2,
+      "id": "walls_and_floors",
+      "image": "Maps/walls_and_floors",
+      "sheetWidth": 16,
+      "sheetHeight": 32,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 512,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 12,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        65537,
+        65537,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        65537,
+        131543,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        65601,
+        131543,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        65601,
+        131543,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        65601,
+        131543,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        65601,
+        131543,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        65601,
+        131543,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        65601,
+        131543,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        65601,
+        131543,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        65601,
+        131543,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        65601
+      ],
+      "tileProperties": {
+        "13": {
+          "WallID": "Bedroom"
+        },
+        "14": {
+          "WallID": "Bedroom"
+        },
+        "15": {
+          "WallID": "Bedroom"
+        },
+        "16": {
+          "WallID": "Bedroom"
+        },
+        "17": {
+          "WallID": "Bedroom"
+        },
+        "18": {
+          "WallID": "Bedroom"
+        },
+        "19": {
+          "WallID": "Bedroom"
+        },
+        "20": {
+          "WallID": "Bedroom"
+        },
+        "21": {
+          "WallID": "Bedroom"
+        },
+        "22": {
+          "WallID": "Bedroom"
+        },
+        "37": {
+          "FloorID": "Bedroom"
+        },
+        "38": {
+          "FloorID": "Bedroom"
+        },
+        "39": {
+          "FloorID": "Bedroom"
+        },
+        "40": {
+          "FloorID": "Bedroom"
+        },
+        "41": {
+          "FloorID": "Bedroom"
+        },
+        "42": {
+          "FloorID": "Bedroom"
+        },
+        "43": {
+          "FloorID": "Bedroom"
+        },
+        "44": {
+          "FloorID": "Bedroom"
+        },
+        "45": {
+          "FloorID": "Bedroom"
+        },
+        "46": {
+          "FloorID": "Bedroom"
+        },
+        "49": {
+          "FloorID": "Bedroom"
+        },
+        "50": {
+          "FloorID": "Bedroom"
+        },
+        "51": {
+          "FloorID": "Bedroom"
+        },
+        "52": {
+          "FloorID": "Bedroom"
+        },
+        "53": {
+          "FloorID": "Bedroom"
+        },
+        "54": {
+          "FloorID": "Bedroom"
+        },
+        "55": {
+          "FloorID": "Bedroom"
+        },
+        "56": {
+          "FloorID": "Bedroom"
+        },
+        "57": {
+          "FloorID": "Bedroom"
+        },
+        "58": {
+          "FloorID": "Bedroom"
+        },
+        "61": {
+          "FloorID": "Bedroom"
+        },
+        "62": {
+          "FloorID": "Bedroom"
+        },
+        "63": {
+          "FloorID": "Bedroom"
+        },
+        "64": {
+          "FloorID": "Bedroom"
+        },
+        "65": {
+          "FloorID": "Bedroom"
+        },
+        "66": {
+          "FloorID": "Bedroom"
+        },
+        "67": {
+          "FloorID": "Bedroom"
+        },
+        "68": {
+          "FloorID": "Bedroom"
+        },
+        "69": {
+          "FloorID": "Bedroom"
+        },
+        "70": {
+          "FloorID": "Bedroom"
+        },
+        "73": {
+          "FloorID": "Bedroom"
+        },
+        "74": {
+          "FloorID": "Bedroom"
+        },
+        "75": {
+          "FloorID": "Bedroom"
+        },
+        "76": {
+          "FloorID": "Bedroom"
+        },
+        "77": {
+          "FloorID": "Bedroom"
+        },
+        "78": {
+          "FloorID": "Bedroom"
+        },
+        "79": {
+          "FloorID": "Bedroom"
+        },
+        "80": {
+          "FloorID": "Bedroom"
+        },
+        "81": {
+          "FloorID": "Bedroom"
+        },
+        "82": {
+          "FloorID": "Bedroom"
+        },
+        "85": {
+          "FloorID": "Bedroom"
+        },
+        "86": {
+          "FloorID": "Bedroom"
+        },
+        "87": {
+          "FloorID": "Bedroom"
+        },
+        "88": {
+          "FloorID": "Bedroom"
+        },
+        "89": {
+          "FloorID": "Bedroom"
+        },
+        "90": {
+          "FloorID": "Bedroom"
+        },
+        "91": {
+          "FloorID": "Bedroom"
+        },
+        "92": {
+          "FloorID": "Bedroom"
+        },
+        "93": {
+          "FloorID": "Bedroom"
+        },
+        "94": {
+          "FloorID": "Bedroom"
+        },
+        "97": {
+          "FloorID": "Bedroom"
+        },
+        "98": {
+          "FloorID": "Bedroom"
+        },
+        "99": {
+          "FloorID": "Bedroom"
+        },
+        "100": {
+          "FloorID": "Bedroom"
+        },
+        "101": {
+          "FloorID": "Bedroom"
+        },
+        "102": {
+          "FloorID": "Bedroom"
+        },
+        "103": {
+          "FloorID": "Bedroom"
+        },
+        "104": {
+          "FloorID": "Bedroom"
+        },
+        "105": {
+          "DefaultBedPosition": "T",
+          "FloorID": "Bedroom"
+        },
+        "106": {
+          "FloorID": "Bedroom"
+        },
+        "109": {
+          "FloorID": "Bedroom"
+        },
+        "110": {
+          "FloorID": "Bedroom"
+        },
+        "111": {
+          "FloorID": "Bedroom"
+        },
+        "112": {
+          "FloorID": "Bedroom"
+        },
+        "113": {
+          "FloorID": "Bedroom"
+        },
+        "114": {
+          "FloorID": "Bedroom"
+        },
+        "115": {
+          "FloorID": "Bedroom"
+        },
+        "116": {
+          "FloorID": "Bedroom"
+        },
+        "117": {
+          "FloorID": "Bedroom"
+        },
+        "118": {
+          "FloorID": "Bedroom"
+        },
+        "121": {
+          "FloorID": "Bedroom"
+        },
+        "122": {
+          "FloorID": "Bedroom"
+        },
+        "123": {
+          "FloorID": "Bedroom"
+        },
+        "124": {
+          "FloorID": "Bedroom"
+        },
+        "125": {
+          "FloorID": "Bedroom"
+        },
+        "126": {
+          "FloorID": "Bedroom"
+        },
+        "127": {
+          "FloorID": "Bedroom"
+        },
+        "128": {
+          "FloorID": "Bedroom"
+        },
+        "129": {
+          "FloorID": "Bedroom"
+        },
+        "130": {
+          "FloorID": "Bedroom"
+        },
+        "133": {
+          "FloorID": "Bedroom"
+        },
+        "134": {
+          "FloorID": "Bedroom"
+        },
+        "135": {
+          "NoFurniture": "T",
+          "FloorID": "Bedroom"
+        },
+        "136": {
+          "FloorID": "Bedroom"
+        },
+        "137": {
+          "FloorID": "Bedroom"
+        },
+        "138": {
+          "FloorID": "Bedroom"
+        },
+        "139": {
+          "FloorID": "Bedroom"
+        },
+        "140": {
+          "FloorID": "Bedroom"
+        },
+        "141": {
+          "FloorID": "Bedroom"
+        },
+        "142": {
+          "FloorID": "Bedroom"
+        }
+      }
+    },
+    {
+      "id": "Buildings",
+      "width": 12,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        65537,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        65537,
+        10,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65560,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65572,
+        65,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        65584,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65596,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65608,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65620,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65632,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65644,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65656,
+        65657,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65668,
+        65537,
+        65537,
+        65,
+        0,
+        65673,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 12,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        10,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        12,
+        65,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        161,
+        162,
+        163,
+        0,
+        164,
+        166,
+        166,
+        166,
+        166,
+        166,
+        167,
+        168,
+        65537,
+        65537,
+        97,
+        166,
+        131,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537,
+        65537
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

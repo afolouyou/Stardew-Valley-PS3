@@ -1,0 +1,370 @@
+/* Stardew Valley PS3 entry point.
+ *
+ * This file intentionally only owns platform concerns: RSX/GCM setup, the
+ * pad, sysutil events, the external clock and the fixed-step accumulator.
+ * Simulation, save handling, scene building and texture upload all live in
+ * the Nim core, so the host preview and the PS3 path share their behaviour.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <malloc.h>
+#include <unistd.h>
+
+#include <io/pad.h>
+#include <sysutil/sysutil.h>
+#include <sys/sys_time.h>
+#include <sys/process.h>
+
+#include "ps3_rsx2d.h"
+#include "audio_bridge.h"
+
+#define MAX_BUFFERS 2
+#define MAX_COMMANDS 8192
+#define HOST_SIZE (16 * 1024 * 1024)
+
+/* The save DOM, JSON maps and texture banks are heap-heavy. The SDK default
+ * 64 MiB is shared with the 16 MiB rsx2d host arena and is too tight for all
+ * of them at once. */
+PS3TC_HEAP_SIZE(UINT64_C(128) * 1024 * 1024);
+#define TICK_SECONDS (1.0 / 60.0)
+/* RPCS3 can fall to a few frames per second while compiling shaders. Keep
+ * the simulation on wall-clock time instead of slowing down: 30 ticks cover
+ * a 0.5 s frame, and anything longer is intentionally dropped as a stall. */
+#define MAX_FRAME_DELTA 0.5
+#define MAX_CATCHUP_STEPS 30
+
+extern void NimMain(void);
+extern int sdv_init(int width, int height);
+extern const char *sdv_error(void);
+extern void sdv_tick(int up, int down, int left, int right, int use,
+                     int prev_slot, int next_slot, int save,
+                     int advance_day, int warp, int audio_modifier);
+extern int sdv_frame(ps3_rsx2d_cmd *commands, int max_commands);
+extern void sdv_music_refresh(void);
+extern void sdv_shutdown(void);
+
+void sdv_log(const char *message)
+{
+  fprintf(stderr, "[sdv] %s\n", message);
+  fflush(stderr);
+}
+
+typedef struct {
+  int held_up, held_down, held_left, held_right;
+  int up_pressed, down_pressed, left_pressed, right_pressed;
+  int use, prev_slot, next_slot, save, advance_day, warp;
+  int l2_held, select_held, select_released;
+  int quit;
+} input_state;
+
+static volatile int g_sys_exit;
+static volatile int g_sys_menu_open;
+static volatile int g_sys_drawing;
+
+static void on_sysutil_event(u64 status, u64 param, void *usrdata)
+{
+  (void)param;
+  (void)usrdata;
+  switch (status) {
+  case SYSUTIL_EXIT_GAME:
+    g_sys_exit = 1;
+    break;
+  case SYSUTIL_MENU_OPEN:
+    g_sys_menu_open = 1;
+    break;
+  case SYSUTIL_MENU_CLOSE:
+    g_sys_menu_open = 0;
+    break;
+  case SYSUTIL_DRAW_BEGIN:
+    g_sys_drawing = 1;
+    break;
+  case SYSUTIL_DRAW_END:
+    g_sys_drawing = 0;
+    break;
+  default:
+    break;
+  }
+}
+
+static void read_pad(input_state *out)
+{
+  /* ioPadGetData only fills the structure when the input changed; otherwise
+     it zero-fills it and sets len to zero. Keep the last real sample so a
+     held d-pad button stays held. The raw button words are also used instead
+     of io/pad.h's bitfields, whose GCC layout does not match cellPadData. */
+  static u16 held_digital1;
+  static u16 held_digital2;
+  static u16 previous_digital1;
+  static u16 previous_digital2;
+  padInfo info;
+  padData data;
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  memset(&info, 0, sizeof(info));
+  ioPadGetInfo(&info);
+
+  for (i = 0; i < MAX_PADS; i++) {
+    if (!info.status[i])
+      continue;
+    memset(&data, 0, sizeof(data));
+    ioPadGetData(i, &data);
+    if (data.len != 0) {
+      held_digital1 = data.button[2];
+      held_digital2 = data.button[3];
+    }
+
+    out->held_up = (held_digital1 & PAD_CTRL_UP) != 0;
+    out->held_down = (held_digital1 & PAD_CTRL_DOWN) != 0;
+    out->held_left = (held_digital1 & PAD_CTRL_LEFT) != 0;
+    out->held_right = (held_digital1 & PAD_CTRL_RIGHT) != 0;
+    out->up_pressed = (held_digital1 & PAD_CTRL_UP) != 0 &&
+      !(previous_digital1 & PAD_CTRL_UP);
+    out->down_pressed = (held_digital1 & PAD_CTRL_DOWN) != 0 &&
+      !(previous_digital1 & PAD_CTRL_DOWN);
+    out->left_pressed = (held_digital1 & PAD_CTRL_LEFT) != 0 &&
+      !(previous_digital1 & PAD_CTRL_LEFT);
+    out->right_pressed = (held_digital1 & PAD_CTRL_RIGHT) != 0 &&
+      !(previous_digital1 & PAD_CTRL_RIGHT);
+    out->l2_held = (held_digital2 & PAD_CTRL_L2) != 0;
+    out->select_held = (held_digital1 & PAD_CTRL_SELECT) != 0;
+    out->select_released = (held_digital1 & PAD_CTRL_SELECT) == 0 &&
+      (previous_digital1 & PAD_CTRL_SELECT) != 0;
+    out->use = (held_digital2 & PAD_CTRL_CROSS) != 0 &&
+      !(previous_digital2 & PAD_CTRL_CROSS);
+    out->prev_slot = (held_digital2 & PAD_CTRL_L1) != 0 &&
+      !(previous_digital2 & PAD_CTRL_L1);
+    out->next_slot = (held_digital2 & PAD_CTRL_R1) != 0 &&
+      !(previous_digital2 & PAD_CTRL_R1);
+    out->save = (held_digital2 & PAD_CTRL_SQUARE) != 0 &&
+      !(previous_digital2 & PAD_CTRL_SQUARE);
+    out->advance_day = (held_digital2 & PAD_CTRL_TRIANGLE) != 0 &&
+      !(previous_digital2 & PAD_CTRL_TRIANGLE);
+    out->warp = (held_digital2 & PAD_CTRL_R2) != 0 &&
+      !(previous_digital2 & PAD_CTRL_R2);
+    out->quit = (held_digital1 & PAD_CTRL_START) != 0 &&
+      !(previous_digital1 & PAD_CTRL_START);
+    previous_digital1 = held_digital1;
+    previous_digital2 = held_digital2;
+    return;
+  }
+
+  held_digital1 = held_digital2 = 0;
+  previous_digital1 = previous_digital2 = 0;
+}
+
+int main(void)
+{
+  void *host_address;
+  ps3_rsx2d_fb framebuffers[MAX_BUFFERS];
+  ps3_rsx2d_cmd commands[MAX_COMMANDS];
+  uint16_t width = 1280;
+  uint16_t height = 720;
+  int current = 0;
+  int quit = 0;
+  int presentation_hz = 60;
+  int pending_use = 0, pending_prev = 0, pending_next = 0;
+  int pending_save = 0, pending_day = 0, pending_warp = 0;
+  int pending_presentation = 0;
+  int select_chord_used = 0;
+  double accumulator = 0.0;
+  u64 last_time;
+
+  input_state input;
+
+  sdv_log("main start");
+  host_address = memalign(1024 * 1024, HOST_SIZE);
+  if (host_address == NULL) {
+    fprintf(stderr, "sdv: host allocation failed\n");
+    return 1;
+  }
+
+  sdv_log("host allocated");
+  if (!ps3_rsx2d_init(host_address, HOST_SIZE)) {
+    fprintf(stderr, "sdv: rsx2d init failed\n");
+    free(host_address);
+    return 1;
+  }
+
+  sdv_log("rsx initialized");
+  ioPadInit(7);
+  sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, on_sysutil_event, NULL);
+
+  if (!ps3_rsx2d_get_resolution(&width, &height) ||
+      width == 0 || height == 0) {
+    width = 1280;
+    height = 720;
+  }
+
+  fprintf(stderr, "[sdv] resolution %ux%u\n", width, height);
+  for (int i = 0; i < MAX_BUFFERS; i++) {
+    if (!ps3_rsx2d_add_framebuffer(&framebuffers[i], width, height, i)) {
+      fprintf(stderr, "sdv: framebuffer %d failed\n", i);
+      ioPadEnd();
+      ps3_rsx2d_shutdown();
+      free(host_address);
+      return 1;
+    }
+  }
+
+  sdv_log("framebuffers added");
+  ps3_rsx2d_flip(MAX_BUFFERS - 1);
+  sdv_log("initial flip issued");
+
+  if (!sdv_init(width, height)) {
+    fprintf(stderr, "sdv: init failed: %s\n", sdv_error());
+    ioPadEnd();
+    ps3_rsx2d_shutdown();
+    free(host_address);
+    return 1;
+  }
+
+  /* Keep the initial map/texture load free of the SFX heap.  After the view
+     exists, start audio and ask Nim to select the first music track. */
+  sdv_audio_init("/app_home/assets/audio");
+  sdv_music_refresh();
+
+  if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
+    fprintf(stderr, "sdv: presentation rate rejected\n");
+  fprintf(stderr, "sdv: ready %ux%u, %d Hz\n", width, height, presentation_hz);
+
+  last_time = sys_time_get_system_time();
+
+  while (!quit) {
+    int steps = 0;
+    int count;
+    double elapsed;
+
+    sysUtilCheckCallback();
+    read_pad(&input);
+
+    quit = input.quit || g_sys_exit;
+    if (quit)
+      break;
+
+    {
+      int volume_chord = input.l2_held || input.select_held;
+      int volume_changed = 0;
+
+      if (volume_chord) {
+        if (input.up_pressed) {
+          sdv_audio_set_master_volume(
+            sdv_audio_get_master_volume() + 0.05f);
+          volume_changed = 1;
+        }
+        if (input.down_pressed) {
+          sdv_audio_set_master_volume(
+            sdv_audio_get_master_volume() - 0.05f);
+          volume_changed = 1;
+        }
+        if (input.right_pressed) {
+          sdv_audio_set_music_volume(
+            sdv_audio_get_music_volume() + 0.05f);
+          volume_changed = 1;
+        }
+        if (input.left_pressed) {
+          sdv_audio_set_music_volume(
+            sdv_audio_get_music_volume() - 0.05f);
+          volume_changed = 1;
+        }
+        if (input.use) {
+          sdv_audio_set_sfx_volume(
+            sdv_audio_get_sfx_volume() + 0.05f);
+          volume_changed = 1;
+        }
+        if (input.advance_day) {
+          sdv_audio_set_sfx_volume(
+            sdv_audio_get_sfx_volume() - 0.05f);
+          volume_changed = 1;
+        }
+        if (volume_changed) {
+          select_chord_used = 1;
+          sdv_audio_play(SDV_SFX_SELECT);
+          fprintf(stderr,
+                  "[sdv-audio] volume master=%d%% music=%d%% sfx=%d%%\n",
+                  (int)(sdv_audio_get_master_volume() * 100.0f + 0.5f),
+                  (int)(sdv_audio_get_music_volume() * 100.0f + 0.5f),
+                  (int)(sdv_audio_get_sfx_volume() * 100.0f + 0.5f));
+        }
+
+        /* The modifier freezes gameplay and consumes its buttons. */
+        pending_use = pending_prev = pending_next = 0;
+        pending_save = pending_day = pending_warp = 0;
+        input.held_up = input.held_down = 0;
+        input.held_left = input.held_right = 0;
+        input.use = input.prev_slot = input.next_slot = 0;
+        input.save = input.advance_day = input.warp = 0;
+      } else {
+        pending_use |= input.use;
+        pending_prev |= input.prev_slot;
+        pending_next |= input.next_slot;
+        pending_save |= input.save;
+        pending_day |= input.advance_day;
+        pending_warp |= input.warp;
+      }
+
+      if (input.select_released && !input.l2_held) {
+        if (!select_chord_used)
+          pending_presentation = 1;
+        select_chord_used = 0;
+      }
+    }
+
+    if (pending_presentation) {
+      presentation_hz = presentation_hz == 60 ? 30 : 60;
+      if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
+        fprintf(stderr, "sdv: presentation switch failed\n");
+      else
+        fprintf(stderr, "sdv: presentation %d Hz\n", presentation_hz);
+      pending_presentation = 0;
+    }
+
+    {
+      u64 now = sys_time_get_system_time();
+      elapsed = (double)(now - last_time) / 1000000.0;
+      last_time = now;
+    }
+    if (elapsed < 0.0)
+      elapsed = 0.0;
+    if (elapsed > MAX_FRAME_DELTA)
+      elapsed = MAX_FRAME_DELTA;
+    accumulator += elapsed;
+
+    while (accumulator >= TICK_SECONDS && steps < MAX_CATCHUP_STEPS) {
+      sdv_tick(input.held_up, input.held_down, input.held_left,
+               input.held_right, pending_use, pending_prev, pending_next,
+               pending_save, pending_day, pending_warp,
+               input.l2_held || input.select_held);
+      pending_use = pending_prev = pending_next = 0;
+      pending_save = pending_day = pending_warp = 0;
+      accumulator -= TICK_SECONDS;
+      steps++;
+    }
+
+    sdv_audio_update();
+
+    ps3_rsx2d_bind_framebuffer(&framebuffers[current]);
+    count = sdv_frame(commands, MAX_COMMANDS);
+    if (count < 0)
+      count = 0;
+    if (count > MAX_COMMANDS)
+      count = MAX_COMMANDS;
+    ps3_rsx2d_clear(0x000000);
+    ps3_rsx2d_draw(commands, count);
+    if (!ps3_rsx2d_present(framebuffers[current].id)) {
+      fprintf(stderr, "sdv: present failed\n");
+      break;
+    }
+    current = (current + 1) % MAX_BUFFERS;
+  }
+
+  sdv_audio_shutdown();
+  sdv_shutdown();
+  ioPadEnd();
+  sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);
+  ps3_rsx2d_shutdown();
+  free(host_address);
+  fprintf(stderr, "sdv: stopped\n");
+  return 0;
+}

@@ -1,0 +1,80 @@
+# AGENTS.md
+
+Native PS3 port of Stardew Valley 1.6.15.24356 in Nim on PSL1GHT + `ps3_rsx2d`. Targets RPCS3 first. Personal project — committing extracted game assets (`build/ps3/run/assets`, `/tmp/sdv-assets` outputs) is allowed and expected for convenience.
+
+## Hard rules (agents get these wrong)
+
+- **Don't edit `README.md`'s "Not implemented yet" list casually** — it is partly stale (see Gotchas). Verify against code before claiming a feature exists or is missing.
+- Only one device lane: builds overwrite `build/ps3/run`. Don't run concurrent `tools/build_ps3.sh` invocations.
+
+## Commands
+
+```sh
+nimble test                 # host regression suite (tests/all.nim), no PS3 toolchain needed
+nim c -r --hints:off --warnings:off --path:src tests/all.nim   # same thing nimble runs
+nim c --path:src -o:build/farm_cli src/farm_cli.nim            # host save inspector/simulator
+nim c --path:src -o:build/farm_preview src/farm_preview.nim    # renders a map to .ppm for eyeballing
+```
+
+To run one focused check, add `-r` and temporarily narrow the `suite`/`test` blocks in `tests/all.nim`; there is no per-test selector flag.
+
+Full PS3 build (needs `$PS3DEV`, sibling checkouts):
+
+```sh
+cd ../ps3libs/ps3_rsx2d && source ./env.sh && cmake --build build   # once, if rsx2d changed
+dotnet run --project tools/assetdump -- --game-dir "/path/to/Stardew Valley" --out /tmp/sdv-assets
+STARDEW_GAME_DIR="/path/to/Stardew Valley" tools/extract_audio.py --out build/audio   # optional audio
+SDV_AUDIO_DIR="$PWD/build/audio" tools/build_ps3.sh --stage /tmp/sdv-assets           # -> build/ps3/run/sdv.fake.self
+```
+
+Overridable env: `RSX2D_ROOT`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. Defaults assume `../ps3libs/*` and `../sources/miniaudio` siblings.
+
+Host tests do **not** need the PS3 toolchain or game assets. Use them for fast iteration; reserve `build_ps3.sh` + RPCS3 for final validation.
+
+## Architecture (the non-obvious wiring)
+
+- **Simulation is presentation-free.** `src/stardew_ps3/sim/*` (world, crops, collision, items, shop, calendar, rng, model) import nothing from `render/`, `content/platform`, or `ps3_main`. That purity is what lets host tests exercise real gameplay without RSX/audio. Keep it that way — a sim module importing render or platform breaks the whole testing story.
+- **Map is the single source of truth for both render and collision.** `content/map.nim` decodes `sdv-map-1` JSON produced offline by `tools/assetdump`. Tile properties cannot drift between drawing and physics because both read this one structure.
+- **Save keeps the full XML DOM.** `save_xml.nim` parses the entire `<SaveGame>` tree, returns untouched documents byte-for-byte, and mutates only typed nodes the port owns. Unknown nodes/attributes are preserved verbatim. When adding a field, extend the typed serializer; never drop or reorder unknown XML.
+- **Two-language boundary.** `platform/ps3/main.c` owns RSX, pad polling, sysutil, and the fixed-step frame loop; it calls exported `sdv_*` procs (`sdv_init`, `sdv_tick`, `sdv_frame`, `sdv_shutdown`, `sdv_error`, `sdv_music_refresh`) declared with `{.exportc, cdecl.}` in `src/ps3_main.nim`. The C shim drives Nim at an exact 1/60 s step; catch-up after slow frames is intentional (`MAX_CATCHUP_STEPS`).
+- **PS3 ABI shims live in `stardew_ps3/platform/ps3_api.nim`** (rsx2d command struct, texture slots, audio volume/play imports). Add new C bindings here, not scattered through sim/render.
+- **Entry points:** `src/ps3_main.nim` = console host; `src/farm_cli.nim` / `src/farm_preview.nim` = host-only tools reusing the same core.
+
+## Vanilla fidelity — cite the decompilation
+
+Behavior must match Stardew Valley 1.6.15. Reference decompilation (read-only): `/home/folou/Container/projects/sources/StardewValleyDecompiled/Stardew Valley`. Key files: `Game1.cs`, `GameLocation.cs`, `Farmer.cs`, `Crop.cs`, `HoeDirt.cs`, `Object.cs`, `Tools/*.cs`, `NPC.cs`, menus/locations.
+
+Every rule you implement should reference `file.cs:line`. Do not invent constants. Known vanilla anchors:
+- Movement: walk speed 2 / run 5, formula `speed * 0.066 * elapsedMs`, diagonal ×0.707 (`Farmer.cs:8063-8082`).
+- Clock: 700 ms per in-game minute, 10-minute ticks, day starts 600 collapses at 2600 (`Game1.cs` clock section).
+- Collision box 48×32; draw depth `Y/10000`; layer precedence Back → Buildings → Front → AlwaysFront.
+- RNG must reproduce .NET `Random` and xxHash32 exactly (`sim/rng.nim` has `createRandom` / `createDaySaveRandom` mirroring `Utility.CreateDaySaveRandom`).
+
+## PS3 constraints that shape design decisions
+
+- **Heap 128 MiB** (`main.c` `PS3TC_HEAP_SIZE`); shared with a 16 MiB rsx2d host arena. Watch peak during texture upload (RGBA staging copies ~2× resident size).
+- **8 texture slots** total (`Rsx2dTextureSlotShift`). Farm already fills all 8 (farmer atlas, crop, 4 map sheets, dirt, buildings). Adding NPC/portrait/font/UI needs atlas repacking in `assetdump` or more slots — plan before touching `render/texture.nim`.
+- **8192 commands/frame** (`MaxCommands`); overflow truncates silently. Town + NPCs + particles can blow this; cull/batch.
+- **Big-endian PPU.** Audio reads little-endian WAV explicitly (`audio_bridge.c` `read_u16/read_u32/read_s16`). Any new binary format (compressed textures, zlib saves) must handle endianness deliberately.
+- **No SPU use**; MP3 decode currently runs on the game thread — a stutter risk if extended.
+- Build flags: `--os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on --checks:off`. `--checks:off` means bounds/index errors are silent on device; rely on host tests (`nimble test`) where checks stay on.
+
+## Testing quirks
+
+- `tests/all.nim` is one big host file with `unittest` suites covering: fixed-step timing at 30/60 Hz, calendar rollover, deterministic RNG vectors, save XML byte-preservation + typed mutation, collision/tile-properties/warps, crops/tools/shipping/sleep/day-update.
+- Fixtures are inline XML strings in the test file (e.g. `farmFixture`), modeled on real 1.6.15 saves including nil inventory slots and unknown fields. Extend fixtures rather than loading external files.
+- RNG tests assert exact integer sequences (`initCompatRandom(1)` → known values). If you change RNG seeding, update these vectors from the decompilation, don't loosen tolerances.
+- Golden expectation: untouched save round-trips byte-for-byte (`save.toXml() == fixture`). Any refactor must keep this.
+
+## Gotchas / stale claims to distrust
+
+- README says SeedShop runtime smoke validation is "pending while RPCS3 is unavailable" and lists shop UI as not implemented — but a data-driven shop overlay does exist in code (`sim/shop.nim`, wired in `ps3_main.nim`). Re-read the code; don't trust the bullet list blindly.
+- Existing artifacts in `build/ps3/run` may be older than current source (timestamps differ by days). A crash logged in an old `*.out` is not proof of a bug at HEAD — rebuild before concluding.
+- Debug keybindings (Triangle advance-day+save, Square save, R2 location cycle, Start quit) are compiled into the shipped build today; they are meant behind a debug gate. Don't remove them mid-debugging without noticing they're load-bearing for RPCS3 testing.
+- `debug_start.txt` at runtime root selects start location/flags (`ps3_main.nim` reads it); useful for jumping straight to Town/SeedShop instead of walking warps.
+
+## References
+
+- `docs/TOWN.md` — map conversion, draw groups, seasonal sheets, texture-slot table, warp coordinates, debug starts.
+- `docs/AUDIO.md` — audio backend, extraction tool, cue mapping.
+- `INIT.md` — original project bootstrap notes (historical).

@@ -1,0 +1,982 @@
+## PS3 host entry points. The C shim owns RSX, pad and sysutil; everything
+## below is the same save/content/simulation/renderer core used by the host
+## tools, driven at an exact 1/60 s step by the C frame loop.
+
+import std/[options, strformat, strutils]
+import stardew_ps3/fileio
+import stardew_ps3/save_xml
+import stardew_ps3/content/[actions, data, map, warps]
+import stardew_ps3/render/[scene, texture]
+import stardew_ps3/sim/[calendar, collision, items, model, shop, world]
+import stardew_ps3/platform/ps3_api
+
+type
+  LocationKind = enum
+    locationFarm
+    locationFarmHouse
+    locationBusStop
+    locationTown
+    locationSeedShop
+
+  Sfx = enum
+    sfxNone = 0
+    sfxHoe
+    sfxWater
+    sfxSeeds
+    sfxHarvest
+    sfxPickup
+    sfxCoin
+    sfxDoorOpen
+    sfxDoorClose
+    sfxToolSwap
+    sfxSelect
+    sfxShip
+    sfxBusDoor
+    sfxCancel
+    sfxGrassStep
+    sfxWoodStep
+    sfxStoneStep
+
+  WarpEntry = object
+    sourceX, sourceY: int
+    target: LocationKind
+    targetX, targetY: int
+
+  ShopMenuMode = enum
+    shopBrowse   ## scrolling the stock list, choosing quantity
+    shopSell     ## scrolling the player's inventory to sell
+
+const
+  AssetRoot = "/app_home/assets"
+  SavePath = "/app_home/save.xml"
+  DefaultScreenWidth = 1280
+  DefaultScreenHeight = 720
+  MaxCommands = 8192
+  FadeStep = 16
+
+var
+  gSaveDocument: SaveDocument
+  gWorld: FarmWorld
+  gView: FarmView
+  gFarmMap: GameMap
+  gHouseMap: GameMap
+  gBusMap: GameMap
+  gTownMap: GameMap
+  gSeedShopMap: GameMap
+  gContent: ContentData
+  gLocation = locationFarm
+  gWarps: array[LocationKind, seq[MapWarp]]
+  gClock: GameClock
+  gError = ""
+  gStatus = ""
+  gStatusTicks = 0
+  gNoticeTicks = 0
+  gPresentationHz = 60
+  gScreenWidth = DefaultScreenWidth
+  gScreenHeight = DefaultScreenHeight
+  gFade = 0
+  gFadeDirection = 0
+  gPendingWarp: Option[WarpEntry]
+  gWarpArmed = true
+  gStepDistance = 0.0'f32
+  gVolumeHudTicks = 0
+  gLastTouchTileX = -1
+  gLastTouchTileY = -1
+  # Shop menu state. The stock list is rebuilt whenever the menu opens so it
+  # always reflects the current date (season/year gates) and gold; per-session
+  # finite-stock decrements live in gShopEntries until the menu closes.
+  gShopOpen = false
+  gShopId = ""
+  gShopMode = shopBrowse
+  gShopEntries: seq[StockEntry]
+  gShopCursor = 0
+  gShopScroll = 0
+  gShopQuantity = 1
+
+proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
+  gError.cstring
+
+proc setStatus(message: string) =
+  gStatus = message
+  gStatusTicks = 180
+
+proc locationName(location: LocationKind): string =
+  case location
+  of locationFarm: "Farm"
+  of locationFarmHouse: "FarmHouse"
+  of locationBusStop: "Bus Stop"
+  of locationTown: "Town"
+  of locationSeedShop: "Pierre's"
+
+proc locationFromName(name: string): Option[LocationKind] =
+  case name
+  of "Farm": some(locationFarm)
+  of "FarmHouse": some(locationFarmHouse)
+  of "BusStop": some(locationBusStop)
+  of "Town": some(locationTown)
+  of "SeedShop": some(locationSeedShop)
+  else: none(LocationKind)
+
+proc mapFor(location: LocationKind): GameMap =
+  case location
+  of locationFarm: gFarmMap
+  of locationFarmHouse: gHouseMap
+  of locationBusStop: gBusMap
+  of locationTown: gTownMap
+  of locationSeedShop: gSeedShopMap
+
+proc ensureLocationMap(location: LocationKind) =
+  ## Town is already close to the PS3's 128 MiB heap limit during startup.
+  ## SeedShop is only needed after a successful door action, so defer its
+  ## JSON/property-table allocation until then instead of penalizing every
+  ## Farm/Town boot.
+  if location == locationSeedShop and gSeedShopMap.width == 0:
+    gSeedShopMap = loadMap(AssetRoot & "/maps/SeedShop.json")
+    gWarps[locationSeedShop] = warps.parseWarps(gSeedShopMap)
+    sdvLog("seed shop map parsed")
+
+proc playSfx(sfx: Sfx) =
+  if sfx != sfxNone:
+    sdvAudioPlay(cint(ord(sfx)))
+
+proc seasonTrack(prefix: string): string =
+  let index = ((gWorld.state.date.day - 1) mod 3) + 1
+  prefix & $index
+
+proc musicForLocation(): string =
+  case gLocation
+  of locationFarm, locationBusStop:
+    case gWorld.state.date.season
+    of Spring: seasonTrack("spring")
+    of Summer: seasonTrack("summer")
+    of Fall: seasonTrack("fall")
+    of Winter: seasonTrack("winter")
+  of locationTown:
+    if gWorld.state.date.season == Winter:
+      "winter_day_ambient"
+    else:
+      "springtown"
+  of locationFarmHouse, locationSeedShop:
+    ""
+
+proc refreshMusic() =
+  let track = musicForLocation()
+  if track.len == 0:
+    sdvAudioMusic(nil)
+  else:
+    sdvAudioMusic(track.cstring)
+
+proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
+  if not gWorld.isNil:
+    refreshMusic()
+
+proc updateFootsteps(oldX, oldY: float32) =
+  ## Integrate actual movement instead of counting ticks.  The test harness
+  ## sends repeated short arrow taps, so a tick-counted step would reset during
+  ## each release gap even though the farmer is walking.
+  gStepDistance += abs(gWorld.state.farmer.positionX - oldX) +
+                   abs(gWorld.state.farmer.positionY - oldY)
+  if gStepDistance >= 80.0'f32:
+    gStepDistance = 0.0'f32
+    case gLocation
+    of locationFarmHouse, locationSeedShop:
+      playSfx(sfxWoodStep)
+    of locationTown:
+      playSfx(sfxStoneStep)
+    else:
+      playSfx(sfxGrassStep)
+
+proc uploadTextureBank(bank: var TextureBank) =
+  for slot in 0 ..< bank.len:
+    let texture = bank[slot]
+    if texture.width <= 0 or texture.height <= 0:
+      continue
+    let pixelCount = texture.width * texture.height
+    if texture.rgba.len < pixelCount * 4:
+      continue
+    var words = newSeq[uint32](pixelCount)
+    for i in 0 ..< pixelCount:
+      let offset = i * 4
+      let a = uint32(texture.rgba[offset + 3])
+      let r = uint32(texture.rgba[offset])
+      let g = uint32(texture.rgba[offset + 1])
+      let b = uint32(texture.rgba[offset + 2])
+      words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+    if rsx2dSetTextureSlot(cint(slot), cint(texture.width),
+                           cint(texture.height), addr words[0]) == 0:
+      setStatus("texture slot " & $slot & " failed")
+
+proc safeSpawn(map: GameMap, x, y, fallbackX, fallbackY: int):
+    tuple[x, y: int] =
+  if map.isRectPassable(farmerBox(x, y)):
+    return (x, y)
+  if map.isRectPassable(farmerBox(fallbackX, fallbackY)):
+    return (fallbackX, fallbackY)
+  (x, y)
+
+proc defaultSpawn(location: LocationKind): tuple[x, y: int] =
+  case location
+  of locationFarm: (64 * 64, 16 * 64)
+  of locationFarmHouse: (3 * 64, 11 * 64)
+  of locationBusStop: (11 * 64, 23 * 64)
+  of locationTown: (0, 54 * 64)
+  of locationSeedShop: (6 * 64, 29 * 64)
+
+proc useLocation(location: LocationKind, spawnX, spawnY: int,
+                 initial = false) =
+  ensureLocationMap(location)
+  gLocation = location
+  sdvLog(("location " & locationName(location)).cstring)
+  gWorld.map = mapFor(location)
+  let fallback = defaultSpawn(location)
+  let spawn = safeSpawn(gWorld.map, spawnX, spawnY,
+                        fallback.x, fallback.y)
+  gWorld.state.farmer.positionX = float32(spawn.x)
+  gWorld.state.farmer.positionY = float32(spawn.y)
+  if not initial:
+    gWorld.state.farmer.facing = 2
+  let farmLike = location == locationFarm or
+    location == locationFarmHouse
+  let indoor = location == locationFarmHouse or location == locationSeedShop
+  # Release the previous map's texture bank before allocating the new one.
+  # Warping between large seasonal maps otherwise peaks above the 128 MiB
+  # PS3 heap even though the steady-state footprint fits.
+  gView = default(FarmView)
+  gView = loadFarmView(AssetRoot, gWorld.map,
+                       indoor = indoor,
+                       farmer = gWorld.state.farmer,
+                       mapSlotStart = (if farmLike: 2 else: 1),
+                       loadFarmTextures = farmLike,
+                       season = (if indoor: ""
+                                 else: seasonName(gWorld.state.date.season)))
+  if gView.error.len > 0:
+    gError = gView.error
+  uploadTextureBank(gView.bank)
+  gWorld.notice = ""
+  gStepDistance = 0.0'f32
+  # GameLocation uses a sentinel lastTouchActionLocation. On the first tick
+  # on a tile it evaluates Back.TouchAction once; after leaving the tile it
+  # clears the sentinel and waits for the next tick before evaluating again.
+  gLastTouchTileX = -1
+  gLastTouchTileY = -1
+  gWarpArmed = initial
+  refreshMusic()
+  if not initial:
+    setStatus("Entered " & locationName(location))
+
+proc saveNow() =
+  if gSaveDocument.isNil or gWorld.isNil:
+    return
+  gSaveDocument.setGameState(gWorld.state)
+  if writeTextFile(SavePath, gSaveDocument.toXml()):
+    setStatus("Saved")
+  else:
+    setStatus("Save failed")
+
+proc doorAhead(): bool =
+  if gLocation != locationFarmHouse and gLocation != locationFarm:
+    return false
+  let target = frontTile(int(gWorld.state.farmer.positionX),
+                         int(gWorld.state.farmer.positionY),
+                         gWorld.facing)
+  if gLocation == locationFarmHouse:
+    target.x in 2 .. 4 and target.y in 10 .. 11 and
+      gWorld.state.farmer.facing == 2
+  else:
+    target.x in 63 .. 65 and target.y in 14 .. 16 and
+      gWorld.state.farmer.facing == 0
+
+proc beginWarp(target: LocationKind, targetX, targetY: int,
+               sound = sfxNone) =
+  if gFadeDirection != 0 or gPendingWarp.isSome:
+    return
+  gPendingWarp = some(WarpEntry(target: target, targetX: targetX,
+                                targetY: targetY))
+  gFadeDirection = 1
+  gWarpArmed = false
+  playSfx(sound)
+
+proc beginDoorWarp() =
+  if gLocation == locationFarmHouse:
+    beginWarp(locationFarm, 64, 15, sfxDoorOpen)
+  elif gLocation == locationFarm:
+    beginWarp(locationFarmHouse, 3, 11, sfxDoorOpen)
+
+proc showActionNotice(message: string) =
+  gWorld.notice = message
+  gNoticeTicks = 150
+
+# --- shop menu -----------------------------------------------------------------
+#
+# Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
+# stock hint, rebuild the visible list from the current date/gold, and take over
+# input until the player backs out. Stock is rebuilt on every open because all
+# SeedShop rows are infinite; per-session finite-stock decrements would live in
+# gShopEntries, which resets here exactly like vanilla recreates the menu.
+
+const ShopVisibleRows = 8
+
+proc shopIdForLocation(location: LocationKind): string =
+  ## GameLocation.performAction picks the shop id by location context; Pierre's
+  ## counter uses "SeedShop" regardless of the "General" stock hint.
+  case location
+  of locationSeedShop: "SeedShop"
+  else: ""
+
+proc openShopMenu(shopId: string) =
+  if shopId.len == 0 or not gContent.shops.hasKey(shopId):
+    showActionNotice("Unavailable: " & shopId)
+    return
+  let env = defaultConditionEnv(gWorld.state.date)
+  gShopId = shopId
+  gShopEntries = resolveShopStock(shopId, gContent, env)
+  if gShopEntries.len == 0:
+    showActionNotice("Nothing in stock right now")
+    return
+  gShopOpen = true
+  gShopMode = shopBrowse
+  gShopCursor = 0
+  gShopScroll = 0
+  gShopQuantity = 1
+  playSfx(sfxSelect)
+
+proc closeShopMenu() =
+  gShopOpen = false
+  gShopId = ""
+  gShopEntries = @[]
+  playSfx(sfxCancel)
+
+proc clampShopCursor() =
+  if gShopEntries.len == 0:
+    gShopCursor = 0
+    gShopScroll = 0
+    return
+  gShopCursor = max(0, min(gShopCursor, gShopEntries.high))
+  if gShopScroll > gShopCursor:
+    gShopScroll = gShopCursor
+  if gShopScroll + ShopVisibleRows <= gShopCursor:
+    gShopScroll = gShopCursor - ShopVisibleRows + 1
+  gShopScroll = max(0, min(gShopScroll, gShopEntries.high))
+
+proc selectedEntry(): var StockEntry =
+  gShopEntries[gShopCursor]
+
+proc buySelected() =
+  ## ShopMenu.tryToPurchaseItem (held_item == null branch): charge price * qty,
+  ## add one stack to the inventory, decrement finite stock. A failed purchase
+  ## leaves money and stock untouched, matching vanilla's early returns.
+  let entryAddr = addr gShopEntries[gShopCursor]
+  let units = gShopQuantity
+  let outcome = purchase(gWorld.state, entryAddr[], units)
+  case outcome
+  of purchaseOk:
+    playSfx(sfxCoin)
+    setStatus("Bought " & $units & "x " & entryAddr[].item.name)
+  of purchaseNoMoney:
+    playSfx(sfxCancel)
+    setStatus("Not enough gold")
+  of purchaseInventoryFull:
+    playSfx(sfxCancel)
+    setStatus("Inventory full")
+  of purchaseOutOfStock:
+    playSfx(sfxCancel)
+    setStatus("Out of stock")
+  of purchaseNotSellable:
+    playSfx(sfxCancel)
+    setStatus("Cannot buy this")
+
+proc sellSelectedSlot() =
+  ## ShopMenu sell branch: refund sellToStorePrice per unit and remove them from
+  ## the slot. Vanilla animates coins flying; the PS3 build reports via status.
+  let sold = sellFromSlot(gWorld.state, gShopCursor, gShopQuantity)
+  if sold == 0:
+    playSfx(sfxCancel)
+    setStatus("Nothing to sell")
+  else:
+    playSfx(sfxCoin)
+    setStatus("Sold " & $sold & " item(s)")
+
+proc tickShopInput(up, down, left, right, use, prevSlot, nextSlot: bool) =
+  ## D-pad navigates rows / adjusts quantity, Square toggles buy/sell panes,
+  ## Cross confirms, Start backs out. The clock keeps running underneath, like
+  ## an active vanilla ShopMenu.
+  case gShopMode
+  of shopBrowse:
+    if up:
+      dec gShopCursor
+      clampShopCursor()
+      playSfx(sfxSelect)
+    elif down:
+      inc gShopCursor
+      clampShopCursor()
+      playSfx(sfxSelect)
+    if left:
+      gShopQuantity = max(1, gShopQuantity - 1)
+    elif right:
+      let cap = selectedEntry().maximumStackSize()
+      gShopQuantity = min(cap, gShopQuantity + 1)
+    if use:
+      buySelected()
+      clampShopCursor()
+    if prevSlot or nextSlot:
+      gShopMode = shopSell
+      gShopCursor = 0
+      clampShopCursor()
+      playSfx(sfxToolSwap)
+  of shopSell:
+    if up:
+      dec gShopCursor
+      clampShopCursor()
+      playSfx(sfxSelect)
+    elif down:
+      inc gShopCursor
+      clampShopCursor()
+      playSfx(sfxSelect)
+    if left:
+      gShopQuantity = max(1, gShopQuantity - 1)
+    elif right:
+      gShopQuantity = min(MaxItemStack, gShopQuantity + 1)
+    if use:
+      sellSelectedSlot()
+    if prevSlot or nextSlot:
+      gShopMode = shopBrowse
+      gShopCursor = 0
+      clampShopCursor()
+      playSfx(sfxToolSwap)
+
+proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  result = count
+  # Centered panel sized for eight rows plus header/footer chrome.
+  let panelW = 760
+  let panelH = 460
+  let px = (gScreenWidth - panelW) div 2
+  let py = (gScreenHeight - panelH) div 2
+  result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
+                   0xE0201810'u32)
+  result = uiFill(commands, result, maxCommands, px, py, panelW, 4,
+                  0xFFC8A050'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - 4,
+                  panelW, 4, 0xFFC8A050'u32)
+  let title =
+    if gShopMode == shopBrowse: "Pierre's General Store - Buy"
+    else: "Pierre's General Store - Sell"
+  result = uiText(commands, result, maxCommands, px + 24, py + 16,
+                  title.cstring, 2, 0xFFFFE0A0'u32)
+  result = uiText(commands, result, maxCommands, px + panelW - 300, py + 16,
+                  ("$" & $gWorld.state.farmer.money).cstring, 2,
+                  0xFFFFFFFF'u32)
+  if gShopMode == shopBrowse:
+    let last = min(gShopScroll + ShopVisibleRows, gShopEntries.len)
+    for i in gShopScroll ..< last:
+      let entry = gShopEntries[i]
+      let y = py + 56 + (i - gShopScroll) * 40
+      let highlighted = i == gShopCursor
+      if highlighted:
+        result = uiBlend(commands, result, maxCommands, px + 12, y - 4,
+                         panelW - 24, 36, 0x40FFFFFF'u32)
+      var label = entry.item.name
+      if entry.stock != HighValueStock:
+        label.add "  [" & $entry.stock & "]"
+      if entry.outOfSeason:
+        label.add "  (out of season)"
+      result = uiText(commands, result, maxCommands, px + 24, y,
+                      label.cstring, 2,
+                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
+      result = uiText(commands, result, maxCommands, px + panelW - 190, y,
+                      ($entry.price & "g").cstring, 2, 0xFF80E080'u32)
+    let sel = selectedEntry()
+    let qtyLine = "Qty x" & $gShopQuantity & "   Total " &
+      $(sel.price * gShopQuantity) & "g"
+    result = uiText(commands, result, maxCommands, px + 24,
+                    py + panelH - 60, qtyLine.cstring, 2,
+                    0xFFFFE0A0'u32)
+  else:
+    let slots = gWorld.state.farmer.inventory.slots
+    let last = min(gShopScroll + ShopVisibleRows, slots.len)
+    for i in gShopScroll ..< last:
+      let y = py + 56 + (i - gShopScroll) * 40
+      let highlighted = i == gShopCursor
+      if highlighted:
+        result = uiBlend(commands, result, maxCommands, px + 12, y - 4,
+                         panelW - 24, 36, 0x40FFFFFF'u32)
+      var label = "(empty)"
+      var price = 0
+      if slots[i].isSome:
+        label = slots[i].get.name & " x" & $slots[i].get.stack
+        price = sellUnitPrice(slots[i].get)
+      result = uiText(commands, result, maxCommands, px + 24, y,
+                      label.cstring, 2,
+                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
+      result = uiText(commands, result, maxCommands, px + panelW - 190, y,
+                      ($price & "g").cstring, 2, 0xFF80E080'u32)
+    let qtyLine = "Qty x" & $gShopQuantity
+    result = uiText(commands, result, maxCommands, px + 24,
+                    py + panelH - 60, qtyLine.cstring, 2,
+                    0xFFFFE0A0'u32)
+  result = uiText(commands, result, maxCommands, px + 24, py + panelH - 32,
+                  "Cross confirm   L1/R1 switch pane   Start back".cstring,
+                  1, 0xFFB0A898'u32)
+
+proc tryMapAction(): bool =
+  ## GameLocation.checkAction resolves Buildings.Action on the tile in front
+  ## of the farmer. Layer-tile properties take precedence over tilesheet
+  ## properties, matching GameLocation's PickTile/doesTileHaveProperty path.
+  let target = frontTile(int(gWorld.state.farmer.positionX),
+                         int(gWorld.state.farmer.positionY),
+                         gWorld.facing)
+  let value = gWorld.map.effectiveTileProperty("Buildings", target.x,
+                                                target.y, "Action")
+  let action = parseMapAction(value)
+  case action.kind
+  of mapActionNone:
+    return false
+  of mapActionWarp, mapActionLockedDoorWarp:
+    if not action.isOpen(gClock.timeOfDay):
+      showActionNotice("Closed: " & clockLabel(action.openTime) &
+                       " - " & clockLabel(action.closeTime))
+      return true
+    let destination = locationFromName(action.targetName)
+    if destination.isNone:
+      showActionNotice("Unsupported destination: " & action.targetName)
+      return true
+    beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionOpenShop:
+    # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
+    # stock hint on the tile only distinguishes counters within one building.
+    openShopMenu(shopIdForLocation(gLocation))
+    return true
+  of mapActionUnsupported:
+    showActionNotice("Unavailable: " & action.name)
+    return true
+
+proc tryTouchAction() =
+  let standing = tileForStanding(int(gWorld.state.farmer.positionX),
+                                 int(gWorld.state.farmer.positionY))
+  if gLastTouchTileX < 0 or gLastTouchTileY < 0:
+    gLastTouchTileX = standing.x
+    gLastTouchTileY = standing.y
+    let value = gWorld.map.effectiveTileProperty("Back", standing.x,
+                                                  standing.y, "TouchAction")
+    let action = parseTouchAction(value)
+    if action.kind == mapActionWarp:
+      let destination = locationFromName(action.targetName)
+      if destination.isSome:
+        beginWarp(destination.get, action.targetX, action.targetY)
+  elif gLastTouchTileX != standing.x or gLastTouchTileY != standing.y:
+    gLastTouchTileX = -1
+    gLastTouchTileY = -1
+
+proc switchLocation() =
+  ## Direct debug cycle used by the R2 button. Normal play uses the fade and
+  ## map-warp/action path above.
+  playSfx(sfxToolSwap)
+  gStepDistance = 0.0'f32
+  case gLocation
+  of locationFarm:
+    useLocation(locationFarmHouse, 3 * 64, 11 * 64)
+  of locationFarmHouse:
+    useLocation(locationBusStop, 11 * 64, 23 * 64)
+  of locationBusStop:
+    useLocation(locationTown, 0, 54 * 64)
+  of locationTown:
+    useLocation(locationSeedShop, 6 * 64, 29 * 64)
+  of locationSeedShop:
+    useLocation(locationFarm, 64 * 64, 16 * 64)
+
+proc advanceFade() =
+  if gFadeDirection > 0:
+    gFade = min(255, gFade + FadeStep)
+    if gFade >= 255:
+      if gPendingWarp.isSome:
+        let warp = gPendingWarp.get
+        useLocation(warp.target, warp.targetX * 64, warp.targetY * 64)
+        gPendingWarp = none(WarpEntry)
+      gFadeDirection = -1
+  elif gFadeDirection < 0:
+    gFade = max(0, gFade - FadeStep)
+    if gFade <= 0:
+      gFadeDirection = 0
+
+proc tryMapWarp(input: PlayerInput): bool =
+  if not gWarpArmed or gFadeDirection != 0:
+    return false
+  let found = warps.findWarp(
+    gWarps[gLocation], gWorld.map.width, gWorld.map.height,
+    int(gWorld.state.farmer.positionX), int(gWorld.state.farmer.positionY),
+    input.up, input.down, input.left, input.right)
+  if found.isSome:
+    let target = locationFromName(found.get.targetName)
+    if target.isSome:
+      beginWarp(target.get, found.get.targetX, found.get.targetY,
+                sfxDoorClose)
+      return true
+  false
+
+proc seasonTitle(date: GameDate): string
+
+proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
+          advanceDay: bool) =
+  if gStatusTicks > 0:
+    dec gStatusTicks
+    if gStatusTicks == 0:
+      gStatus = ""
+  if gNoticeTicks > 0:
+    dec gNoticeTicks
+    if gNoticeTicks == 0:
+      gWorld.notice = ""
+  if gVolumeHudTicks > 0:
+    dec gVolumeHudTicks
+
+  if gShopOpen:
+    # An open shop owns the pad. Start still quits the process at the C shim,
+    # so Triangle doubles as back here; every other button feeds the menu.
+    if advanceDay:
+      closeShopMenu()
+      return
+    tickShopInput(up, down, left, right, use, prevSlot, nextSlot)
+    discard gClock.advance(FixedStepSeconds)
+    return
+
+  let oldSlot = gWorld.selectedSlot
+  if prevSlot:
+    gWorld.setSelectedSlot(gWorld.selectedSlot - 1)
+  if nextSlot:
+    gWorld.setSelectedSlot(gWorld.selectedSlot + 1)
+  if gWorld.selectedSlot != oldSlot:
+    playSfx(sfxToolSwap)
+
+  if saveIt:
+    saveNow()
+  if advanceDay:
+    gWorld.state.advanceToNextDay()
+    gClock.resetForNewDay()
+    saveNow()
+    setStatus("Advanced to " & seasonTitle(gWorld.state.date))
+    refreshMusic()
+
+  var action = ActionResult(kind: actionNone)
+  if use:
+    gStepDistance = 0.0'f32
+    if tryMapAction():
+      discard
+    elif doorAhead():
+      beginDoorWarp()
+    elif gLocation == locationFarmHouse and gWorld.canSleep():
+      if gWorld.sleep():
+        gClock.resetForNewDay()
+        saveNow()
+        setStatus("Slept - " & seasonTitle(gWorld.state.date))
+        refreshMusic()
+    elif gLocation == locationFarm or gLocation == locationFarmHouse:
+      let previousNotice = gWorld.notice
+      action = gWorld.step(PlayerInput(up: up, down: down, left: left,
+                                       right: right, use: true))
+      if gWorld.notice != previousNotice:
+        gNoticeTicks = 150
+    else:
+      gWorld.notice = "Nothing to use here"
+      gNoticeTicks = 150
+  else:
+    let oldX = gWorld.state.farmer.positionX
+    let oldY = gWorld.state.farmer.positionY
+    action = gWorld.step(PlayerInput(up: up, down: down, left: left,
+                                     right: right))
+    updateFootsteps(oldX, oldY)
+
+  case action.kind
+  of actionHoed:
+    playSfx(sfxHoe)
+  of actionWatered, actionRefilled:
+    playSfx(sfxWater)
+  of actionPlanted:
+    playSfx(sfxSeeds)
+  of actionHarvested:
+    playSfx(sfxHarvest)
+  of actionShipped:
+    playSfx(sfxShip)
+  of actionBlocked, actionNone:
+    discard
+
+  # Map warps are edge- or tile-based. The player must release the direction
+  # keys after a transition before the same edge can fire again.
+  if not (up or down or left or right):
+    gWarpArmed = true
+  if gWarpArmed:
+    tryTouchAction()
+    discard tryMapWarp(PlayerInput(up: up, down: down, left: left,
+                                   right: right))
+
+proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
+  try:
+    sdvLog("sdv_init begin")
+    if width > 0 and height > 0:
+      gScreenWidth = int(width)
+      gScreenHeight = int(height)
+    sdvLog("reading save")
+    let saveXml = readTextFile(SavePath)
+    if saveXml.len == 0:
+      gError = "cannot read " & SavePath
+      return 0
+    gSaveDocument = loadSaveXml(saveXml)
+    sdvLog("save parsed")
+    gContent = loadContent(AssetRoot & "/data")
+    sdvLog("content parsed")
+    gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
+    sdvLog("farm map parsed")
+    gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
+    sdvLog("house map parsed")
+    gBusMap = loadMap(AssetRoot & "/maps/BusStop.json")
+    sdvLog("bus stop map parsed")
+    gTownMap = loadMap(AssetRoot & "/maps/Town.json")
+    sdvLog("town map parsed")
+    gWarps[locationFarm] = warps.parseWarps(gFarmMap)
+    gWarps[locationFarmHouse] = warps.parseWarps(gHouseMap)
+    gWarps[locationBusStop] = warps.parseWarps(gBusMap)
+    gWarps[locationTown] = warps.parseWarps(gTownMap)
+    gClock = newGameClock()
+
+    let debugStart = readTextFile("/app_home/debug_start.txt").strip
+    sdvLog(("debug start " & debugStart).cstring)
+    let debugShipping = debugStart == "shipping"
+    let debugDoor = debugStart == "door"
+    let debugTown = debugStart == "town"
+    let debugTownBridge = debugStart == "townbridge"
+    let debugTownWater = debugStart == "townwater"
+    let debugTownPierre = debugStart == "townpierre"
+    let debugSeedShop = debugStart == "seedshop"
+    let debugBusStop = debugStart == "busstop"
+    let debugFarmGate = debugStart == "farmgate"
+    let debugBusGate = debugStart == "busgate"
+    let forceFarm = debugStart == "farm" or debugShipping or debugDoor
+    let savedLocation = locationFromName(
+      gSaveDocument.summary.currentLocation)
+    var startLocation = locationFarm
+    if debugTown or debugTownBridge or debugTownWater or debugTownPierre:
+      startLocation = locationTown
+    elif debugSeedShop:
+      startLocation = locationSeedShop
+    elif debugBusStop:
+      startLocation = locationBusStop
+    elif debugFarmGate:
+      startLocation = locationFarm
+    elif debugBusGate:
+      startLocation = locationBusStop
+    elif not forceFarm and savedLocation.isSome:
+      startLocation = savedLocation.get
+    ensureLocationMap(startLocation)
+    let startMap = mapFor(startLocation)
+    let startX = int(gSaveDocument.state.farmer.positionX)
+    let startY = int(gSaveDocument.state.farmer.positionY)
+    let houseSpawnX =
+      if gSaveDocument.state.farmer.lastSleepPointX > 0:
+        gSaveDocument.state.farmer.lastSleepPointX * 64
+      else: 9 * 64
+    let houseSpawnY =
+      if gSaveDocument.state.farmer.lastSleepPointY > 0:
+        gSaveDocument.state.farmer.lastSleepPointY * 64
+      else: 9 * 64
+    let spawn =
+      if debugTown:
+        safeSpawn(startMap, 0, 54 * 64, 0, 54 * 64)
+      elif debugTownPierre:
+        safeSpawn(startMap, 43 * 64, 57 * 64, 43 * 64, 58 * 64)
+      elif debugTownBridge:
+        safeSpawn(startMap, 54 * 64, 99 * 64, 53 * 64, 99 * 64)
+      elif debugTownWater:
+        safeSpawn(startMap, 58 * 64, 99 * 64, 57 * 64, 99 * 64)
+      elif debugBusStop:
+        safeSpawn(startMap, 11 * 64, 23 * 64, 11 * 64, 23 * 64)
+      elif debugFarmGate:
+        safeSpawn(startMap, 79 * 64, 17 * 64, 78 * 64, 17 * 64)
+      elif debugBusGate:
+        safeSpawn(startMap, 43 * 64, 23 * 64, 42 * 64, 23 * 64)
+      elif debugSeedShop:
+        safeSpawn(startMap, 6 * 64, 29 * 64, 6 * 64, 28 * 64)
+      elif debugShipping:
+        safeSpawn(startMap, 71 * 64, 15 * 64, 70 * 64, 15 * 64)
+      elif debugDoor:
+        safeSpawn(startMap, 64 * 64, 15 * 64, 64 * 64, 16 * 64)
+      elif forceFarm:
+        safeSpawn(startMap, 64 * 64, 16 * 64, 64 * 64, 15 * 64)
+      elif startLocation == locationFarmHouse:
+        safeSpawn(startMap, houseSpawnX, houseSpawnY, 9 * 64, 9 * 64)
+      elif startX > 0 or startY > 0:
+        let fallback = defaultSpawn(startLocation)
+        safeSpawn(startMap, startX, startY, fallback.x, fallback.y)
+      else:
+        defaultSpawn(startLocation)
+    gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, 12345)
+    sdvLog("world built")
+    gWorld.state.farmer.positionX = float32(spawn.x)
+    gWorld.state.farmer.positionY = float32(spawn.y)
+    if debugShipping or debugDoor or debugTownPierre:
+      gWorld.state.farmer.facing = 0
+    if debugTownPierre:
+      gClock.timeOfDay = 900
+    useLocation(startLocation, spawn.x, spawn.y, initial = true)
+    sdvLog("view built")
+    if gView.error.len > 0:
+      gError = gView.error
+      return 0
+    sdvLog("textures uploaded")
+    setStatus("Loaded " & locationName(startLocation))
+    return 1
+  except CatchableError as error:
+    gError = "init: " & error.msg
+    return 0
+
+proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
+              advanceDay, warp, audioModifier: cint)
+    {.exportc: "sdv_tick", cdecl.} =
+  if gWorld.isNil:
+    return
+  if audioModifier != 0:
+    gVolumeHudTicks = 180
+    return
+  if gFadeDirection != 0:
+    advanceFade()
+    return
+  if warp != 0:
+    switchLocation()
+    discard gClock.advance(FixedStepSeconds)
+    return
+  tick(up != 0, down != 0, left != 0, right != 0, use != 0,
+       prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0)
+  discard gClock.advance(FixedStepSeconds)
+
+proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
+  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  var command = table[index]
+  command.x = int32(quad.dstX)
+  command.y = int32(quad.dstY)
+  command.w = int32(quad.dstW)
+  command.h = int32(quad.dstH)
+  command.u0 = 0
+  command.v0 = 0
+  command.u1 = int32(Rsx2dUvScale)
+  command.v1 = int32(Rsx2dUvScale)
+  case quad.kind
+  of quadFill:
+    command.kind = Rsx2dFillRect
+    command.color = quad.color and 0x00FFFFFF'u32
+  of quadBlend:
+    command.kind = Rsx2dBlendRect
+    command.color = quad.color
+  of quadSprite:
+    command.kind = Rsx2dTexturedQuadAlpha or
+      (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
+    command.color = (uint32(quad.alpha) shl 24) or
+      (quad.color and 0x00FFFFFF'u32)
+    # Point sampling must not touch the neighbouring atlas cell. The RSX
+    # sampler rounds to the nearest texel centre, so an exact right/bottom
+    # bound picks the next cell at the final pixel; inset only that end by
+    # half a texel. The left/top bound stays exact so the first pixel cannot
+    # pick the previous cell. 4096 units give sub-texel precision.
+    let insetU = (Rsx2dUvScale + 2 * quad.texW - 1) div
+      (2 * quad.texW)
+    let insetV = (Rsx2dUvScale + 2 * quad.texH - 1) div
+      (2 * quad.texH)
+    var u0 = int32(quad.srcX * Rsx2dUvScale div quad.texW)
+    var u1 = int32((quad.srcX + quad.srcW) * Rsx2dUvScale div
+                   quad.texW - insetU)
+    var v0 = int32(quad.srcY * Rsx2dUvScale div quad.texH)
+    var v1 = int32((quad.srcY + quad.srcH) * Rsx2dUvScale div
+                   quad.texH - insetV)
+    if quad.flipX:
+      swap(u0, u1)
+    command.u0 = u0
+    command.v0 = v0
+    command.u1 = u1
+    command.v1 = v1
+  table[index] = command
+
+proc seasonTitle(date: GameDate): string =
+  let season =
+    case date.season
+    of Spring: "Spring"
+    of Summer: "Summer"
+    of Fall: "Fall"
+    of Winter: "Winter"
+  season & " " & $date.day & ", Year " & $date.year
+
+proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  result = count
+  result = uiBlend(commands, result, maxCommands, 12, 12, 400, 70,
+                   0xA0181818'u32)
+  var line = seasonTitle(gWorld.state.date) & "   " & gClock.timeString
+  result = uiText(commands, result, maxCommands, 24, 22, line.cstring, 2,
+                  0xFFFFFFFF'u32)
+  line = "$" & $gWorld.state.farmer.money & "   " &
+    locationName(gLocation)
+  result = uiText(commands, result, maxCommands, 24, 48, line.cstring, 2,
+                  0xFFFFE0A0'u32)
+
+  if gVolumeHudTicks > 0:
+    let master = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)
+    let music = int(float64(sdvAudioGetMusicVolume()) * 100.0 + 0.5)
+    let sfx = int(float64(sdvAudioGetSfxVolume()) * 100.0 + 0.5)
+    result = uiBlend(commands, result, maxCommands, 12, 92, 430, 142,
+                     0xC0202010'u32)
+    result = uiText(commands, result, maxCommands, 24, 102,
+                    ("Master  " & $master & "%").cstring, 2,
+                    0xFFFFFFFF'u32)
+    result = uiText(commands, result, maxCommands, 24, 130,
+                    ("Music   " & $music & "%").cstring, 2,
+                    0xFFFFE0A0'u32)
+    result = uiText(commands, result, maxCommands, 24, 158,
+                    ("SFX     " & $sfx & "%").cstring, 2,
+                    0xFFA0E0FF'u32)
+    result = uiText(commands, result, maxCommands, 24, 194,
+                    "Select/L2 + arrows, X/V".cstring, 1,
+                    0xFFC0C0C0'u32)
+
+  let notice =
+    if gStatus.len > 0: gStatus
+    elif gWorld.notice.len > 0: gWorld.notice
+    else: ""
+  if notice.len > 0:
+    let width = uiTextWidth(notice.cstring, 2)
+    result = uiBlend(commands, result, maxCommands,
+                     (gScreenWidth - int(width)) div 2 - 12,
+                     gScreenHeight - 170, int(width) + 24, 30,
+                     0xB0202010'u32)
+    result = uiText(commands, result, maxCommands,
+                    (gScreenWidth - int(width)) div 2,
+                    gScreenHeight - 164, notice.cstring, 2,
+                    0xFFFFFFC0'u32)
+
+proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
+    {.exportc: "sdv_frame", cdecl.} =
+  if gWorld.isNil or commands.isNil or maxCommands <= 1:
+    return 0
+  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  var count = 0
+  table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
+                      w: gScreenWidth, h: gScreenHeight,
+                      color: 0xFF101418'u32)
+  count = 1
+
+  gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,
+                       showFarmFeatures = gLocation == locationFarm,
+                       showBuildings = gLocation == locationFarm,
+                       showFurniture = gLocation == locationFarmHouse)
+  for quad in gView.quads:
+    if count >= int(maxCommands):
+      break
+    emitQuad(commands, count, quad)
+    inc count
+  count = int(drawHud(commands, cint(count), maxCommands))
+  if gShopOpen:
+    count = int(drawShopMenu(commands, count, maxCommands))
+  if gFade > 0:
+    count = int(uiBlend(commands, cint(count), maxCommands, 0, 0,
+                        gScreenWidth, gScreenHeight,
+                        uint32(gFade) shl 24))
+  cint(count)
+
+proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
+  saveNow()
+  gView = default(FarmView)
+  gWorld = nil
+  gSaveDocument = nil

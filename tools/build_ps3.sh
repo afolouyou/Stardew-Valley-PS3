@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Build the PPU runtime, package it as a fake-signed SELF, and optionally
+# stage the runtime assets used by /app_home.
+#
+#   tools/build_ps3.sh                 # compile + package
+#   tools/build_ps3.sh --stage DIR     # also copy DIR's runtime assets
+#
+# RSX2D_ROOT can override the default ../ps3libs/ps3_rsx2d checkout.
+# MINIAUDIO_PS3_ROOT and MINIAUDIO_DIR select the audio backend and upstream
+# miniaudio checkout.  SDV_AUDIO_DIR (or DIR/audio) stages local-only WAVs.
+
+set -euo pipefail
+
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+RSX2D_ROOT=${RSX2D_ROOT:-"$ROOT/../ps3libs/ps3_rsx2d"}
+MINIAUDIO_PS3_ROOT=${MINIAUDIO_PS3_ROOT:-"$ROOT/../ps3libs/miniaudio-ps3"}
+MINIAUDIO_DIR=${MINIAUDIO_DIR:-"$ROOT/../sources/miniaudio"}
+NIM=${NIM:-nim}
+NIM_LIB=${NIM_LIB:-/usr/lib/nim/lib}
+BUILD="$ROOT/build/ps3"
+NIMCACHE="$BUILD/nimcache"
+OBJ="$BUILD/obj"
+AUDIO_OBJ="$BUILD/audio-obj"
+RUN="$BUILD/run"
+
+if [[ ! -f "$RSX2D_ROOT/env.sh" ]]; then
+  echo "build_ps3: ps3_rsx2d not found at $RSX2D_ROOT" >&2
+  exit 1
+fi
+if [[ ! -f "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" ]]; then
+  echo "build_ps3: miniaudio-ps3 not found at $MINIAUDIO_PS3_ROOT" >&2
+  exit 1
+fi
+if [[ ! -f "$MINIAUDIO_DIR/miniaudio.h" ]]; then
+  echo "build_ps3: miniaudio not found at $MINIAUDIO_DIR" >&2
+  exit 1
+fi
+
+# env.sh expects to be sourced from the rsx2d repository root.
+pushd "$RSX2D_ROOT" >/dev/null
+set +u
+# shellcheck disable=SC1091
+. ./env.sh >/dev/null
+set -u
+popd >/dev/null
+
+CC="$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
+STRIP="$PS3DEV/ppu/bin/powerpc64-ps3-elf-strip"
+for tool in "$CC" "$STRIP" "$PS3DEV/bin/sprxlinker" "$PS3DEV/bin/fself"; do
+  if [[ ! -x "$tool" ]]; then
+    echo "build_ps3: missing tool $tool" >&2
+    exit 1
+  fi
+done
+
+rm -rf "$NIMCACHE" "$OBJ"
+mkdir -p "$NIMCACHE" "$OBJ" "$RUN"
+
+echo "build_ps3: generating C"
+"$NIM" c --os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on \
+  --compileOnly:on --checks:off --hints:off --path:"$ROOT/src" \
+  --nimcache:"$NIMCACHE" "$ROOT/src/ps3_main.nim"
+
+CFLAGS=(
+  -mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections -fdata-sections
+  -O2 -g -w
+  -I"$PS3DK/ppu/include"
+  -I"$NIM_LIB"
+  -I"$ROOT/src"
+  -I"$RSX2D_ROOT/lib/include"
+)
+
+echo "build_ps3: compiling generated C"
+for source in "$NIMCACHE"/*.c; do
+  object="$OBJ/$(basename "$source" .c).o"
+  "$CC" "${CFLAGS[@]}" -c "$source" -o "$object"
+done
+
+"$CC" "${CFLAGS[@]}" -c "$ROOT/platform/ps3/main.c" -o "$OBJ/main.o"
+
+# miniaudio's single implementation TU is large and slow to compile, so keep
+# its objects across rebuilds.  Changing any audio source (or miniaudio.h)
+# invalidates the cache.
+AUDIO_STAMP="$AUDIO_OBJ/.stamp"
+AUDIO_NEEDS_BUILD=0
+if [[ ! -f "$AUDIO_STAMP" ]]; then
+  AUDIO_NEEDS_BUILD=1
+else
+  for source in \
+    "$MINIAUDIO_PS3_ROOT/src/miniaudio_impl.c" \
+    "$MINIAUDIO_PS3_ROOT/src/ma_ps3_cellaudio.c" \
+    "$MINIAUDIO_PS3_ROOT/src/ma_ps3_sched.c" \
+    "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" \
+    "$MINIAUDIO_DIR/miniaudio.h" \
+    "$ROOT/platform/ps3/audio_bridge.c" \
+    "$ROOT/platform/ps3/audio_bridge.h"; do
+    if [[ "$source" -nt "$AUDIO_STAMP" ]]; then
+      AUDIO_NEEDS_BUILD=1
+      break
+    fi
+  done
+fi
+
+MA_CFLAGS=(
+  "${CFLAGS[@]}"
+  -I"$MINIAUDIO_PS3_ROOT/include"
+  -I"$MINIAUDIO_DIR"
+  -DMA_USE_STDINT
+  -DMA_NO_RUNTIME_LINKING
+  -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS
+  -DMA_ENABLE_CUSTOM
+  -DMA_ENABLE_NULL
+)
+
+if [[ "$AUDIO_NEEDS_BUILD" == 1 ]]; then
+  echo "build_ps3: compiling audio backend"
+  rm -rf "$AUDIO_OBJ"
+  mkdir -p "$AUDIO_OBJ"
+  "$CC" "${MA_CFLAGS[@]}" -O1 -c \
+    "$MINIAUDIO_PS3_ROOT/src/miniaudio_impl.c" \
+    -o "$AUDIO_OBJ/miniaudio_impl.o"
+  "$CC" "${MA_CFLAGS[@]}" -O2 -c \
+    "$MINIAUDIO_PS3_ROOT/src/ma_ps3_cellaudio.c" \
+    -o "$AUDIO_OBJ/ma_ps3_cellaudio.o"
+  "$CC" "${MA_CFLAGS[@]}" -O2 -c \
+    "$MINIAUDIO_PS3_ROOT/src/ma_ps3_sched.c" \
+    -o "$AUDIO_OBJ/ma_ps3_sched.o"
+  "$CC" "${MA_CFLAGS[@]}" -O2 -c \
+    "$ROOT/platform/ps3/audio_bridge.c" \
+    -o "$AUDIO_OBJ/audio_bridge.o"
+  touch "$AUDIO_STAMP"
+else
+  echo "build_ps3: audio backend unchanged"
+fi
+
+echo "build_ps3: linking"
+"$CC" -mcpu=cell -mhard-float -Wl,--gc-sections -o "$BUILD/sdv.elf" \
+  "$OBJ"/*.o "$AUDIO_OBJ"/*.o -L"$PS3DK/ppu/lib" \
+  "$RSX2D_ROOT/build/lib/libps3_rsx2d.a" \
+  -laudio -lio -lrt -llv2 -lm -lgcm_sys -lrsx -lsysutil
+
+echo "build_ps3: packaging"
+"$STRIP" "$BUILD/sdv.elf" -o "$BUILD/sdv.stripped.elf"
+"$PS3DEV/bin/sprxlinker" "$BUILD/sdv.stripped.elf"
+"$PS3DEV/bin/fself" "$BUILD/sdv.stripped.elf" "$RUN/sdv.fake.self"
+
+if [[ "${1:-}" == "--stage" ]]; then
+  ASSET_ROOT=${2:-}
+  if [[ -z "$ASSET_ROOT" || ! -d "$ASSET_ROOT" ]]; then
+    echo "build_ps3: --stage needs an asset directory" >&2
+    exit 2
+  fi
+  if [[ ! -f "$ASSET_ROOT/textures/Buildings_farm_atlas.rgba" ]]; then
+    echo "build_ps3: $ASSET_ROOT is missing Buildings_farm_atlas.rgba" >&2
+    echo "build_ps3: run tools/assetdump first" >&2
+    exit 2
+  fi
+  echo "build_ps3: staging assets from $ASSET_ROOT"
+  mkdir -p "$RUN/assets/data" "$RUN/assets/maps" "$RUN/assets/textures"
+  rm -f "$RUN/assets/data/"*.json "$RUN/assets/maps/"*.json "$RUN/assets/textures/"*
+  cp "$ASSET_ROOT"/data/*.json "$RUN/assets/data/"
+  cp "$ASSET_ROOT"/maps/*.json "$RUN/assets/maps/"
+  # Map sheets include the spring/summer/fall/winter variants used by the
+  # outdoor locations. Copy every Maps_* sheet so switching season or
+  # location never depends on a hard-coded per-map list.
+  for source in "$ASSET_ROOT"/textures/Maps_*.rgba; do
+    [[ -f "$source" ]] && cp "$source" "$RUN/assets/textures/"
+  done
+  for name in \
+    Characters_Farmer_farmer_base Characters_Farmer_pants \
+    Characters_Farmer_shirts Characters_Farmer_hairstyles \
+    TileSheets_crops TileSheets_furniture TerrainFeatures_hoeDirt \
+    Buildings_farm_atlas LooseSprites_Cursors; do
+    source="$ASSET_ROOT/textures/$name.rgba"
+    if [[ -f "$source" ]]; then
+      cp "$source" "$RUN/assets/textures/"
+    else
+      echo "build_ps3: warning missing asset $name.rgba" >&2
+    fi
+  done
+
+  # Audio is local-only.  SDV_AUDIO_DIR points at the extractor output; if it
+  # is unset, an audio/ directory beside the asset dump is used.  Always
+  # remove the previous directory first so stale clips never survive a rebuild.
+  rm -rf "$RUN/assets/audio"
+  AUDIO_ROOT=${SDV_AUDIO_DIR:-"$ASSET_ROOT/audio"}
+  if [[ -n "$AUDIO_ROOT" && -d "$AUDIO_ROOT" ]]; then
+    mkdir -p "$RUN/assets/audio/music"
+    cp "$AUDIO_ROOT"/*.wav "$RUN/assets/audio/"
+    if [[ -d "$AUDIO_ROOT/music" ]]; then
+      cp "$AUDIO_ROOT"/music/*.mp3 "$RUN/assets/audio/music/"
+    fi
+    if [[ -f "$AUDIO_ROOT/manifest.json" ]]; then
+      cp "$AUDIO_ROOT/manifest.json" "$RUN/assets/audio/"
+    fi
+    echo "build_ps3: staged audio from $AUDIO_ROOT"
+  fi
+fi
+
+echo "build_ps3: $RUN/sdv.fake.self"

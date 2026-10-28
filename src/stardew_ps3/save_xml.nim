@@ -1,0 +1,701 @@
+## Save XML boundary for the MVP. The complete XML tree is retained, including
+## nodes the port does not understand. Untouched documents return byte-for-byte
+## source XML; typed mutations edit only their own nodes, then serialize the
+## retained tree so unknown elements and attributes survive.
+
+import std/[options, strutils, strtabs, tables, xmlparser, xmltree]
+import ./sim/[calendar, crops, items, model]
+
+type
+  SaveSummary* = object
+    farmerName*: string
+    money*: int64
+    currentLocation*: string
+    dayOfMonth*: int
+    season*: string
+    year*: int
+
+  SaveDocument* = ref object
+    root*: XmlNode
+    originalXml*: string
+    state*: GameSave
+    dirty*: bool
+    initialState: GameSave
+    prolog: string
+    playerNode: XmlNode
+    itemsNode: XmlNode
+    shippingBinNode: XmlNode
+    farmNode: XmlNode
+    terrainNode: XmlNode
+    nextUid: int
+    itemNodes: Table[int, XmlNode]
+    cropNodes: Table[int, XmlNode]
+    dirtNodes: Table[int, XmlNode]
+
+const XsiTypeAttr = "xsi:type"
+
+proc nodeText(node: XmlNode): string =
+  if node.isNil:
+    return ""
+  if node.kind != xnElement:
+    return ""
+  for child in node:
+    if child.kind == xnText:
+      result.add child.text
+
+proc childNamed(node: XmlNode, tag: string): XmlNode =
+  if node.isNil or node.kind != xnElement:
+    return nil
+  for child in node:
+    if child.kind == xnElement and child.tag == tag:
+      return child
+
+proc firstDescendant(node: XmlNode, tag: string): XmlNode =
+  if node.isNil or node.kind != xnElement:
+    return nil
+  if node.tag == tag:
+    return node
+  for child in node:
+    result = firstDescendant(child, tag)
+    if not result.isNil:
+      return result
+
+proc parseBool(value: string): bool =
+  value.strip.toLowerAscii == "true"
+
+proc parseIntOr(node: XmlNode, default: int): int =
+  let value = nodeText(node).strip
+  if value.len == 0:
+    return default
+  try:
+    parseInt(value)
+  except ValueError:
+    default
+
+proc parseIntOrZero(value: string): int64 =
+  try:
+    parseBiggestInt(value.strip).int64
+  except ValueError:
+    0
+
+proc parseFloatOr(node: XmlNode, default: float32): float32 =
+  let value = nodeText(node).strip
+  if value.len == 0:
+    return default
+  try:
+    float32(parseFloat(value))
+  except ValueError:
+    default
+
+proc parseColor(node: XmlNode, default: uint32): uint32 =
+  if node.isNil:
+    return default
+  let r = parseIntOr(childNamed(node, "R"), -1)
+  let g = parseIntOr(childNamed(node, "G"), -1)
+  let b = parseIntOr(childNamed(node, "B"), -1)
+  if r < 0 or g < 0 or b < 0:
+    return default
+  (uint32(min(r, 255)) shl 16) or (uint32(min(g, 255)) shl 8) or
+    uint32(min(b, 255))
+
+proc formatNumber(value: float32): string =
+  if value == float32(int(value)):
+    $int(value)
+  else:
+    $value
+
+proc xmlType(node: XmlNode): string =
+  if node.isNil or node.kind != xnElement or node.attrs.isNil:
+    return ""
+  if node.attrs.hasKey(XsiTypeAttr):
+    node.attrs[XsiTypeAttr]
+  else:
+    ""
+
+proc setChildText(parent: XmlNode, tag, value: string): bool =
+  let node = childNamed(parent, tag)
+  if node.isNil:
+    return false
+  for child in node:
+    if child.kind == xnText:
+      child.text = value
+      return true
+  node.add newText(value)
+  true
+
+proc setGrandchildText(parent: XmlNode, childTag, tag, value: string): bool =
+  let child = childNamed(parent, childTag)
+  if child.isNil:
+    return false
+  setChildText(child, tag, value)
+
+proc allocUid(save: SaveDocument): int =
+  inc save.nextUid
+  save.nextUid
+
+proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
+  if node.isNil or node.kind != xnElement:
+    return none(ItemStack)
+  if not node.attrs.isNil and node.attrs.hasKey("xsi:nil") and
+     parseBool(node.attrs["xsi:nil"]):
+    return none(ItemStack)
+  var item = ItemStack(
+    uid: save.allocUid(),
+    itemType: node.xmlType,
+    salePriceOverride: -1
+  )
+  if item.itemType.len == 0:
+    item.itemType = "Object"
+  item.name = nodeText(childNamed(node, "name"))
+  item.itemId = nodeText(childNamed(node, "itemId"))
+  if item.itemId.len == 0:
+    item.itemId = nodeText(childNamed(node, "parentSheetIndex"))
+  item.stack = parseIntOr(childNamed(node, "stack"), 1)
+  item.quality = parseIntOr(childNamed(node, "quality"), 0)
+  item.price = parseIntOr(childNamed(node, "price"), 0)
+  item.upgradeLevel = parseIntOr(childNamed(node, "upgradeLevel"), 0)
+  item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)
+  item.isBottomless = parseBool(nodeText(childNamed(node, "isBottomless")))
+  save.itemNodes[item.uid] = node
+  some(item)
+
+proc parseCrop(node: XmlNode, uid: int): Option[CropState] =
+  if node.isNil or node.kind != xnElement:
+    return none(CropState)
+  var crop = CropState(
+    uid: uid,
+    phaseToShow: -1,
+    overrideTexturePath: "",
+    whichForageCrop: "",
+    regrowDays: -1,
+    needsWatering: true
+  )
+  let phaseDays = childNamed(node, "phaseDays")
+  if not phaseDays.isNil:
+    for child in phaseDays:
+      if child.kind == xnElement and child.tag == "int":
+        crop.phaseDays.add parseIntOr(child, 0)
+  crop.rowInSpriteSheet = parseIntOr(childNamed(node, "rowInSpriteSheet"), 0)
+  crop.phaseToShow = parseIntOr(childNamed(node, "phaseToShow"), -1)
+  crop.currentPhase = parseIntOr(childNamed(node, "currentPhase"), 0)
+  crop.harvestItemId = nodeText(childNamed(node, "indexOfHarvest"))
+  crop.dayOfCurrentPhase = parseIntOr(childNamed(node, "dayOfCurrentPhase"), 0)
+  crop.fullyGrown = parseBool(nodeText(childNamed(node, "fullGrown")))
+  crop.raisedSeeds = parseBool(nodeText(childNamed(node, "raisedSeeds")))
+  crop.programColored = parseBool(nodeText(childNamed(node, "programColored")))
+  crop.dead = parseBool(nodeText(childNamed(node, "dead")))
+  crop.forageCrop = parseBool(nodeText(childNamed(node, "forageCrop")))
+  crop.seedIndex = nodeText(childNamed(node, "seedIndex"))
+  crop.overrideTexturePath = nodeText(childNamed(node, "overrideTexturePath"))
+  crop.whichForageCrop = nodeText(childNamed(node, "whichForageCrop"))
+  crop.replaceWithObjectOnFullGrown =
+    nodeText(childNamed(node, "overrideHarvestItemId"))
+  some(crop)
+
+proc findFarm(root: XmlNode): XmlNode =
+  let locations = childNamed(root, "locations")
+  if locations.isNil:
+    return nil
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    if nodeText(childNamed(location, "name")) == "Farm" or
+       location.xmlType == "Farm":
+      return location
+
+proc loadBuildings(save: SaveDocument) =
+  if save.farmNode.isNil:
+    return
+  let buildingsNode = childNamed(save.farmNode, "buildings")
+  if buildingsNode.isNil:
+    return
+  for node in buildingsNode:
+    if node.kind != xnElement or node.tag != "Building":
+      continue
+    let door = childNamed(node, "humanDoor")
+    save.state.buildings.add BuildingState(
+      buildingType: nodeText(childNamed(node, "buildingType")),
+      tileX: parseIntOr(childNamed(node, "tileX"), 0),
+      tileY: parseIntOr(childNamed(node, "tileY"), 0),
+      tilesWide: max(1, parseIntOr(childNamed(node, "tilesWide"), 1)),
+      tilesHigh: max(1, parseIntOr(childNamed(node, "tilesHigh"), 1)),
+      humanDoorX: parseIntOr(childNamed(door, "X"), -1),
+      humanDoorY: parseIntOr(childNamed(door, "Y"), -1)
+    )
+
+proc loadFurniture(save: SaveDocument) =
+  let locations = childNamed(save.root, "locations")
+  if locations.isNil:
+    return
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    if nodeText(childNamed(location, "name")) != "FarmHouse":
+      continue
+    let furnitureNode = childNamed(location, "furniture")
+    if furnitureNode.isNil:
+      return
+    for node in furnitureNode:
+      if node.kind != xnElement or node.tag != "Furniture":
+        continue
+      let source = childNamed(node, "sourceRect")
+      let box = childNamed(node, "boundingBox")
+      let tile = childNamed(node, "tileLocation")
+      let sourceW = parseIntOr(childNamed(source, "Width"), 0)
+      let sourceH = parseIntOr(childNamed(source, "Height"), 0)
+      let boxW = parseIntOr(childNamed(box, "Width"), 0)
+      let boxH = parseIntOr(childNamed(box, "Height"), 0)
+      if sourceW <= 0 or sourceH <= 0 or boxW <= 0 or boxH <= 0:
+        continue
+      save.state.furniture.add FurnitureState(
+        name: nodeText(childNamed(node, "name")),
+        itemId: nodeText(childNamed(node, "itemId")),
+        tileX: parseIntOr(childNamed(tile, "X"), 0),
+        tileY: parseIntOr(childNamed(tile, "Y"), 0),
+        sourceX: parseIntOr(childNamed(source, "X"), 0),
+        sourceY: parseIntOr(childNamed(source, "Y"), 0),
+        sourceW: sourceW,
+        sourceH: sourceH,
+        boxX: parseIntOr(childNamed(box, "X"), 0),
+        boxY: parseIntOr(childNamed(box, "Y"), 0),
+        boxW: boxW,
+        boxH: boxH,
+        flipped: parseBool(nodeText(childNamed(node, "flipped")))
+      )
+    return
+
+proc loadFarm(save: SaveDocument) =
+  save.terrainNode = childNamed(save.farmNode, "terrainFeatures")
+  if save.terrainNode.isNil:
+    return
+  for item in save.terrainNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let key = childNamed(item, "key")
+    let value = childNamed(item, "value")
+    if value.isNil or value.len == 0:
+      continue
+    var feature: XmlNode
+    for candidate in value:
+      if candidate.kind == xnElement:
+        feature = candidate
+        break
+    if feature.isNil or (feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt"):
+      continue
+
+    var dirt = HoeDirtState(uid: save.allocUid())
+    let keyTile = childNamed(key, "Vector2")
+    let valueTile = childNamed(feature, "Tile")
+    dirt.tileX = parseIntOr(childNamed(keyTile, "X"), parseIntOr(childNamed(valueTile, "X"), 0))
+    dirt.tileY = parseIntOr(childNamed(keyTile, "Y"), parseIntOr(childNamed(valueTile, "Y"), 0))
+    dirt.state = parseIntOr(childNamed(feature, "state"), DirtDry)
+    dirt.fertilizer = nodeText(childNamed(feature, "fertilizer"))
+    let cropNode = childNamed(feature, "crop")
+    if not cropNode.isNil and childNamed(cropNode, "phaseDays") != nil:
+      let parsed = parseCrop(cropNode, save.allocUid())
+      if parsed.isSome:
+        dirt.crop = parsed
+        save.cropNodes[dirt.crop.get.uid] = cropNode
+    save.state.farm.terrain.add dirt
+    save.dirtNodes[dirt.uid] = feature
+
+proc parseInventory(save: SaveDocument, maxItems: int) =
+  save.state.farmer.inventory = initInventory(maxItems)
+  save.itemsNode = childNamed(save.playerNode, "items")
+  if save.itemsNode.isNil:
+    return
+  var index = 0
+  for node in save.itemsNode:
+    if node.kind != xnElement or node.tag != "Item":
+      continue
+    if index >= save.state.farmer.inventory.slots.len:
+      save.state.farmer.inventory.slots.add none(ItemStack)
+    save.state.farmer.inventory.slots[index] = save.parseItemNode(node)
+    inc index
+
+proc parseShippingBin(save: SaveDocument) =
+  save.shippingBinNode = childNamed(save.root, "shippingBin")
+  if save.shippingBinNode.isNil:
+    return
+  for node in save.shippingBinNode:
+    if node.kind != xnElement or node.tag != "Item":
+      continue
+    let item = save.parseItemNode(node)
+    if item.isSome:
+      save.state.shippingBin.add item.get
+
+proc loadSaveXml*(xml: string): SaveDocument =
+  ## Raises XmlError for malformed input. Callers should retain the original
+  ## file until a newly serialized save has passed PC round-trip validation.
+  new(result)
+  result.root = parseXml(xml)
+  result.originalXml = xml
+  let rootStart = xml.find("<SaveGame")
+  if rootStart > 0:
+    result.prolog = xml[0 ..< rootStart]
+  result.playerNode = childNamed(result.root, "player")
+  if result.playerNode.isNil:
+    raise newException(ValueError, "save XML has no player node")
+  result.itemsNode = childNamed(result.playerNode, "items")
+  result.farmNode = findFarm(result.root)
+  result.itemNodes = initTable[int, XmlNode]()
+  result.cropNodes = initTable[int, XmlNode]()
+  result.dirtNodes = initTable[int, XmlNode]()
+
+  result.state = initGameSave()
+  result.state.farmer.name = nodeText(childNamed(result.playerNode, "name"))
+  result.state.farmer.farmName = nodeText(childNamed(result.playerNode, "farmName"))
+  result.state.farmer.money = parseIntOrZero(nodeText(childNamed(result.playerNode, "money")))
+  result.state.farmer.maxItems = parseIntOr(childNamed(result.playerNode, "maxItems"), 36)
+  result.state.farmer.maxStamina = parseIntOr(childNamed(result.playerNode, "maxStamina"), 270)
+  result.state.farmer.stamina = parseIntOr(childNamed(result.playerNode, "stamina"), result.state.farmer.maxStamina)
+  result.state.farmer.homeLocation = nodeText(childNamed(result.playerNode, "homeLocation"))
+  result.state.farmer.lastSleepLocation = nodeText(childNamed(result.playerNode, "lastSleepLocation"))
+  if result.state.farmer.lastSleepLocation.len == 0:
+    result.state.farmer.lastSleepLocation = nodeText(childNamed(result.playerNode, "currentLocation"))
+  let sleepPoint = childNamed(result.playerNode, "lastSleepPoint")
+  result.state.farmer.lastSleepPointX = parseIntOr(childNamed(sleepPoint, "X"), 0)
+  result.state.farmer.lastSleepPointY = parseIntOr(childNamed(sleepPoint, "Y"), 0)
+  let position = childNamed(result.playerNode, "Position")
+  result.state.farmer.positionX = parseFloatOr(childNamed(position, "X"), 0)
+  result.state.farmer.positionY = parseFloatOr(childNamed(position, "Y"), 0)
+  result.state.farmer.speed = parseIntOr(childNamed(result.playerNode, "Speed"), 5)
+  result.state.farmer.facing = parseIntOr(childNamed(result.playerNode, "FacingDirection"), 2)
+  result.state.farmer.farmingLevel = parseIntOr(childNamed(result.playerNode, "farmingLevel"), 0)
+
+  let shirtItem = childNamed(result.playerNode, "shirtItem")
+  let pantsItem = childNamed(result.playerNode, "pantsItem")
+  result.state.farmer.shirtIndex = parseIntOr(
+    childNamed(shirtItem, "indexInTileSheet"),
+    parseIntOr(childNamed(result.playerNode, "shirt"), -1))
+  result.state.farmer.pantsIndex = parseIntOr(
+    childNamed(pantsItem, "indexInTileSheet"),
+    parseIntOr(childNamed(result.playerNode, "pants"), 0))
+  result.state.farmer.hairIndex = parseIntOr(
+    childNamed(result.playerNode, "hair"), 0)
+  result.state.farmer.pantsColor = parseColor(
+    childNamed(result.playerNode, "pantsColor"), 0x2E55B7'u32)
+  result.state.farmer.hairColor = parseColor(
+    childNamed(result.playerNode, "hairstyleColor"), 0x592717'u32)
+  result.state.farmer.shirtColor = 0xFFFFFF'u32
+  result.state.farmer.female =
+    nodeText(childNamed(result.playerNode, "Gender")).toLowerAscii == "female"
+
+  let saveDay = parseIntOr(childNamed(result.playerNode, "dayOfMonthForSaveGame"),
+                           parseIntOr(childNamed(result.root, "dayOfMonth"), 1))
+  let saveSeason = parseIntOr(childNamed(result.playerNode, "seasonForSaveGame"), 0)
+  let saveYear = parseIntOr(childNamed(result.playerNode, "yearForSaveGame"),
+                            parseIntOr(childNamed(result.root, "year"), 1))
+  result.state.date = initGameDate(
+    max(1, min(DaysPerSeason, saveDay)),
+    seasonFromSaveIndex(saveSeason),
+    max(1, saveYear)
+  )
+
+  result.parseInventory(result.state.farmer.maxItems)
+  result.parseShippingBin()
+  if not result.farmNode.isNil:
+    result.loadFarm()
+  result.loadFurniture()
+  result.loadBuildings()
+  result.initialState = result.state
+
+proc summary*(save: SaveDocument): SaveSummary =
+  result.farmerName = save.state.farmer.name
+  result.money = save.state.farmer.money
+  result.currentLocation = save.state.farmer.lastSleepLocation
+  if result.currentLocation.len == 0:
+    result.currentLocation = save.state.farmer.homeLocation
+  result.dayOfMonth = save.state.date.day
+  result.season = save.state.date.season.seasonName
+  result.year = save.state.date.year
+
+proc setMoney*(save: SaveDocument, money: int64): bool =
+  if save.playerNode.isNil or childNamed(save.playerNode, "money").isNil:
+    return false
+  save.state.farmer.money = money
+  true
+
+proc newNilItemNode(): XmlNode =
+  newXmlTree("Item", [], {"xsi:nil": "true"}.toXmlAttributes)
+
+proc newItemText(tag, value: string): XmlNode =
+  let node = newElement(tag)
+  node.add newText(value)
+  node
+
+proc createItemNode(item: ItemStack): XmlNode =
+  ## Minimal XmlSerializer-compatible item. Existing PC items keep their full
+  ## original node via SaveDocument.itemNodes; this only covers newly created
+  ## stacks once planting/harvesting starts producing them.
+  var children: seq[XmlNode]
+  proc field(name, value: string) =
+    children.add newItemText(name, value)
+  field "isLostItem", "false"
+  field "category", "0"
+  field "hasBeenInInventory", "false"
+  field "name", item.name
+  field "parentSheetIndex", item.itemId
+  field "itemId", item.itemId
+  field "specialItem", "false"
+  field "isRecipe", "false"
+  field "quality", $item.quality
+  field "stack", $item.stack
+  field "SpecialVariable", "0"
+  if item.itemType == "Object":
+    field "type", ""
+    field "canBeSetDown", "true"
+    field "canBeGrabbed", "true"
+    field "isSpawnedObject", "false"
+    field "questItem", "false"
+    field "isOn", "false"
+    field "fragility", "0"
+    field "price", $item.price
+    field "edibility", "-300"
+    field "bigCraftable", "false"
+    field "setOutdoors", "false"
+    field "setIndoors", "false"
+    field "readyForHarvest", "false"
+    field "showNextIndex", "false"
+    field "flipped", "false"
+    field "isLamp", "false"
+    field "minutesUntilReady", "0"
+    field "uses", "0"
+    field "destroyOvernight", "false"
+  newXmlTree("Item", children, {XsiTypeAttr: item.itemType}.toXmlAttributes)
+
+proc newIntText(tag: string, value: int): XmlNode =
+  newItemText(tag, $value)
+
+proc createCropNode(crop: CropState): XmlNode =
+  var children: seq[XmlNode]
+  let phaseDays = newElement("phaseDays")
+  for days in crop.phaseDays:
+    phaseDays.add newIntText("int", days)
+  children.add phaseDays
+  children.add newIntText("rowInSpriteSheet", crop.rowInSpriteSheet)
+  children.add newIntText("phaseToShow", crop.phaseToShow)
+  children.add newIntText("currentPhase", crop.currentPhase)
+  children.add newItemText("indexOfHarvest", crop.harvestItemId)
+  children.add newIntText("dayOfCurrentPhase", crop.dayOfCurrentPhase)
+  if crop.whichForageCrop.len > 0:
+    children.add newItemText("whichForageCrop", crop.whichForageCrop)
+  if crop.replaceWithObjectOnFullGrown.len > 0:
+    children.add newItemText("overrideHarvestItemId",
+                             crop.replaceWithObjectOnFullGrown)
+  let tint = newElement("tintColor")
+  tint.add newIntText("B", 0)
+  tint.add newIntText("G", 0)
+  tint.add newIntText("R", 0)
+  tint.add newIntText("A", 0)
+  tint.add newIntText("PackedValue", 0)
+  children.add tint
+  children.add newItemText("flip", $crop.flip)
+  children.add newItemText("fullGrown", $crop.fullyGrown)
+  children.add newItemText("raisedSeeds", $crop.raisedSeeds)
+  children.add newItemText("programColored", $crop.programColored)
+  children.add newItemText("dead", $crop.dead)
+  children.add newItemText("forageCrop", $crop.forageCrop)
+  children.add newItemText("seedIndex", crop.seedIndex)
+  if crop.overrideTexturePath.len > 0:
+    children.add newItemText("overrideTexturePath", crop.overrideTexturePath)
+  newXmlTree("crop", children)
+
+proc createDirtNode(dirt: HoeDirtState,
+                    cropNode: XmlNode): tuple[item, feature: XmlNode] =
+  var children: seq[XmlNode]
+  children.add newIntText("state", dirt.state)
+  if dirt.fertilizer.len > 0:
+    children.add newItemText("fertilizer", dirt.fertilizer)
+  let tile = newElement("Tile")
+  tile.add newIntText("X", dirt.tileX)
+  tile.add newIntText("Y", dirt.tileY)
+  children.add tile
+  if not cropNode.isNil:
+    children.add cropNode
+  let feature = newXmlTree("TerrainFeature", children,
+                           {XsiTypeAttr: "HoeDirt"}.toXmlAttributes)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", dirt.tileX)
+  vector.add newIntText("Y", dirt.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add feature
+  let item = newElement("item")
+  item.add key
+  item.add value
+  (item, feature)
+
+
+proc clearChildren(node: XmlNode) =
+  if node.isNil:
+    return
+  while node.len > 0:
+    node.delete(0)
+
+proc syncItemNode(node: XmlNode, item: ItemStack) =
+  discard setChildText(node, "stack", $item.stack)
+  if childNamed(node, "quality") != nil:
+    discard setChildText(node, "quality", $item.quality)
+  if item.waterLeft >= 0:
+    if childNamed(node, "WaterLeft") != nil:
+      discard setChildText(node, "WaterLeft", $item.waterLeft)
+    else:
+      node.add newItemText("WaterLeft", $item.waterLeft)
+
+proc syncInventory(save: SaveDocument) =
+  ## Rebuild the array because slots can move and nil placeholders are part of
+  ## the PC format. Existing item nodes are reused, preserving unknown fields.
+  if save.itemsNode.isNil:
+    return
+  clearChildren(save.itemsNode)
+  for slot in save.state.farmer.inventory.slots.mitems:
+    if slot.isNone:
+      save.itemsNode.add newNilItemNode()
+    else:
+      var item = slot.get
+      if item.uid == 0:
+        item.uid = save.allocUid()
+        slot = some(item)
+      var node: XmlNode
+      if not save.itemNodes.hasKey(item.uid):
+        node = createItemNode(item)
+        save.itemNodes[item.uid] = node
+      else:
+        node = save.itemNodes[item.uid]
+        syncItemNode(node, item)
+      save.itemsNode.add node
+
+proc syncShippingBin(save: SaveDocument) =
+  if save.shippingBinNode.isNil:
+    save.shippingBinNode = newElement("shippingBin")
+    save.root.add save.shippingBinNode
+  clearChildren(save.shippingBinNode)
+  for item in save.state.shippingBin.mitems:
+    if item.uid == 0:
+      item.uid = save.allocUid()
+    var node: XmlNode
+    if not save.itemNodes.hasKey(item.uid):
+      node = createItemNode(item)
+      save.itemNodes[item.uid] = node
+    else:
+      node = save.itemNodes[item.uid]
+      syncItemNode(node, item)
+    save.shippingBinNode.add node
+
+proc syncCrop(save: SaveDocument, dirt: HoeDirtState) =
+  let dirtNode = save.dirtNodes[dirt.uid]
+  discard setChildText(dirtNode, "state", $dirt.state)
+  if childNamed(dirtNode, "fertilizer").isNil and dirt.fertilizer.len > 0:
+    dirtNode.add newItemText("fertilizer", dirt.fertilizer)
+  elif dirt.fertilizer.len > 0:
+    discard setChildText(dirtNode, "fertilizer", dirt.fertilizer)
+  if dirt.crop.isNone:
+    let cropNode = childNamed(dirtNode, "crop")
+    if not cropNode.isNil:
+      for i in 0 ..< dirtNode.len:
+        if dirtNode[i] == cropNode:
+          dirtNode.delete(i)
+          break
+    return
+  let crop = dirt.crop.get
+  let cropNode = save.cropNodes[crop.uid]
+  discard setChildText(cropNode, "currentPhase", $crop.currentPhase)
+  discard setChildText(cropNode, "dayOfCurrentPhase", $crop.dayOfCurrentPhase)
+  discard setChildText(cropNode, "fullGrown", $crop.fullyGrown)
+  discard setChildText(cropNode, "dead", $crop.dead)
+
+proc ensureTerrainNodes(save: SaveDocument) =
+  if save.farmNode.isNil:
+    return
+  if save.terrainNode.isNil:
+    save.terrainNode = newElement("terrainFeatures")
+    save.farmNode.add save.terrainNode
+
+  for dirt in save.state.farm.terrain.mitems:
+    if dirt.uid == 0 or not save.dirtNodes.hasKey(dirt.uid):
+      if dirt.uid == 0:
+        dirt.uid = save.allocUid()
+      var cropNode: XmlNode
+      if dirt.crop.isSome:
+        var crop = dirt.crop.get
+        if crop.uid == 0:
+          crop.uid = save.allocUid()
+          dirt.crop = some(crop)
+        cropNode = createCropNode(crop)
+        save.cropNodes[crop.uid] = cropNode
+      let created = createDirtNode(dirt, cropNode)
+      save.terrainNode.add created.item
+      save.dirtNodes[dirt.uid] = created.feature
+    else:
+      if dirt.crop.isSome:
+        var crop = dirt.crop.get
+        if crop.uid == 0:
+          crop.uid = save.allocUid()
+          dirt.crop = some(crop)
+        if not save.cropNodes.hasKey(crop.uid):
+          let cropNode = createCropNode(crop)
+          save.dirtNodes[dirt.uid].add cropNode
+          save.cropNodes[crop.uid] = cropNode
+
+proc ensureItemUids(save: SaveDocument) =
+  for slot in save.state.farmer.inventory.slots.mitems:
+    if slot.isSome:
+      var item = slot.get
+      if item.uid == 0:
+        item.uid = save.allocUid()
+        slot = some(item)
+  for item in save.state.shippingBin.mitems:
+    if item.uid == 0:
+      item.uid = save.allocUid()
+
+proc setGameState*(save: SaveDocument, state: var GameSave) =
+  ## Adopt a simulation state (for example from FarmWorld) before serializing.
+  ## Node identities already known to the document are retained, and newly
+  ## created entities receive stable IDs that are written back to the caller.
+  save.state = state
+  save.ensureTerrainNodes()
+  save.ensureItemUids()
+  state = save.state
+
+proc syncState(save: SaveDocument) =
+  save.ensureTerrainNodes()
+  discard setChildText(save.playerNode, "money", $save.state.farmer.money)
+  discard setChildText(save.playerNode, "stamina", $save.state.farmer.stamina)
+  discard setChildText(save.playerNode, "Speed", $save.state.farmer.speed)
+  discard setChildText(save.playerNode, "FacingDirection", $save.state.farmer.facing)
+  discard setChildText(save.playerNode, "farmingLevel", $save.state.farmer.farmingLevel)
+  discard setChildText(save.playerNode, "lastSleepLocation",
+                       save.state.farmer.lastSleepLocation)
+  discard setGrandchildText(save.playerNode, "lastSleepPoint", "X",
+                            $save.state.farmer.lastSleepPointX)
+  discard setGrandchildText(save.playerNode, "lastSleepPoint", "Y",
+                            $save.state.farmer.lastSleepPointY)
+  discard setGrandchildText(save.playerNode, "Position", "X",
+                            formatNumber(save.state.farmer.positionX))
+  discard setGrandchildText(save.playerNode, "Position", "Y",
+                            formatNumber(save.state.farmer.positionY))
+  discard setChildText(save.playerNode, "dayOfMonthForSaveGame", $save.state.date.day)
+  discard setChildText(save.playerNode, "seasonForSaveGame", $save.state.date.season.saveIndex)
+  discard setChildText(save.playerNode, "yearForSaveGame", $save.state.date.year)
+  discard setChildText(save.root, "dayOfMonth", $save.state.date.day)
+  discard setChildText(save.root, "currentSeason", save.state.date.season.seasonName)
+  discard setChildText(save.root, "year", $save.state.date.year)
+  if save.state.farmer.inventory != save.initialState.farmer.inventory:
+    save.syncInventory()
+  if save.state.shippingBin != save.initialState.shippingBin:
+    save.syncShippingBin()
+  for dirt in save.state.farm.terrain:
+    if save.dirtNodes.hasKey(dirt.uid):
+      save.syncCrop(dirt)
+
+proc toXml*(save: SaveDocument): string =
+  ## Preserve exact bytes for an unmodified PC save. Changed saves keep the
+  ## original XML prolog and serialize the entire retained DOM.
+  if save.state == save.initialState:
+    return save.originalXml
+  save.syncState()
+  save.dirty = true
+  result = save.prolog
+  result.add save.root, 0, 0, false

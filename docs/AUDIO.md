@@ -1,0 +1,169 @@
+# Audio
+
+The PS3 port uses the `miniaudio-ps3` cellAudio backend for sound effects and
+music. The backend runs on its own worker thread; the game thread queues SFX
+events and feeds a music ring buffer.
+
+## Data path
+
+```text
+Nim game tick
+  -> sdv_audio_play(cue)              (SFX, platform/ps3/audio_bridge.h)
+  -> single-producer/single-consumer queue
+  -> cellAudio worker thread
+
+C main loop
+  -> sdv_audio_update()               (music)
+  -> ma_decoder (MP3 -> f32/2ch/48k)
+  -> 131072-frame music ring
+
+cellAudio worker thread
+  -> fixed SFX voice pool + music ring
+  -> cellAudio 2ch, 48 kHz, 256-frame blocks
+```
+
+The callback never calls Nim, allocates, opens files, or takes a lock. MP3
+decoding happens on the game thread in `sdv_audio_update()`; the callback only
+mixes predecoded samples. All SFX WAVs are decoded to interleaved stereo float
+PCM during startup.
+
+## Backend
+
+`miniaudio-ps3` is an external local checkout, by default
+`../ps3libs/miniaudio-ps3`, using the upstream miniaudio checkout at
+`../sources/miniaudio` (0.11.25). The build compiles only:
+
+- `src/miniaudio_impl.c`;
+- `src/ma_ps3_cellaudio.c`;
+- `src/ma_ps3_sched.c`.
+
+The backend opens one 2ch cellAudio port with an eight-block ring. The game
+asks for f32/2ch/48 kHz, matching the hardware port, and uses 24 SFX voices.
+
+## Extracting audio
+
+The game's sounds live in `Content/XACT/Sound Bank.xsb` and
+`Content/XACT/Wave Bank.xwb`. `tools/extract_audio.py` reads those banks,
+maps the cue names, and writes:
+
+- 48 kHz stereo PCM16 WAVs for short sound effects;
+- 48 kHz stereo 160 kbps MP3s for seasonal music and ambience.
+
+```sh
+export STARDEW_GAME_DIR="/path/to/Stardew Valley"
+tools/extract_audio.py --out build/audio
+```
+
+`build/audio` is ignored by git. The files are derived from the user's own
+game installation and must never be redistributed. The tool writes a
+`manifest.json` beside the WAVs for reference. Pass `--no-music` for an
+effects-only extraction.
+
+### Sound effects
+
+| Event | XACT cue | Cue number |
+| --- | --- | --- |
+| Hoe | `hoeHit` | 1 |
+| Watering can / refill | `wateringCan` (3 variants) | 2 |
+| Planting | `seeds` | 3 |
+| Harvest | `harvest` | 4 |
+| Item pickup | `pickUpItem` | 5 |
+| Coin | `coin` | 6 |
+| Farmhouse door | `doorOpen` | 7 |
+| Map transition | `doorClose` | 8 |
+| Hotbar change | `toolSwap` | 9 |
+| UI select / volume change | `smallSelect` | 10 |
+| Shipping | `Ship` (2 variants) | 11 |
+| Bus door | `busDoorOpen` | 12 |
+| Blocked/cancel | `cancel` | 13 |
+| Farm/Bus Stop footsteps | `grassyStep` | 14 |
+| FarmHouse footsteps | `woodyStep` | 15 |
+| Town footsteps | `stoneStep` | 16 |
+
+### Music and ambience
+
+The extractor writes 17 MP3s under `build/audio/music`:
+
+- `spring1`/`spring2`/`spring3`, `summer1`/`summer2`/`summer3`,
+  `fall1`/`fall2`/`fall3`, `winter1`/`winter2`/`winter3`: the vanilla
+  `LocationContexts.Default.Music` list.
+- `springtown`: the Town default music, used outside winter.
+- `spring_day_ambient`, `summer_day_ambient`, `fall_day_ambient`,
+  `winter_day_ambient`: the vanilla outdoor day loops. The port currently
+  uses `winter_day_ambient` for winter Town, where vanilla suppresses
+  `springtown`.
+
+The Farm and Bus Stop pick a seasonal track using `(day - 1) % 3`, matching
+the order in the vanilla default music list. The FarmHouse has no music.
+Vanilla uses the monthly non-rainy-day count for that index; the MVP
+approximates it with the day of month because weather is not implemented yet.
+
+## Staging and building
+
+The asset dump and the audio set are staged together:
+
+```sh
+SDV_AUDIO_DIR="$PWD/build/audio" \
+  tools/build_ps3.sh --stage /tmp/sdv-assets
+```
+
+`SDV_AUDIO_DIR` can also be omitted when the asset dump has an `audio/`
+subdirectory. The build copies `*.wav`, `music/*.mp3`, and `manifest.json` to
+`build/ps3/run/assets/audio/`. If no audio directory is available, the game
+starts silently instead of failing.
+
+The build requires:
+
+- `MINIAUDIO_PS3_ROOT` (default `../ps3libs/miniaudio-ps3`);
+- `MINIAUDIO_DIR` (default `../sources/miniaudio`).
+
+The large miniaudio implementation object is cached in
+`build/ps3/audio-obj` and only rebuilt when an audio source changes.
+
+## Runtime layout
+
+```text
+/app_home/
+  assets/
+    audio/
+      hoeHit.wav
+      wateringCan_0.wav
+      ...
+      music/
+        spring1.mp3
+        springtown.mp3
+        winter_day_ambient.mp3
+  sdv.fake.self
+  save.xml
+```
+
+The game logs `[sdv-audio] cellAudio ready: N cues, 48000 Hz, 2 ch` when the
+device starts, `[sdv-audio] music <name>` on a track change, and
+`music frames written=... consumed=... underruns=...` on a clean shutdown.
+
+## Volume controls
+
+Hold **L2** or **Select** and use:
+
+| Input | Action |
+| --- | --- |
+| Up / Down | Master volume +/- 5% |
+| Right / Left | Music volume +/- 5% |
+| Cross (X) | SFX volume +5% |
+| Triangle (V) | SFX volume -5% |
+
+A volume panel appears below the HUD while the modifier is held and for about
+three seconds after a change. **Select alone** still toggles 30/60 Hz
+presentation; using a volume chord suppresses that toggle.
+
+Defaults are master 85%, SFX 90%, and music 55%.
+
+## Current limitations
+
+- No time-of-day music transitions (Town's vanilla theme stops at 20:00).
+- No weather/rain music or layered night ambience yet.
+- No music fade between tracks; changes are immediate.
+- The cellAudio backend and music decoder have been validated in RPCS3 with
+  the port. They have not yet run on a physical PS3.
+- Extracted WAV/MP3 files are local-only and are intentionally excluded from
+  the delivery package.

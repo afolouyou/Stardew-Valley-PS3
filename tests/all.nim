@@ -1,0 +1,810 @@
+import std/[json, options, strutils, tables, unittest]
+import stardew_ps3/[fixed_step, save_xml]
+import stardew_ps3/content/[actions, data, map, warps]
+import stardew_ps3/sim/[calendar, collision, crops, items, model, rng, shop, world]
+
+suite "fixed simulation clock":
+  test "30 and 60 Hz presentation produce equal simulated time":
+    var at60 = initFixedStepper()
+    var at30 = initFixedStepper()
+    var steps60 = 0
+    var steps30 = 0
+    for _ in 0 ..< 600:
+      steps60 += at60.advance(1.0 / 60.0)
+    for _ in 0 ..< 300:
+      steps30 += at30.advance(1.0 / 30.0)
+    check steps60 == 600
+    check steps30 == 600
+    check at60.simulatedSeconds == at30.simulatedSeconds
+
+  test "large frame stalls are clamped":
+    var stepper = initFixedStepper()
+    check stepper.advance(3.0) == 15
+    check stepper.simulatedSeconds == 0.25
+
+suite "calendar and clock":
+  test "season and year roll over exactly like Game1.newDay":
+    var date = initGameDate(28, Winter, 2)
+    date.advanceDay()
+    check date.day == 1
+    check date.season == Spring
+    check date.year == 3
+
+  test "clock advances in ten-minute steps, independent of frame rate":
+    var clock = newGameClock()
+    check clock.advance(6.999) == 0
+    check clock.timeOfDay == 600
+    check clock.advance(0.001) == 1
+    check clock.timeOfDay == 610
+    clock.paused = true
+    check clock.advance(30.0) == 0
+    check clock.timeOfDay == 610
+    clock.paused = false
+    check clock.advance(14.0) == 2
+    check clock.timeOfDay == 630
+
+suite "deterministic RNG":
+  test "seeded .NET Random sequence matches the runtime":
+    var rng = initCompatRandom(1)
+    let expected = [534011718'i32, 237820880, 1002897798, 1657007234, 1412011072]
+    for value in expected:
+      check rng.nextInt() == value
+    var ranged = initCompatRandom(42)
+    check ranged.nextInt(10) == 6
+    check ranged.nextInt(10) == 1
+    check ranged.nextInt(10) == 1
+    check ranged.nextInt(10) == 5
+    check ranged.nextInt(10) == 1
+    var spans = initCompatRandom(0)
+    check spans.nextInt(5, 15) == 12
+    check spans.nextInt(5, 15) == 13
+    check spans.nextInt(5, 15) == 12
+    check spans.nextInt(5, 15) == 10
+    check spans.nextInt(5, 15) == 7
+    var doubles = initCompatRandom(0)
+    check abs(doubles.nextDouble() - 0.7262432699679598) < 1e-15
+    check abs(doubles.nextDouble() - 0.8173253595909687) < 1e-15
+
+  test "xxHash32 matches Stardew's deterministic hasher":
+    check deterministicHash("") == 46947589
+    check deterministicHash("abc") == 852579327
+    check deterministicHash("Farm") == -1254512553
+    check deterministicHash("summer1") == 277802985
+    check deterministicHash([1'i32, 2, 3]) == 525831304
+    check deterministicHash([0x12345678'i32, -1]) == -718209309
+
+suite "save XML preservation":
+  const fixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Abigail</name><money>1250</money><currentLocation>Farm</currentLocation><unknownPlayerField keep="yes">x</unknownPlayerField></player><dayOfMonth>5</dayOfMonth><season>spring</season><yearForSaveGame>1</yearForSaveGame><unimplemented attr="preserve"><child /></unimplemented></SaveGame>"""
+
+  test "typed MVP fields are readable":
+    let save = loadSaveXml(fixture)
+    let state = save.summary()
+    check state.farmerName == "Abigail"
+    check state.money == 1250
+    check state.currentLocation == "Farm"
+    check state.dayOfMonth == 5
+    check state.season == "spring"
+    check state.year == 1
+
+  test "untouched documents round-trip byte-for-byte":
+    let save = loadSaveXml(fixture)
+    check save.toXml() == fixture
+
+  test "typed mutation retains unknown XML structure":
+    let save = loadSaveXml(fixture)
+    check save.setMoney(2500)
+    let written = save.toXml()
+    check loadSaveXml(written).summary().money == 2500
+    check "<unknownPlayerField keep=\"yes\">x</unknownPlayerField>" in written
+    check "<unimplemented attr=\"preserve\">" in written
+    check "<child />" in written
+
+const farmFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>5</stack><price>35</price><customItemField note="keep">preserved</customItemField></Item><Item xsi:nil="true" /></items></player><locations><GameLocation xsi:type="Farm"><name>Farm</name><terrainFeatures><item><key><Vector2><X>10</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>1</state><fertilizer>0</fertilizer><Tile><X>10</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex><customCropField note="keep">preserved</customCropField></crop></TerrainFeature></value></item><item><key><Vector2><X>11</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>0</state><fertilizer>0</fertilizer><Tile><X>11</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex></crop></TerrainFeature></value></item></terrainFeatures></GameLocation></locations><shippingBin><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>2</stack><price>35</price></Item></shippingBin><dayOfMonth>5</dayOfMonth><currentSeason>summer</currentSeason><year>1</year><unknownSaveField attr="keep"><child /></unknownSaveField></SaveGame>"""
+
+suite "farm save and day update":
+  test "inventory preserves nil slots and item-specific unknown fields":
+    let save = loadSaveXml(farmFixture)
+    check save.state.farmer.inventory.slots.len == 2
+    check save.state.farmer.inventory.slots[0].isSome
+    check save.state.farmer.inventory.slots[1].isNone
+    check save.setMoney(1001)
+    let written = save.toXml()
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.inventory.slots[1].isNone
+    check "<customItemField note=\"keep\">preserved</customItemField>" in written
+    check "<Item xsi:nil=\"true\" />" in written
+
+  test "shipping sale and crop growth use the original new-day order":
+    let save = loadSaveXml(farmFixture)
+    check save.state.shippingBin.len == 1
+    check save.state.farm.terrain.len == 2
+
+    save.state.advanceToNextDay()
+
+    check save.state.date.day == 6
+    check save.state.date.season == Summer
+    # Fresh parsnips sell to store for their full base price (Object override):
+    # 35 each, so the two-item bin pays 70 on top of the starting 1000.
+    check save.state.farmer.money == 1070
+    check save.state.shippingBin.len == 0
+    check save.state.farm.terrain[0].state == DirtDry
+    check save.state.farm.terrain[0].crop.get.currentPhase == 1
+    check save.state.farm.terrain[0].crop.get.dayOfCurrentPhase == 0
+    check save.state.farm.terrain[1].crop.get.currentPhase == 0
+    check save.state.farm.terrain[1].crop.get.dayOfCurrentPhase == 0
+
+    let written = save.toXml()
+    let reloaded = loadSaveXml(written)
+    check reloaded.summary().dayOfMonth == 6
+    check reloaded.summary().money == 1070
+    check reloaded.state.shippingBin.len == 0
+    check reloaded.state.farm.terrain[0].crop.get.currentPhase == 1
+    check reloaded.state.farm.terrain[0].state == DirtDry
+    check "<customCropField note=\"keep\">preserved</customCropField>" in written
+    check "<unknownSaveField attr=\"keep\">" in written
+    check "<customItemField note=\"keep\">preserved</customItemField>" in written
+
+const testMapJson = """{
+  "format": "sdv-map-1",
+  "width": 4,
+  "height": 4,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {"Outdoors": "T"},
+  "tileSheets": [
+    {
+      "id": "sheet",
+      "image": "test",
+      "sheetWidth": 1,
+      "sheetHeight": 1,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 5,
+      "tileProperties": {
+        "1": {"Passable": "T"},
+        "2": {"Shadow": "T"},
+        "3": {"Diggable": "T"},
+        "4": {"Water": "T"}
+      }
+    }
+  ],
+  "layers": [
+    {"id": "Back", "width": 4, "height": 4, "properties": {},
+     "tiles": [1,1,1,5, 1,2,1,1, 4,1,1,1, 1,1,1,1]},
+    {"id": "Buildings", "width": 4, "height": 4, "properties": {},
+     "tiles": [0,0,0,0, 0,0,0,0, 0,0,3,0, 0,0,0,4]}
+  ]
+}"""
+
+const testLayerPropsJson = """{
+  "format": "sdv-map-1",
+  "width": 2,
+  "height": 2,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "id": "sheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+      "tileWidth": 16, "tileHeight": 16, "tileCount": 2,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {"id": "Back", "width": 2, "height": 2, "properties": {},
+     "tiles": [1,0,0,0],
+     "tileProperties": {"0": {"Passable": "T"}}},
+    {"id": "Buildings", "width": 2, "height": 2, "properties": {},
+     "tiles": [0,1,0,0],
+     "tileProperties": {"1": {"Passable": "T"}}},
+    {"id": "Front", "width": 2, "height": 2, "properties": {"Draw": "Back"},
+     "tiles": [0,0,0,0]}
+  ]
+}"""
+
+const testWarpJson = """{
+  "format": "sdv-map-1", "width": 80, "height": 65,
+  "tileWidth": 64, "tileHeight": 64,
+  "properties": {
+    "Warp": "9 23 Farm 79 17 80 15 BusStop 11 23 -1 54 BusStop 42 23 40 65 Forest 1 1"
+  },
+  "tileSheets": [],
+  "layers": [
+    {"id": "Back", "width": 80, "height": 65, "properties": {}, "tiles": []}
+  ]
+}"""
+
+const testActionsJson = """{
+  "format": "sdv-map-1", "width": 2, "height": 2,
+  "tileWidth": 64, "tileHeight": 64, "properties": {},
+  "tileSheets": [
+    {"id": "sheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+     "tileWidth": 16, "tileHeight": 16, "tileCount": 1,
+     "tileProperties": {"0": {"Action": "Warp 1 2 SheetTarget"}}}
+  ],
+  "layers": [
+    {"id": "Back", "width": 2, "height": 2, "properties": {},
+     "tiles": [1,0,0,0],
+     "tileProperties": {"0": {"TouchAction": "Warp 3 4 TouchTarget"}}},
+    {"id": "Buildings", "width": 2, "height": 2, "properties": {},
+     "tiles": [1,0,0,0],
+     "tileProperties": {"0": {"Action": "LockedDoorWarp 6 29 SeedShop 900 2100"}}}
+  ]
+}"""
+
+proc testContent(): ContentData =
+  result.crops = initTable[string, CropData]()
+  result.objects = initTable[string, ObjectData]()
+  var crop = CropData(
+    seedItemId: "472",
+    seasons: {Spring},
+    daysInPhase: @[1],
+    regrowDays: -1,
+    needsWatering: true,
+    harvestItemId: "24",
+    harvestMinStack: 1,
+    harvestMaxStack: 1,
+    spriteIndex: 0
+  )
+  result.crops["472"] = crop
+  result.objects["24"] = ObjectData(
+    itemId: "24", name: "Parsnip", kind: "Basic", category: -75, price: 35
+  )
+
+proc testInventory(): Inventory =
+  result = initInventory(4)
+  result.slots[0] = some(ItemStack(
+    itemType: "Hoe", itemId: "Hoe", name: "Hoe", stack: 1, salePriceOverride: -1
+  ))
+  result.slots[1] = some(ItemStack(
+    itemType: "WateringCan", itemId: "CopperWateringCan",
+    name: "Copper Watering Can", stack: 1, waterLeft: 40, upgradeLevel: 1,
+    salePriceOverride: -1
+  ))
+  result.slots[2] = some(ItemStack(
+    itemType: "Object", itemId: "472", name: "Parsnip Seeds", stack: 2,
+    price: 10, salePriceOverride: -1
+  ))
+
+suite "map collision":
+  test "tile and rectangle rules match GameLocation":
+    let map = loadMapFromString(testMapJson)
+    check map.width == 4
+    check map.isTilePassable(0, 0)
+    check not map.isTilePassable(1, 1)
+    check map.isTilePassable(2, 2)
+    check not map.isTilePassable(3, 3)
+    check not map.isTilePassable(3, 0)
+    check map.hasTileProperty("Back", 3, 0, "Water")
+    check not map.isTilePassable(-1, 0)
+    check map.isRectPassable(rect(0, 0, 48, 32))
+    check not map.isRectPassable(rect(64, 64, 48, 32))
+    check map.hasTileProperty("Back", 0, 2, "Diggable")
+
+  test "per-layer tile properties override tile-index collision":
+    let map = loadMapFromString(testLayerPropsJson)
+    check map.hasLayerTileProperty("Back", 0, 0, "Passable")
+    check map.layerTileProperty("Buildings", 1, 0, "Passable") == "T"
+    check not map.isTilePassable(0, 0)
+    check map.isTilePassable(0, 1)
+    check map.isTilePassable(1, 0)
+    check map.layers[2].drawGroup == "Back"
+
+  test "saved buildings block walking except their collision-map cells":
+    let buildings = @[
+      BuildingState(buildingType: "Farmhouse", tileX: 10, tileY: 10,
+                    tilesWide: 9, tilesHigh: 5, humanDoorX: 5, humanDoorY: 2),
+      BuildingState(buildingType: "Shipping Bin", tileX: 30, tileY: 10,
+                    tilesWide: 2, tilesHigh: 1)
+    ]
+    check not isBuildingPassable(buildings, 10, 10)
+    check not isBuildingPassable(buildings, 18, 12)
+    check isBuildingPassable(buildings, 11, 13)
+    check isBuildingPassable(buildings, 15, 14)
+    check not isBuildingPassable(buildings, 15, 12)
+    check not isBuildingPassable(buildings, 30, 10)
+    check not isBuildingPassable(buildings, 31, 10)
+
+  test "pet bowl collision map has one passable tile":
+    let buildings = @[BuildingState(buildingType: "Pet Bowl", tileX: 5,
+                                    tileY: 5, tilesWide: 2, tilesHigh: 2)]
+    check isBuildingPassable(buildings, 5, 5)
+    check not isBuildingPassable(buildings, 6, 5)
+    check isBuildingPassable(buildings, 5, 6)
+    check isBuildingPassable(buildings, 6, 6)
+    check isBuildingPassable(buildings, 4, 5)
+
+  test "player movement stops at blocked corners":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    let game = newFarmWorld(testMap, state, testContent(), 1)
+    game.state.farmer.positionX = 0
+    game.state.farmer.positionY = 64
+    check not game.movePlayer(Right, 64)
+    check game.state.farmer.positionX == 0
+    check game.state.farmer.facing == ord(Right)
+
+suite "map warps":
+  test "inside and edge warps match vanilla source rules":
+    let map = loadMapFromString(testWarpJson)
+    let parsed = parseWarps(map)
+    check parsed.len == 4
+    check parsed[0].targetName == "Farm"
+    check parsed[0].targetX == 79 and parsed[0].targetY == 17
+
+    let inside = findWarp(parsed, map.width, map.height,
+                          9 * 64, 23 * 64, false, false, false, false)
+    check inside.isSome
+    check inside.get.targetName == "Farm"
+
+    let rightEdge = findWarp(parsed, map.width, map.height,
+                             5063, 15 * 64, false, false, false, true)
+    check rightEdge.isSome
+    check rightEdge.get.targetName == "BusStop"
+
+    let leftEdge = findWarp(parsed, map.width, map.height,
+                            0, 54 * 64, false, false, true, false)
+    check leftEdge.isSome
+    check leftEdge.get.targetName == "BusStop"
+
+    let bottomEdge = findWarp(parsed, map.width, map.height,
+                              40 * 64, 65 * 64 - 33,
+                              false, true, false, false)
+    check bottomEdge.isSome
+    check bottomEdge.get.targetName == "Forest"
+
+    check findWarp(parsed, map.width, map.height,
+                   5063, 15 * 64, false, false, false, false).isNone
+    check findWarp(parsed, map.width, map.height,
+                   5063, 16 * 64, false, false, false, true).isNone
+
+suite "map actions":
+  test "layer actions override sheet actions and preserve TouchAction layer":
+    let map = loadMapFromString(testActionsJson)
+    check map.effectiveTileProperty("Buildings", 0, 0, "Action") ==
+      "LockedDoorWarp 6 29 SeedShop 900 2100"
+    check map.effectiveTileProperty("Back", 0, 0, "TouchAction") ==
+      "Warp 3 4 TouchTarget"
+
+  test "Warp and LockedDoorWarp match vanilla argument layouts":
+    let warp = parseMapAction("Warp 4 19 Town")
+    check warp.kind == mapActionWarp
+    check warp.targetName == "Town"
+    check warp.targetX == 4 and warp.targetY == 19
+
+    let door = parseMapAction("LockedDoorWarp 6 29 SeedShop 900 2100 Pierre 250")
+    check door.kind == mapActionLockedDoorWarp
+    check door.targetName == "SeedShop"
+    check door.targetX == 6 and door.targetY == 29
+    check door.openTime == 900 and door.closeTime == 2100
+    check door.npcName == "Pierre" and door.minFriendship == 250
+    check not door.isOpen(850)
+    check door.isOpen(900)
+    check door.isOpen(2050)
+    check not door.isOpen(2100)
+    check clockLabel(900) == "9:00am"
+    check clockLabel(2100) == "9:00pm"
+
+    let touchWarp = parseTouchAction("Warp SeedShop 6 29")
+    check touchWarp.kind == mapActionWarp
+    check touchWarp.targetName == "SeedShop"
+    check touchWarp.targetX == 6 and touchWarp.targetY == 29
+
+  test "invalid and unsupported actions never create a warp":
+    check parseMapAction("").kind == mapActionNone
+    check parseMapAction("Warp nope 1 Town").kind == mapActionUnsupported
+    check parseTouchAction("Warp Town nope 1").kind == mapActionUnsupported
+
+  test "Buy opens the shop action carrying its stock hint":
+    let buy = parseMapAction("Buy General")
+    check buy.kind == mapActionOpenShop
+    check buy.name == "Buy"
+    check buy.targetName == "General"
+    # Vanilla also uses bare Buy on some counters (Casino, QiGemShop).
+    check parseMapAction("Buy").kind == mapActionOpenShop
+    check parseMapAction("Buy Bookseller").targetName == "Bookseller"
+
+suite "farm actions":
+  test "hoe, water, plant, grow and harvest":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.inventory = testInventory()
+    let game = newFarmWorld(testMap, state, testContent(), 7)
+    game.state.farmer.positionX = 0
+    game.state.farmer.positionY = 64
+    game.state.farmer.facing = ord(Down)
+
+    var result = game.useHoe(0, 2)
+    check result.kind == actionHoed
+    check game.state.farm.dirtIndexAt(0, 2) == 0
+    check game.state.farmer.stamina == 268
+
+    game.setSelectedSlot(1)
+    result = game.step(PlayerInput(use: true))
+    check result.kind == actionWatered
+    check game.state.farm.terrain[0].state == DirtWatered
+    check game.state.farmer.inventory.slots[1].get.waterLeft == 39
+
+    game.setSelectedSlot(2)
+    result = game.step(PlayerInput(use: true))
+    check result.kind == actionPlanted
+    check game.state.farm.terrain[0].crop.isSome
+    check game.state.farmer.inventory.slots[2].get.stack == 1
+    let crop = game.state.farm.terrain[0].crop.get
+    check crop.phaseDays == @[1, 99999]
+    check crop.regrowDays == -1
+    check crop.harvestItemId == "24"
+
+    game.state.advanceToNextDay()
+    check game.state.farm.terrain[0].state == DirtDry
+    check game.state.farm.terrain[0].crop.get.currentPhase == 1
+    check game.state.farm.terrain[0].crop.get.canHarvest
+
+    game.state.farmer.inventory.slots[0] = none(ItemStack)
+    game.setSelectedSlot(0)
+    result = game.step(PlayerInput(use: true))
+    check result.kind == actionHarvested
+    check game.state.farm.terrain[0].crop.isNone
+    check game.state.farmer.inventory.slots[0].get.itemId == "24"
+    check game.state.farmer.inventory.slots[0].get.name == "Parsnip"
+    check game.state.farmer.inventory.slots[0].get.stack == 1
+
+  test "empty watering can is blocked on dry land":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.inventory = testInventory()
+    let game = newFarmWorld(testMap, state, testContent(), 3)
+    var can = game.state.farmer.inventory.slots[1].get
+    can.waterLeft = 0
+    game.state.farmer.inventory.slots[1] = some(can)
+    game.setSelectedSlot(1)
+
+    var result = game.useWateringCan(game.state.farmer.inventory.slots[1].get, 0, 0)
+    check result.kind == actionBlocked
+    check game.state.farmer.inventory.slots[1].get.waterLeft == 0
+
+  test "watering can refills at a water tile":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.inventory = testInventory()
+    let game = newFarmWorld(testMap, state, testContent(), 3)
+    var can = game.state.farmer.inventory.slots[1].get
+    can.waterLeft = 0
+    game.state.farmer.inventory.slots[1] = some(can)
+    game.setSelectedSlot(1)
+    check testMap.hasTileProperty("Back", 3, 0, "Water")
+
+    var refill = game.state.farmer.inventory.slots[1].get
+    let result = game.useWateringCan(refill, 3, 0)
+    check result.kind == actionRefilled
+    check refill.waterLeft == refill.wateringCanMax
+    check refill.waterLeft == 55
+    game.state.farmer.inventory.slots[1] = some(refill)
+
+  test "hoe and seed attempts leave an existing crop intact":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.inventory = testInventory()
+    let game = newFarmWorld(testMap, state, testContent(), 5)
+    game.state.farmer.positionX = 0
+    game.state.farmer.positionY = 64
+    game.state.farmer.facing = ord(Down)
+    check game.useHoe(0, 2).kind == actionHoed
+    game.state.farm.terrain[0].state = DirtWatered
+    game.setSelectedSlot(2)
+    check game.step(PlayerInput(use: true)).kind == actionPlanted
+    let planted = game.state.farm.terrain[0].crop.get
+
+    game.setSelectedSlot(0)
+    let hoeResult = game.step(PlayerInput(use: true))
+    check hoeResult.kind == actionBlocked
+    check hoeResult.message == "Already tilled"
+    check game.state.farm.terrain[0].crop.isSome
+    check game.state.farm.terrain[0].state == DirtWatered
+    check game.state.farm.terrain[0].crop.get.uid == planted.uid
+
+    game.setSelectedSlot(2)
+    let seedResult = game.step(PlayerInput(use: true))
+    check seedResult.kind == actionBlocked
+    check seedResult.message == "Already planted"
+    check game.state.farm.terrain[0].crop.isSome
+    check game.state.farmer.inventory.slots[2].get.stack == 1
+
+  test "harvesting into a full inventory leaves the crop alive":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.inventory = testInventory()
+    let game = newFarmWorld(testMap, state, testContent(), 9)
+    game.state.farmer.positionX = 0
+    game.state.farmer.positionY = 64
+    game.state.farmer.facing = ord(Down)
+    check game.useHoe(0, 2).kind == actionHoed
+    game.state.farm.terrain[0].state = DirtWatered
+    game.setSelectedSlot(2)
+    check game.step(PlayerInput(use: true)).kind == actionPlanted
+    game.state.advanceToNextDay()
+    check game.state.farm.terrain[0].crop.get.canHarvest
+
+    for slot in game.state.farmer.inventory.slots.mitems:
+      slot = some(ItemStack(itemType: "Object", itemId: "999",
+                            name: "Unrelated", stack: MaxItemStack,
+                            price: 1, salePriceOverride: -1))
+    check not game.state.farmer.inventory.canAddAll(@[ItemStack(
+      itemType: "Object", itemId: "24", name: "Parsnip", stack: 1,
+      price: 35, salePriceOverride: -1)])
+
+    let result = game.useHarvest(0, 2)
+    check result.kind == actionBlocked
+    check result.message == "Inventory full"
+    check game.state.farm.terrain[0].crop.isSome
+    check game.state.farm.terrain[0].crop.get.canHarvest
+    for slot in game.state.farmer.inventory.slots:
+      check slot.get.itemId == "999"
+
+suite "shipping bin and bed":
+  test "using the shipping bin moves the selected stack into the bin":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.buildings = @[BuildingState(buildingType: "Shipping Bin",
+                                      tileX: 0, tileY: 0,
+                                      tilesWide: 2, tilesHigh: 1)]
+    state.farmer.inventory = initInventory(2)
+    state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Object", itemId: "24", name: "Parsnip", stack: 5,
+      price: 35, salePriceOverride: -1))
+    let game = newFarmWorld(testMap, state, testContent(), 11)
+    game.setSelectedSlot(0)
+
+    let result = game.useSelectedItem(0, 0)
+    check result.kind == actionShipped
+    check game.state.shippingBin.len == 1
+    check game.state.shippingBin[0].itemId == "24"
+    check game.state.shippingBin[0].stack == 5
+    check game.state.farmer.inventory.slots[0].isNone
+
+    let moneyBefore = game.state.farmer.money
+    game.state.advanceToNextDay()
+    check game.state.shippingBin.len == 0
+    # Five fresh parsnips at the full base price (Object.sellToStorePrice):
+    # 35 each, so shipping pays 175 on new day.
+    check game.state.farmer.money == moneyBefore + 175
+
+  test "sleeping advances the day and records the bed spot":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.furniture = @[FurnitureState(
+      name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+      boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
+    state.farmer.positionX = 640
+    state.farmer.positionY = 576
+    state.farmer.stamina = 10
+    let game = newFarmWorld(testMap, state, testContent(), 13)
+
+    check game.canSleep
+    check game.sleep
+    check game.state.date.day == 2
+    check game.state.farmer.stamina == game.state.farmer.maxStamina
+    check game.state.farmer.lastSleepLocation == "FarmHouse"
+    check game.state.farmer.lastSleepPointX == 10
+    check game.state.farmer.lastSleepPointY == 9
+    check game.state.farmer.positionX == 640
+    check game.state.farmer.positionY == 576
+
+suite "new save items":
+  test "harvested items get unique nodes and survive re-open":
+    let save = loadSaveXml(farmFixture)
+    save.state.farmer.inventory.slots[1] = some(ItemStack(
+      itemType: "Object", itemId: "24", name: "Parsnip", stack: 3,
+      price: 35, salePriceOverride: -1
+    ))
+    let written = save.toXml()
+    check written.contains("<name>Parsnip</name>")
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.inventory.slots[1].isSome
+    check reloaded.state.farmer.inventory.slots[1].get.itemId == "24"
+    check reloaded.state.farmer.inventory.slots[1].get.stack == 3
+    check written.contains("<customItemField note=\"keep\">preserved</customItemField>")
+
+suite "world save round-trip":
+  test "new tilled soil, crop growth and harvest persist":
+    let testMap = loadMapFromString(testMapJson)
+    let save = loadSaveXml(farmFixture)
+    var state = save.state
+    state.farm.terrain.setLen(0)
+    state.farmer.inventory = initInventory(2)
+    state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Hoe", itemId: "Hoe", name: "Hoe", stack: 1,
+      salePriceOverride: -1
+    ))
+    state.farmer.inventory.slots[1] = some(ItemStack(
+      itemType: "Object", itemId: "472", name: "Parsnip Seeds", stack: 1,
+      price: 10, salePriceOverride: -1
+    ))
+    state.farmer.positionX = 0
+    state.farmer.positionY = 64
+    state.farmer.facing = ord(Down)
+
+    let game = newFarmWorld(testMap, state, testContent(), 11)
+    check game.useHoe(0, 2).kind == actionHoed
+    game.state.farm.terrain[0].state = DirtWatered
+    game.setSelectedSlot(1)
+    check game.step(PlayerInput(use: true)).kind == actionPlanted
+    game.state.advanceToNextDay()
+    check game.state.farm.terrain[0].crop.get.canHarvest
+
+    game.state.farmer.inventory.slots[0] = none(ItemStack)
+    game.setSelectedSlot(0)
+    check game.step(PlayerInput(use: true)).kind == actionHarvested
+
+    save.setGameState(game.state)
+    let written = save.toXml()
+    check written.contains("<TerrainFeature xsi:type=\"HoeDirt\">")
+    check written.contains("<seedIndex>472</seedIndex>")
+    check written.contains("<name>Parsnip</name>")
+
+    let reloaded = loadSaveXml(written)
+    let dirtIndex = reloaded.state.farm.dirtIndexAt(0, 2)
+    check dirtIndex >= 0
+    check reloaded.state.farm.terrain[dirtIndex].crop.isNone
+    check reloaded.state.farmer.inventory.slots[0].isSome
+    check reloaded.state.farmer.inventory.slots[0].get.itemId == "24"
+    check reloaded.state.farmer.inventory.slots[0].get.stack == 1
+    check "<unknownSaveField attr=\"keep\">" in written
+
+# --- shop model fixtures ----------------------------------------------------
+#
+# These build Data/Shops-shaped rows inline so the pricing rules can be tested
+# without depending on the staged shops.json (which is derived from the user's
+# own install). Field defaults mirror what assetdump writes.
+
+proc seedItemDef(itemId: string, price: int,
+                 condition = "", ignoreMods = true): ShopItemDef =
+  ShopItemDef(
+    entryId: itemId, itemId: itemId, queryId: "",
+    condition: condition, perItemCondition: "",
+    price: price, tradeItemId: "", tradeItemAmount: 1,
+    availableStock: -1, availableStockLimit: "Global",
+    ignoreShopPriceModifiers: ignoreMods, useObjectDataPrice: false,
+    isRecipe: false, quality: -1, minStack: -1, maxStack: -1,
+    avoidRepeat: false, applyProfitMargins: none(bool),
+    priceModifiers: @[], actionsOnPurchase: @[]
+  )
+
+proc shopContent(): ContentData =
+  ## Objects table with the seed prices vanilla uses: Parsnip Seeds (O)472
+  ## costs 10g, Potato Seeds (O)475 25g, Corn Seeds (O)487 75g. Sale price for
+  ## a fresh object is half its base price rounded down, matching Object's
+  ## salePrice(ignoreProfitMargins: true).
+  result.crops = initTable[string, CropData]()
+  result.objects = initTable[string, ObjectData]()
+  result.shops = initTable[string, ShopDef]()
+  result.objects["472"] = ObjectData(
+    itemId: "472", name: "Parsnip Seeds", kind: "Seeds",
+    category: -74, price: 10)
+  result.objects["475"] = ObjectData(
+    itemId: "475", name: "Potato Seeds", kind: "Seeds",
+    category: -74, price: 25)
+  result.objects["487"] = ObjectData(
+    itemId: "487", name: "Corn Seeds", kind: "Seeds",
+    category: -74, price: 75)
+
+suite "shop stock resolution":
+  test "season-gated rows appear only in their season":
+    let content = shopContent()
+    var springOnly = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                             priceModifiers: @[], owners: @[], items: @[])
+    springOnly.items.add seedItemDef("(O)472", -1, "SEASON spring")
+    springOnly.items.add seedItemDef("(O)487", -1, "SEASON summer")
+    let springEnv = defaultConditionEnv(initGameDate(1, Spring, 1))
+    let stock = resolveShopStock("SeedShop", springOnly, content, springEnv)
+    check stock.len == 1
+    check stock[0].entryId == "(O)472"
+    # A price of -1 derives from Object.salePrice(ignoreProfitMargins: true),
+    # whose default branch is (int)(price*2)*(1+quality*0.25): 10*2 = 20.
+    check stock[0].price == 20
+    check stock[0].stock == HighValueStock
+
+  test "explicit prices win over the sale-price fallback":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)487", 100, "SEASON summer",
+                               ignoreMods = false)
+    let env = defaultConditionEnv(initGameDate(1, Summer, 1))
+    let stock = resolveShopStock("SeedShop", shop, content, env)
+    check stock.len == 1
+    check stock[0].price == 100
+
+  test "shop-wide markup applies unless the row ignores it":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[QuantityModifier(
+                         modification: "Multiply", amount: 2.0, condition: "")],
+                       owners: @[], items: @[])
+    # Pierre's real data marks every seed row IgnoreShopPriceModifiers=true,
+    # so the x2 DefaultMarkup never touches them; an unmarked row doubles.
+    shop.items.add seedItemDef("(O)472", -1, "SEASON spring", ignoreMods = true)
+    shop.items.add seedItemDef("(O)475", -1, "SEASON spring", ignoreMods = false)
+    let env = defaultConditionEnv(initGameDate(1, Spring, 1))
+    let stock = resolveShopStock("SeedShop", shop, content, env)
+    check stock.len == 2
+    check stock[0].price == 20    # ignored markup: Object.salePrice = 10*2
+    check stock[1].price == 100   # marked up: (25*2) * 2 = 100
+
+  test "YEAR and DAYS_PLAYED gates follow the derived calendar":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", -1, "YEAR 2")
+    shop.items.add seedItemDef("(O)475", -1, "DAYS_PLAYED 15")
+    let early = defaultConditionEnv(initGameDate(1, Spring, 1))
+    check resolveShopStock("SeedShop", shop, content, early).len == 0
+    let later = defaultConditionEnv(initGameDate(1, Spring, 2))
+    # Year 2 day 1 is day 113 played, satisfying both gates.
+    let stock = resolveShopStock("SeedShop", shop, content, later)
+    check stock.len == 2
+
+  test "duplicate entry ids get a counter suffix like vanilla":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", -1, "SEASON spring")
+    shop.items.add seedItemDef("(O)472", -1, "SEASON spring")
+    let env = defaultConditionEnv(initGameDate(1, Spring, 1))
+    let stock = resolveShopStock("SeedShop", shop, content, env)
+    check stock.len == 2
+    check stock[0].entryId == "(O)472"
+    check stock[1].entryId == "(O)4721"
+
+suite "shop transactions":
+  test "purchase charges gold, fills inventory and decrements finite stock":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    shop.items[^1].availableStock = 5
+    var state = initGameSave()
+    state.farmer.money = 100
+    state.farmer.inventory = initInventory(4)
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    check stock.len == 1
+    check purchase(state, stock[0], 3) == purchaseOk
+    check state.farmer.money == 70
+    check stock[0].stock == 2
+    check state.farmer.inventory.slots[0].isSome
+    check state.farmer.inventory.slots[0].get.itemId == "472"
+    check state.farmer.inventory.slots[0].get.stack == 3
+    # Buying more than remaining stock fails cleanly and leaves money alone.
+    check purchase(state, stock[0], 3) == purchaseOutOfStock
+    check state.farmer.money == 70
+
+  test "purchase refuses when gold runs short":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    var state = initGameSave()
+    state.farmer.money = 25
+    state.farmer.inventory = initInventory(4)
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    check purchase(state, stock[0], 3) == purchaseNoMoney
+    check state.farmer.money == 25
+    check stock[0].stock == HighValueStock
+
+  test "selling refunds sellToStorePrice per unit and empties the slot":
+    var state = initGameSave()
+    state.farmer.money = 0
+    state.farmer.inventory = initInventory(4)
+    state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Object", itemId: "24", name: "Parsnip", stack: 6,
+      price: 35, salePriceOverride: -1
+    ))
+    # Fresh parsnip sells to store for its full base price: 35 each.
+    let sold = sellFromSlot(state, 0, 6)
+    check sold == 6
+    check state.farmer.money == 35 * 6
+    check state.farmer.inventory.slots[0].isNone

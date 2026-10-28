@@ -1,0 +1,455 @@
+## Data-driven shop stock and transactions.
+##
+## This module mirrors Stardew Valley's ShopBuilder.GetShopStock,
+## ShopBuilder.GetBasePrice and ShopMenu.tryToPurchaseItem for the fields that
+## appear in vanilla Data/Shops rows. It is platform-neutral so the pricing
+## rules can be tested on the host; the PS3 menu only presents the resolved
+## list and calls the purchase/sell procedures below.
+##
+## Out of scope this stage (their backing systems do not exist yet):
+##   * dynamic item queries such as RANDOM_ITEMS / ITEMS_SOLD_BY_PLAYER;
+##   * buy-back counters and synchronized multiplayer stock;
+##   * ActionsOnPurchase trigger scripts;
+##   * trade-item currency shops (every SeedShop row is cash-only).
+
+import std/[math, options, strutils, tables]
+import ../content/data
+import ./[calendar, items, model]
+
+type
+  ShopConditionEnv* = object
+    ## Game-state signals evaluated by GameStateQuery conditions. The port has
+    ## no mail, friendship or stats systems yet, so those flags stay at their
+    ## defaults and gated entries simply never unlock - matching what vanilla
+    ## shows before the player earns them.
+    date*: GameDate
+    daysPlayed*: int
+    receivedMail*: Table[string, bool]
+    knownRecipes*: Table[string, bool]
+    maxHeartsWithAnyDateableNpc*: int
+    difficultyModifier*: float64
+
+  StockEntry* = object
+    ## One resolved row of a shop menu: the pair (ISalable,
+    ## ItemStockInformation) that ShopBuilder returns, flattened into plain
+    ## data. `item` is a template stack (stack == 1 unless the entry forces a
+    ## bigger bundle); `price` is charged per unit after modifiers.
+    entryId*: string         ## Data/Shops Id, kept for stable display order
+    item*: ItemStack         ## purchasable template (price = native resale base)
+    price*: int              ## gold per unit, after profit margins/modifiers
+    stock*: int              ## remaining units; HighValueStock means unlimited
+    tradeItemId*: string     ## empty when the purchase is cash-only
+    tradeItemAmount*: int    ## units of tradeItemId consumed per purchased unit
+    isRecipe*: bool
+    outOfSeason*: bool       ## allowed only via Pierre's Missing Stock List
+
+const HighValueStock* = int.high
+
+proc words(text: string): seq[string] =
+  ## splitWhitespace filtered of empty tokens; this toolchain's strutils has no
+  ## allowEmpty parameter, so the filter lives here and is used by every
+  ## condition parser below.
+  for token in text.splitWhitespace:
+    if token.len > 0:
+      result.add token
+
+proc salePriceOf*(item: ItemStack): int =
+  ## Object.salePrice(ignoreProfitMargins: true). The default branch doubles
+  ## the base price and scales it by quality ((int)(price*2)*(1+quality*0.25)).
+  ## Profit margins are skipped because GetBasePrice passes ignoreProfitMargins;
+  ## the fence/recipe/mineral special cases have no counterparts in SeedShop
+  ## stock, so the general formula covers every purchasable row here.
+  if item.salePriceOverride >= 0:
+    return item.salePriceOverride
+  let scaled = float64(item.price * 2) *
+    (1.0 + float64(item.quality) * 0.25)
+  max(0, int(scaled))
+
+proc daysPlayedFor*(date: GameDate): int =
+  ## Approximation of FarmerStats.DaysPlayed: whole years are 112 days each,
+  ## then the current season/day offset. Deriving it keeps condition
+  ## evaluation deterministic without adding new save fields.
+  (date.year - 1) * 112 + ord(date.season) * 28 + date.day
+
+func defaultConditionEnv*(date: GameDate): ShopConditionEnv =
+  ShopConditionEnv(
+    date: date,
+    daysPlayed: daysPlayedFor(date),
+    receivedMail: initTable[string, bool](),
+    knownRecipes: initTable[string, bool](),
+    maxHeartsWithAnyDateableNpc: 0,
+    difficultyModifier: 1.0
+  )
+
+# --- condition evaluation ---------------------------------------------------
+#
+# GameStateQuery.CheckConditions splits the query on ',' into OR-groups; inside
+# a group every token clause must hold (AND). A leading '!' negates one clause.
+# Unknown keys evaluate to false, which hides the entry - the conservative
+# choice for content the port does not simulate yet.
+
+proc parseSeasonWord(word: string): Option[Season] =
+  case word.toLowerAscii
+  of "spring": some(Spring)
+  of "summer": some(Summer)
+  of "fall", "autumn": some(Fall)
+  of "winter": some(Winter)
+  else: none(Season)
+
+template takeIntImpl(defaultValue: int): int =
+  block:
+    var parsed = defaultValue
+    if index < parts.len:
+      try:
+        parsed = parseInt(parts[index])
+        inc index
+      except ValueError:
+        discard
+    parsed
+
+template takeRestImpl(): string =
+  block:
+    var rest = ""
+    if index < parts.len:
+      rest = parts[index .. ^1].join(" ")
+      index = parts.len
+    rest
+
+proc evalClause(env: ShopConditionEnv, parts: seq[string],
+                index: var int): bool =
+  ## Evaluate one clause starting at parts[index]; advance index past the
+  ## clause's arguments. Returns whether the clause is satisfied. The
+  ## takeInt/takeRest helpers are templates because this toolchain forbids
+  ## closures from capturing a var parameter.
+  if index >= parts.len:
+    return false
+  let key = parts[index].toUpperAscii
+  inc index
+  case key
+  of "SEASON":
+    let wanted = parseSeasonWord(if index < parts.len: parts[index] else: "")
+    if index < parts.len:
+      inc index
+    wanted.isSome and wanted.get == env.date.season
+  of "YEAR":
+    takeIntImpl(-1) == env.date.year
+  of "DAY_OF_MONTH":
+    takeIntImpl(-1) == env.date.day
+  of "DAYS_PLAYED":
+    # Vanilla requires DaysPlayed >= value.
+    env.daysPlayed >= takeIntImpl(0)
+  of "PLAYER_HAS_MAIL":
+    if index >= parts.len:
+      return false
+    inc index # skip target ('Current'/'Host')
+    env.receivedMail.getOrDefault(takeRestImpl(), false)
+  of "PLAYER_HAS_CRAFTING_RECIPE":
+    if index >= parts.len:
+      return false
+    inc index # skip target
+    env.knownRecipes.getOrDefault(takeRestImpl(), false)
+  of "PLAYER_HEARTS":
+    # Layout: PLAYER_HEARTS <who> <npcSelector> <comparison> <value>. Only the
+    # generic AnyDateable form appears in Data/Shops today, so the selector is
+    # skipped and compared against the best heart level the port tracks.
+    if index + 3 > parts.len:
+      return false
+    inc index, 2 # target + npc selector
+    let comparison = parts[index].toUpperAscii
+    inc index
+    let wanted = takeIntImpl(0)
+    let have = env.maxHeartsWithAnyDateableNpc
+    case comparison
+    of "DECREASE_AT_MOST": have <= wanted
+    else: have >= wanted
+  else:
+    false
+
+proc checkConditions*(env: ShopConditionEnv, condition: string): bool =
+  ## GameStateQuery.CheckConditions semantics: commas separate clauses that
+  ## are ALL evaluated and must succeed (AND). Each clause is one query token
+  ## plus its arguments; a leading '!' negates it. Empty/null means TRUE.
+  if condition.strip.len == 0:
+    return true
+  for group in condition.split(','):
+    let parts = words(group.strip)
+    if parts.len == 0:
+      continue
+    var index = 0
+    while index < parts.len:
+      if parts[index].startsWith("!"):
+        # Negation binds to exactly one following clause; splice the bare key
+        # back onto the token stream so evalClause consumes its arguments.
+        let bare = parts[index][1 ..< parts[index].len]
+        if bare.len == 0:
+          return false
+        var rest = @[bare]
+        rest.add parts[(index + 1) ..< parts.len]
+        var subIndex = 0
+        let inner = evalClause(env, rest, subIndex)
+        index = parts.len # negated clause swallows the remainder of the group
+        if inner:
+          return false
+      elif not evalClause(env, parts, index):
+        return false
+  true
+
+# --- condition relaxation (Pierre's Missing Stock List) ----------------------
+
+proc stripSeasonClauses(condition: string): string =
+  ## CheckItemCondition re-evaluates a failed condition with SeasonQueryKeys
+  ## ({"SEASON", "LOCATION_SEASON"}) forced true. Splitting on ',' gives the
+  ## OR-groups; dropping season tokens from each group and rejoining reproduces
+  ## that behavior without touching year/mail/day gates.
+  var groups: seq[string] = @[]
+  for rawGroup in condition.split(','):
+    let parts = words(rawGroup.strip)
+    var kept: seq[string] = @[]
+    var index = 0
+    while index < parts.len:
+      let key = parts[index].toUpperAscii.strip(true, false, {'!'})
+      case key
+      of "SEASON":
+        inc index, 2 # token + its season argument
+      of "LOCATION_SEASON":
+        inc index, 3 # token + map name + season argument
+      else:
+        kept.add parts[index]
+        inc index
+    if kept.len > 0:
+      groups.add kept.join(" ")
+  groups.join(",")
+
+# --- quantity modifiers -----------------------------------------------------
+
+proc applyQuantityModifiers(value: float64,
+                            modifiers: openArray[QuantityModifier],
+                            env: ShopConditionEnv): float64 =
+  ## Utility.ApplyQuantityModifiers in Stack mode: each modifier chains onto
+  ## the running value when its own condition holds. Minimum/Maximum modes are
+  ## unused by vanilla Data/Shops rows and fall through unchanged.
+  result = value
+  for modifier in modifiers:
+    if modifier.condition.len > 0 and
+       not checkConditions(env, modifier.condition):
+      continue
+    case modifier.modification.toLowerAscii
+    of "add":
+      result += modifier.amount
+    of "multiply":
+      result *= modifier.amount
+    of "set":
+      result = modifier.amount
+    else:
+      discard
+
+# --- item resolution --------------------------------------------------------
+
+proc unqualified(qualifiedId: string): string =
+  ## Strip a leading "(O)"/"(BC)" prefix; anything else is returned verbatim.
+  if qualifiedId.len > 3 and qualifiedId.startsWith("("):
+    let close = qualifiedId.find(')', 1)
+    if close > 0:
+      return qualifiedId[(close + 1) ..< qualifiedId.len]
+  qualifiedId
+
+proc makeObjectStack(content: ContentData, qualifiedId: string,
+                     quality: int): Option[ItemStack] =
+  ## Build the purchasable template exactly like ItemRegistry would: an Object
+  ## whose stored price is its Data/Objects price, so later resale follows the
+  ## usual sellToStorePrice rule regardless of what the shop charged.
+  let obj = content.objectById(unqualified(qualifiedId))
+  if obj.isNone:
+    return none(ItemStack)
+  some ItemStack(
+    uid: 0,
+    itemType: "Object",
+    itemId: obj.get.itemId,
+    name: obj.get.name,
+    stack: 1,
+    quality: max(0, quality),
+    price: obj.get.price,
+    salePriceOverride: -1
+  )
+
+proc getBasePrice(item: ItemStack, def: ShopItemDef, shop: ShopDef,
+                  content: ContentData, outOfSeason: bool,
+                  env: ShopConditionEnv): float64 =
+  ## ShopBuilder.GetBasePrice. An explicit non-negative Price wins; otherwise
+  ## the fallback is the raw Data/Objects price (use_object_data_price) or the
+  ## item's own sale price ignoring profit margins. Profit margins multiply by
+  ## the difficulty modifier, and Pierre's Missing Stock List adds 50%.
+  var value = float64(def.price)
+  if value < 0:
+    if def.tradeItemId.len > 0:
+      value = 0
+    elif def.useObjectDataPrice:
+      value = float64(item.price)
+    else:
+      value = float64(item.salePriceOf())
+  # GetBasePrice resolves ApplyProfitMargins as item ?? shop ?? the object's
+  # own appliesProfitMargins(); seeds and saplings never opt in, so the last
+  # term is false here.
+  var margins = false
+  if def.applyProfitMargins.isSome:
+    margins = def.applyProfitMargins.get
+  elif shop.applyProfitMargins.isSome:
+    margins = shop.applyProfitMargins.get
+  if margins:
+    value *= env.difficultyModifier
+  if outOfSeason:
+    value *= 1.5
+  value
+
+# --- stock resolution -------------------------------------------------------
+
+proc resolveShopStock*(shopId: string, shop: ShopDef,
+                       content: ContentData,
+                       env: ShopConditionEnv): seq[StockEntry] =
+  ## Mirror of ShopBuilder.GetShopStock for statically-addressed entries.
+  ## Rows whose ItemId is an unresolved query token are skipped, matching how
+  ## vanilla drops a shop row when its query yields nothing.
+  let pierreStocklist = shopId == "SeedShop" and
+    env.receivedMail.getOrDefault("PierreStocklist", false)
+  var seenIds = initTable[string, int]()
+  for def in shop.items:
+    if def.queryId.len > 0:
+      continue
+    var available = checkConditions(env, def.condition)
+    var outOfSeason = false
+    if not available and pierreStocklist and def.condition.len > 0:
+      # CheckItemCondition re-tests with SeasonQueryKeys relaxed, which lets
+      # season-gated rows through at a 50% surcharge during any other season.
+      let relaxed = stripSeasonClauses(def.condition)
+      available = checkConditions(env, relaxed)
+      outOfSeason = available
+    if not available:
+      continue
+    let built = makeObjectStack(content, def.itemId, def.quality)
+    if built.isNone:
+      continue
+    var item = built.get
+    var value = getBasePrice(item, def, shop, content, outOfSeason, env)
+    if not def.ignoreShopPriceModifiers:
+      value = applyQuantityModifiers(value, shop.priceModifiers, env)
+    value = applyQuantityModifiers(value, def.priceModifiers, env)
+    var stock = def.availableStock
+    if def.isRecipe:
+      item.stack = 1
+      stock = 1
+    if stock < 0:
+      stock = HighValueStock
+    # Duplicate entry IDs append a counter suffix like vanilla's dedupe warn.
+    var entryId = def.entryId
+    let dupes = seenIds.getOrDefault(entryId, 0)
+    seenIds[entryId] = dupes + 1
+    if dupes > 0:
+      entryId.add $dupes
+    result.add StockEntry(
+      entryId: entryId,
+      item: item,
+      price: max(0, int(floor(value))),
+      stock: stock,
+      tradeItemId: def.tradeItemId,
+      tradeItemAmount: def.tradeItemAmount,
+      isRecipe: def.isRecipe,
+      outOfSeason: outOfSeason
+    )
+
+proc resolveShopStock*(shopId: string, content: ContentData,
+                       env: ShopConditionEnv): seq[StockEntry] =
+  ## Convenience overload returning an empty list when the shop row is absent,
+  ## exactly like DataLoader.Shops().TryGetValue failing in vanilla.
+  if not content.shops.hasKey(shopId):
+    return @[]
+  resolveShopStock(shopId, content.shops[shopId], content, env)
+
+# --- transactions -----------------------------------------------------------
+
+proc maximumStackSize*(entry: StockEntry): int =
+  ## Item.maximumStackSize: seeds/craftables cap at 999; recipes are unique.
+  if entry.isRecipe:
+    1
+  else:
+    MaxItemStack
+
+proc affordableUnits*(entry: StockEntry, money: int64): int =
+  ## How many units the player can pay for right now, capped by remaining
+  ## stock and one stack's worth (vanilla clamps stockToBuy to
+  ## maximumStackSize before charging).
+  if entry.price <= 0:
+    return min(entry.stock, entry.maximumStackSize())
+  # Cap the per-click purchase at one stack like vanilla's stockToBuy clamp,
+  # then shrink further for remaining stock and available gold.
+  let cap = min(entry.stock, entry.maximumStackSize())
+  let affordable = int(money div int64(entry.price))
+  max(0, min(cap, affordable))
+
+proc canAfford*(entry: StockEntry, money: int64): bool =
+  entry.price <= 0 or money >= int64(entry.price)
+
+type
+  PurchaseOutcome* = enum
+    purchaseOk             ## gold spent, item added, stock decremented
+    purchaseNoMoney        ## not enough gold for even one unit
+    purchaseInventoryFull  ## no room for the requested amount
+    purchaseOutOfStock     ## stock already exhausted
+    purchaseNotSellable    ## the entry resolves to an unknown item
+
+proc purchase*(state: var GameSave, entry: var StockEntry,
+               units: int): PurchaseOutcome =
+  ## Replicates the held_item == null branch of ShopMenu.tryToPurchaseItem:
+  ## clamp to one stack, charge price * units, add the resulting stack to the
+  ## inventory, and decrement finite stock. Money is refunded and stock left
+  ## untouched when the inventory cannot take the whole request.
+  if units <= 0:
+    return purchaseOutOfStock
+  if entry.stock <= 0:
+    return purchaseOutOfStock
+  # Vanilla guarantees the menu never submits a request larger than visible
+  # stock or one stack, so an over-request is invalid input: refuse cleanly
+  # instead of silently filling a smaller amount. This keeps money untouched
+  # and finite stock intact, exactly like a rejected held-item purchase.
+  if units > entry.maximumStackSize() or units > entry.stock:
+    return purchaseOutOfStock
+  let wanted = units
+  let cost = int64(entry.price) * int64(wanted)
+  if state.farmer.money < cost:
+    return purchaseNoMoney
+  var bundle = entry.item
+  bundle.uid = 0
+  bundle.stack = wanted
+  let leftover = state.farmer.inventory.add(bundle)
+  if leftover > 0:
+    return purchaseInventoryFull
+  state.farmer.money -= cost
+  if entry.stock != HighValueStock:
+    entry.stock = max(0, entry.stock - wanted)
+  purchaseOk
+
+proc sellUnitPrice*(item: ItemStack): int =
+  ## ShopMenu sell default: (int)(sellToStorePrice * sellPercentage) with
+  ## sellPercentage 1.0 for Pierre's. Non-object stacks still follow the same
+  ## half-of-sale-price rule the shipping bin uses.
+  item.sellToStorePrice()
+
+proc sellFromSlot*(state: var GameSave, slot: int,
+                   units: int): int =
+  ## Remove up to `units` from the selected inventory slot and refund gold.
+  ## Returns the number actually sold (0 when the slot is empty or invalid).
+  if slot < 0 or slot >= state.farmer.inventory.slots.len:
+    return 0
+  let held = state.farmer.inventory.slots[slot]
+  if held.isNone:
+    return 0
+  var item = held.get
+  let sold = max(0, min(units, item.stack))
+  if sold == 0:
+    return 0
+  state.farmer.money += int64(sellUnitPrice(item)) * int64(sold)
+  item.stack -= sold
+  if item.stack <= 0:
+    state.farmer.inventory.slots[slot] = none(ItemStack)
+  else:
+    state.farmer.inventory.slots[slot] = some(item)
+  sold

@@ -1,0 +1,180 @@
+# Stardew Valley PS3
+
+A native PS3 port of Stardew Valley 1.6.15.24356, written in Nim on top of
+PSL1GHT and the `ps3_rsx2d` sprite renderer. The project targets RPCS3 first
+and real PS3 hardware when it is available.
+
+This repository contains source code and build tools only. It does not
+contain Stardew Valley assets or personal save files.
+
+## Current scope
+
+Implemented and validated on the host and in RPCS3:
+
+- Farm and FarmHouse maps, including the farmhouse door, bed, shipping bin,
+  crops, dirt, furniture, and the four standard farm buildings.
+- Bus Stop and Town map rendering, including all xTile draw groups
+  (`Back`, `Buildings`, `Front`, `AlwaysFront`), per-tile collision and action
+  properties, water and bridge collision, and seasonal map sheets for spring,
+  summer, fall, and winter.
+- Generic vanilla map-action parsing for `Action.Warp`, `Action.LockedDoorWarp`
+  and `Back.TouchAction.Warp`; Pierre's SeedShop map is extracted and wired
+  into the location/warp system.
+- Map warps from the `Warp` property: Farm <-> Bus Stop <-> Town. Unsupported
+  targets such as Forest, Backwoods, FarmCave, and Desert are ignored.
+- Fixed 60 Hz simulation, independent of the 30/60 Hz presentation cadence.
+  The frame loop catches up after slow RPCS3 frames instead of slowing the
+  game clock.
+- Save XML round-trip: unknown nodes and attributes are preserved, untouched
+  saves are returned byte-for-byte, and typed mutations edit only the nodes
+  the port owns.
+- Calendar, clock, inventory, hotbar, tool use, planting, watering, growth,
+  harvesting, shipping, sleeping, and HUD.
+- Stardew sound effects through the `miniaudio-ps3` cellAudio backend:
+  hoeing, watering, planting, harvesting, shipping, doors, map transitions,
+  hotbar changes, and terrain-aware footsteps.
+- Streamed seasonal music and ambience, with per-map selection and separate
+  master, music, and SFX volumes.
+- Short black fade transitions between maps.
+
+Not implemented yet:
+
+- NPCs, schedules, dialogue, friendships, and shop UI.
+- SeedShop runtime smoke validation remains pending while RPCS3 is unavailable;
+  additional Town interiors are not implemented.
+- Mines, fishing, festivals, weather, animals, and most machines.
+- Time-of-day music transitions, rain music, positional audio, and layered
+  night ambience.
+- Multiplayer, Steam integration, and mods.
+- Full object, furniture, and building behavior outside the MVP set.
+
+## Requirements
+
+- Linux host with the PS3DK/PSL1GHT toolchain at `$PS3DEV`.
+- Nim and Nimble.
+- The `ps3_rsx2d` checkout next to this repository, by default
+  `../ps3libs/ps3_rsx2d`, built with its `env.sh`.
+- The `miniaudio-ps3` checkout and an upstream miniaudio 0.11.25 checkout,
+  by default `../ps3libs/miniaudio-ps3` and `../sources/miniaudio`.
+- .NET SDK 8 or newer to run `tools/assetdump`; `ffmpeg` to extract and
+  encode the optional audio effects and music.
+- A legally owned Stardew Valley 1.6.15.24356 installation.
+- RPCS3 for emulator testing, or a homebrew-enabled PS3.
+
+## Build
+
+Build `ps3_rsx2d` once if its sources changed:
+
+```sh
+cd ../ps3libs/ps3_rsx2d
+source ./env.sh
+cmake --build build
+```
+
+Extract the runtime data from your own game installation:
+
+```sh
+dotnet run --project tools/assetdump -- \
+  --game-dir "/path/to/Stardew Valley" \
+  --out /tmp/sdv-assets
+```
+
+Optionally extract the local sound effects and music (requires `ffmpeg`):
+
+```sh
+STARDEW_GAME_DIR="/path/to/Stardew Valley" \
+  tools/extract_audio.py --out build/audio
+```
+
+Build the PS3 binary and stage the generated assets locally:
+
+```sh
+SDV_AUDIO_DIR="$PWD/build/audio" \
+  tools/build_ps3.sh --stage /tmp/sdv-assets
+```
+
+The result is `build/ps3/run/sdv.fake.self` plus `build/ps3/run/assets`.
+The staged assets are for local testing only and must not be redistributed.
+Audio details and the cue table are in `docs/AUDIO.md`.
+
+Host tests and the host scene preview:
+
+```sh
+nimble test
+nim c --path:src -o:build/farm_preview src/farm_preview.nim
+./build/farm_preview /path/to/save.xml /tmp/sdv-assets /tmp/town.ppm \
+  3840 3520 --town
+```
+
+## Running in RPCS3
+
+The application expects this layout under its `/app_home` directory:
+
+```text
+sdv.fake.self
+save.xml
+assets/
+  audio/      # optional, local-only WAVs
+    music/    # optional, local-only MP3s
+  data/
+  maps/
+  textures/
+```
+
+`save.xml` is a normal Stardew Valley save file. Back it up before testing;
+the port writes it when the in-game save action is used and on shutdown.
+
+Keyboard controls used by the RPCS3 test setup:
+
+| Key | PS3 control |
+| --- | --- |
+| Arrow keys | D-pad |
+| X | Cross |
+| Z | Square |
+| E | R1 |
+| Q | L1 |
+| V | Triangle |
+| T | R2 (debug location cycle) |
+| Return | Start |
+| Space | Select |
+
+Hold **Select** (Space) or **L2** with Up/Down for master volume,
+Left/Right for music volume, and Cross/Triangle for SFX volume. Select alone
+toggles 30/60 Hz presentation.
+
+The R2 debug cycle is `Farm -> FarmHouse -> Bus Stop -> Town -> Pierre's -> Farm`. It is
+only for testing map loading; normal play uses the map warps.
+
+The Town/Bus Stop conversion and collision details are in `docs/TOWN.md`.
+The audio backend, extraction tool, and cue mapping are in `docs/AUDIO.md`.
+
+## Save compatibility
+
+The parser keeps the complete XML DOM. When no typed field is changed, the
+original bytes are returned. When the port changes the farm, inventory,
+money, crops, shipping bin, or time, it serializes the retained tree and
+edits only the matching nodes.
+
+The port does not attempt to emulate the PC save menu or every PC subsystem.
+A save written in Town still records the farmer position, but the PC game
+resumes at `lastSleepLocation`/`lastSleepPoint`, as it does for any PC save.
+
+## Tests
+
+`nimble test` runs the host-side regression suite, including:
+
+- fixed-step timing at 30 and 60 presentation Hz;
+- calendar rollover, deterministic RNG, and clock behavior;
+- save XML byte-preservation and typed mutations;
+- vanilla collision, per-layer tile properties, and warp source matching;
+- crop, tool, shipping bin, sleep, and day-update behavior.
+
+## License and assets
+
+The source is licensed under GPL-3.0-or-later; see `LICENSE`.
+
+Stardew Valley and its assets are property of ConcernedApe. This project
+does not grant any right to redistribute the game or its extracted assets.
+Users must supply their own installation. Do not publish generated `.rgba`
+textures, map JSON, WAV sound effects extracted from the game, or personal
+saves.
