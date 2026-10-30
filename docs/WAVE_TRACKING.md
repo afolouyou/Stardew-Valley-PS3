@@ -5,7 +5,7 @@
 | Wave | Goal | Lanes | Branches | Status |
 |------|------|-------|----------|--------|
 | **Foundation** | Git init, baseline, AGENTS.md | — | `main` @ `13e8e0a` | ✅ Done |
-| **Wave 0** | Save compat, RNG, debug gates, QA harness | S, B, Q | `wave0-lane-*` | 🔄 In progress |
+| **Wave 0** | Save compat, RNG, debug gates, QA harness | S, B, Q | merged → `main` @ `e4beea6`, tag `wave0-done` | ✅ Done |
 | **Wave 0.5** | Module splits to unlock parallelism | C, U, S6 | `wave05-lane-*` | ⏳ Pending W0 |
 | **Wave 1** | Feel do loop (movimento, ferramentas, HUD) | M, T, R, U, A, Q | `wave1-lane-*` | ⏳ Pending W0.5 |
 
