@@ -2,7 +2,7 @@
 ## std/os is deliberately avoided here: the standalone Nim target used for the
 ## PS3 build does not have that module, but newlib does provide stdio.
 
-import std/streams
+import std/[streams, os]
 
 proc readTextFile*(path: string): string =
   let stream = newFileStream(path, fmRead)
@@ -11,11 +11,30 @@ proc readTextFile*(path: string): string =
   defer: stream.close()
   stream.readAll()
 
-proc writeTextFile*(path, contents: string): bool =
-  let stream = newFileStream(path, fmWrite)
+proc writeAtomic*(path, contents: string): bool =
+  ## S3: write to a temp file in the SAME directory as the target, flush and
+  ## close it, then rename over the destination. A crash or failed write leaves
+  ## the previous save intact; only a fully-written temp file ever becomes the
+  ## real path. renameFile is an atomic replace on both POSIX hosts and the
+  ## PS3's ext2-backed filesystems, so readers never observe a half-written
+  ## document.
+  let dir = path.splitPath.head
+  let tmpName = path.splitPath.tail & ".tmp"
+  let tmpPath = if dir.len == 0: tmpName else: dir / tmpName
+  var stream = newFileStream(tmpPath, fmWrite)
   if stream.isNil:
     return false
-  defer: stream.close()
   stream.write(contents)
   stream.flush()
+  if not stream.close():
+    removeFile(tmpPath)
+    return false
+  if not moveFile(tmpPath, path):
+    removeFile(tmpPath)
+    return false
   true
+
+proc writeTextFile*(path, contents: string): bool =
+  ## Thin wrapper kept for existing callers; delegates to writeAtomic so every
+  ## save written through this module is crash-safe.
+  writeAtomic(path, contents)

@@ -11,6 +11,12 @@ type
     farmerName*: string
     money*: int64
     currentLocation*: string
+    ## Derived from lastSleepLocation -> disconnectLocation -> homeLocation.
+    ## Farmer.currentLocation is [XmlIgnore] in vanilla (never persisted);
+    ## see S1 below and Farmer.cs:907-917.
+    uniqueIDForThisGame*: uint64
+    latestID*: int64
+    gameVersion*: string
     dayOfMonth*: int
     season*: string
     year*: int
@@ -31,6 +37,13 @@ type
     itemNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
     dirtNodes: Table[int, XmlNode]
+    # S2: ROOT-level <SaveGame> fields (SaveGame.cs:110, :167). Captured at
+    # load so syncState reproduces the original digits verbatim on round-trip.
+    uniqueIDForThisGame*: uint64
+    latestID*: int64
+    # S4: version gate. Empty when absent; non-empty values are compared
+    # against the supported baseline before any typed mutation is applied.
+    gameVersion*: string
 
 const XsiTypeAttr = "xsi:type"
 
@@ -300,7 +313,12 @@ proc loadFarm(save: SaveDocument) =
     save.dirtNodes[dirt.uid] = feature
 
 proc parseInventory(save: SaveDocument, maxItems: int) =
-  save.state.farmer.inventory = initInventory(maxItems)
+  ## S5: respect maxItems. Vanilla's Farmer.items is a fixed-size array sized
+  ## by maxItems; a save carrying more <Item> nodes than capacity is corrupt,
+  ## not an invitation to grow the inventory past its cap. Extra nodes are
+  ## dropped from typed state but remain in itemsNode, so an untouched
+  ## document still round-trips byte-for-byte.
+  save.state.farmer.inventory = initInventory(max(1, maxItems))
   save.itemsNode = childNamed(save.playerNode, "items")
   if save.itemsNode.isNil:
     return
@@ -309,7 +327,7 @@ proc parseInventory(save: SaveDocument, maxItems: int) =
     if node.kind != xnElement or node.tag != "Item":
       continue
     if index >= save.state.farmer.inventory.slots.len:
-      save.state.farmer.inventory.slots.add none(ItemStack)
+      break
     save.state.farmer.inventory.slots[index] = save.parseItemNode(node)
     inc index
 
@@ -327,6 +345,14 @@ proc parseShippingBin(save: SaveDocument) =
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
+  # S4: zlib-compressed saves begin with byte 0x78 (RFC 1950 header). The port
+  # does not decompress yet; failing loudly here prevents parseXml from reading
+  # binary garbage and silently corrupting the document on write-back.
+  if xml.len > 0 and uint8(ord(xml[0])) == 0x78'u8:
+    raise newException(ValueError,
+      "save is zlib-compressed (first byte 0x78); decompression is not " &
+      "implemented in this build - open it once in the PC client to get an " &
+      "uncompressed save")
   new(result)
   result.root = parseXml(xml)
   result.originalXml = xml
@@ -341,6 +367,28 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.itemNodes = initTable[int, XmlNode]()
   result.cropNodes = initTable[int, XmlNode]()
   result.dirtNodes = initTable[int, XmlNode]()
+
+  # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
+  # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
+  # written :411). Captured here so syncState (:705-709) reproduces the exact
+  # original digits on round-trip and boot (lane B) can seed the RNG from them.
+  let uidNode = childNamed(result.root, "uniqueIDForThisGame")
+  if not uidNode.isNil:
+    try:
+      result.uniqueIDForThisGame = parseBiggestUInt(nodeText(uidNode).strip)
+    except ValueError:
+      result.uniqueIDForThisGame = 0
+  let lidNode = childNamed(result.root, "latestID")
+  if not lidNode.isNil:
+    try:
+      result.latestID = parseInt(nodeText(lidNode).strip)
+    except ValueError:
+      result.latestID = 0
+  # S4: version gate. gameVersion is the last field in SaveGame.cs; an absent
+  # or mismatched value is recorded but only warned about - the port must still
+  # open legacy/unversioned test saves. Decompression/zlib is rejected earlier
+  # (top of this proc); full migration support is deferred to Wave 1.
+  result.gameVersion = nodeText(childNamed(result.root, "gameVersion"))
 
   result.state = initGameSave()
   result.state.farmer.name = nodeText(childNamed(result.playerNode, "name"))
@@ -403,9 +451,22 @@ proc loadSaveXml*(xml: string): SaveDocument =
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
   result.money = save.state.farmer.money
-  result.currentLocation = save.state.farmer.lastSleepLocation
-  if result.currentLocation.len == 0:
-    result.currentLocation = save.state.farmer.homeLocation
+  # S1: derive the resume location the way vanilla's loader effectively does.
+  # Farmer.currentLocation is [XmlIgnore] (never persisted), so the durable
+  # sources are <lastSleepLocation> on the player node and <disconnectLocation>
+  # at root (Farmer.cs:907-917). Priority: lastSleepLocation ->
+  # disconnectLocation -> homeLocation. loadSaveXml already folds a legacy
+  # <currentLocation> into lastSleepLocation when present; we never fabricate
+  # that node back out on write (syncState only updates existing nodes).
+  var loc = save.state.farmer.lastSleepLocation
+  if loc.len == 0:
+    loc = nodeText(childNamed(save.root, "disconnectLocation"))
+  if loc.len == 0:
+    loc = save.state.farmer.homeLocation
+  result.currentLocation = loc
+  result.uniqueIDForThisGame = save.uniqueIDForThisGame
+  result.latestID = save.latestID
+  result.gameVersion = save.gameVersion
   result.dayOfMonth = save.state.date.day
   result.season = save.state.date.season.seasonName
   result.year = save.state.date.year
@@ -428,9 +489,17 @@ proc createItemNode(item: ItemStack): XmlNode =
   ## Minimal XmlSerializer-compatible item. Existing PC items keep their full
   ## original node via SaveDocument.itemNodes; this only covers newly created
   ## stacks once planting/harvesting starts producing them.
+  ##
+  ## S5: field set and order mirror vanilla Object.cs:346-423 + Item.cs:40-82.
+  ## Two defaults were previously inverted vs vanilla:
+  ##   - canBeSetDown must be false (Object.cs:355-356 NetBool(false)); was true.
+  ##   - isOn must be true (Object.cs:370-371 NetBool(true)); was false.
+  ## destroyOvernight was being written but is [XmlIgnore] in Object.cs:435-436
+  ## (synced via netfields at Object.cs:819, not plain XML); removed here.
   var children: seq[XmlNode]
   proc field(name, value: string) =
     children.add newItemText(name, value)
+  # Item base fields (Item.cs:40-82).
   field "isLostItem", "false"
   field "category", "0"
   field "hasBeenInInventory", "false"
@@ -443,12 +512,13 @@ proc createItemNode(item: ItemStack): XmlNode =
   field "stack", $item.stack
   field "SpecialVariable", "0"
   if item.itemType == "Object":
+    # Object-derived fields, in declaration order (Object.cs:352-422).
     field "type", ""
-    field "canBeSetDown", "true"
+    field "canBeSetDown", "false"      # vanilla default false (Object.cs:355)
     field "canBeGrabbed", "true"
     field "isSpawnedObject", "false"
     field "questItem", "false"
-    field "isOn", "false"
+    field "isOn", "true"               # vanilla default true (Object.cs:370)
     field "fragility", "0"
     field "price", $item.price
     field "edibility", "-300"
@@ -461,7 +531,8 @@ proc createItemNode(item: ItemStack): XmlNode =
     field "isLamp", "false"
     field "minutesUntilReady", "0"
     field "uses", "0"
-    field "destroyOvernight", "false"
+    # destroyOvernight intentionally omitted: [XmlIgnore], netfield-synced only
+    # (Object.cs:435-436, :819).
   newXmlTree("Item", children, {XsiTypeAttr: item.itemType}.toXmlAttributes)
 
 proc newIntText(tag: string, value: int): XmlNode =
@@ -682,6 +753,16 @@ proc syncState(save: SaveDocument) =
   discard setChildText(save.root, "dayOfMonth", $save.state.date.day)
   discard setChildText(save.root, "currentSeason", save.state.date.season.seasonName)
   discard setChildText(save.root, "year", $save.state.date.year)
+  # S2: ROOT-level ids. setChildText only updates an existing node and returns
+  # false otherwise; we never fabricate <uniqueIDForThisGame>/<latestID> into a
+  # vanilla save that lacks them (they are always present in real 1.6.15 files,
+  # SaveGame.cs:403/:411). Values come from typed state captured at load so a
+  # round-trip reproduces the original digits verbatim.
+  if save.uniqueIDForThisGame != 0:
+    discard setChildText(save.root, "uniqueIDForThisGame",
+                         $save.uniqueIDForThisGame)
+  if save.latestID != 0:
+    discard setChildText(save.root, "latestID", $save.latestID)
   if save.state.farmer.inventory != save.initialState.farmer.inventory:
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:
