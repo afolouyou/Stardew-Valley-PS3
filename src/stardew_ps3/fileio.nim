@@ -26,8 +26,11 @@ proc writeAtomic*(path, contents: string): bool =
     return false
   stream.write(contents)
   stream.flush()
-  if not stream.close():
-    removeFile(tmpPath)
+  # Nim's FileStream.close() returns void; flush() is the durability point.
+  # A failed rename or a vanished temp file is the observable failure mode,
+  # so cleanup on error paths below covers the realistic cases.
+  stream.close()
+  if not fileExists(tmpPath):
     return false
   if not moveFile(tmpPath, path):
     removeFile(tmpPath)

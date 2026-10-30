@@ -30,29 +30,43 @@ proc absSeed(seed: int32): int32 =
   else:
     seed
 
+proc wrap32(v: int64): int32 =
+  ## Reproduce C#'s unchecked int truncation: keep the low 32 bits, reinterpret
+  ## as signed. int32(...) alone raises RangeDefect above Int32Max, so mask via
+  ## uint32 first and bit-cast.
+  cast[int32](uint32(v and 0xFFFFFFFF))
+
 proc initCompatRandom*(seed: int32): CompatRandom =
   ## Port of System.Random's Net5CompatSeedImpl/CompatPrng initialization.
+  ## The .NET reference relies on unchecked int wrapping; Nim traps on overflow
+  ## and range violations with checks ON (host tools/tests). Intermediate
+  ## arithmetic runs in int64 (never wide enough to overflow here) and every
+  ## store goes through wrap32, which reproduces the exact C# truncation. This
+  ## keeps identical output for ALL seeds, including the extreme negatives that
+  ## folding real uniqueIDForThisGame/latestID values produces
+  ## (SaveGame.cs:110/:167).
   result.seedArray.fill(0)
-  var subtraction = absSeed(seed)
-  var mj = 161803398'i32 - subtraction
-  result.seedArray[55] = mj
-  var mk = 1'i32
+  let subtraction = int64(absSeed(seed))
+  var mj = int64(161803398) - subtraction
+  result.seedArray[55] = wrap32(mj)
+  var mk = int64(1)
   var ii = 0
   for _ in 1 ..< 55:
     ii += 21
     if ii >= 55:
       ii -= 55
-    result.seedArray[ii] = mk
+    result.seedArray[ii] = wrap32(mk)
     mk = mj - mk
     if mk < 0:
-      mk += Int32Max
-    mj = result.seedArray[ii]
+      mk += int64(Int32Max)
+    mj = int64(result.seedArray[ii])
   for _ in 1 ..< 5:
     for i in 1 ..< 56:
       var n = i + 30
       if n >= 55:
         n -= 55
-      result.seedArray[i] -= result.seedArray[1 + n]
+      let diff = int64(result.seedArray[i]) - int64(result.seedArray[1 + n])
+      result.seedArray[i] = wrap32(diff)
       if result.seedArray[i] < 0:
         result.seedArray[i] += Int32Max
   result.inext = 0
