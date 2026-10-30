@@ -137,12 +137,21 @@ static void read_pad(input_state *out)
       !(previous_digital2 & PAD_CTRL_L1);
     out->next_slot = (held_digital2 & PAD_CTRL_R1) != 0 &&
       !(previous_digital2 & PAD_CTRL_R1);
+    /* B3: Square=save, Triangle=advance-day+save and R2=debug location cycle
+     * are development affordances, not shipped controls. They are compiled in
+     * only under -DSDV_DEBUG (tools/build_ps3.sh --debug). Release builds leave
+     * them at zero so normal play cannot skip the day or teleport between maps.
+     * Start always quits: without it a release build has no exit path on PS3
+     * homebrew/RPCS3, and quitting is never destructive (the save runs on the
+     * shutdown hook in sdv_shutdown). */
+#ifdef SDV_DEBUG
     out->save = (held_digital2 & PAD_CTRL_SQUARE) != 0 &&
       !(previous_digital2 & PAD_CTRL_SQUARE);
     out->advance_day = (held_digital2 & PAD_CTRL_TRIANGLE) != 0 &&
       !(previous_digital2 & PAD_CTRL_TRIANGLE);
     out->warp = (held_digital2 & PAD_CTRL_R2) != 0 &&
       !(previous_digital2 & PAD_CTRL_R2);
+#endif
     out->quit = (held_digital1 & PAD_CTRL_START) != 0 &&
       !(previous_digital1 & PAD_CTRL_START);
     previous_digital1 = held_digital1;
