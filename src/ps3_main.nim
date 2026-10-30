@@ -846,18 +846,30 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         safeSpawn(startMap, startX, startY, fallback.x, fallback.y)
       else:
         defaultSpawn(startLocation)
-    # B1: seed the world RNG deterministically per save instead of the old
-    # constant 12345. Uses only fields available at baseline (farmer name +
-    # date) so this branch compiles independently of lane S. After S merges,
-    # replace with summary.uniqueIDForThisGame / latestID (root-level,
-    # SaveGame.cs:110/:167) via createDaySaveRandom (sim/rng.nim:205-211,
-    # mirroring Utility.CreateDaySaveRandom).
-    var seedHash = 0'i32
-    for ch in gSaveDocument.state.farmer.name:
-      seedHash = seedHash * 31 + ord(ch)
-    let rngSeed = seedHash * 11 +
-                  gSaveDocument.state.date.day.int *
-                  (gSaveDocument.state.date.year.int + 1)
+    # B1: seed the world RNG from the save's uniqueIDForThisGame (root-level
+    # <SaveGame> field, SaveGame.cs:110/:403). Two fresh saves now diverge;
+    # reloads are deterministic because the ID is persisted and re-read by
+    # loadSaveXml (lane S). The int32 fold matches how newFarmWorld consumes a
+    # seed today; when sim/rng.nim exposes a full createDaySaveRandom path
+    # (:205-211, mirroring Utility.CreateDaySaveRandom), swap this line for it.
+    let uid = gSaveDocument.summary.uniqueIDForThisGame
+    # Fold the two root IDs into one int32 deterministically. latestID is a
+    # large signed value, so mask both sides to 32 bits before mixing. The
+    # final reinterpretation uses a bit-level cast (not int32(...), which
+    # raises RangeDefect above 0x7FFFFFFF) because newFarmWorld only needs a
+    # stable non-zero seed, not a mathematically meaningful integer.
+    let mixed = cast[uint32](uid) xor cast[uint32](gSaveDocument.summary.latestID)
+    let rngSeed = if uid != 0:
+        cast[int32](mixed)
+      else:
+        # Defensive fallback for legacy/unversioned test saves that lack the
+        # root IDs: derive a stable non-zero seed from farmer name + date
+        # instead of the old constant 12345.
+        var h = 0'i32
+        for ch in gSaveDocument.state.farmer.name:
+          h = h * 31 + ord(ch)
+        h * 11 + gSaveDocument.state.date.day.int *
+            (gSaveDocument.state.date.year.int + 1)
     gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
     sdvLog("world built")
     gWorld.state.farmer.positionX = float32(spawn.x)
