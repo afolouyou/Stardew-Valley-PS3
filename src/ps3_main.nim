@@ -264,6 +264,28 @@ proc useLocation(location: LocationKind, spawnX, spawnY: int,
   if not initial:
     setStatus("Entered " & locationName(location))
 
+proc rebindSeasonalView(initial: bool) =
+  ## B2: recompose the texture bank for the CURRENT season without a warp.
+  ## useLocation already does this on entry; day advance and sleep must do it
+  ## too, otherwise crossing spring->summer shows stale seasonal sheets until
+  ## the next door transition (ps3_main.nim rebind site in useLocation).
+  let farmLike = gLocation == locationFarm or gLocation == locationFarmHouse
+  let indoor = gLocation == locationFarmHouse or gLocation == locationSeedShop
+  # Release the previous bank before allocating the new one so warping between
+  # large seasonal maps never peaks above the 128 MiB PS3 heap.
+  gView = default(FarmView)
+  gView = loadFarmView(AssetRoot, gWorld.map,
+                       indoor = indoor,
+                       farmer = gWorld.state.farmer,
+                       mapSlotStart = (if farmLike: 2 else: 1),
+                       loadFarmTextures = farmLike,
+                       season = (if indoor: ""
+                                 else: seasonName(gWorld.state.date.season)))
+  if gView.error.len > 0:
+    gError = gView.error
+  uploadTextureBank(gView.bank)
+  refreshMusic()
+
 proc saveNow() =
   if gSaveDocument.isNil or gWorld.isNil:
     return
@@ -649,11 +671,20 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if saveIt:
     saveNow()
   if advanceDay:
+    let previousSeason = gWorld.state.date.season
     gWorld.state.advanceToNextDay()
     gClock.resetForNewDay()
     saveNow()
     setStatus("Advanced to " & seasonTitle(gWorld.state.date))
-    refreshMusic()
+    # B2: crossing a season without a warp must recompose the texture bank,
+    # otherwise outdoor maps keep showing the old season's sheets until the
+    # next door transition.
+    if gWorld.state.date.season != previousSeason and
+       (gLocation == locationFarm or gLocation == locationBusStop or
+        gLocation == locationTown):
+      rebindSeasonalView(false)
+    else:
+      refreshMusic()
 
   var action = ActionResult(kind: actionNone)
   if use:
@@ -663,11 +694,20 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     elif doorAhead():
       beginDoorWarp()
     elif gLocation == locationFarmHouse and gWorld.canSleep():
+      let previousSeason = gWorld.state.date.season
       if gWorld.sleep():
         gClock.resetForNewDay()
         saveNow()
         setStatus("Slept - " & seasonTitle(gWorld.state.date))
-        refreshMusic()
+        # B2: sleeping across a season boundary must recompose the texture bank
+        # for the new season before the player walks outside; otherwise Farm,
+        # Bus Stop and Town keep showing the old season's sheets until the next
+        # warp. Indoors (this is always FarmHouse here) has no seasonal sheet,
+        # so only the outdoor locations need the rebind.
+        if gWorld.state.date.season != previousSeason:
+          rebindSeasonalView(false)
+        else:
+          refreshMusic()
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
       let previousNotice = gWorld.notice
       action = gWorld.step(PlayerInput(up: up, down: down, left: left,
@@ -806,7 +846,19 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         safeSpawn(startMap, startX, startY, fallback.x, fallback.y)
       else:
         defaultSpawn(startLocation)
-    gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, 12345)
+    # B1: seed the world RNG deterministically per save instead of the old
+    # constant 12345. Uses only fields available at baseline (farmer name +
+    # date) so this branch compiles independently of lane S. After S merges,
+    # replace with summary.uniqueIDForThisGame / latestID (root-level,
+    # SaveGame.cs:110/:167) via createDaySaveRandom (sim/rng.nim:205-211,
+    # mirroring Utility.CreateDaySaveRandom).
+    var seedHash = 0'i32
+    for ch in gSaveDocument.state.farmer.name:
+      seedHash = seedHash * 31 + ord(ch)
+    let rngSeed = seedHash * 11 +
+                  gSaveDocument.state.date.day.int *
+                  (gSaveDocument.state.date.year.int + 1)
+    gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
     sdvLog("world built")
     gWorld.state.farmer.positionX = float32(spawn.x)
     gWorld.state.farmer.positionY = float32(spawn.y)

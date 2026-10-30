@@ -2,14 +2,48 @@
 # Build the PPU runtime, package it as a fake-signed SELF, and optionally
 # stage the runtime assets used by /app_home.
 #
-#   tools/build_ps3.sh                 # compile + package
-#   tools/build_ps3.sh --stage DIR     # also copy DIR's runtime assets
+#   tools/build_ps3.sh                       # release compile + package
+#   tools/build_ps3.sh --debug               # development profile (B3)
+#   tools/build_ps3.sh --stage DIR           # also copy DIR's runtime assets
+#   tools/build_ps3.sh --debug --stage DIR   # both, in any order
+#
+# --debug compiles with -d:sdvDebug (Nim) and -DSDV_DEBUG (C). The debug
+# profile enables the Square/Triangle/R2 development bindings in
+# platform/ps3/main.c; release builds leave them at zero so normal play cannot
+# skip the day or teleport between maps. Start always quits in both profiles.
 #
 # RSX2D_ROOT can override the default ../ps3libs/ps3_rsx2d checkout.
 # MINIAUDIO_PS3_ROOT and MINIAUDIO_DIR select the audio backend and upstream
 # miniaudio checkout.  SDV_AUDIO_DIR (or DIR/audio) stages local-only WAVs.
 
 set -euo pipefail
+
+# Parse arguments first so --debug/--stage work in any order and the staging
+# block below no longer assumes "$1" is the flag.
+DEBUG=0
+STAGE_ASSETS=0
+ASSET_ROOT=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --debug)
+      DEBUG=1
+      shift
+      ;;
+    --stage)
+      STAGE_ASSETS=1
+      ASSET_ROOT=${2:-}
+      if [[ -z "$ASSET_ROOT" || ! -d "$ASSET_ROOT" ]]; then
+        echo "build_ps3: --stage needs an asset directory" >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    *)
+      echo "build_ps3: unknown argument $1" >&2
+      exit 2
+      ;;
+  esac
+done
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 RSX2D_ROOT=${RSX2D_ROOT:-"$ROOT/../ps3libs/ps3_rsx2d"}
@@ -56,10 +90,16 @@ done
 rm -rf "$NIMCACHE" "$OBJ"
 mkdir -p "$NIMCACHE" "$OBJ" "$RUN"
 
-echo "build_ps3: generating C"
-"$NIM" c --os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on \
-  --compileOnly:on --checks:off --hints:off --path:"$ROOT/src" \
-  --nimcache:"$NIMCACHE" "$ROOT/src/ps3_main.nim"
+echo "build_ps3: generating C (debug=$DEBUG)"
+NIM_FLAGS=(
+  --os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on
+  --compileOnly:on --checks:off --hints:off --path:"$ROOT/src"
+  --nimcache:"$NIMCACHE"
+)
+if [[ "$DEBUG" == 1 ]]; then
+  NIM_FLAGS+=(-d:sdvDebug)
+fi
+"$NIM" c "${NIM_FLAGS[@]}" "$ROOT/src/ps3_main.nim"
 
 CFLAGS=(
   -mcpu=cell -mhard-float -fmodulo-sched -ffunction-sections -fdata-sections
@@ -69,6 +109,9 @@ CFLAGS=(
   -I"$ROOT/src"
   -I"$RSX2D_ROOT/lib/include"
 )
+if [[ "$DEBUG" == 1 ]]; then
+  CFLAGS+=(-DSDV_DEBUG)
+fi
 
 echo "build_ps3: compiling generated C"
 for source in "$NIMCACHE"/*.c; do
@@ -144,12 +187,9 @@ echo "build_ps3: packaging"
 "$PS3DEV/bin/sprxlinker" "$BUILD/sdv.stripped.elf"
 "$PS3DEV/bin/fself" "$BUILD/sdv.stripped.elf" "$RUN/sdv.fake.self"
 
-if [[ "${1:-}" == "--stage" ]]; then
-  ASSET_ROOT=${2:-}
-  if [[ -z "$ASSET_ROOT" || ! -d "$ASSET_ROOT" ]]; then
-    echo "build_ps3: --stage needs an asset directory" >&2
-    exit 2
-  fi
+if [[ "$STAGE_ASSETS" == 1 ]]; then
+  # ASSET_ROOT and its existence/dir check were validated during argument
+  # parsing above; only the atlas sanity check remains here.
   if [[ ! -f "$ASSET_ROOT/textures/Buildings_farm_atlas.rgba" ]]; then
     echo "build_ps3: $ASSET_ROOT is missing Buildings_farm_atlas.rgba" >&2
     echo "build_ps3: run tools/assetdump first" >&2
