@@ -6,7 +6,24 @@
 |------|------|-------|----------|--------|
 | **Foundation** | Git init, baseline, AGENTS.md | — | `main` @ `13e8e0a` | ✅ Done |
 | **Wave 0** | Save compat, RNG, debug gates, QA harness | S, B, Q | merged → `main` @ `e4beea6`, tag `wave0-done` | ✅ Done |
-| **Wave 0.5** | Module splits to unlock parallelism | C, U, S6 | `wave05-lane-*` | ⏳ Pending W0 |
+| **Wave 0.5** | Module splits to unlock parallelism | C ✅, S6 ✅ (3 cuts), U ⏳ | merged → `main` @ `24e290a` | 🔄 In progress |
+
+## Wave 0.5 Results
+
+### Lane C — world.nim split ✅
+- Commit: `ffba3ef`
+- Files created: `sim/types.nim` (69), `sim/movement.nim` (64), `sim/tools.nim` (144), `sim/interaction.nim` (51)
+- `world.nim`: 303 → 143 lines (facade with thin wrappers + WorldEvents skeleton)
+- Gates: nimble test green, characterization 14/14, soak hash `7b972d89691be436` preserved twice, roundtrip 5/5
+- Key lesson: Nim requires explicit `export types` in the facade for callers importing only `stardew_ps3/sim/world` to see shared enum values (`actionHoed`, etc.) and slot helpers; relative-module `export ./[a,b,c]` is NOT valid syntax.
+
+### Lane S6 — save_xml.nim split ✅ (partial, 3 of ~4 planned cuts)
+- Commits: `72569c9` (save_dom), `a2dc5b7` (save_player), `24e290a` (save_farm)
+- Files created: `save_dom.nim` (123, pure XML helpers), `save_player.nim` (68, createItemNode/syncItemNode), `save_farm.nim` (115, findFarm/parseCrop/createCropNode/createDirtNode)
+- `save_xml.nim`: 782 → 530 lines
+- Remaining procs that need SaveDocument private state stay in the facade: parseInventory, syncInventory, ensureItemUids, loadFarm, syncCrop, ensureTerrainNodes, loadBuildings, loadFurniture, parseShippingBin, syncShippingBin, syncState orchestration
+- Deferred cut 4 (save_world): shipping-bin and root-scalar sync are tightly coupled to SaveDocument fields; revisit when NPCs/weather/machines add real demand
+- Gates per cut: nimble test green, roundtrip 5/5, soak hash preserved, characterization 14/14
 | **Wave 1** | Feel do loop (movimento, ferramentas, HUD) | M, T, R, U, A, Q | `wave1-lane-*` | ⏳ Pending W0.5 |
 
 ## Wave 0 Details

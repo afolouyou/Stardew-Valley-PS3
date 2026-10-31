@@ -9,6 +9,7 @@ import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
 import stardew_ps3/sim/[calendar, collision, items, model, shop, world]
 import stardew_ps3/platform/ps3_api
+import stardew_ps3/ui/shop_helpers
 
 type
   LocationKind = enum
@@ -338,12 +339,6 @@ proc showActionNotice(message: string) =
 
 const ShopVisibleRows = 8
 
-proc shopIdForLocation(location: LocationKind): string =
-  ## GameLocation.performAction picks the shop id by location context; Pierre's
-  ## counter uses "SeedShop" regardless of the "General" stock hint.
-  case location
-  of locationSeedShop: "SeedShop"
-  else: ""
 
 proc openShopMenu(shopId: string) =
   if shopId.len == 0 or not gContent.shops.hasKey(shopId):
@@ -369,16 +364,12 @@ proc closeShopMenu() =
   playSfx(sfxCancel)
 
 proc clampShopCursor() =
-  if gShopEntries.len == 0:
-    gShopCursor = 0
-    gShopScroll = 0
-    return
-  gShopCursor = max(0, min(gShopCursor, gShopEntries.high))
-  if gShopScroll > gShopCursor:
-    gShopScroll = gShopCursor
-  if gShopScroll + ShopVisibleRows <= gShopCursor:
-    gShopScroll = gShopCursor - ShopVisibleRows + 1
-  gShopScroll = max(0, min(gShopScroll, gShopEntries.high))
+  ## Thin facade over the pure arithmetic in ui/shop_helpers; keeps the global
+  ## state mutation here so the extracted module stays side-effect-free.
+  let clamped = shop_helpers.clampShopCursor(
+    gShopEntries.len, gShopCursor, gShopScroll, ShopVisibleRows)
+  gShopCursor = clamped.cursor
+  gShopScroll = clamped.scroll
 
 proc selectedEntry(): var StockEntry =
   gShopEntries[gShopCursor]
