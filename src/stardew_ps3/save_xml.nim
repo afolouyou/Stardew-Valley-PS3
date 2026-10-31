@@ -4,7 +4,13 @@
 ## retained tree so unknown elements and attributes survive.
 
 import std/[options, strutils, strtabs, tables, xmlparser, xmltree]
+import ./[save_dom]
 import ./sim/[calendar, crops, items, model]
+
+# Re-export the pure XML helpers so existing callers that import only
+# stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
+# this module's namespace after the Wave 0.5 S6 split.
+export save_dom
 
 type
   SaveSummary* = object
@@ -45,103 +51,6 @@ type
     # against the supported baseline before any typed mutation is applied.
     gameVersion*: string
 
-const XsiTypeAttr = "xsi:type"
-
-proc nodeText(node: XmlNode): string =
-  if node.isNil:
-    return ""
-  if node.kind != xnElement:
-    return ""
-  for child in node:
-    if child.kind == xnText:
-      result.add child.text
-
-proc childNamed(node: XmlNode, tag: string): XmlNode =
-  if node.isNil or node.kind != xnElement:
-    return nil
-  for child in node:
-    if child.kind == xnElement and child.tag == tag:
-      return child
-
-proc firstDescendant(node: XmlNode, tag: string): XmlNode =
-  if node.isNil or node.kind != xnElement:
-    return nil
-  if node.tag == tag:
-    return node
-  for child in node:
-    result = firstDescendant(child, tag)
-    if not result.isNil:
-      return result
-
-proc parseBool(value: string): bool =
-  value.strip.toLowerAscii == "true"
-
-proc parseIntOr(node: XmlNode, default: int): int =
-  let value = nodeText(node).strip
-  if value.len == 0:
-    return default
-  try:
-    parseInt(value)
-  except ValueError:
-    default
-
-proc parseIntOrZero(value: string): int64 =
-  try:
-    parseBiggestInt(value.strip).int64
-  except ValueError:
-    0
-
-proc parseFloatOr(node: XmlNode, default: float32): float32 =
-  let value = nodeText(node).strip
-  if value.len == 0:
-    return default
-  try:
-    float32(parseFloat(value))
-  except ValueError:
-    default
-
-proc parseColor(node: XmlNode, default: uint32): uint32 =
-  if node.isNil:
-    return default
-  let r = parseIntOr(childNamed(node, "R"), -1)
-  let g = parseIntOr(childNamed(node, "G"), -1)
-  let b = parseIntOr(childNamed(node, "B"), -1)
-  if r < 0 or g < 0 or b < 0:
-    return default
-  (uint32(min(r, 255)) shl 16) or (uint32(min(g, 255)) shl 8) or
-    uint32(min(b, 255))
-
-proc formatNumber(value: float32): string =
-  if value == float32(int(value)):
-    $int(value)
-  else:
-    $value
-
-proc xmlType(node: XmlNode): string =
-  if node.isNil or node.kind != xnElement or node.attrs.isNil:
-    return ""
-  if node.attrs.hasKey(XsiTypeAttr):
-    node.attrs[XsiTypeAttr]
-  else:
-    ""
-
-proc setChildText(parent: XmlNode, tag, value: string): bool =
-  let node = childNamed(parent, tag)
-  if node.isNil:
-    return false
-  for child in node:
-    if child.kind == xnText:
-      child.text = value
-      return true
-  node.add newText(value)
-  true
-
-proc setGrandchildText(parent: XmlNode, childTag, tag, value: string): bool =
-  let child = childNamed(parent, childTag)
-  if child.isNil:
-    return false
-  setChildText(child, tag, value)
-
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
   save.nextUid
@@ -150,7 +59,7 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   if node.isNil or node.kind != xnElement:
     return none(ItemStack)
   if not node.attrs.isNil and node.attrs.hasKey("xsi:nil") and
-     parseBool(node.attrs["xsi:nil"]):
+     save_dom.parseBool(node.attrs["xsi:nil"]):
     return none(ItemStack)
   var item = ItemStack(
     uid: save.allocUid(),
@@ -168,7 +77,7 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   item.price = parseIntOr(childNamed(node, "price"), 0)
   item.upgradeLevel = parseIntOr(childNamed(node, "upgradeLevel"), 0)
   item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)
-  item.isBottomless = parseBool(nodeText(childNamed(node, "isBottomless")))
+  item.isBottomless = save_dom.parseBool(nodeText(childNamed(node, "isBottomless")))
   save.itemNodes[item.uid] = node
   some(item)
 
@@ -193,11 +102,11 @@ proc parseCrop(node: XmlNode, uid: int): Option[CropState] =
   crop.currentPhase = parseIntOr(childNamed(node, "currentPhase"), 0)
   crop.harvestItemId = nodeText(childNamed(node, "indexOfHarvest"))
   crop.dayOfCurrentPhase = parseIntOr(childNamed(node, "dayOfCurrentPhase"), 0)
-  crop.fullyGrown = parseBool(nodeText(childNamed(node, "fullGrown")))
-  crop.raisedSeeds = parseBool(nodeText(childNamed(node, "raisedSeeds")))
-  crop.programColored = parseBool(nodeText(childNamed(node, "programColored")))
-  crop.dead = parseBool(nodeText(childNamed(node, "dead")))
-  crop.forageCrop = parseBool(nodeText(childNamed(node, "forageCrop")))
+  crop.fullyGrown = save_dom.parseBool(nodeText(childNamed(node, "fullGrown")))
+  crop.raisedSeeds = save_dom.parseBool(nodeText(childNamed(node, "raisedSeeds")))
+  crop.programColored = save_dom.parseBool(nodeText(childNamed(node, "programColored")))
+  crop.dead = save_dom.parseBool(nodeText(childNamed(node, "dead")))
+  crop.forageCrop = save_dom.parseBool(nodeText(childNamed(node, "forageCrop")))
   crop.seedIndex = nodeText(childNamed(node, "seedIndex"))
   crop.overrideTexturePath = nodeText(childNamed(node, "overrideTexturePath"))
   crop.whichForageCrop = nodeText(childNamed(node, "whichForageCrop"))
@@ -273,7 +182,7 @@ proc loadFurniture(save: SaveDocument) =
         boxY: parseIntOr(childNamed(box, "Y"), 0),
         boxW: boxW,
         boxH: boxH,
-        flipped: parseBool(nodeText(childNamed(node, "flipped")))
+        flipped: save_dom.parseBool(nodeText(childNamed(node, "flipped")))
       )
     return
 
