@@ -134,10 +134,11 @@ suite "characterization: collision rejection":
     check w.state.farmer.positionX <= float32(7 * 64 + 32)
 
 suite "characterization: hoe / water / plant / harvest":
-  test "hoeing diggable soil costs exactly 2 stamina":
-    ## DEVIATION: vanilla Hoe.calculateStamina uses
-    ## 2 * power - 0.1 * farmingSkillLevel etc. (Hoe.cs:48-60). The port hard-
-    ## codes 2 regardless of tool level or skill (world.nim:181, :206).
+  test "hoeing diggable soil costs 2 stamina at farming level 0":
+    ## FLIPPED FROM WAVE 0 HARDCODE: useHoe now derives cost from the vanilla
+    ## formula (float)(2 * power) - FarmingLevel * 0.1 with power = toolPower = 0
+    ## (Hoe.cs:58, :60). At farming level 0 that is still exactly 2; higher
+    ## levels reduce it (level 10 -> int(2 - 1.0) = 1).
     let w = newCharWorld(7'i32)
     let before = w.state.farmer.stamina
     let r = w.useHoe(3, 3)
@@ -174,9 +175,11 @@ suite "characterization: hoe / water / plant / harvest":
     check r.message == "Nothing to water"
 
   test "refill happens even when the can is full":
-    ## DEVIATION: vanilla WateringCan refuses to refill a full can unless
-    ## bottomless (WateringCan.cs:149-191). The port sets waterLeft to max
-    ## unconditionally on any Water tile (world.nim:191-195).
+    ## NOT A DEVIATION: vanilla WateringCan.DoFunction sets WaterLeft =
+    ## waterCanMax whenever CanRefillWateringCanOnTile is true, regardless of
+    ## the current fill level (WateringCan.cs:156-160). Re-filling a full can
+    ## is allowed; the earlier DEVIATION note was incorrect and is removed.
+    ## The port matches this behavior exactly.
     let w = newCharWorld(7'i32)
     var item = ItemStack(itemType: "WateringCan", itemId: "WateringCan",
                          name: "Watering Can", stack: 1,

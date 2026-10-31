@@ -12,6 +12,26 @@ import std/[options, strutils]
 import ../content/[data, map]
 import ./[collision, crops, interaction, items, model, movement, types]
 
+## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
+## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
+const HoeBaseCost* = 2          ## (float)(2 * power), power=0 -> 2 (Hoe.cs:58)
+const WaterCanBaseCost* = 2     ## (float)(2 * (power + 1)), power=0 -> 2 (WateringCan.cs:169)
+const SkillDiscountPerLevel* = 0.1  ## who.FarmingLevel * 0.1 subtracted from raw cost
+
+proc hoeStaminaCost(farmingLevel: int): int =
+  ## Hoe.DoFunction: who.Stamina -= (float)(2 * power) - (float)who.FarmingLevel
+  ## * 0.1f with power = who.toolPower.Value == 0 today (Hoe.cs:58, :60).
+  ## Floor toward zero like C#'s float->int truncation on subtraction.
+  let raw = float(HoeBaseCost) - float(farmingLevel) * SkillDiscountPerLevel
+  if raw <= 0.0: 0 else: int(raw)
+
+proc waterCanStaminaCost(farmingLevel: int): int =
+  ## WateringCan.DoFunction: who.Stamina -= (float)(2 * (power + 1)) -
+  ## (float)who.FarmingLevel * 0.1f with power == 0 today
+  ## (WateringCan.cs:169). Same floor-toward-zero conversion.
+  let raw = float(WaterCanBaseCost) - float(farmingLevel) * SkillDiscountPerLevel
+  if raw <= 0.0: 0 else: int(raw)
+
 proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
   if not world.map.isTileOnMap(tx, ty):
@@ -31,7 +51,8 @@ proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
     result.message = "Can't till here"
     return
   discard world.state.farm.ensureDirt(tx, ty)
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - 2)
+  let cost = hoeStaminaCost(world.state.farmer.farmingLevel)
+  world.state.farmer.stamina = max(0, world.state.farmer.stamina - cost)
   result.kind = actionHoed
   result.message = "Tilled"
 
@@ -56,7 +77,8 @@ proc useWateringCan*(world: FarmWorld, item: var ItemStack,
   world.state.farm.terrain[index].state = DirtWatered
   if not item.isBottomless:
     dec item.waterLeft
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - 2)
+  let cost = waterCanStaminaCost(world.state.farmer.farmingLevel)
+  world.state.farmer.stamina = max(0, world.state.farmer.stamina - cost)
   result.kind = actionWatered
   result.message = "Watered"
 
