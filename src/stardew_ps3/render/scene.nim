@@ -50,6 +50,11 @@ const
   DirtSlot = 6
   FurnitureSlot = 7
   BuildingSlot = 7
+  ObjectsSlot = 8      ## Maps/springobjects.rgba: 384x624 grid of 16x16
+                       ## item icons, 24 columns wide. Used by drawHotbar so
+                       ## the bar shows real sprites instead of colored
+                       ## squares. Slot 9 keeps the Farm inside the 128 MiB
+                       ## heap with room for later NPC portraits/fonts.
 
 proc bindTexture(bank: var TextureBank, slot: int, path: string): bool =
   if slot < 0 or slot >= bank.len:
@@ -108,6 +113,12 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     else:
       discard result.bank.bindTexture(BuildingSlot,
           textureDirectory & "Buildings_farm_atlas.rgba")
+  # Lane A: real item icons in the hotbar. Maps/springobjects.rgba is a
+  # 384x624 grid of 16x16 tiles, 24 columns wide; drawHotbar indexes it by
+  # parentSheetIndex. Bound on every location so Town/SeedShop menus can reuse
+  # it later; failure is non-fatal and falls back to colored squares.
+  discard result.bank.bindTexture(ObjectsSlot,
+      textureDirectory & "Maps_springobjects.rgba")
 
   for i in 0 ..< map.tileSheets.len:
     let slot = mapSlotStart + i
@@ -390,6 +401,28 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    64, 128, source.x, source.y, source.w, source.h,
                    flipX = crop.flip)
 
+const
+  ObjectsGridColumns = 24   ## Maps/springobjects.rgba is 384px wide = 24 tiles.
+  ObjectTilePx = 16         ## Vanilla sprite cells are 16x16 pixels.
+  HotbarIconScale = 4       ## 16x16 source -> 64x64 drawn, matching tile zoom.
+
+type IconRect = tuple[x, y, w, h: int]
+
+proc objectSourceRect(sheetIndex: string): Option[IconRect] =
+  ## Maps/springobjects indexes items by parentSheetIndex on a 24-column grid
+  ## of 16x16 cells (vanilla Item.parentSheetIndex semantics). Returns none for
+  ## non-numeric or negative indices so callers fall back to colored squares
+  ## instead of drawing garbage UVs.
+  try:
+    let index = parseInt(sheetIndex)
+    if index < 0:
+      return none(IconRect)
+    let col = index mod ObjectsGridColumns
+    let row = index div ObjectsGridColumns
+    some((col * ObjectTilePx, row * ObjectTilePx, ObjectTilePx, ObjectTilePx))
+  except ValueError:
+    none(IconRect)
+
 proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
                 viewportHeight: int) =
   let slots = min(12, state.farmer.inventory.slots.len)
@@ -402,13 +435,34 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
   let y = viewportHeight - slotSize - 14
   let selectedIndex = state.farmer.currentToolIndex
   view.addBlend(startX - 10, y - 10, total + 20, slotSize + 20, 0xA0101010'u32)
+  # Lane A: real item icons from Maps/springobjects.rgba when the slot is bound
+  # and the index resolves; otherwise keep the old colored-square placeholder so
+  # scenes without the atlas still show something.
+  let objectsBound = view.bank[ObjectsSlot].width > 0
   for i in 0 ..< slots:
     let x = startX + i * (slotSize + gap)
     let selected = i == selectedIndex
     view.addBlend(x, y, slotSize, slotSize,
                   if selected: 0xC0E8C870'u32 else: 0x80202020'u32)
-    if state.farmer.inventory.slots[i].isSome:
-      let item = state.farmer.inventory.slots[i].get
+    if state.farmer.inventory.slots[i].isNone:
+      continue
+    let item = state.farmer.inventory.slots[i].get
+    var iconDrawn = false
+    if objectsBound:
+      let src = objectSourceRect(item.itemId)
+      if src.isSome:
+        let s = src.get
+        # Center the scaled icon inside the cell; slight overflow past the 56px
+        # border is acceptable and matches how vanilla draws oversized tool
+        # sprites in menu slots.
+        let dstW = s.w * HotbarIconScale
+        let dstH = s.h * HotbarIconScale
+        let dstX = x + (slotSize - dstW) div 2
+        let dstY = y + (slotSize - dstH) div 2
+        view.addSprite(ObjectsSlot, dstX, dstY, dstW, dstH,
+                       s.x, s.y, s.w, s.h)
+        iconDrawn = true
+    if not iconDrawn:
       let colour =
         if item.itemType == "Hoe": 0xFFB08040'u32
         elif item.itemType == "WateringCan": 0xFF4080C0'u32

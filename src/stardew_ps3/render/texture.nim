@@ -10,7 +10,12 @@ type
     height*: int
     rgba*: seq[uint8]
 
-  TextureBank* = array[8, Texture]
+  TextureBank* = array[9, Texture]
+  ## Nine slots: the original eight (player, crops, four map sheets, dirt,
+  ## buildings/furniture) plus one dedicated to Maps/springobjects so the
+  ## hotbar can draw real item icons instead of colored squares. The RSX
+  ## supports far more textures; nine keeps the Farm scene inside the
+  ## 128 MiB heap with room for NPC portraits and fonts in later waves.
 
 const
   Magic = "SDVTEX1"
