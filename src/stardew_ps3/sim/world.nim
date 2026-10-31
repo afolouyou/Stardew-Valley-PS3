@@ -1,45 +1,29 @@
-## Farm runtime: map collision, player movement, and the MVP tool actions.
-## This module is presentation-free so the same inputs produce the same state at
-## 30 or 60 FPS once the caller drives it with the fixed stepper.
+## Farm runtime facade: owns the constructor and the fixed-step tick dispatcher.
+## Movement, tool, and interaction logic were extracted verbatim into ./movement,
+## ./tools, ./interaction (Wave 0.5 Lane C) so Phase 1 lanes can edit separate
+## files simultaneously; shared types live in ./types. This module imports them
+## all and exposes thin wrappers so every existing call site (tests/all.nim,
+## tests/test_characterization.nim, tools/qa/soak.nim, ps3_main.nim) compiles
+## UNCHANGED. Behavior is identical to pre-split HEAD: known deviations pinned
+## by the characterization suite (speed*60*dt, watering-can refill-on-full,
+## hardcoded stamina 2, whole-stack shipping) are carried over untouched.
+## Presentation-free: imports nothing from render/, content/platform, or
+## ps3_main. Direction/TileSize/farmerBox/Rect/directionVector/isTilePassable/
+## isBuildingPassable live in ./collision and are NEVER redefined here.
 
-import std/[options, strformat, strutils]
+import std/[options, strutils]
 import ../content/[data, map]
-import ./[collision, crops, items, model, rng]
+import ./[calendar, collision, crops, items, model, rng, types]
+# Extracted domains. All four modules depend only on ./types + leaf sim modules,
+# so there is no circular import between them and this facade.
+import ./[interaction, movement, tools]
 
-type
-  FarmWorld* = ref object
-    map*: GameMap
-    state*: GameSave
-    content*: ContentData
-    rng*: CompatRandom
-    notice*: string
-
-  PlayerInput* = object
-    up*: bool
-    right*: bool
-    down*: bool
-    left*: bool
-    use*: bool              ## Edge-triggered by the caller, not held state.
-
-  ActionKind* = enum
-    actionNone
-    actionHoed
-    actionWatered
-    actionRefilled
-    actionPlanted
-    actionHarvested
-    actionShipped
-    actionBlocked
-
-  ActionResult* = object
-    kind*: ActionKind
-    tileX*: int
-    tileY*: int
-    items*: seq[ItemStack]
-    message*: string
-
-const
-  FixedStepSeconds* = 1.0 / 60.0
+# Re-export the shared vocabulary so callers importing only stardew_ps3/sim/world
+# see FarmWorld, PlayerInput, ActionKind values, ActionResult, FixedStepSeconds,
+# selectedSlot/selectedItem/setSelectedSlot exactly as before the split. Without
+# these lines the types defined in ./types are visible inside world.nim but not
+# transitively exported to its own importers.
+export types
 
 proc newFarmWorld*(map: GameMap, state: GameSave, content: ContentData,
                    seed: int32): FarmWorld =
@@ -50,245 +34,101 @@ proc newFarmWorld*(map: GameMap, state: GameSave, content: ContentData,
   result.rng = initCompatRandom(seed)
   result.state.farm.hydrateCrops(content)
 
-proc selectedSlot*(world: FarmWorld): int =
-  let index = world.state.farmer.currentToolIndex
-  if index >= 0 and index < world.state.farmer.inventory.slots.len:
-    index
-  else:
-    0
-
-proc selectedItem*(world: FarmWorld): Option[ItemStack] =
-  let index = world.selectedSlot
-  if index >= 0 and index < world.state.farmer.inventory.slots.len:
-    world.state.farmer.inventory.slots[index]
-  else:
-    none(ItemStack)
-
-proc setSelectedSlot*(world: FarmWorld, slot: int) =
-  if slot >= 0 and slot < world.state.farmer.inventory.slots.len:
-    world.state.farmer.currentToolIndex = slot
+# --- Thin wrappers preserving the public API ----------------------------------
+# Each wrapper delegates to the corresponding extracted module so that callers
+# importing only stardew_ps3/sim/world see the same surface as before the split.
 
 proc facing*(world: FarmWorld): Direction =
-  case world.state.farmer.facing
-  of 0: Up
-  of 1: Right
-  of 2: Down
-  else: Left
+  movement.facing(world)
 
 proc setFacing*(world: FarmWorld, direction: Direction) =
-  world.state.farmer.facing = ord(direction)
+  movement.setFacing(world, direction)
 
 proc playerBox*(world: FarmWorld): Rect =
-  farmerBox(int(world.state.farmer.positionX), int(world.state.farmer.positionY))
+  movement.playerBox(world)
 
 proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
-  world.map.isTilePassable(tx, ty) and
-    isBuildingPassable(world.state.buildings, tx, ty)
+  movement.isTilePassable(world, tx, ty)
 
 proc isRectPassable*(world: FarmWorld, box: Rect): bool =
-  world.isTilePassable(box.x div TileSize, box.y div TileSize) and
-    world.isTilePassable(box.right div TileSize, box.bottom div TileSize) and
-    world.isTilePassable(box.x div TileSize, box.bottom div TileSize) and
-    world.isTilePassable(box.right div TileSize, box.y div TileSize)
+  movement.isRectPassable(world, box)
 
-proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
-  for building in world.state.buildings:
-    if building.buildingType != "Shipping Bin":
-      continue
-    if tx >= building.tileX and tx < building.tileX + building.tilesWide and
-       ty >= building.tileY and ty < building.tileY + building.tilesHigh:
-      return true
-
-proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
-  for furniture in world.state.furniture:
-    if furniture.name.toLowerAscii.contains("bed"):
-      return some(furniture)
-  none(FurnitureState)
-
-proc canSleep*(world: FarmWorld): bool =
-  let bed = world.bedFurniture
-  if bed.isNone:
-    return false
-  let b = bed.get
-  let player = world.playerBox
-  player.x < b.boxX + b.boxW and player.x + player.w > b.boxX and
-    player.y < b.boxY + b.boxH and player.y + player.h > b.boxY
-
-proc sleep*(world: FarmWorld): bool =
-  ## Sleep at the parsed bed. The PC loader resumes at lastSleepLocation and
-  ## lastSleepPoint, so update both together with the new day.
-  if not world.canSleep:
-    return false
-  let bed = world.bedFurniture.get
-  let spotX = bed.tileX + 1
-  let spotY = bed.tileY + 1
-  world.state.advanceToNextDay()
-  world.state.farmer.lastSleepLocation = "FarmHouse"
-  world.state.farmer.lastSleepPointX = spotX
-  world.state.farmer.lastSleepPointY = spotY
-  world.state.farmer.positionX = float32(spotX * TileSize)
-  world.state.farmer.positionY = float32(spotY * TileSize)
-  world.state.farmer.facing = ord(Down)
-  true
-
-proc movePlayer*(world: FarmWorld, direction: Direction, distance: float64): bool =
-  ## Character.MovePosition for the keyboard controller: try the whole step and
-  ## stop if the destination rectangle hits a blocked tile.
-  let vector = directionVector(direction)
-  let currentX = world.state.farmer.positionX
-  let currentY = world.state.farmer.positionY
-  let nextX = int(currentX + float32(float64(vector.x) * distance))
-  let nextY = int(currentY + float32(float64(vector.y) * distance))
-  if world.isRectPassable(farmerBox(nextX, nextY)):
-    world.state.farmer.positionX = float32(nextX)
-    world.state.farmer.positionY = float32(nextY)
-    world.setFacing(direction)
-    return true
-  world.setFacing(direction)
-  false
+proc movePlayer*(world: FarmWorld, direction: Direction,
+                 distance: float64): bool =
+  movement.movePlayer(world, direction, distance)
 
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
-                      dt = FixedStepSeconds) =
-  var direction: Option[Direction]
-  if input.up: direction = some(Up)
-  elif input.right: direction = some(Right)
-  elif input.down: direction = some(Down)
-  elif input.left: direction = some(Left)
-  if direction.isNone:
-    return
-  let distance = float64(world.state.farmer.speed) * 60.0 * dt
-  discard world.movePlayer(direction.get, distance)
+                     dt = FixedStepSeconds) =
+  movement.updateMovement(world, input, dt)
 
 proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
-  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
-  if not world.map.isTileOnMap(tx, ty):
-    result.message = "Out of bounds"
-    return
-  if world.state.farm.dirtIndexAt(tx, ty) >= 0:
-    result.message = "Already tilled"
-    return
-  if world.map.hasTileProperty("Back", tx, ty, "Water"):
-    result.message = "Can't till water"
-    return
-  if world.map.hasTileProperty("Buildings", tx, ty, "Action") or
-     not world.isTilePassable(tx, ty):
-    result.message = "Can't till here"
-    return
-  if not world.map.hasTileProperty("Back", tx, ty, "Diggable"):
-    result.message = "Can't till here"
-    return
-  discard world.state.farm.ensureDirt(tx, ty)
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - 2)
-  result.kind = actionHoed
-  result.message = "Tilled"
+  tools.useHoe(world, tx, ty)
 
 proc useWateringCan*(world: FarmWorld, item: var ItemStack,
                     tx, ty: int): ActionResult =
-  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
-  if not world.map.isTileOnMap(tx, ty):
-    result.message = "Out of bounds"
-    return
-  if world.map.hasTileProperty("Back", tx, ty, "Water"):
-    item.waterLeft = item.wateringCanMax
-    result.kind = actionRefilled
-    result.message = "Refilled"
-    return
-  if item.waterLeft <= 0 and not item.isBottomless:
-    result.message = "Watering can is empty"
-    return
-  let index = world.state.farm.dirtIndexAt(tx, ty)
-  if index < 0:
-    result.message = "Nothing to water"
-    return
-  world.state.farm.terrain[index].state = DirtWatered
-  if not item.isBottomless:
-    dec item.waterLeft
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - 2)
-  result.kind = actionWatered
-  result.message = "Watered"
+  tools.useWateringCan(world, item, tx, ty)
 
-proc useSeed*(world: FarmWorld, item: var ItemStack, tx, ty: int): ActionResult =
-  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
-  let cropData = world.content.cropForSeed(item.itemId)
-  if cropData.isNone:
-    result.message = "Not a seed"
-    return
-  let index = world.state.farm.dirtIndexAt(tx, ty)
-  if index < 0:
-    result.message = "Seeds need tilled soil"
-    return
-  if world.state.farm.terrain[index].state == DirtInvisible:
-    result.message = "Seeds need tilled soil"
-    return
-  if world.state.farm.terrain[index].crop.isSome:
-    result.message = "Already planted"
-    return
-  if not world.state.farm.terrain[index].plantCrop(
-      cropData.get, item.itemId, tx, ty, world.state.date.day, world.rng):
-    result.message = "Can't plant here"
-    return
-  dec item.stack
-  result.kind = actionPlanted
-  result.message = "Planted"
+proc useSeed*(world: FarmWorld, item: var ItemStack,
+              tx, ty: int): ActionResult =
+  tools.useSeed(world, item, tx, ty)
 
 proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
-  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
-  let index = world.state.farm.dirtIndexAt(tx, ty)
-  if index < 0:
-    result.message = "Nothing to harvest"
-    return
-  var dirt = world.state.farm.terrain[index]
-  if dirt.crop.isNone or not dirt.crop.get.canHarvest:
-    result.message = "Nothing to harvest"
-    return
-  let harvested = dirt.harvestCrop(world.content, world.rng)
-  if harvested.items.len == 0:
-    result.message = "Nothing to harvest"
-    return
-  # The harvest is applied to a copy first, because a full inventory must not
-  # destroy the crop. This also keeps the RNG draw order identical to vanilla:
-  # the attempt still happens, but the crop state is committed only on success.
-  if not world.state.farmer.inventory.canAddAll(harvested.items):
-    result.message = "Inventory full"
-    return
-  world.state.farm.terrain[index] = dirt
-  for item in harvested.items:
-    discard world.state.farmer.inventory.add(item)
-    result.items.add item
-  result.kind = actionHarvested
-  result.message = "Harvested"
+  tools.useHarvest(world, tx, ty)
 
 proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
-  ## Uses the selected inventory item on a tile. This is the action-button path;
-  ## walked-over crop harvesting and charged tools are added with the input map.
-  let slotIndex = world.selectedSlot
-  if slotIndex < 0 or slotIndex >= world.state.farmer.inventory.slots.len:
-    return world.useHarvest(tx, ty)
-  if world.state.farmer.inventory.slots[slotIndex].isNone:
-    return world.useHarvest(tx, ty)
+  tools.useSelectedItem(world, tx, ty)
 
-  var item = world.state.farmer.inventory.slots[slotIndex].get
-  if world.shippingBinAt(tx, ty):
-    if item.itemType == "Object" and item.stack > 0:
-      world.state.shippingBin.add item
-      world.state.farmer.inventory.slots[slotIndex] = none(ItemStack)
-      return ActionResult(kind: actionShipped, tileX: tx, tileY: ty,
-                          message: "Shipped " & item.name)
-    return ActionResult(kind: actionBlocked, tileX: tx, tileY: ty,
-                        message: "Only items can be shipped")
-  result =
-    if item.itemType == "Hoe" or item.itemId.endsWith("Hoe"):
-      world.useHoe(tx, ty)
-    elif item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
-      world.useWateringCan(item, tx, ty)
-    elif world.content.isSeed(item.itemId):
-      world.useSeed(item, tx, ty)
-    else:
-      world.useHarvest(tx, ty)
-  if item.stack <= 0:
-    world.state.farmer.inventory.slots[slotIndex] = none(ItemStack)
-  else:
-    world.state.farmer.inventory.slots[slotIndex] = some(item)
+proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
+  interaction.shippingBinAt(world, tx, ty)
+
+proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
+  interaction.bedFurniture(world)
+
+proc canSleep*(world: FarmWorld): bool =
+  interaction.canSleep(world)
+
+proc sleep*(world: FarmWorld): bool =
+  interaction.sleep(world)
+
+# --- WorldEvents skeleton -----------------------------------------------------
+# Minimal registration surface for the 10-minute clock, day start/end, and
+# season change. Nothing fires yet beyond leaving these seams documented;
+# consumers (crops DayUpdate, machines, NPCs, weather) attach in Waves 1-2.
+
+proc registerTenMinuteHandler*(world: FarmWorld,
+                               handler: proc(world: FarmWorld)) =
+  world.tenMinuteHandlers.add handler
+
+proc registerDayStartHandler*(world: FarmWorld,
+                              handler: proc(world: FarmWorld)) =
+  world.dayStartHandlers.add handler
+
+proc registerDayEndHandler*(world: FarmWorld,
+                            handler: proc(world: FarmWorld)) =
+  world.dayEndHandlers.add handler
+
+proc registerSeasonChangeHandler*(world: FarmWorld,
+                                  handler: proc(world: FarmWorld,
+                                                newSeason: Season)) =
+  world.seasonChangeHandlers.add handler
+
+proc fireTenMinuteTick*(world: FarmWorld) =
+  for h in world.tenMinuteHandlers:
+    h(world)
+
+proc fireDayStart*(world: FarmWorld) =
+  for h in world.dayStartHandlers:
+    h(world)
+
+proc fireDayEnd*(world: FarmWorld) =
+  for h in world.dayEndHandlers:
+    h(world)
+
+proc fireSeasonChange*(world: FarmWorld, newSeason: Season) =
+  for h in world.seasonChangeHandlers:
+    h(world, newSeason)
+
+# --- Tick dispatcher ----------------------------------------------------------
 
 proc step*(world: FarmWorld, input: PlayerInput,
            dt = FixedStepSeconds): ActionResult =
