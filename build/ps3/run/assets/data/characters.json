@@ -1,0 +1,57 @@
+[
+  {
+    "name": "Pierre",
+    "displayName": "Pierre",
+    "birthdaySeason": "spring",
+    "birthdayDay": 26,
+    "age": "adult",
+    "homeLocation": "Town",
+    "defaultTileX": 4,
+    "defaultTileY": 17,
+    "datable": false,
+    "socialAnxieties": 0,
+    "spritePath": "Characters/Pierre",
+    "portraitPath": "Portraits/Pierre",
+    "schedules": {
+      "default": "610 Pierre'sShop 9 17 / 900 Town 43 56 faceDirection \"Working at the store\" / 1700 Town 43 57 / 1800 Home 4 17 sleep"
+    }
+  },
+  {
+    "name": "Lewis",
+    "displayName": "Mayor Lewis",
+    "birthdaySeason": "spring",
+    "birthdayDay": 7,
+    "age": "adult",
+    "homeLocation": "Town",
+    "defaultTileX": 38,
+    "defaultTileY": 19,
+    "datable": false,
+    "socialAnxieties": 0,
+    "spritePath": "Characters/Lewis",
+    "portraitPath": "Portraits/Lewis",
+    "schedules": {
+      "default": "610 Town 38 19 / 900 Town 38 20 faceDirection / 1200 Town 37 20 / 1700 Town 38 19 / 1800 Home 38 20 sleep"
+    }
+  },
+  {
+    "name": "Abigail",
+    "displayName": "Abigail",
+    "birthdaySeason": "fall",
+    "birthdayDay": 13,
+    "age": "adult",
+    "homeLocation": "Town",
+    "defaultTileX": 4,
+    "defaultTileY": 19,
+    "datable": true,
+    "socialAnxieties": 0,
+    "spritePath": "Characters/Abigail",
+    "portraitPath": "Portraits/Abigail",
+    "schedules": {
+      "default": "GOTO season",
+      "spring": "610 Town 4 19 / 900 Mountain 38 43 faceDirection / 1600 Town 43 57 / 1800 Home 4 19 sleep",
+      "summer": "610 Town 4 19 / 900 Forest 11 105 faceDirection / 1600 Town 43 57 / 1800 Home 4 19 sleep",
+      "fall": "610 Town 4 19 / 900 Beach 18 40 faceDirection / 1600 Town 43 57 / 1800 Home 4 19 sleep",
+      "winter": "610 Town 4 19 / 900 Town 43 57 faceDirection / 1800 Home 4 19 sleep"
+    }
+  }
+]
