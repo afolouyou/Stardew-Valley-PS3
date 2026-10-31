@@ -254,8 +254,24 @@ proc farmBuildingSprite(buildingType: string): tuple[found: bool,
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true) =
+  ## Vanilla sorts dynamic entities by fractional draw depth
+  ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
+  ## GameLocation.cs:4149). The integer sortY used before collapsed ties that
+  ## vanilla resolves with sub-pixel offsets, so buildings, furniture, crops
+  ## and the player could stack in the wrong order when their pixel rows were
+  ## close. We keep the same Y basis but compare as float depth; the existing
+  ## per-kind `order` stays as the final tie-breaker for identical depths.
+  const DepthScale = 10000.0   ## GameLocation/Farmer layerDepth divisor.
+  ## Small per-kind biases reproduce vanilla's disambiguators for objects that
+  ## share a tile row: crops sit slightly above their dirt center, furniture
+  ## sits slightly below its mid-line so a farmer standing on a bed draws in
+  ## front of it, and buildings use their sprite sortOffset scaled to depth.
+  const CropBias = 0.0032      ## ~32 px / 10000, crop sprite feet vs tile top.
+  const FurnitureBias = -0.0008 ## keeps farmer-in-front-of-bed behavior.
+  const BuildingBaseBias = 0.0001
+
   type Entry = object
-    sortY: int
+    depth: float64
     order: int
     dirtIndex: int
     furnitureIndex: int
@@ -268,32 +284,44 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       if not lookup.found:
         continue
       let sprite = lookup.sprite
-      let sortY = int((float(building.tileY + building.tilesHigh) -
-                       sprite.sortOffset) * 64.0)
-      entries.add Entry(sortY: sortY, order: 0, dirtIndex: -1,
+      # Building anchor is its bottom row minus the sprite's own sort offset,
+      # matching how Data/Buildings heights interact with player Y.
+      let anchorY = (float(building.tileY + building.tilesHigh) -
+                     sprite.sortOffset) * 64.0
+      entries.add Entry(depth: anchorY / DepthScale + BuildingBaseBias,
+                        order: 0, dirtIndex: -1,
                         furnitureIndex: -1, buildingIndex: i)
   if includeFurniture:
     for i, furniture in state.furniture:
-      # Keep a farmer standing on a bed in front of it: a small bias below the
-      # furniture's mid-line absorbs the few pixels collision correction can
-      # move the farmer while preserving normal north/south sorting.
-      entries.add Entry(sortY: furniture.boxY + furniture.boxH div 2 - 8,
+      # Mid-line of the bounding box, nudged down so a farmer overlapping the
+      # same row still draws after the furniture (bed/table semantics).
+      let midY = float(furniture.boxY + furniture.boxH div 2)
+      entries.add Entry(depth: midY / DepthScale + FurnitureBias,
                         order: 0, dirtIndex: -1, furnitureIndex: i,
                         buildingIndex: -1)
   if includeCrops:
     for i, dirt in state.farm.terrain:
       if dirt.crop.isNone:
         continue
-      entries.add Entry(sortY: dirt.tileY * 64 + 32, order: 1,
+      # Crop sprite foot sits near the lower half of the tile; bias up so it
+      # never hides behind the dirt tile itself at equal Y.
+      let footY = float(dirt.tileY * 64 + 32)
+      entries.add Entry(depth: footY / DepthScale + CropBias, order: 1,
                         dirtIndex: i, furnitureIndex: -1,
                         buildingIndex: -1)
-  entries.add Entry(sortY: int(state.farmer.positionY) + 32, order: 2,
+  # Player uses StandingPixel.Y equivalent: positionY + 32 (box center-ish),
+  # no extra bias beyond the default 0 disambiguator.
+  let playerY = float(int(state.farmer.positionY) + 32)
+  entries.add Entry(depth: playerY / DepthScale, order: 2,
                     dirtIndex: -1, furnitureIndex: -1,
                     buildingIndex: -1)
   entries.sort(proc (a, b: Entry): int =
-    result = cmp(a.sortY, b.sortY)
-    if result == 0:
-      result = cmp(a.order, b.order))
+    # Float compare first; NaN cannot appear here because every term is finite.
+    if a.depth < b.depth:
+      return -1
+    if a.depth > b.depth:
+      return 1
+    cmp(a.order, b.order))
 
   let camX = view.cameraX
   let camY = view.cameraY
