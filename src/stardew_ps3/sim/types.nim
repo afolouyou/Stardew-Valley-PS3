@@ -27,6 +27,9 @@ type
     down*: bool
     left*: bool
     use*: bool              ## Edge-triggered by the caller, not held state.
+    running*: bool          ## Run button held; selects speed 5 over walk 2
+                            ## (Farmer.cs:2694-2710). Default false keeps every
+                            ## existing call site compiling unchanged.
 
   ActionKind* = enum
     actionNone

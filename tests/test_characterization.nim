@@ -59,39 +59,51 @@ proc newCharWorld(seed: int32): FarmWorld =
   state.farmer.stamina = 270
   newFarmWorld(map, state, default(ContentData), seed)
 
+const TickDt = 1.0 / 60.0   ## FixedStepSeconds; matches the C shim's cadence.
+
 suite "characterization: movement step size":
-  test "one tick at speed 5 moves exactly 5 pixels per axis":
-    ## DEVIATION: vanilla Farmer.getMovementSpeed uses
-    ## speed * 0.066 * elapsedMs (Farmer.cs:8063-8082). At 60 Hz that is
-    ## 5 * 0.066 * 16.67 ~= 5.5 px/frame for run, 2.2 for walk. The port
-    ## computes speed * 60 * dt = speed * 1.0 per tick instead (world.nim:159),
-    ## so a tick at speed 5 moves exactly 5.0 px. movePlayer truncates to int
-    ## before storing (world.nim:140-141), so the delta is an integer pixel
-    ## count. Wave 1 must flip this to the vanilla formula; until then, pin
-    ## the current constant.
+  test "walk tick moves 2 px; run tick moves 5 px (vanilla formula)":
+    ## FLIPPED FROM WAVE 0 DEVIATION: the port now uses vanilla
+    ## max(1, speed * 0.066 * elapsedMs) with walk=2 / run=5 resolved from
+    ## PlayerInput.running (Farmer.cs:8063-8082, :2694-2710). At 60 Hz
+    ## (elapsedMs ~= 16.67): walk 2*0.066*16.67 ~= 2.2 -> truncated to 2;
+    ## run 5*0.066*16.67 ~= 5.5 -> truncated to 5. movePlayer truncates to int
+    ## before storing, so deltas are integer pixel counts.
     let w = newCharWorld(12345'i32)
     let startX = w.state.farmer.positionX
-    w.updateMovement(PlayerInput(right: true))
-    check w.state.farmer.positionX == startX + 5.0'f32
+    w.updateMovement(PlayerInput(right: true), TickDt)
+    check w.state.farmer.positionX == startX + 2.0'f32   # walk
+    let midX = w.state.farmer.positionX
+    w.updateMovement(PlayerInput(right: true, running: true), TickDt)
+    check w.state.farmer.positionX == midX + 5.0'f32     # run
+
+  test "two axes held scale distance by 0.707 before truncation":
+    ## Diagonal factor applied after the base step (Farmer.cs:8074-8077).
+    ## Walk diagonal: 2.2 * 0.707 ~= 1.56 -> truncated to 1 on each axis.
+    ## Single-axis cardinal priority unchanged: up > right > down > left.
+    let w = newCharWorld(1'i32)
+    let startX = w.state.farmer.positionX
+    let startY = w.state.farmer.positionY
+    w.updateMovement(PlayerInput(up: true, right: true), TickDt)
+    check w.state.farmer.facing == ord(Up)      # Up wins for facing
+    check w.state.farmer.positionX == startX + 1.0'f32
+    check w.state.farmer.positionY == startY - 1.0'f32
 
   test "cardinal priority is up > right > down > left":
-    ## Matches the elif chain in updateMovement (world.nim:153-156). Vanilla
-    ## supports diagonals via movementDirections.Count > 1 * 0.707
-    ## (Farmer.cs:8074-8077); the port takes only one direction per tick.
-    ## Facing is updated even when the step is rejected by collision
-    ## (world.nim:147), so assert facing AND position change together on
-    ## open ground.
+    ## Matches the elif chain in updateMovement. Facing updates even when the
+    ## step is rejected by collision, so assert facing AND position change
+    ## together on open ground.
     let w = newCharWorld(1'i32)
     let startY = w.state.farmer.positionY
-    w.updateMovement(PlayerInput(down: true, up: true))
+    w.updateMovement(PlayerInput(down: true, up: true), TickDt)
     check w.state.farmer.facing == ord(Up)     # Up wins over Down
-    check w.state.farmer.positionY == startY - 5.0'f32
+    check w.state.farmer.positionY == startY - 2.0'f32   # walk delta
 
   test "no input leaves position untouched":
     let w = newCharWorld(1'i32)
     let x = w.state.farmer.positionX
     let y = w.state.farmer.positionY
-    w.updateMovement(PlayerInput())
+    w.updateMovement(PlayerInput(), TickDt)
     check w.state.farmer.positionX == x
     check w.state.farmer.positionY == y
 

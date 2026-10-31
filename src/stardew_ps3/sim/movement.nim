@@ -50,8 +50,29 @@ proc movePlayer*(world: FarmWorld, direction: Direction,
   world.setFacing(direction)
   false
 
+const
+  MovementMultiplier* = 0.066   ## Farmer.movementMultiplier (Farmer.cs:8071).
+  DiagonalFactor* = 0.707       ## movementDirections.Count > 1 scaling
+                                ## (Farmer.cs:8074-8077).
+  WalkSpeed* = 2                ## Farmer.base.speed when not running
+                                ## (Farmer.cs:2694, :2710).
+  RunSpeed* = 5                 ## Farmer.runningSpeed (Farmer.cs:99, :2701-2706).
+
+proc effectiveSpeed(input: PlayerInput): int =
+  ## Farmer.Update sets base.speed to 5 while the run button is held and autoRun
+  ## is off, otherwise 2 (Farmer.cs:2694-2710). The port keeps speed on the save
+  ## for compatibility but resolves the live value from input here so walk/run
+  ## behave like vanilla without mutating persisted state every tick.
+  if input.running: RunSpeed else: WalkSpeed
+
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt: float64) =
+  # Count active axes first: vanilla multiplies by 0.707 when more than one
+  # direction is held (Farmer.cs:8074-8077), then picks a single facing via the
+  # same up>right>down>left priority the old elif chain encoded.
+  var axisCount = 0
+  if input.up or input.down: inc axisCount
+  if input.left or input.right: inc axisCount
   var direction: Option[Direction]
   if input.up: direction = some(Up)
   elif input.right: direction = some(Right)
@@ -59,7 +80,12 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
   elif input.left: direction = some(Left)
   if direction.isNone:
     return
-  # DEVIATION pinned by characterization tests: speed*60*dt instead of vanilla
-  # speed*0.066*elapsedMs (Farmer.cs:8063-8082). Wave 1 flips it deliberately.
-  let distance = float64(world.state.farmer.speed) * 60.0 * dt
+  # Vanilla formula: max(1, speed * 0.066 * elapsedMs) with the diagonal factor
+  # applied afterwards (Farmer.cs:8071-8082). At 60 Hz (dt=1/60, elapsedMs~=16.67)
+  # this yields ~2.2 px/frame walking and ~5.5 px/frame running, matching PC.
+  let elapsedMs = dt * 1000.0
+  var distance = max(1.0, float64(effectiveSpeed(input)) *
+                     MovementMultiplier * elapsedMs)
+  if axisCount > 1:
+    distance *= DiagonalFactor
   discard world.movePlayer(direction.get, distance)
