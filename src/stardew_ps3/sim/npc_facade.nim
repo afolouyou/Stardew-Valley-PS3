@@ -1,0 +1,159 @@
+## Thin NPC integration facade for the PS3 console entry point (Wave 2).
+##
+## ps3_main.nim must NOT import sim/npc_runtime or content/npc directly: both
+## transitively pull std/tables into scope, whose operator overloads break the
+## implicit int->cint coercion that drawShopMenu/drawHud/sdvFrame rely on. This
+## module owns those imports and exposes only primitives (int, string, bool,
+## opaque handles) so the caller stays ABI-clean.
+##
+## Contract:
+## - Handle is an opaque int; 0 means "no runtime" / invalid index.
+## - Every accessor takes the handle first; the facade resolves it internally.
+## - Draw/collision/tick all go through here; nothing else touches entities.
+## - Season change calls respawnForSeason via npcRespawnForSeason.
+
+import std/[json, options]
+import ../content/npc as npcdoc
+import ./[calendar, npc, npc_runtime]
+
+type
+  NpcHandle* = distinct int   ## Opaque reference to a live NpcRuntime.
+
+var
+  gRuntimes: seq[NpcRuntime]  ## Indexed by handle value.
+
+proc allocRuntime(): NpcHandle =
+  let idx = gRuntimes.len
+  gRuntimes.add newNpcRuntime()
+  NpcHandle(idx)
+
+proc resolve(handle: NpcHandle): NpcRuntime =
+  let idx = int(handle)
+  if idx < 0 or idx >= gRuntimes.len:
+    return nil
+  gRuntimes[idx]
+
+# --- lifecycle ---------------------------------------------------------------
+
+proc npcCreate*(): NpcHandle =
+  ## Allocate a fresh empty runtime registry. Returns handle 0+.
+  allocRuntime()
+
+proc npcDestroy*(handle: NpcHandle) =
+  ## Drop the registry. Safe to call with an invalid handle.
+  let idx = int(handle)
+  if idx >= 0 and idx < gRuntimes.len:
+    gRuntimes[idx] = nil
+
+proc npcSpawnCharacters*(handle: NpcHandle,
+                         charactersPath: string,
+                         season: int): int =
+  ## Load Data/Characters JSON from `charactersPath`, spawn every character
+  ## whose homeLocation == "Town", resolve today's schedule for `season`
+  ## (0=Spring..3=Winter), and return the number of live NPCs.
+  ##
+  ## Reading the JSON file happens inside this facade so ps3_main never sees
+  ## std/json either. Missing/unreadable file yields 0 spawned, not a crash.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return 0
+  var parsed: seq[npcdoc.CharacterData] = @[]
+  try:
+    let root = parseFile(charactersPath)
+    parsed = npcdoc.loadCharactersJson(root)
+  except CatchableError:
+    parsed = @[]
+  runtime.spawnCharacters(parsed, seasonFromSaveIndex(season))
+  runtime.npcCount()
+
+proc npcRespawnForSeason*(handle: NpcHandle,
+                          charactersPath: string,
+                          season: int): int =
+  ## Reset schedules after crossing a season boundary. Same contract as
+  ## npcSpawnCharacters but intended for mid-session season rollovers so NPCs
+  ## pick up their per-season scripts (Abigail's spring/summer/fall/winter).
+  npcSpawnCharacters(handle, charactersPath, season)
+
+# --- tick --------------------------------------------------------------------
+
+proc npcUpdateAll*(handle: NpcHandle,
+                   mapIsPassable: proc(tx, ty: int): bool,
+                   currentTime: int): int =
+  ## Advance every live NPC by one ten-minute step against the supplied
+  ## passability predicate, then refresh the spatial index. Returns the count
+  ## of NPCs still moving (finished==false). Caller invokes this once per
+  ## GameClock ten-minute tick, exactly where vanilla runs
+  ## performTenMinuteClockUpdate -> UpdateCharacters (Game1.cs:5882-6023).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return 0
+  runtime.updateAll(mapIsPassable, currentTime)
+  var moving = 0
+  for entity in runtime.entities:
+    if not entity.finished:
+      inc moving
+  moving
+
+# --- queries (draw / collision / interaction) --------------------------------
+
+proc npcCount*(handle: NpcHandle): int =
+  let runtime = resolve(handle)
+  if runtime.isNil: 0 else: runtime.npcCount()
+
+proc npcName*(handle: NpcHandle, index: int): string =
+  ## Display name for HUD/dialogue prompts. Empty when out of range.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return ""
+  let found = runtime.npcAt(index)
+  if found.isNone: "" else: found.get.data.displayName
+
+proc npcSpritePath*(handle: NpcHandle, index: int): string =
+  ## Texture-relative path such as "Characters/Pierre"; renderer maps it to
+  ## Characters_<name>.rgba at load time. Empty when out of range.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return ""
+  let found = runtime.npcAt(index)
+  if found.isNone: "" else: found.get.data.spritePath
+
+proc npcTileX*(handle: NpcHandle, index: int): int =
+  let runtime = resolve(handle)
+  if runtime.isNil: -1 else:
+    let found = runtime.npcAt(index)
+    if found.isNone: -1 else: found.get.tileX
+
+proc npcTileY*(handle: NpcHandle, index: int): int =
+  let runtime = resolve(handle)
+  if runtime.isNil: -1 else:
+    let found = runtime.npcAt(index)
+    if found.isNone: -1 else: found.get.tileY
+
+proc npcFacing*(handle: NpcHandle, index: int): int =
+  let runtime = resolve(handle)
+  if runtime.isNil: 2 else:
+    let found = runtime.npcAt(index)
+    if found.isNone: 2 else: found.get.facing
+
+proc npcLocationName*(handle: NpcHandle, index: int): string =
+  ## Current map name ("Town", "FarmHouse", ...). Renderer filters by this so
+  ## an NPC teleported off-map does not draw on the wrong screen.
+  let runtime = resolve(handle)
+  if runtime.isNil: "" else:
+    let found = runtime.npcAt(index)
+    if found.isNone: "" else: found.get.locationName
+
+proc npcBlocksTile*(handle: NpcHandle, tx, ty: int): bool =
+  ## Collision hook: true when some NPC's standing tile equals (tx, ty).
+  ## Mirrors GameLocation.isCollidingPosition's NPC branch
+  ## (GameLocation.cs:2739); the player's rect test treats a blocked tile as
+  ## impassable without needing the entity itself.
+  let runtime = resolve(handle)
+  if runtime.isNil: false else: runtime.npcBlocksTile(tx, ty)
+
+proc npcDepthBias*(): float64 =
+  ## Fractional y-sort offset applied to NPC quads so they interleave with
+  ## crops/furniture correctly (between CropBias 0.0032 and FurnitureBias
+  ## -0.0008). Exposed as a constant getter rather than a magic number in
+  ## scene.nim so the value has one authoritative home.
+  NpcDepthBias.float64

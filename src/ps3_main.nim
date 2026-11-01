@@ -8,7 +8,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, items, model, shop, world]
+import stardew_ps3/sim/[calendar, collision, items, model, npc_facade, shop, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -60,6 +60,10 @@ var
   gSaveDocument: SaveDocument
   gWorld: FarmWorld
   gView: FarmView
+  ## Wave 2 NPC registry handle (opaque distinct int from sim/npc_facade).
+  ## -1 means "no runtime allocated yet"; every accessor in the facade treats
+  ## an invalid handle as empty, so early-return paths stay safe.
+  gNpcHandle = NpcHandle(-1)
   gFarmMap: GameMap
   gHouseMap: GameMap
   gBusMap: GameMap
@@ -867,6 +871,16 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
             int32(gSaveDocument.state.date.year + 1)
     gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
     sdvLog("world built")
+    # Wave 2: allocate the NPC registry and spawn every Town-home character
+    # resolved for today's season. The characters JSON ships with the staged
+    # assets (tools/assetdump writes data/characters.json); a missing file is
+    # not fatal - npcSpawnCharacters returns 0 and the world runs without NPCs,
+    # matching the pre-Wave-2 behavior exactly.
+    gNpcHandle = npcCreate()
+    let npcLive = npcSpawnCharacters(gNpcHandle,
+      AssetRoot & "/data/characters.json",
+      ord(gWorld.state.date.season))
+    sdvLog(("npcs spawned: " & $npcLive).cstring)
     gWorld.state.farmer.positionX = float32(spawn.x)
     gWorld.state.farmer.positionY = float32(spawn.y)
     if debugShipping or debugDoor or debugTownPierre:
