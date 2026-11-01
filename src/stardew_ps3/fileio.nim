@@ -30,9 +30,16 @@ proc writeAtomic*(path, contents: string): bool =
   # A failed rename or a vanished temp file is the observable failure mode,
   # so cleanup on error paths below covers the realistic cases.
   stream.close()
+  # moveFile/renameFile return void in Nim; the only observable failures are
+  # the temp file vanishing before the rename or the rename leaving it behind.
+  # Verify the source survived close(), perform the atomic replace, then check
+  # the destination materialized and the temp disappeared.
   if not fileExists(tmpPath):
     return false
-  if not moveFile(tmpPath, path):
+  moveFile(tmpPath, path)
+  if not fileExists(path) or fileExists(tmpPath):
+    # Rename did not complete cleanly; best-effort cleanup so a stale .tmp
+    # never shadows the next save attempt.
     removeFile(tmpPath)
     return false
   true

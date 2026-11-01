@@ -3,6 +3,7 @@
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
 import std/[options, strformat, strutils]
+from std/tables import hasKey
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
@@ -458,77 +459,80 @@ proc tickShopInput(up, down, left, right, use, prevSlot, nextSlot: bool) =
       playSfx(sfxToolSwap)
 
 proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Geometry locals are cint so they bind directly to the ps3_rsx2d_ui ABI
+  ## without relying on implicit int->cint coercion, which std/tables' selective
+  ## import no longer guarantees once hasKey enters scope.
   result = count
   # Centered panel sized for eight rows plus header/footer chrome.
-  let panelW = 760
-  let panelH = 460
-  let px = (gScreenWidth - panelW) div 2
-  let py = (gScreenHeight - panelH) div 2
+  let panelW = cint(760)
+  let panelH = cint(460)
+  let px = cint((gScreenWidth - int(panelW)) div 2)
+  let py = cint((gScreenHeight - int(panelH)) div 2)
   result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
                    0xE0201810'u32)
-  result = uiFill(commands, result, maxCommands, px, py, panelW, 4,
+  result = uiFill(commands, result, maxCommands, px, py, panelW, cint(4),
                   0xFFC8A050'u32)
-  result = uiFill(commands, result, maxCommands, px, py + panelH - 4,
-                  panelW, 4, 0xFFC8A050'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A050'u32)
   let title =
     if gShopMode == shopBrowse: "Pierre's General Store - Buy"
     else: "Pierre's General Store - Sell"
-  result = uiText(commands, result, maxCommands, px + 24, py + 16,
-                  title.cstring, 2, 0xFFFFE0A0'u32)
-  result = uiText(commands, result, maxCommands, px + panelW - 300, py + 16,
-                  ("$" & $gWorld.state.farmer.money).cstring, 2,
+  result = uiText(commands, result, maxCommands, px + cint(24), py + cint(16),
+                  title.cstring, cint(2), 0xFFFFE0A0'u32)
+  result = uiText(commands, result, maxCommands, px + panelW - cint(300), py + cint(16),
+                  ("$" & $gWorld.state.farmer.money).cstring, cint(2),
                   0xFFFFFFFF'u32)
   if gShopMode == shopBrowse:
     let last = min(gShopScroll + ShopVisibleRows, gShopEntries.len)
     for i in gShopScroll ..< last:
       let entry = gShopEntries[i]
-      let y = py + 56 + (i - gShopScroll) * 40
+      let y = py + cint(56 + (i - gShopScroll) * 40)
       let highlighted = i == gShopCursor
       if highlighted:
-        result = uiBlend(commands, result, maxCommands, px + 12, y - 4,
-                         panelW - 24, 36, 0x40FFFFFF'u32)
+        result = uiBlend(commands, result, maxCommands, px + cint(12), y - cint(4),
+                         panelW - cint(24), cint(36), 0x40FFFFFF'u32)
       var label = entry.item.name
       if entry.stock != HighValueStock:
         label.add "  [" & $entry.stock & "]"
       if entry.outOfSeason:
         label.add "  (out of season)"
-      result = uiText(commands, result, maxCommands, px + 24, y,
-                      label.cstring, 2,
+      result = uiText(commands, result, maxCommands, px + cint(24), y,
+                      label.cstring, cint(2),
                       if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
-      result = uiText(commands, result, maxCommands, px + panelW - 190, y,
-                      ($entry.price & "g").cstring, 2, 0xFF80E080'u32)
+      result = uiText(commands, result, maxCommands, px + panelW - cint(190), y,
+                      ($entry.price & "g").cstring, cint(2), 0xFF80E080'u32)
     let sel = selectedEntry()
     let qtyLine = "Qty x" & $gShopQuantity & "   Total " &
       $(sel.price * gShopQuantity) & "g"
-    result = uiText(commands, result, maxCommands, px + 24,
-                    py + panelH - 60, qtyLine.cstring, 2,
+    result = uiText(commands, result, maxCommands, px + cint(24),
+                    py + panelH - cint(60), qtyLine.cstring, cint(2),
                     0xFFFFE0A0'u32)
   else:
     let slots = gWorld.state.farmer.inventory.slots
     let last = min(gShopScroll + ShopVisibleRows, slots.len)
     for i in gShopScroll ..< last:
-      let y = py + 56 + (i - gShopScroll) * 40
+      let y = py + cint(56 + (i - gShopScroll) * 40)
       let highlighted = i == gShopCursor
       if highlighted:
-        result = uiBlend(commands, result, maxCommands, px + 12, y - 4,
-                         panelW - 24, 36, 0x40FFFFFF'u32)
+        result = uiBlend(commands, result, maxCommands, px + cint(12), y - cint(4),
+                         panelW - cint(24), cint(36), 0x40FFFFFF'u32)
       var label = "(empty)"
       var price = 0
       if slots[i].isSome:
         label = slots[i].get.name & " x" & $slots[i].get.stack
         price = sellUnitPrice(slots[i].get)
-      result = uiText(commands, result, maxCommands, px + 24, y,
-                      label.cstring, 2,
+      result = uiText(commands, result, maxCommands, px + cint(24), y,
+                      label.cstring, cint(2),
                       if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
-      result = uiText(commands, result, maxCommands, px + panelW - 190, y,
-                      ($price & "g").cstring, 2, 0xFF80E080'u32)
+      result = uiText(commands, result, maxCommands, px + panelW - cint(190), y,
+                      ($price & "g").cstring, cint(2), 0xFF80E080'u32)
     let qtyLine = "Qty x" & $gShopQuantity
-    result = uiText(commands, result, maxCommands, px + 24,
-                    py + panelH - 60, qtyLine.cstring, 2,
+    result = uiText(commands, result, maxCommands, px + cint(24),
+                    py + panelH - cint(60), qtyLine.cstring, cint(2),
                     0xFFFFE0A0'u32)
-  result = uiText(commands, result, maxCommands, px + 24, py + panelH - 32,
+  result = uiText(commands, result, maxCommands, px + cint(24), py + panelH - cint(32),
                   "Cross confirm   L1/R1 switch pane   Start back".cstring,
-                  1, 0xFFB0A898'u32)
+                  cint(1), 0xFFB0A898'u32)
 
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
@@ -557,7 +561,7 @@ proc tryMapAction(): bool =
   of mapActionOpenShop:
     # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
     # stock hint on the tile only distinguishes counters within one building.
-    openShopMenu(shopIdForLocation(gLocation))
+    openShopMenu(shopIdForLocation(ord(gLocation)))
     return true
   of mapActionUnsupported:
     showActionNotice("Unavailable: " & action.name)
@@ -858,9 +862,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         # instead of the old constant 12345.
         var h = 0'i32
         for ch in gSaveDocument.state.farmer.name:
-          h = h * 31 + ord(ch)
-        h * 11 + gSaveDocument.state.date.day.int *
-            (gSaveDocument.state.date.year.int + 1)
+          h = int32(h * 31 + ord(ch))
+        int32(h) * 11'i32 + int32(gSaveDocument.state.date.day) *
+            int32(gSaveDocument.state.date.year + 1)
     gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
     sdvLog("world built")
     gWorld.state.farmer.positionX = float32(spawn.x)
@@ -991,14 +995,16 @@ proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     elif gWorld.notice.len > 0: gWorld.notice
     else: ""
   if notice.len > 0:
-    let width = uiTextWidth(notice.cstring, 2)
+    # cint casts are load-bearing here too: the selective std/tables import
+    # no longer guarantees implicit int->cint coercion at these call sites.
+    let width = cint(uiTextWidth(notice.cstring, cint(2)))
     result = uiBlend(commands, result, maxCommands,
-                     (gScreenWidth - int(width)) div 2 - 12,
-                     gScreenHeight - 170, int(width) + 24, 30,
+                     cint((gScreenWidth - int(width)) div 2 - 12),
+                     cint(gScreenHeight - 170), width + cint(24), cint(30),
                      0xB0202010'u32)
     result = uiText(commands, result, maxCommands,
-                    (gScreenWidth - int(width)) div 2,
-                    gScreenHeight - 164, notice.cstring, 2,
+                    cint((gScreenWidth - int(width)) div 2),
+                    cint(gScreenHeight - 164), notice.cstring, cint(2),
                     0xFFFFFFC0'u32)
 
 proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
@@ -1008,7 +1014,7 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var count = 0
   table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
-                      w: gScreenWidth, h: gScreenHeight,
+                      w: int32(gScreenWidth), h: int32(gScreenHeight),
                       color: 0xFF101418'u32)
   count = 1
 
@@ -1023,10 +1029,12 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     inc count
   count = int(drawHud(commands, cint(count), maxCommands))
   if gShopOpen:
-    count = int(drawShopMenu(commands, count, maxCommands))
+    count = int(drawShopMenu(commands, cint(count), maxCommands))
   if gFade > 0:
-    count = int(uiBlend(commands, cint(count), maxCommands, 0, 0,
-                        gScreenWidth, gScreenHeight,
+    # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
+    # std/tables import no longer guarantees implicit int->cint coercion here.
+    count = int(uiBlend(commands, cint(count), maxCommands, cint(0), cint(0),
+                        cint(gScreenWidth), cint(gScreenHeight),
                         uint32(gFade) shl 24))
   cint(count)
 
