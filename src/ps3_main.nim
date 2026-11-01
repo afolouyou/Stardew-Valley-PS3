@@ -636,6 +636,32 @@ proc tryMapWarp(input: PlayerInput): bool =
 
 proc seasonTitle(date: GameDate): string
 
+proc npcTilePassable(tx, ty: int): bool =
+  ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
+  ## GameLocation.isTilePassable for schedule movement (NPC.cs:5378 uses the
+  ## same tile grid the player walks on), minus the NPC-vs-NPC test: two
+  ## characters sharing a tile is tolerated here because schedules are authored
+  ## so Town NPCs never collide, and blocking each other would deadlock routes
+  ## that only exist for one frame.
+  ## collision.isTilePassable takes (map, x, y) with no layer argument: it
+  ## already applies the Back/Buildings rules internally, matching
+  ## GameLocation.isTilePassable(Rectangle)'s corner sampling.
+  tx >= 0 and ty >= 0 and tx < gWorld.map.width and ty < gWorld.map.height and
+    gWorld.map.isTilePassable(tx, ty)
+
+proc advanceClockAndTickNpcs() =
+  ## Single owner of the game clock step. Returns how many ten-minute updates
+  ## occurred and advances every live NPC once per update, in the order vanilla
+  ## uses: performTenMinuteClockUpdate -> UpdateCharacters (Game1.cs:5882-6023).
+  ## Replacing the bare `discard gClock.advance(...)` at all three call sites
+  ## keeps NPC motion framerate-independent and stops it running while a menu
+  ## owns the pad only if the caller decides so; today every site ticks.
+  ## NpcHandle is a distinct int, so equality goes through its underlying value
+  ## rather than lifting == onto the nominal type.
+  let steps = gClock.advance(FixedStepSeconds)
+  if steps > 0 and int(gNpcHandle) != -1:
+    discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay)
+
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
           advanceDay: bool) =
   if gStatusTicks > 0:
@@ -656,7 +682,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       closeShopMenu()
       return
     tickShopInput(up, down, left, right, use, prevSlot, nextSlot)
-    discard gClock.advance(FixedStepSeconds)
+    advanceClockAndTickNpcs()
     return
 
   let oldSlot = gWorld.selectedSlot
@@ -912,11 +938,11 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     return
   if warp != 0:
     switchLocation()
-    discard gClock.advance(FixedStepSeconds)
+    advanceClockAndTickNpcs()
     return
   tick(up != 0, down != 0, left != 0, right != 0, use != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0)
-  discard gClock.advance(FixedStepSeconds)
+  advanceClockAndTickNpcs()
 
 proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
