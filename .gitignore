@@ -1,5 +1,8 @@
 /nimcache/
 /tests/all
+tests/test_*
+build/roundtrip
+build/soak
 *.exe
 *.self
 *.elf
