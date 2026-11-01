@@ -808,3 +808,17 @@ suite "shop transactions":
     check sold == 6
     check state.farmer.money == 35 * 6
     check state.farmer.inventory.slots[0].isNone
+
+suite "console entry point compiles":
+  test "ps3_main.nim type-checks with the host toolchain":
+    ## Regression guard: nimble test only builds tests/all.nim, which imports
+    ## sim/content modules directly and NEVER touches src/ps3_main.nim. For
+    ## most of this project's history the console entry point carried unresolved
+    ## symbols (gContent.shops.hasKey without std/tables in scope) while every
+    ## lane commit reported "nimble test green". This suite member closes that
+    ## blind spot by running `nim check` on the real entry point.
+    const cmd = "nim check --hints:off --warnings:off --path:src " &
+      "src/ps3_main.nim"
+    when defined(host):
+      let (_, exitCode) = gorgeEx(cmd)
+      check exitCode == 0
