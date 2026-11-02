@@ -3,7 +3,7 @@
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
 import std/[options, strformat, strutils]
-from std/tables import hasKey
+from std/tables import getOrDefault, hasKey, `[]`, `[]=`
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
@@ -97,6 +97,12 @@ var
   gShopEntries: seq[StockEntry]
   gShopCursor = 0
   gShopScroll = 0
+  # Wave 2 social core. The dialogue trigger is a one-shot interaction, not a
+  # modal menu yet (no DialogueBox render exists), so it lives as two globals
+  # instead of extending the gShopOpen boolean pattern that cannot scale to
+  # store/dialogue/inventory/pause at once. gDialogueNpcIndex is -1 whenever no
+  # conversation is in flight; the tick() early-return below owns routing.
+  gDialogueNpcIndex = -1
   gShopQuantity = 1
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
@@ -334,7 +340,51 @@ proc showActionNotice(message: string) =
   gWorld.notice = message
   gNoticeTicks = 150
 
-# --- shop menu -----------------------------------------------------------------
+# --- social core ---------------------------------------------------------------
+#
+# NPC.checkAction's first-conversation-of-the-day grant. Vanilla awards 20 points
+# when talkedToToday is false and then sets it true (NPC.cs:2604);
+# Farmer.changeFriendship clamps the total to (maxHearts + 1) * 250 - 1
+# (Farmer.cs:5589), with maxHearts = 10 for ordinary villagers so the ceiling is
+# 2749. The port has no DialogueBox render yet, so talking is a one-shot
+# interaction that persists friendship and shows a notice instead of opening a
+# modal; the input-routing seam (gDialogueNpcIndex) exists for when the text box
+# lands.
+const
+  FirstTalkPoints* = 20          # NPC.cs:2604
+  MaxFriendshipPoints* = 2749    # (10 hearts + 1) * 250 - 1, Farmer.cs:5589
+
+proc talkToNpc(index: int) =
+  ## Apply the daily first-talk friendship grant for the villager at spawn index
+  ## `index`, mark TalkedToToday, and surface a HUD notice naming them. Repeats
+  ## on the same day are no-ops beyond the greeting, matching vanilla gating on
+  ## talkedToToday rather than awarding points every press.
+  if int(gNpcHandle) == -1:
+    return
+  let name = npcName(gNpcHandle, index)
+  if name.len == 0:
+    return
+  playSfx(sfxSelect)
+  # Read the existing entry (or defaults) without mutating a copy in place:
+  # Table[string, T] stores values, so getOrDefault returns an immutable snapshot.
+  # Build a fresh FriendshipState and assign it once to satisfy both the lazy-
+  # create path (Game1.cs:7349-7351) and the point-grant update.
+  let hadEntry = gWorld.state.friendships.hasKey(name)
+  let old = gWorld.state.friendships.getOrDefault(name)
+  if hadEntry and old.talkedToToday:
+    showActionNotice(name & " already spoke today")
+    return
+  let newPoints = min(old.points + FirstTalkPoints, MaxFriendshipPoints)
+  let updated = FriendshipState(
+    points: newPoints,
+    giftsThisWeek: old.giftsThisWeek,
+    giftsToday: old.giftsToday,
+    talkedToToday: true,
+    status: old.status
+  )
+  gWorld.state.friendships[name] = updated
+  gDialogueNpcIndex = index
+  showActionNotice("Spoke with " & name)
 #
 # Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
 # stock hint, rebuild the visible list from the current date/gold, and take over
@@ -714,6 +764,24 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   var action = ActionResult(kind: actionNone)
   if use:
     gStepDistance = 0.0'f32
+    # Wave 2 social core: a villager standing on the tile in front of the farmer
+    # owns the use button before any map action, door, bed or tool dispatch.
+    # Vanilla resolves this inside GameLocation.checkAction via bounding-box
+    # intersection with each character (GameLocation.cs:7695) and NPC.checkAction
+    # granting +20 points on the first conversation of the day
+    # (NPC.cs:2604, Farmer.changeFriendship Farmer.cs:5559). The port approximates
+    # the bbox test with the same frontTile lookup tryMapAction already uses, so
+    # the trigger fires exactly when the farmer faces an occupied tile.
+    let dialogueTarget = frontTile(int(gWorld.state.farmer.positionX),
+                                   int(gWorld.state.farmer.positionY),
+                                   gWorld.facing)
+    let npcIndex = npcAtTile(gNpcHandle, dialogueTarget.x, dialogueTarget.y)
+    if npcIndex >= 0:
+      talkToNpc(npcIndex)
+      return
+    # Nobody in front: clear the seam so a stale index from an earlier frame
+    # cannot leak into the next tick's routing once DialogueBox lands.
+    gDialogueNpcIndex = -1
     if tryMapAction():
       discard
     elif doorAhead():

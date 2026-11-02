@@ -107,8 +107,24 @@ proc sellShippingBin*(state: var GameSave): int64 =
 
 proc advanceToNextDay*(state: var GameSave) =
   ## MVP new-day order: increment date, sell shipped items, clear bin, then
-  ## run location DayUpdate (crops consume water).
+  ## run location DayUpdate (crops consume water), reset daily social flags.
   state.date.advanceDay()
   discard state.sellShippingBin()
   state.farm.updateDay()
   state.farmer.stamina = state.farmer.maxStamina
+  # Wave 2 social core: TalkedToToday and GiftsToday are per-day counters that
+  # vanilla clears at the start of each new day (NPC.checkAction gates the +20
+  # grant on talkedToToday being false; Farmer.newDay resets both). Without
+  # this reset every villager stays "already spoke today" forever after the
+  # first conversation. GiftsThisWeek is NOT cleared here - it rolls over only
+  # when dayOfWeek == Monday in vanilla (Farmer.cs ~4100s); the port defers
+  # weekly gift caps until the gifting system lands, so we leave it untouched.
+  for name, friendship in state.friendships.mpairs:
+    if friendship.talkedToToday or friendship.giftsToday != 0:
+      state.friendships[name] = FriendshipState(
+        points: friendship.points,
+        giftsThisWeek: friendship.giftsThisWeek,
+        giftsToday: 0,
+        talkedToToday: false,
+        status: friendship.status
+      )

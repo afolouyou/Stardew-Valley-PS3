@@ -151,6 +151,20 @@ proc npcBlocksTile*(handle: NpcHandle, tx, ty: int): bool =
   let runtime = resolve(handle)
   if runtime.isNil: false else: runtime.npcBlocksTile(tx, ty)
 
+proc npcAtTile*(handle: NpcHandle, tx, ty: int): int =
+  ## Spawn-order index of the NPC whose standing tile equals (tx, ty), or -1
+  ## when none is there. The dialogue trigger needs both the identity (for
+  ## name/portrait lookup via npcName/npcSpritePath) and the fact that someone
+  ## stands on the tile in front of the farmer; returning the index keeps this
+  ## ABI-clean (plain int) so ps3_main never touches NpcEntity directly.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return -1
+  for i, entity in runtime.entities.mpairs:
+    if entity.tileX == tx and entity.tileY == ty:
+      return i
+  -1
+
 proc npcDepthBias*(): float64 =
   ## Fractional y-sort offset applied to NPC quads so they interleave with
   ## crops/furniture correctly (between CropBias 0.0032 and FurnitureBias
