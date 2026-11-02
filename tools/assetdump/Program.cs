@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
+using StardewValley.GameData.Characters;
 using StardewValley.GameData.Crops;
 using StardewValley.GameData.Objects;
 using StardewValley.GameData.Buildings;
@@ -100,6 +101,77 @@ internal static class Program
                         textureNames.Add(skin.Texture);
         }
 
+        // Wave 2: Data/Characters drives NPC spawn/filtering and the sprite
+        // atlas. Filter to HomeRegion == "Town" so only characters whose art is
+        // staged get extracted; schedules live in a separate Dictionary<string,
+        // string> per character (Utility.cs:5796 loads Characters/schedules/<Name>).
+        // The emitted JSON shape matches src/stardew_ps3/content/npc.nim's
+        // loadCharacterData exactly (name/displayName/birthdaySeason/
+        // birthdayDay/age/homeLocation/defaultTileX/Y/datable/socialAnxieties/
+        // spritePath/portraitPath/schedules/atlasRows).
+        var allCharacters = content.Load<Dictionary<string, CharacterData>>("Data/Characters");
+        var townCharacters = new List<object>();
+        int atlasRowCursor = 0;
+        foreach (var pair in allCharacters.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            var data = pair.Value;
+            if (data == null || !string.Equals(data.HomeRegion, "Town", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string textureName = string.IsNullOrEmpty(data.TextureName) ? pair.Key : data.TextureName;
+            // Schedule lookup is best-effort: a missing file means the NPC has
+            // no scripted movement today, which the runtime tolerates by
+            // skipping it at spawn (npc_runtime.spawnCharacters checks entries).
+            Dictionary<string, string>? schedule = null;
+            try
+            {
+                schedule = content.Load<Dictionary<string, string>>("Characters/schedules/" + pair.Key);
+            }
+            catch (ContentLoadException)
+            {
+                Console.WriteLine($"schedule missing for {pair.Key}; spawning without movement");
+            }
+            // Every Town character occupies Size.Y rows of cells stacked
+            // vertically in the sheet; we record the row count so the facade
+            // can compute cumulative pixel offsets without knowing real sheet
+            // heights ahead of time. Size.X must be 16 for the 4-direction
+            // idle layout scene.nim emits (baseX in {0,16,32,48}); anything
+            // else is skipped with a warning rather than producing garbage UVs.
+            int cellWidth = data.Size?.X ?? 16;
+            int cellHeight = data.Size?.Y ?? 32;
+            if (cellWidth != 16 || cellHeight != 32)
+            {
+                Console.WriteLine($"skipping {pair.Key}: non-standard cell size {cellWidth}x{cellHeight}");
+                continue;
+            }
+            // Birthday season enum -> lowercase string expected by npc.nim.
+            string birthdaySeason = data.BirthSeason.HasValue
+                ? data.BirthSeason.Value.ToString().ToLowerInvariant()
+                : "spring";
+            int atlasRows = 1; // refined below once the sheet is loaded
+            townCharacters.Add(new
+            {
+                name = pair.Key,
+                displayName = data.DisplayName ?? pair.Key,
+                birthdaySeason,
+                birthdayDay = data.BirthDay > 0 ? data.BirthDay : 1,
+                age = data.Age.ToString().ToLowerInvariant(),
+                homeLocation = "Town",
+                defaultTileX = 0,
+                defaultTileY = 0,
+                datable = data.CanBeRomanced,
+                socialAnxieties = (int)data.SocialAnxiety,
+                spritePath = "Characters/" + textureName,
+                portraitPath = "Portraits/" + textureName,
+                schedules = schedule ?? new Dictionary<string, string>(),
+                atlasRows
+            });
+            textureNames.Add("Characters/" + textureName);
+            textureNames.Add("Portraits/" + textureName);
+        }
+        File.WriteAllText(Path.Combine(output, "data", "characters.json"),
+            JsonSerializer.Serialize(townCharacters, Indented));
+        Console.WriteLine($"characters: {townCharacters.Count} Town NPCs -> data/characters.json");
+
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
         {
             var map = content.Load<Map>("Maps/" + name);
@@ -136,9 +208,156 @@ internal static class Program
         }
 
         WriteFarmBuildingAtlas(loadedTextures, output);
+        WriteNpcAtlas(loadedTextures, output);
 
         Console.WriteLine($"crops: {crops.Count}, objects: {objects.Count}, output: {output}");
         return 0;
+    }
+
+    /// <summary>
+    /// Stack every Town NPC's full sprite sheet vertically into the single
+    /// Characters_NPCs_atlas.rgba that PS3 renderer slot 7 binds on outdoor
+    /// maps. All vanilla Town sheets share a uniform 64px width (4 directions
+    /// x 16px cells), so the atlas keeps that width and grows in height by
+    /// each character's real sheet height. The facade accumulates these
+    /// heights into srcYOffset values (npcSrcYOffset in sim/npc_facade.nim),
+    /// so characters with different row counts (Pierre ~7, Lewis ~8,
+    /// Abigail ~14) index correctly without assuming uniform height.
+    ///
+    /// Source order must match data/characters.json exactly; both iterate
+    /// allCharacters ordered by pair.Key ordinal, so spawn index i always
+    /// addresses the i-th stacked block. Missing textures are skipped with a
+    /// warning rather than emitting garbage UVs — the runtime degrades to
+    /// zero quads for absent art via the existing width-0 guard.
+    /// </summary>
+    private static void WriteNpcAtlas(
+        Dictionary<string, DecodedTexture> textures, string output)
+    {
+        // Re-read the emitted JSON so ordering is guaranteed identical to the
+        // runtime's view of the roster; parsing back avoids any drift between
+        // the two enumerations if the writer above ever changes.
+        var jsonPath = Path.Combine(output, "data", "characters.json");
+        if (!File.Exists(jsonPath))
+        {
+            Console.WriteLine("npc atlas skipped: data/characters.json missing");
+            return;
+        }
+        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+        if (doc.RootElement.ValueKind != JsonValueKind.Array ||
+            doc.RootElement.GetArrayLength() == 0)
+        {
+            Console.WriteLine("npc atlas skipped: no Town characters listed");
+            return;
+        }
+
+        const int AtlasWidth = 64;   // 4 directions x 16px cells (CharacterData.Size.X=16).
+        var blocks = new List<(string Name, DecodedTexture Sheet)>();
+        foreach (var entry in doc.RootElement.EnumerateArray())
+        {
+            if (!entry.TryGetProperty("spritePath", out var pathProp))
+                continue;
+            string spritePath = pathProp.GetString() ?? "";
+            if (string.IsNullOrEmpty(spritePath))
+                continue;
+            // loadedTextures keys use forward slashes as added to textureNames
+            // during extraction; normalize before lookup.
+            string key = spritePath.Replace('\\', '/');
+            if (!textures.TryGetValue(key, out var sheet))
+            {
+                Console.WriteLine($"npc atlas: missing texture {key}; skipping character");
+                continue;
+            }
+            if (sheet.Width != AtlasWidth)
+            {
+                Console.WriteLine($"npc atlas: {key} is {sheet.Width}px wide, expected {AtlasWidth}; skipping");
+                continue;
+            }
+            blocks.Add((key, sheet));
+        }
+
+        if (blocks.Count == 0)
+        {
+            Console.WriteLine("npc atlas skipped: no usable NPC sheets");
+            return;
+        }
+
+        int totalHeight = 0;
+        foreach (var (_, sheet) in blocks)
+            totalHeight += sheet.Height;
+
+        var atlas = new DecodedTexture
+        {
+            Width = AtlasWidth,
+            Height = totalHeight,
+            Rgba = new byte[AtlasWidth * totalHeight * 4]
+        };
+
+        int cursor = 0;
+        // Record each character's true row count as we blit, then rewrite the
+        // JSON so the facade's npcSrcYOffset accumulation matches the pixels.
+        var rowCountByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (name, sheet) in blocks)
+        {
+            Blit(atlas, 0, cursor, AtlasWidth, sheet.Height, sheet, 0, 0);
+            int rows = sheet.Height / 32;
+            rowCountByName[name] = rows;
+            Console.WriteLine($"npc atlas block: {name} rows={rows} y={cursor}..{cursor + sheet.Height}");
+            cursor += sheet.Height;
+        }
+
+        WriteTexture(atlas, Path.Combine(output, "textures", "Characters_NPCs_atlas"));
+        RewriteCharacterAtlasRows(jsonPath, rowCountByName);
+        Console.WriteLine($"npc atlas: {AtlasWidth}x{totalHeight} ({blocks.Count} characters)");
+    }
+
+    /// <summary>
+    /// Patch data/characters.json so every listed Town NPC carries its real
+    /// atlasRows value (sheet height / 32). The extraction pass writes a
+    /// placeholder of 1 because sheet dimensions are unknown until textures
+    /// load; leaving it at 1 would make the facade compute srcYOffset with
+    /// uniform single-row spacing while the atlas stacks full-height sheets,
+    /// producing misaligned UVs for any character taller than one row. Characters
+    /// absent from rowCountByName were skipped by WriteNpcAtlas (missing or
+    /// non-64px-wide texture); their atlasRows stays 1 and the runtime emits no
+    /// quads for them anyway via the width-0 guard, so no harm results.
+    /// </summary>
+    private static void RewriteCharacterAtlasRows(
+        string jsonPath, Dictionary<string, int> rowCountByName)
+    {
+        if (rowCountByName.Count == 0)
+            return;
+        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+        var patched = new List<object>();
+        foreach (var entry in doc.RootElement.EnumerateArray())
+        {
+            string name = entry.TryGetProperty("spritePath", out var spProp)
+                ? spProp.GetString() ?? ""
+                : "";
+            int rows = rowCountByName.TryGetValue(name.Replace('\\', '/'), out var r) ? r : 1;
+            // Rebuild the object preserving field order; System.Text.Json does
+            // not mutate parsed elements in place, so construct fresh anon objs.
+            patched.Add(new
+            {
+                name = entry.TryGetProperty("name", out var nP) ? nP.GetString() ?? "" : "",
+                displayName = entry.TryGetProperty("displayName", out var dP) ? dP.GetString() ?? "" : "",
+                birthdaySeason = entry.TryGetProperty("birthdaySeason", out var bsP) ? bsP.GetString() ?? "spring" : "spring",
+                birthdayDay = entry.TryGetProperty("birthdayDay", out var bdP) && bdP.ValueKind == JsonValueKind.Number ? bdP.GetInt32() : 1,
+                age = entry.TryGetProperty("age", out var aP) ? aP.GetString() ?? "adult" : "adult",
+                homeLocation = entry.TryGetProperty("homeLocation", out var hlP) ? hlP.GetString() ?? "Town" : "Town",
+                defaultTileX = entry.TryGetProperty("defaultTileX", out var dxP) && dxP.ValueKind == JsonValueKind.Number ? dxP.GetInt32() : 0,
+                defaultTileY = entry.TryGetProperty("defaultTileY", out var dyP) && dyP.ValueKind == JsonValueKind.Number ? dyP.GetInt32() : 0,
+                datable = entry.TryGetProperty("datable", out var dtP) && dtP.ValueKind == JsonValueKind.True,
+                socialAnxieties = entry.TryGetProperty("socialAnxieties", out var saP) && saP.ValueKind == JsonValueKind.Number ? saP.GetInt32() : 0,
+                spritePath = name,
+                portraitPath = entry.TryGetProperty("portraitPath", out var ppP) ? ppP.GetString() ?? "" : "",
+                schedules = entry.TryGetProperty("schedules", out var scP) && scP.ValueKind == JsonValueKind.Object
+                    ? scP.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
+                    : new Dictionary<string, string>(),
+                atlasRows = rows
+            });
+        }
+        File.WriteAllText(jsonPath, JsonSerializer.Serialize(patched, Indented));
+        Console.WriteLine($"npc atlas: rewrote atlasRows for {rowCountByName.Count} characters in {jsonPath}");
     }
 
     /// <summary>
