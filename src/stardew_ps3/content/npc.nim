@@ -46,6 +46,14 @@ type
     spritePath*: string   ## e.g. "Characters/Pierre"
     portraitPath*: string
     scheduleRaw*: Table[string, string]  ## key -> raw script ("spring","summer","default",...)
+    ## Wave 2 NPC atlas geometry. The assetdump packs each character's full
+    ## sheet vertically into Characters_NPCs_atlas.rgba at a uniform 64px width
+    ## (4 directions x 16px cells of 16x32). This field records how many such
+    ## rows the character occupies so the facade can compute cumulative pixel
+    ## offsets without knowing real sheet heights ahead of time. Absent or <=0
+    ## falls back to 1 row, matching the pre-atlas single-row-per-character
+    ## assumption and keeping every existing fixture compiling unchanged.
+    atlasRows*: int
 
   ParsedSchedule* = object
     entries*: seq[ScheduleEntry]
@@ -257,6 +265,10 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   result.socialAnxieties = node{"socialAnxieties"}.getInt(0)
   result.spritePath = node{"spritePath"}.getStr("Characters/" & result.name)
   result.portraitPath = node{"portraitPath"}.getStr("Portraits/" & result.name)
+  # Wave 2 atlas geometry: number of 32px rows this character occupies in
+  # Characters_NPCs_atlas.rgba. Defaults to 1 so every existing fixture (and
+  # the pre-atlas single-row assumption) keeps working unchanged.
+  result.atlasRows = max(1, node{"atlasRows"}.getInt(1))
   result.scheduleRaw = initTable[string, string]()
   let sched = node{"schedules"}
   if not sched.isNil and sched.kind == JObject:

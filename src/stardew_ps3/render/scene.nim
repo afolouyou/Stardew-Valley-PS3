@@ -32,10 +32,15 @@ type
     ## never pulls std/tables transitively and the explicit cint discipline in
     ## ps3_main stays intact. Fields mirror what the facade exposes:
     ## tileX/tileY from npcTileX/npcTileY, facing from npcFacing, and
-    ## spriteRow indexes the per-character row inside Characters_NPCs_atlas.
+    ## srcYOffset is this character's block origin inside Characters_NPCs_atlas.
     tileX*, tileY*: int
     facing*: int        ## 0=up 1=right 2=down 3=left, same encoding as Farmer.
-    spriteRow*: int     ## Row index in the NPC atlas (one row per character).
+    srcYOffset*: int    ## Top-left Y of this character's block inside
+                        ## Characters_NPCs_atlas.rgba, in pixels. Computed by
+                        ## the facade as the cumulative height of every earlier
+                        ## character's full sheet, so characters with different
+                        ## row counts (Pierre ~7, Lewis ~8, Abigail ~14) stack
+                        ## correctly instead of assuming one row each.
 
   FarmView* = object
     quads*: seq[SceneQuad]
@@ -431,7 +436,11 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
         of 2: 32
         else: 48
       let flip = npc.facing == 3
-      let srcY = npc.spriteRow * 32
+      # srcYOffset is the pixel origin of this character's stacked sheet block;
+      # the idle-down frame sits at the top-left of the block (row 0, column 2).
+      # The renderer only ever draws that single pose, so the varying sheet
+      # heights between characters are absorbed entirely by the offset.
+      let srcY = npc.srcYOffset
       view.addSprite(view.npcSlot,
                      npc.tileX * 64 - camX, npc.tileY * 64 - 128 - camY,
                      64, 128, baseX, srcY, 16, 32, flipX = flip)

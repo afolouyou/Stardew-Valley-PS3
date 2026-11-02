@@ -157,3 +157,20 @@ proc npcDepthBias*(): float64 =
   ## -0.0008). Exposed as a constant getter rather than a magic number in
   ## scene.nim so the value has one authoritative home.
   NpcDepthBias.float64
+
+proc npcSrcYOffset*(handle: NpcHandle, index: int): int =
+  ## Pixel Y of this character's block inside Characters_NPCs_atlas.rgba.
+  ## Computed as the cumulative height of every earlier character's sheet in
+  ## spawn order: sum(atlasRows[0..index-1]) * 32. With atlasRows defaulting
+  ## to 1 when absent from the JSON, an existing fixture produces offsets
+  ## identical to the old spriteRow=index behavior, so nothing regresses until
+  ## the assetdump emits real per-character row counts.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return 0
+  var offset = 0
+  for i in 0 ..< index:
+    let prev = runtime.npcAt(i)
+    if prev.isSome:
+      offset += max(1, prev.get.data.atlasRows) * 32
+  offset
