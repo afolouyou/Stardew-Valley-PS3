@@ -20,6 +20,13 @@ type
     dayStartHandlers*: seq[proc(world: FarmWorld)]
     dayEndHandlers*: seq[proc(world: FarmWorld)]
     seasonChangeHandlers*: seq[proc(world: FarmWorld, newSeason: Season)]
+    ## Wave 2 NPC collision hook. Set by ps3_main to a closure over the
+    ## npc_facade's npcBlocksTile(handle, tx, ty); nil means "no NPCs block",
+    ## which is the pre-Wave-2 behavior and keeps every existing call site and
+    ## host test compiling unchanged. The sim layer never learns what an NPC
+    ## is - it only asks this predicate - so movement/collision stay free of
+    ## std/json and std/tables transitive imports.
+    npcBlocker*: proc(tx, ty: int): bool
 
   PlayerInput* = object
     up*: bool

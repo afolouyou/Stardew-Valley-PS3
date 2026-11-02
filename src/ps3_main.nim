@@ -907,6 +907,18 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       AssetRoot & "/data/characters.json",
       ord(gWorld.state.date.season))
     sdvLog(("npcs spawned: " & $npcLive).cstring)
+    # Wave 2 NPC collision hook. movement.isTilePassable consults this
+    # predicate before letting the player step onto a tile; it reads the
+    # module-global gNpcHandle at call time rather than capturing a snapshot,
+    # because NpcHandle is a distinct int copied by value - a captured copy
+    # taken before npcCreate() would stay frozen at -1 forever and no NPC
+    # would ever block. Closing over the global keeps the hook valid across
+    # respawnForSeason too. The sim layer still never imports npc_facade (and
+    # therefore never pulls std/json + std/tables transitively through
+    # content/npc); an empty registry returns false for every tile, matching
+    # pre-Wave-2 behavior exactly.
+    gWorld.npcBlocker = proc(tx, ty: int): bool =
+      npcBlocksTile(gNpcHandle, tx, ty)
     gWorld.state.farmer.positionX = float32(spawn.x)
     gWorld.state.farmer.positionY = float32(spawn.y)
     if debugShipping or debugDoor or debugTownPierre:

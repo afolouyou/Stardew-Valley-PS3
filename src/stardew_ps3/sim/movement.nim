@@ -24,8 +24,18 @@ proc playerBox*(world: FarmWorld): Rect =
   farmerBox(int(world.state.farmer.positionX), int(world.state.farmer.positionY))
 
 proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
-  world.map.isTilePassable(tx, ty) and
-    isBuildingPassable(world.state.buildings, tx, ty)
+  ## GameLocation.isCollidingPosition tests the map tiles, then buildings,
+  ## then living characters (NPCs/animals) in order (GameLocation.cs:2514-2919).
+  ## Wave 2 adds the NPC branch via an injected predicate so this module never
+  ## imports npc_facade (which pulls std/json + std/tables transitively through
+  ## content/npc). A nil blocker means "no NPCs block", the pre-Wave-2 behavior.
+  if not world.map.isTilePassable(tx, ty):
+    return false
+  if not isBuildingPassable(world.state.buildings, tx, ty):
+    return false
+  if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
+    return false
+  true
 
 proc isRectPassable*(world: FarmWorld, box: Rect): bool =
   world.isTilePassable(box.x div TileSize, box.y div TileSize) and
