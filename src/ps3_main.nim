@@ -1058,10 +1058,25 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
                       color: 0xFF101418'u32)
   count = 1
 
+  # Wave 2 NPC draw. Build the flat list once per frame from the facade's
+  # primitive accessors; scene.nim never sees NpcEntity/Table/Option so the
+  # explicit cint discipline stays intact. Filtered to the current location so
+  # an NPC teleported off-map does not draw on the wrong screen.
+  var npcList: seq[NpcDrawInfo] = @[]
+  if int(gNpcHandle) != -1:
+    let liveCount = npcCount(gNpcHandle)
+    for i in 0 ..< liveCount:
+      if npcLocationName(gNpcHandle, i) == locationName(gLocation):
+        npcList.add NpcDrawInfo(
+          tileX: npcTileX(gNpcHandle, i),
+          tileY: npcTileY(gNpcHandle, i),
+          facing: npcFacing(gNpcHandle, i),
+          spriteRow: i)
   gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,
                        showFarmFeatures = gLocation == locationFarm,
                        showBuildings = gLocation == locationFarm,
-                       showFurniture = gLocation == locationFarmHouse)
+                       showFurniture = gLocation == locationFarmHouse,
+                       npcs = npcList)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break

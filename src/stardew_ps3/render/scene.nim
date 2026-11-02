@@ -26,6 +26,17 @@ type
     alpha*: uint8
     flipX*: bool
 
+  NpcDrawInfo* = object
+    ## Flat primitive record passed from ps3_main (via sim/npc_facade) into the
+    ## renderer. Deliberately free of Table/Option/composite types so scene.nim
+    ## never pulls std/tables transitively and the explicit cint discipline in
+    ## ps3_main stays intact. Fields mirror what the facade exposes:
+    ## tileX/tileY from npcTileX/npcTileY, facing from npcFacing, and
+    ## spriteRow indexes the per-character row inside Characters_NPCs_atlas.
+    tileX*, tileY*: int
+    facing*: int        ## 0=up 1=right 2=down 3=left, same encoding as Farmer.
+    spriteRow*: int     ## Row index in the NPC atlas (one row per character).
+
   FarmView* = object
     quads*: seq[SceneQuad]
     bank*: TextureBank
@@ -35,6 +46,9 @@ type
     dirtSlot*: int
     furnitureSlot*: int
     buildingSlot*: int
+    npcSlot*: int       ## Slot 7 when Town, -1 elsewhere. Bound only if
+                        ## Characters_NPCs_atlas.rgba exists; unbound slots
+                        ## emit zero quads, so missing art is non-fatal.
     hasPants*: bool
     hasShirt*: bool
     hasHair*: bool
@@ -75,10 +89,16 @@ proc seasonalImageName(image, season: string): string =
       return directory & season & base[prefix.len - 1 .. ^1]
   image
 
+const NpcSlot = 7   ## Reuses the furniture/building slot only when that role
+                    ## is unused, i.e. outdoor non-farm maps (Town, Bus Stop).
+                    ## Farm occupies slots 0-8 fully; binding an NPC atlas there
+                    ## would evict dirt or buildings, so npcSlot stays -1 on any
+                    ## location where loadFarmTextures is true.
+
 proc loadFarmView*(assetDirectory: string, map: GameMap,
                    indoor = false, farmer = FarmerState(),
                    mapSlotStart = 2, loadFarmTextures = true,
-                   season = ""): FarmView =
+                   season = "", npcAtlas = ""): FarmView =
   result.playerSlot = PlayerSlot
   result.cropSlot = if loadFarmTextures: CropSlot else: -1
   result.dirtSlot = if loadFarmTextures: DirtSlot else: -1
@@ -86,6 +106,12 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     if loadFarmTextures and indoor: FurnitureSlot else: -1
   result.buildingSlot =
     if loadFarmTextures and not indoor: BuildingSlot else: -1
+  # Wave 2 NPC draw. Slot 7 is free only on non-farm outdoor maps (Town has
+  # six map sheets at slots 1-6 and no crop/dirt/furniture/building textures),
+  # so the atlas binds there and nowhere else. Missing file leaves width 0;
+  # addSprite already skips zero-width slots, so absent art emits zero quads.
+  result.npcSlot =
+    if not loadFarmTextures and not indoor: NpcSlot else: -1
   result.mapSlots = newSeq[int](map.tileSheets.len)
   for i in 0 ..< result.mapSlots.len:
     result.mapSlots[i] = -1
@@ -119,6 +145,16 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # it later; failure is non-fatal and falls back to colored squares.
   discard result.bank.bindTexture(ObjectsSlot,
       textureDirectory & "Maps_springobjects.rgba")
+
+  # Wave 2 NPC draw. Bind the atlas only where npcSlot is usable (non-farm
+  # outdoor maps). Missing file leaves width 0; addSprite already skips
+  # zero-width slots, so absent art emits zero quads and Town still renders.
+  if result.npcSlot >= 0:
+    let atlasName =
+      if npcAtlas.len > 0: npcAtlas
+      else: "Characters_NPCs_atlas"
+    discard result.bank.bindTexture(result.npcSlot,
+        textureDirectory & atlasName & ".rgba")
 
   for i in 0 ..< map.tileSheets.len:
     let slot = mapSlotStart + i
@@ -264,7 +300,8 @@ proc farmBuildingSprite(buildingType: string): tuple[found: bool,
 
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
-                        includeFurniture = true) =
+                        includeFurniture = true,
+                        npcs: openArray[NpcDrawInfo] = []) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
   ## GameLocation.cs:4149). The integer sortY used before collapsed ties that
@@ -280,6 +317,11 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
   const CropBias = 0.0032      ## ~32 px / 10000, crop sprite feet vs tile top.
   const FurnitureBias = -0.0008 ## keeps farmer-in-front-of-bed behavior.
   const BuildingBaseBias = 0.0001
+  ## Wave 2 NPC draw depth. Matches sim/npc_runtime.NpcDepthBias (0.0024),
+  ## between CropBias and FurnitureBias, so an NPC draws behind crops on its
+  ## own row but in front of furniture, matching vanilla's character layer
+  ## ordering (NPC bounding boxes participate in the same y-sort).
+  const NpcDepthBias = 0.0024
 
   type Entry = object
     depth: float64
@@ -287,6 +329,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     dirtIndex: int
     furnitureIndex: int
     buildingIndex: int
+    npcIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -301,7 +344,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      sprite.sortOffset) * 64.0
       entries.add Entry(depth: anchorY / DepthScale + BuildingBaseBias,
                         order: 0, dirtIndex: -1,
-                        furnitureIndex: -1, buildingIndex: i)
+                        furnitureIndex: -1, buildingIndex: i, npcIndex: -1)
   if includeFurniture:
     for i, furniture in state.furniture:
       # Mid-line of the bounding box, nudged down so a farmer overlapping the
@@ -309,7 +352,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let midY = float(furniture.boxY + furniture.boxH div 2)
       entries.add Entry(depth: midY / DepthScale + FurnitureBias,
                         order: 0, dirtIndex: -1, furnitureIndex: i,
-                        buildingIndex: -1)
+                        buildingIndex: -1, npcIndex: -1)
   if includeCrops:
     for i, dirt in state.farm.terrain:
       if dirt.crop.isNone:
@@ -319,13 +362,25 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let footY = float(dirt.tileY * 64 + 32)
       entries.add Entry(depth: footY / DepthScale + CropBias, order: 1,
                         dirtIndex: i, furnitureIndex: -1,
-                        buildingIndex: -1)
+                        buildingIndex: -1, npcIndex: -1)
+  # Wave 2 NPC draw. One entry per live character whose atlas row resolves;
+  # depth is the tile-center Y plus NpcDepthBias so an NPC on the same row as
+  # a crop draws behind it and ahead of furniture, matching vanilla's
+  # character layer ordering. Entries are skipped entirely when npcSlot is
+  # unbound (width 0) so missing art costs nothing at sort time.
+  if npcs.len > 0 and view.npcSlot >= 0 and
+     view.bank[view.npcSlot].width > 0:
+    for i, npc in npcs:
+      let footY = float(npc.tileY * 64 + 32)
+      entries.add Entry(depth: footY / DepthScale + NpcDepthBias,
+                        order: 2, dirtIndex: -1, furnitureIndex: -1,
+                        buildingIndex: -1, npcIndex: i)
   # Player uses StandingPixel.Y equivalent: positionY + 32 (box center-ish),
   # no extra bias beyond the default 0 disambiguator.
   let playerY = float(int(state.farmer.positionY) + 32)
-  entries.add Entry(depth: playerY / DepthScale, order: 2,
+  entries.add Entry(depth: playerY / DepthScale, order: 3,
                     dirtIndex: -1, furnitureIndex: -1,
-                    buildingIndex: -1)
+                    buildingIndex: -1, npcIndex: -1)
   entries.sort(proc (a, b: Entry): int =
     # Float compare first; NaN cannot appear here because every term is finite.
     if a.depth < b.depth:
@@ -362,6 +417,24 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      drawW, drawH, furniture.sourceX, furniture.sourceY,
                      furniture.sourceW, furniture.sourceH,
                      flipX = furniture.flipped)
+      continue
+    if entry.npcIndex >= 0:
+      # Wave 2 NPC sprite. Atlas layout mirrors the farmer base sheet: four
+      # directions on one row (up/right/down/left at x=0/16/32/48), source
+      # cell 16x32 drawn at 64x128, flip for left-facing so a single column
+      # serves both side directions like vanilla Characters/*.png sheets.
+      let npc = npcs[entry.npcIndex]
+      let baseX =
+        case npc.facing
+        of 0: 0
+        of 1: 16
+        of 2: 32
+        else: 48
+      let flip = npc.facing == 3
+      let srcY = npc.spriteRow * 32
+      view.addSprite(view.npcSlot,
+                     npc.tileX * 64 - camX, npc.tileY * 64 - 128 - camY,
+                     64, 128, baseX, srcY, 16, 32, flipX = flip)
       continue
     if entry.dirtIndex < 0:
       let direction = state.farmer.facing
@@ -480,7 +553,8 @@ proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
 proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      viewportWidth = 1280, viewportHeight = 720,
                      showFarmFeatures = true, showBuildings = true,
-                     showFurniture = true) =
+                     showFurniture = true,
+                     npcs: openArray[NpcDrawInfo] = []) =
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
@@ -493,7 +567,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   if showFarmFeatures:
     view.drawDirt(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
-                          showBuildings, showFurniture)
+                          showBuildings, showFurniture, npcs)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   view.drawHotbar(world.state, viewportWidth, viewportHeight)
