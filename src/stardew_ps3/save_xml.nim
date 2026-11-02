@@ -50,6 +50,12 @@ type
     # S4: version gate. Empty when absent; non-empty values are compared
     # against the supported baseline before any typed mutation is applied.
     gameVersion*: string
+    # Wave 2 social core: <friendshipData> node and per-NPC Friendship XmlNodes
+    # retained so sync edits only the typed fields and leaves every unknown
+    # sub-element/attribute byte-for-byte intact (same DOM-preserving discipline
+    # as items/crops/dirt).
+    friendshipNode: XmlNode
+    friendshipNodes: Table[string, XmlNode]
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -208,6 +214,73 @@ proc parseShippingBin(save: SaveDocument) =
     if item.isSome:
       save.state.shippingBin.add item.get
 
+proc friendshipStatusFromText(value: string): FriendshipStatus =
+  ## Maps the vanilla <Status> enum name (Friendship.cs / FriendshipStatus) to
+  ## the port's FriendshipStatus. Unknown values fall back to Friendly so a
+  ## future-status save still loads; sync writes back the parsed token verbatim
+  ## only when it matches a known name, otherwise it leaves the node untouched.
+  case value.strip.toLowerAscii
+  of "friendly": friendFriendly
+  of "dated": friendDated
+  of "engaged": friendEngaged
+  of "married": friendMarried
+  of "divorced": friendDivorced
+  else: friendFriendly
+
+proc friendshipStatusToText(status: FriendshipStatus): string =
+  ## Inverse of friendshipStatusFromText. Matches the exact casing vanilla's
+  ## XmlSerializer emits for the FriendshipStatus enum (PascalCase).
+  case status
+  of friendFriendly: "Friendly"
+  of friendDated: "Dated"
+  of friendEngaged: "Engaged"
+  of friendMarried: "Married"
+  of friendDivorced: "Divorced"
+
+proc loadFriendships(save: SaveDocument) =
+  ## Reads <friendshipData> from the player node into state.friendships.
+  ## Format confirmed against the committed real save and Farmer.cs:771-772
+  ## (NetStringDictionary<Friendship>): each entry is an <item> with
+  ## <key><string>Name</string></key> and
+  ## <value><Friendship><Points/>...<Status/></Friendship></value>.
+  ## The original XmlNode per NPC is retained in friendshipNodes so sync can
+  ## edit only the typed fields and leave every unknown sub-element/attribute
+  ## byte-for-byte intact (the same DOM-preserving discipline as items/crops).
+  save.friendshipNode = childNamed(save.playerNode, "friendshipData")
+  if save.friendshipNode.isNil:
+    return
+  for item in save.friendshipNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let keyNode = childNamed(item, "key")
+    let valueNode = childNamed(item, "value")
+    if keyNode.isNil or valueNode.isNil:
+      continue
+    # <key><string>Lewis</string></key>
+    var npcName = ""
+    for kid in keyNode:
+      if kid.kind == xnElement and kid.tag == "string":
+        npcName = nodeText(kid).strip
+        break
+    if npcName.len == 0:
+      continue
+    # <value><Friendship ...>...</Friendship></value>
+    var friendship: XmlNode
+    for kid in valueNode:
+      if kid.kind == xnElement:
+        friendship = kid
+        break
+    if friendship.isNil:
+      continue
+    save.state.friendships[npcName] = FriendshipState(
+      points: parseIntOr(childNamed(friendship, "Points"), 0),
+      giftsThisWeek: parseIntOr(childNamed(friendship, "GiftsThisWeek"), 0),
+      giftsToday: parseIntOr(childNamed(friendship, "GiftsToday"), 0),
+      talkedToToday: save_dom.parseBool(nodeText(childNamed(friendship, "TalkedToToday"))),
+      status: friendshipStatusFromText(nodeText(childNamed(friendship, "Status")))
+    )
+    save.friendshipNodes[npcName] = friendship
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -233,6 +306,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.itemNodes = initTable[int, XmlNode]()
   result.cropNodes = initTable[int, XmlNode]()
   result.dirtNodes = initTable[int, XmlNode]()
+  result.friendshipNodes = initTable[string, XmlNode]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
   # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
@@ -312,6 +386,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
     result.loadFarm()
   result.loadFurniture()
   result.loadBuildings()
+  result.loadFriendships()
   result.initialState = result.state
 
 proc summary*(save: SaveDocument): SaveSummary =
@@ -478,6 +553,31 @@ proc setGameState*(save: SaveDocument, state: var GameSave) =
   save.ensureItemUids()
   state = save.state
 
+proc syncFriendships(save: SaveDocument) =
+  ## Write back only the typed fields the social core owns (<Points>,
+  ## <GiftsThisWeek>, <GiftsToday>, <TalkedToToday>, <Status>). Existing
+  ## Friendship nodes are edited in place so every unknown sub-element or
+  ## attribute survives verbatim; a friendship that did not exist at load is
+  ## never fabricated into the DOM (vanilla creates entries lazily via
+  ## Game1.cs:7349-7351, and the port must not diverge from that contract).
+  if save.friendshipNode.isNil:
+    return
+  for name, state in save.state.friendships.mpairs:
+    let node = save.friendshipNodes.getOrDefault(name)
+    if node.isNil:
+      continue
+    if state.points != save.initialState.friendships.getOrDefault(name).points:
+      discard setChildText(node, "Points", $state.points)
+    if state.giftsThisWeek != save.initialState.friendships.getOrDefault(name).giftsThisWeek:
+      discard setChildText(node, "GiftsThisWeek", $state.giftsThisWeek)
+    if state.giftsToday != save.initialState.friendships.getOrDefault(name).giftsToday:
+      discard setChildText(node, "GiftsToday", $state.giftsToday)
+    if state.talkedToToday != save.initialState.friendships.getOrDefault(name).talkedToToday:
+      discard setChildText(node, "TalkedToToday",
+                           if state.talkedToToday: "true" else: "false")
+    if state.status != save.initialState.friendships.getOrDefault(name).status:
+      discard setChildText(node, "Status", friendshipStatusToText(state.status))
+
 proc syncState(save: SaveDocument) =
   save.ensureTerrainNodes()
   discard setChildText(save.playerNode, "money", $save.state.farmer.money)
@@ -515,6 +615,8 @@ proc syncState(save: SaveDocument) =
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:
     save.syncShippingBin()
+  if save.state.friendships != save.initialState.friendships:
+    save.syncFriendships()
   for dirt in save.state.farm.terrain:
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)

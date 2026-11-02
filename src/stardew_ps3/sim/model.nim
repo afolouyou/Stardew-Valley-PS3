@@ -1,5 +1,6 @@
 ## Aggregate persistent state for the Farm MVP.
 
+import std/tables
 import ./[calendar, crops, items]
 
 type
@@ -38,6 +39,28 @@ type
     tilesWide*, tilesHigh*: int
     humanDoorX*, humanDoorY*: int
 
+  FriendshipStatus* = enum
+    ## Mirrors StardewValley.FriendshipStatus (Friendship.cs / the Status enum).
+    ## Only Friendly and Married matter for the Wave 2 social core; Dated /
+    ## Engaged / Divorced are parsed so an existing PC friendship round-trips
+    ## unchanged but the port never advances them yet.
+    friendFriendly
+    friendDated
+    friendEngaged
+    friendMarried
+    friendDivorced
+
+  FriendshipState* = object
+    ## Typed view of one <friendshipData> entry (Farmer.cs:771-772,
+    ## NetStringDictionary<Friendship>; fields from Friendship.cs:9-30).
+    ## Unknown sub-fields present in the XML are preserved verbatim by the
+    ## DOM layer; this record only carries what the social core reads/writes.
+    points*: int          # <Points>, capped at 2500 = 10 hearts * 250 pts
+    giftsThisWeek*: int   # <GiftsThisWeek>, reset Monday by newDay
+    giftsToday*: int      # <GiftsToday>
+    talkedToToday*: bool  # <TalkedToToday>, set on first dialogue each day
+    status*: FriendshipStatus
+
   GameSave* = object
     date*: GameDate
     farmer*: FarmerState
@@ -45,6 +68,11 @@ type
     shippingBin*: seq[ItemStack]
     furniture*: seq[FurnitureState]
     buildings*: seq[BuildingState]
+    ## NPC friendships keyed by internal character name ("Lewis", "Pierre").
+    ## Populated from <friendshipData> at load; empty map when the node is
+    ## absent (a brand-new save has no entries). Sync writes back only the
+    ## typed fields listed above and leaves unknown nodes untouched.
+    friendships*: Table[string, FriendshipState]
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
@@ -63,6 +91,7 @@ proc initGameSave*(): GameSave =
   result.farmer.pantsColor = 0x2E55B7'u32
   result.farmer.hairColor = 0x592717'u32
   result.farmer.inventory = initInventory(36)
+  result.friendships = initTable[string, FriendshipState]()
 
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack
