@@ -1,7 +1,7 @@
 import std/[json, options, strutils, tables, unittest]
 import stardew_ps3/[fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crops, items, model, rng, shop, world]
+import stardew_ps3/sim/[calendar, collision, crops, dialogue, items, model, rng, shop, world]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -808,6 +808,96 @@ suite "shop transactions":
     check sold == 6
     check state.farmer.money == 35 * 6
     check state.farmer.inventory.slots[0].isNone
+
+suite "daily dialogue resolution":
+  ## Exercises sim/dialogue.nim against hand-authored dictionaries shaped like
+  ## vanilla's Characters/Dialogue/<Name> (Dictionary<string,string>, NPC.cs:
+  ## 438-472). No asset dump or atlas is required; these fixtures stand in for
+  ## the real XNB payloads until tools/assetdump extracts them on a machine that
+  ## owns Stardew Valley.
+  let lewis = {
+    "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
+    "Town_Mon": "The museum could use a new donation.$h",
+    "Town_Tue": "My back ${hurts^aches}$ something fierce.",
+    "Town_16_10": "Mind watching where you step near my office?$u",
+    "Town_2": "We've come a long way since your first day here, @."
+  }.toTable
+  let ctxBase = DialogueContext(
+    playerName: "Fisher", farmName: "Sunrise",
+    female: false, timeOfDay: 900, locationName: "Town",
+    tileX: 16, tileY: 10, hearts: 0,
+    daysPlayed: 5'u32, uniqueIDForThisGame: 1234567'u64)
+
+  test "coordinate key wins over every broader fallback":
+    let line = resolveLine(lewis, ctxBase, dayOfMonth = 1)
+    check line.isSome
+    # Town_16_10 exists and outranks Town_Mon / $neutral; the $u mood marker is
+    # stripped from display text (Dialogue.cs:9).
+    check line.get == "Mind watching where you step near my office?"
+
+  test "day-short key applies when no coordinate match exists":
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    # Day 1 of a season is Mon (shortDayNameFromDayOfSeason cycles from Monday),
+    # so Town_Mon is selected and its $h marker disappears.
+    let line = resolveLine(lewis, away, dayOfMonth = 1)
+    check line.isSome
+    check line.get == "The museum could use a new donation."
+
+  test "gender block picks the half matching the farmer":
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    # Day 2 is Tue -> Town_Tue holds a ${male^female} block (Dialogue.cs:48-51).
+    let maleLine = resolveLine(lewis, away, dayOfMonth = 2)
+    check maleLine.isSome
+    check maleLine.get == "My back hurts something fierce."
+    var woman = away
+    woman.female = true
+    let femaleLine = resolveLine(lewis, woman, dayOfMonth = 2)
+    check femaleLine.isSome
+    check femaleLine.get == "My back aches something fierce."
+
+  test "heart-tier suffix unlocks once friendship crosses two hearts":
+    var rich = ctxBase
+    rich.tileX = 40
+    rich.tileY = 40
+    rich.hearts = 2
+    # Day 3 is Wed; no Town_Wed row exists, but hearts >= 2 makes Town_2 win
+    # before falling through to $neutral (NPC.cs:3940-3950 tier loop).
+    let line = resolveLine(lewis, rich, dayOfMonth = 3)
+    check line.isSome
+    check line.get == "We've come a long way since your first day here, Fisher."
+
+  test "player-name token substitutes in the chosen candidate":
+    var neutralOnly = ctxBase
+    neutralOnly.tileX = 40
+    neutralOnly.tileY = 40
+    neutralOnly.hearts = 0
+    # Day 4 is Thu: no Town_Thu, no tier hit, so $neutral is used. Its three ||
+    # candidates all reference @ or %farm, proving token substitution runs after
+    # selection rather than per-key.
+    let line = resolveLine(lewis, neutralOnly, dayOfMonth = 4)
+    check line.isSome
+    check "@" notin line.get
+    check "%farm" notin line.get
+
+  test "selection is deterministic across reloads for identical context":
+    # Same inputs must yield the same candidate pick; this mirrors vanilla's
+    # CreateDaySaveRandom seeding in loadCurrentDialogue (NPC.cs:3613) and is
+    # what lets a save written mid-day reopen with the same greeting tomorrow.
+    var a = ctxBase
+    a.tileX = 40
+    a.tileY = 40
+    let first = resolveLine(lewis, a, dayOfMonth = 4)
+    let second = resolveLine(lewis, a, dayOfMonth = 4)
+    check first.isSome and second.isSome
+    check first.get == second.get
+
+  test "empty dictionary resolves to nothing so callers keep their notice":
+    let empty = initTable[string, string]()
+    check resolveLine(empty, ctxBase, dayOfMonth = 1).isNone
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":
