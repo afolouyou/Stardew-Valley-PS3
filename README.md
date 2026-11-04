@@ -36,10 +36,19 @@ Implemented and validated on the host and in RPCS3:
 - Streamed seasonal music and ambience, with per-map selection and separate
   master, music, and SFX volumes.
 - Short black fade transitions between maps.
+- Town NPC spawn, schedule walking, collision blocking, and sprite draw from
+  the stacked `Characters_NPCs_atlas.rgba`; characters follow their dumped
+  routes on ten-minute clock ticks and block the farmer's path.
+- NPC dialogue: daily lines resolved through vanilla's season-prefixed /
+  bare-day / heart-tier ladder from dumped `Characters/Dialogue/<Name>`
+  payloads, rendered in a typewriter modal that owns the pad until dismissed.
+- Friendships persisted from the `<friendshipData>` DOM with a once-per-day
+  first-talk point grant and untouched-save byte-for-byte round-trip.
+- Pierre's SeedShop buy/sell overlay driven by `Data/Shops` stock hints,
+  seasonal filtering, and quantity stepping.
 
 Not implemented yet:
 
-- NPCs, schedules, dialogue, friendships, and shop UI.
 - SeedShop runtime smoke validation remains pending while RPCS3 is unavailable;
   additional Town interiors are not implemented.
 - Mines, fishing, festivals, weather, animals, and most machines.
