@@ -2,13 +2,12 @@
 ## below is the same save/content/simulation/renderer core used by the host
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
-import std/[options, strformat, strutils]
-from std/tables import getOrDefault, hasKey, `[]`, `[]=`
+import std/[options, strformat, strutils, tables]
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, items, model, npc_facade, shop, world]
+import stardew_ps3/sim/[calendar, collision, dialogue, items, model, npc_facade, shop, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -70,6 +69,13 @@ var
   gTownMap: GameMap
   gSeedShopMap: GameMap
   gContent: ContentData
+  # Wave 2 social core: per-NPC dialogue tables keyed by character name,
+  # each holding the Dictionary<string,string> shape vanilla loads from
+  # Characters/Dialogue/<Name> (NPC.cs:438-472). Populated with hand-authored
+  # placeholders until tools/assetdump extracts the real XNB payloads; the
+  # resolver falls back to $neutral when a contextual key is missing, exactly
+  # as loadCurrentDialogue does (NPC.cs:3940-3950).
+  gDialogues: Table[string, Table[string, string]]
   gLocation = locationFarm
   gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
@@ -103,6 +109,15 @@ var
   # store/dialogue/inventory/pause at once. gDialogueNpcIndex is -1 whenever no
   # conversation is in flight; the tick() early-return below owns routing.
   gDialogueNpcIndex = -1
+  # Modal DialogueBox state (Wave 2 social core). Vanilla types text one
+  # character per ~30 ms and advances pages on Cross (Menus/DialogueBox.cs
+  # characterDelay / numberOfCharactersDisplayed); we approximate with a
+  # frame-counted reveal driven off the same 60 Hz fixed step so typing speed
+  # is framerate-independent. The resolved line lives here until the box closes,
+  # at which point it resets to "" and gDialogueNpcIndex returns to -1.
+  gDialogueText = ""
+  gDialogueCharsShown = 0
+  gDialogueTypingTicks = 0
   gShopQuantity = 1
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
@@ -383,8 +398,36 @@ proc talkToNpc(index: int) =
     status: old.status
   )
   gWorld.state.friendships[name] = updated
+  # Resolve today's line through sim/dialogue so the modal shows real text
+  # instead of a bare greeting notice. Falls back to the notice when the table
+  # has no entry for this NPC or resolveLine returns none, preserving the
+  # pre-modal behavior for NPCs whose dialogue has not been authored yet.
+  let ctx = DialogueContext(
+    playerName: gWorld.state.farmer.name,
+    farmName: gWorld.state.farmer.farmName,
+    female: gWorld.state.farmer.female,
+    timeOfDay: gClock.timeOfDay,
+    locationName: locationName(gLocation),
+    tileX: npcTileX(gNpcHandle, index),
+    tileY: npcTileY(gNpcHandle, index),
+    hearts: clamp(updated.points div 250, 0, 10),
+    # daysPlayed is not persisted in the port's GameSave; derive an
+    # equivalent seed component from the calendar so dialogue selection stays
+    # deterministic across reloads within the same save (mirrors vanilla's
+    # Game1.stats.DaysPlayed role in loadCurrentDialogue, NPC.cs:3613).
+    daysPlayed: uint32((gWorld.state.date.year - 1) * 112 +
+                       (ord(gWorld.state.date.season)) * 28 +
+                       gWorld.state.date.day),
+    uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
+  let resolved = resolveLine(gDialogues.getOrDefault(name), ctx,
+                             gWorld.state.date.day)
+  if resolved.isSome:
+    gDialogueText = resolved.get
+    gDialogueCharsShown = 0
+    gDialogueTypingTicks = 0
+  else:
+    showActionNotice("Spoke with " & name)
   gDialogueNpcIndex = index
-  showActionNotice("Spoke with " & name)
 #
 # Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
 # stock hint, rebuild the visible list from the current date/gold, and take over
@@ -588,6 +631,95 @@ proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   "Cross confirm   L1/R1 switch pane   Start back".cstring,
                   cint(1), 0xFFB0A898'u32)
 
+const
+  DialogueTypingFramesPerChar = 2 ## ~33 ms per glyph at 60 Hz, close to
+                                  ## Menus/DialogueBox.cs characterDelay.
+  DialoguePanelW = 760
+  DialoguePanelH = 180
+  DialoguePadX = 28
+  DialogueLineH = 34
+  DialogueHeaderH = 40
+
+proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Modal NPC speech box. No portrait atlas yet (Wave 2 social core ships text
+  ## only), so the header carries the speaker name where vanilla draws a face.
+  ## Text is revealed one character per DialogueTypingFramesPerChar ticks via
+  ## tickDialogueInput; until fully shown Cross fast-forwards, afterwards it
+  ## dismisses. Geometry follows the same explicit-cint discipline as
+  ## drawShopMenu so std/tables' selective import cannot bite us here.
+  result = count
+  if gDialogueText.len == 0:
+    return
+  let panelW = cint(DialoguePanelW)
+  let panelH = cint(DialoguePanelH)
+  let px = cint((gScreenWidth - int(panelW)) div 2)
+  let py = cint(gScreenHeight - int(panelH) - 40)
+  # Panel body + gold border strips, matching the shop chrome palette.
+  result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
+                   0xE0201810'u32)
+  result = uiFill(commands, result, maxCommands, px, py, panelW, cint(4),
+                  0xFFC8A050'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A050'u32)
+  # Speaker name header. npcName returns "" for dead indices; fall back to a
+  # blank string rather than crashing on .cstring of a missing entry.
+  var speaker = ""
+  if int(gNpcHandle) != -1 and gDialogueNpcIndex >= 0:
+    speaker = npcName(gNpcHandle, gDialogueNpcIndex)
+  if speaker.len > 0:
+    result = uiText(commands, result, maxCommands, px + cint(DialoguePadX),
+                    py + cint(10), speaker.cstring, cint(2), 0xFFFFE0A0'u32)
+  # Body text, wrapped by simple word-splitting into lines that fit the panel.
+  # We reveal up to gDialogueCharsShown glyphs across those lines; anything past
+  # the visible window scrolls off (vanilla paginates similarly).
+  let shown = min(gDialogueCharsShown, gDialogueText.len)
+  let body = gDialogueText[0 ..< shown]
+  var line = ""
+  var y = py + cint(DialogueHeaderH)
+  let innerW = int(panelW) - DialoguePadX * 2
+  for wordTok in body.splitWhitespace:
+    let candidate = if line.len == 0: wordTok else: line & " " & wordTok
+    if uiTextWidth(candidate.cstring, cint(2)) <= cint(innerW):
+      line = candidate
+    else:
+      if line.len > 0:
+        result = uiText(commands, result, maxCommands,
+                        px + cint(DialoguePadX), y, line.cstring, cint(2),
+                        0xFFFFFFFF'u32)
+        y += cint(DialogueLineH)
+      line = wordTok
+  if line.len > 0:
+    result = uiText(commands, result, maxCommands,
+                    px + cint(DialoguePadX), y, line.cstring, cint(2),
+                    0xFFFFFFFF'u32)
+  # Advance hint appears once every glyph is on screen.
+  if shown >= gDialogueText.len:
+    result = uiText(commands, result, maxCommands,
+                    px + panelW - cint(120), py + panelH - cint(32),
+                    "Cross >>".cstring, cint(1), 0xFFB0A898'u32)
+
+proc tickDialogueInput(use: bool) =
+  ## Drives the typewriter reveal and dismissal. Called from tick() whenever
+  ## gDialogueNpcIndex >= 0; owns the pad exclusively while a conversation is
+  ## open so movement/tool-use never leak through underneath.
+  inc gDialogueTypingTicks
+  if gDialogueTypingTicks >= DialogueTypingFramesPerChar:
+    gDialogueTypingTicks = 0
+    if gDialogueCharsShown < gDialogueText.len:
+      inc gDialogueCharsShown
+  if use:
+    if gDialogueCharsShown < gDialogueText.len:
+      # Fast-forward: dump the rest immediately, mirroring vanilla's behaviour
+      # where pressing the action button during typing reveals the full page.
+      gDialogueCharsShown = gDialogueText.len
+    else:
+      # Dismiss: reset modal state so the next talk re-resolves a fresh line.
+      gDialogueText = ""
+      gDialogueCharsShown = 0
+      gDialogueTypingTicks = 0
+      gDialogueNpcIndex = -1
+      playSfx(sfxSelect)
+
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -725,6 +857,21 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if gVolumeHudTicks > 0:
     dec gVolumeHudTicks
 
+  if gDialogueNpcIndex >= 0:
+    # The dialogue modal owns the pad. Only Cross advances or dismisses it;
+    # movement, tool-use and slot switching never leak through underneath.
+    # Start still quits at the C shim, so Triangle (advanceDay) doubles as a
+    # hard close for debugging without waiting for the typewriter to finish.
+    if advanceDay:
+      gDialogueText = ""
+      gDialogueCharsShown = 0
+      gDialogueTypingTicks = 0
+      gDialogueNpcIndex = -1
+      return
+    tickDialogueInput(use)
+    advanceClockAndTickNpcs()
+    return
+
   if gShopOpen:
     # An open shop owns the pad. Start still quits the process at the C shim,
     # so Triangle doubles as back here; every other button feeds the menu.
@@ -855,6 +1002,25 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     sdvLog("save parsed")
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
+    # Wave 2 social core: hand-authored placeholder dialogue tables until
+    # tools/assetdump extracts the real Characters/Dialogue/<Name> payloads.
+    # Shapes match vanilla's Dictionary<string,string> (NPC.cs:438-472): keys
+    # are location_dayShort / location_x_y / $neutral, values carry || candidate
+    # lists and %token/@ substitutions resolved by sim/dialogue.resolveLine.
+    gDialogues["Lewis"] = {
+      "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
+      "Town_Mon": "The museum could use a new donation.$h",
+      "Town_Tue": "My back ${hurts^aches}$ something fierce.",
+      "Town_16_10": "Mind watching where you step near my office?$u"
+    }.toTable
+    gDialogues["Pierre"] = {
+      "$neutral": "Need any seeds today, @?||Our stock is fresh every morning.",
+      "SeedShop_Mon": "Spring planting starts soon - parsnips are reliable."
+    }.toTable
+    gDialogues["Marnie"] = {
+      "$neutral": "Hello dear. The animals send their regards.",
+      "Town_Wed": "If you find a duck wandering loose, bring her home."
+    }.toTable
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
     sdvLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
@@ -1165,6 +1331,10 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   count = int(drawHud(commands, cint(count), maxCommands))
   if gShopOpen:
     count = int(drawShopMenu(commands, cint(count), maxCommands))
+  if gDialogueNpcIndex >= 0:
+    # The dialogue modal sits above the HUD/shop chrome but below the fade so a
+    # day-end or warp transition still washes it out cleanly.
+    count = int(drawDialogueBox(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
