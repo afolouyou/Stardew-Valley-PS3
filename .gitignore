@@ -8,3 +8,6 @@ build/soak
 *.elf
 save.xml
 debug_start.txt
+# dotnet build output from tools/assetdump
+**/bin/Release/
+**/obj/Release/

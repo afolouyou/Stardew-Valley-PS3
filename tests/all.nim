@@ -811,45 +811,76 @@ suite "shop transactions":
 
 suite "daily dialogue resolution":
   ## Exercises sim/dialogue.nim against hand-authored dictionaries shaped like
-  ## vanilla's Characters/Dialogue/<Name> (Dictionary<string,string>, NPC.cs:
-  ## 438-472). No asset dump or atlas is required; these fixtures stand in for
-  ## the real XNB payloads until tools/assetdump extracts them on a machine that
-  ## owns Stardew Valley.
+  ## the REAL Characters/Dialogue/<Name> payloads now dumped by tools/assetdump
+  ## (verified against build/ps3/run/assets/data/dialogues.json: bare day keys
+  ## Mon/Tue/..., optional season prefixes spring_Mon/fall_Tue/..., heart-tier
+  ## suffixes on the day name Tue2, occasional <Location>_<x>_<y>; zero NPCs
+  ## carry $neutral). Selection order follows tryToRetrieveDialogue
+  ## (NPC.cs:4012-4075) called twice by loadCurrentDialogue (NPC.cs:3881-3884):
+  ## season-prefixed pass first, then bare pass, each climbing
+  ## <dayOfMonth>[_<year>|_*] -> <shortDay><tier>[_<year]> -> <shortDay>.
   let lewis = {
-    "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
-    "Town_Mon": "The museum could use a new donation.$h",
-    "Town_Tue": "My back ${hurts^aches}$ something fierce.",
+    # Bare day-of-week rows, exactly how Lewis's dumped sheet reads.
+    "Mon": "The museum could use a new donation.$h",
+    "Tue": "My back ${hurts^aches}$ something fierce.",
+    # Heart-tier variant attached to the day name, unlocked at >= 2 hearts.
+    "Wed2": "We've come a long way since your first day here, @.",
+    # Season-prefixed row beats its bare twin during the prefixed pass.
+    "spring_Fri": "Cold snap coming - mulch those fruit trees.$s",
+    "Fri": "Fine weather for fishing, isn't it?",
+    # Coordinate override, consumed by the movement-triggered seam only when
+    # both ladder passes miss (checkForNewCurrentDialogue, NPC.cs:3938).
     "Town_16_10": "Mind watching where you step near my office?$u",
-    "Town_2": "We've come a long way since your first day here, @."
+    # Last-resort form kept for hand-authored tables; real dumps never ship it.
+    "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!"
   }.toTable
   let ctxBase = DialogueContext(
     playerName: "Fisher", farmName: "Sunrise",
     female: false, timeOfDay: 900, locationName: "Town",
     tileX: 16, tileY: 10, hearts: 0,
-    daysPlayed: 5'u32, uniqueIDForThisGame: 1234567'u64)
+    daysPlayed: 5'u32, uniqueIDForThisGame: 1234567'u64,
+    season: "spring", year: 1)
 
-  test "coordinate key wins over every broader fallback":
-    let line = resolveLine(lewis, ctxBase, dayOfMonth = 1)
-    check line.isSome
-    # Town_16_10 exists and outranks Town_Mon / $neutral; the $u mood marker is
-    # stripped from display text (Dialogue.cs:9).
-    check line.get == "Mind watching where you step near my office?"
-
-  test "day-short key applies when no coordinate match exists":
+  test "bare day key resolves via the ladder on a plain weekday":
+    # Day 7 % 7 == 0 => Sun in vanilla's table, but the fixture pins weekdays:
+    # day 8 % 7 == 1 => Mon, hitting the bare "Mon" row. tileX/tileY sit away
+    # from the coordinate key so the movement seam cannot short-circuit it.
     var away = ctxBase
     away.tileX = 40
     away.tileY = 40
-    # Day 1 of a season is Mon (shortDayNameFromDayOfSeason cycles from Monday),
-    # so Town_Mon is selected and its $h marker disappears.
-    let line = resolveLine(lewis, away, dayOfMonth = 1)
+    let line = resolveLine(lewis, away, dayOfMonth = 8)
     check line.isSome
+    # $h mood marker is stripped from display text (Dialogue.cs:9).
     check line.get == "The museum could use a new donation."
+
+  test "season-prefixed pass wins over the bare twin":
+    # Day 5 % 7 == 5 => Fri. Both spring_Fri and Fri exist; loadCurrentDialogue
+    # tries Game1.currentSeason + "_" first (NPC.cs:3881), so the prefixed row
+    # must win and its $s marker disappear.
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    let line = resolveLine(lewis, away, dayOfMonth = 5)
+    check line.isSome
+    check line.get == "Cold snap coming - mulch those fruit trees."
+
+  test "bare pass rescues the day when the season has no row":
+    # Same Friday but autumn: no fall_Fri key exists, so the prefixed pass
+    # misses and the bare pass lands on "Fri" (NPC.cs:3884).
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    away.season = "fall"
+    let line = resolveLine(lewis, away, dayOfMonth = 5)
+    check line.isSome
+    check line.get == "Fine weather for fishing, isn't it?"
 
   test "gender block picks the half matching the farmer":
     var away = ctxBase
     away.tileX = 40
     away.tileY = 40
-    # Day 2 is Tue -> Town_Tue holds a ${male^female} block (Dialogue.cs:48-51).
+    # Day 2 % 7 == 2 => Tue; the bare "Tue" row holds a ${male^female}$ block
+    # closed by vanilla's real delimiter (Dialogue.cs:62 endBlock "}$").
     let maleLine = resolveLine(lewis, away, dayOfMonth = 2)
     check maleLine.isSome
     check maleLine.get == "My back hurts something fierce."
@@ -864,24 +895,74 @@ suite "daily dialogue resolution":
     rich.tileX = 40
     rich.tileY = 40
     rich.hearts = 2
-    # Day 3 is Wed; no Town_Wed row exists, but hearts >= 2 makes Town_2 win
-    # before falling through to $neutral (NPC.cs:3940-3950 tier loop).
+    # Day 3 % 7 == 3 => Wed. No bare "Wed" row exists, but hearts >= 2 makes
+    # the tier loop reach Wed2 (NPC.cs:4057-4071, tiers 10..2 step -2).
     let line = resolveLine(lewis, rich, dayOfMonth = 3)
     check line.isSome
     check line.get == "We've come a long way since your first day here, Fisher."
 
-  test "player-name token substitutes in the chosen candidate":
-    var neutralOnly = ctxBase
-    neutralOnly.tileX = 40
-    neutralOnly.tileY = 40
-    neutralOnly.hearts = 0
-    # Day 4 is Thu: no Town_Thu, no tier hit, so $neutral is used. Its three ||
-    # candidates all reference @ or %farm, proving token substitution runs after
-    # selection rather than per-key.
-    let line = resolveLine(lewis, neutralOnly, dayOfMonth = 4)
+  test "no tier hit without enough hearts":
+    # Identical context minus the friendship: Wed2 must stay locked and the
+    # dictionary's remaining rows (none match Thu/Wed) collapse to $neutral.
+    var poor = ctxBase
+    poor.tileX = 40
+    poor.tileY = 40
+    poor.hearts = 0
+    let line = resolveLine(lewis, poor, dayOfMonth = 3)
     check line.isSome
     check "@" notin line.get
     check "%farm" notin line.get
+
+  test "player-name and farm tokens substitute in the chosen candidate":
+    # Day 4 % 7 == 4 => Thu: no Thu row anywhere, so $neutral is used. Its ||
+    # candidates all reference @ or %farm, proving substitution runs after
+    # selection rather than per-key.
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    let line = resolveLine(lewis, away, dayOfMonth = 4)
+    check line.isSome
+    check "@" notin line.get
+    check "%farm" notin line.get
+
+  test "movement-seam coordinate key fires when both ladder passes miss":
+    # Day 1 % 7 == 1 => Mon... wait, day 1 maps to Mon in the bare table AND
+    # spring_Mon does not exist in this fixture, so the ladder would land on
+    # bare "Mon". Force a dead day instead: day 6 % 7 == 6 => Sat, which has
+    # no row at all, leaving only the Town_16_10 coordinate override.
+    let line = resolveLine(lewis, ctxBase, dayOfMonth = 6)
+    check line.isSome
+    check line.get == "Mind watching where you step near my office?"
+
+  test "shortDayName matches vanilla's day%7 table including Sunday":
+    # Regression guard for the old (day-1) mod 7 off-by-one: day 7 and day 28
+    # are Sundays (idx 0 => "Sun") in Game1.cs:10401-10413, and day 8 is
+    # Monday again. With no Sun row in the fixture these fall through to
+    # $neutral, but they must never crash or pick a neighbor's key.
+    var away = ctxBase
+    away.tileX = 40
+    away.tileY = 40
+    for d in [7, 14, 21, 28]:
+      let line = resolveLine(lewis, away, dayOfMonth = d)
+      check line.isSome
+      check line.get.startsWith("Morning, Fisher") or
+            line.get.startsWith("Hi there, Sunrise") or
+            line.get == "Welcome to the valley!"
+
+  test "year clamp reuses year-2 lines verbatim in year 3+":
+    # tryToRetrieveDialogue caps num at 2 (NPC.cs:4014-4018); a year-3 save
+    # must select identically to year 2 for every key below the cap. Day 9
+    # % 7 == 2 => Tue hits the gender block either way.
+    var y2 = ctxBase
+    y2.tileX = 40
+    y2.tileY = 40
+    y2.year = 2
+    var y3 = y2
+    y3.year = 3
+    let l2 = resolveLine(lewis, y2, dayOfMonth = 9)
+    let l3 = resolveLine(lewis, y3, dayOfMonth = 9)
+    check l2.isSome and l3.isSome
+    check l2.get == l3.get
 
   test "selection is deterministic across reloads for identical context":
     # Same inputs must yield the same candidate pick; this mirrors vanilla's

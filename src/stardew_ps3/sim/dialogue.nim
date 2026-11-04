@@ -44,6 +44,12 @@ type
     hearts*: int             ## points / 250, clamped 0..10 by caller
     daysPlayed*: uint32      ## seed component matching Utility.CreateDaySaveRandom
     uniqueIDForThisGame*: uint64
+    season*: string          ## lowercase key form ("spring"/"summer"/"fall"/
+                             ## "winter") matching Utility.getSeasonKey
+                             ## (Utility.cs:1676-1686); empty disables the
+                             ## season-prefixed pass.
+    year*: int               ## Game1.year, clamped to 2 inside tryLadder so a
+                             ## year-3 save reuses year-2 lines verbatim.
 
 const
   NeutralKey* = "$neutral"
@@ -59,11 +65,17 @@ proc timeBucket(timeOfDay: int): string =
   else: "evening"
 
 proc shortDayName(dayOfMonth: int): string =
-  ## Game1.shortDayNameFromDayOfSeason maps 1..28 to Mon..Sun cycling every
-  ## week starting Monday on day 1 (Game1.cs shortDayNameFromDayOfSeason).
-  ## Returns the three-letter form vanilla uses as a dialogue key suffix.
-  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-  names[(dayOfMonth - 1) mod 7]
+  ## Utility/Game1.shortDayNameFromDayOfSeason indexes by day % 7 with 0 => Sun
+  ## (Game1.cs:10401-10413), so day 28 is Sunday, not Saturday. The previous
+  ## (day-1) mod 7 off-by-one shifted every weekday one slot early and made
+  ## bare-day keys like Lewis's "Mon" miss on real saves. Table order follows
+  ## the switch arms exactly; out-of-range days fall through to "" which never
+  ## matches any key, mirroring vanilla's _ => "" arm.
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  let idx = dayOfMonth mod 7
+  if idx < 0 or idx >= names.len:
+    return ""
+  names[idx]
 
 proc stripCodes(text: string): string =
   ## Remove the mood/end markers that vanilla consumes internally before
@@ -133,8 +145,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     (ctx.tileY * 777) xor
     int(ctx.uniqueIDForThisGame and 0xFFFF_FFFF'u64))
 
-  # Step 3 of loadCurrentDialogue: location-coordinate -> location-dayShort ->
-  # heart-tier suffixes -> bare location. Each lookup may hold a "||" list.
+  # Each lookup may hold a "||" candidate list chosen by the day-seeded RNG.
   proc tryKey(key: string): Option[string] =
     if not dialogues.hasKey(key):
       return none(string)
@@ -145,15 +156,68 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
       return none(string)
     some(picked)
 
-  let coordKey = ctx.locationName & "_" & $ctx.tileX & "_" & $ctx.tileY
-  let dayKey = ctx.locationName & "_" & shortDayName(dayOfMonth)
-  var found = tryKey(coordKey)
+  # Vanilla's daily greeting runs tryToRetrieveDialogue twice from
+  # loadCurrentDialogue (NPC.cs:3881-3884): once with preface =
+  # Game1.currentSeason + "_", then again with preface = "". Inside each pass
+  # the ladder climbs in strict order (NPC.cs:4038-4075), year clamped to 2
+  # so a year-3 save reuses year-2 lines verbatim:
+  #   <pre><dayOfMonth>          only when year == 1
+  #   <pre><dayOfMonth>_<year>
+  #   <pre><dayOfMonth>_*
+  #   for tier in 10,8,6,4,2 descending while hearts >= tier:
+  #     <pre><shortDay><tier>_<year> ?? <pre><shortDay><tier>
+  #   <pre><shortDay>, promoted to <pre><shortDay>_<year> when present
+  # Real Characters/Dialogue/<Name> payloads key off these forms (Lewis carries
+  # Mon/Tue/Tue2/fall_Mon/Town_57_40); $neutral exists in zero dumped NPCs.
+  proc tryLadder(preface: string): Option[string] =
+    let yr = min(max(ctx.year, 1), 2)
+    if yr == 1:
+      let d = tryKey(preface & $dayOfMonth)
+      if d.isSome:
+        return d
+    let dy = tryKey(preface & $dayOfMonth & "_" & $yr)
+    if dy.isSome:
+      return dy
+    let dstar = tryKey(preface & $dayOfMonth & "_*")
+    if dstar.isSome:
+      return dstar
+    let short = shortDayName(dayOfMonth)
+    if short.len > 0:
+      var tier = 10
+      while tier >= 2:
+        if ctx.hearts >= tier:
+          # Vanilla pairs these two lookups with ?? inside one expression
+          # (NPC.cs:4061); expand to explicit unwrapping because Nim has no
+          # null-coalescing operator.
+          let tYear = tryKey(preface & short & $tier & "_" & $yr)
+          if tYear.isSome:
+            return tYear
+          let tPlain = tryKey(preface & short & $tier)
+          if tPlain.isSome:
+            return tPlain
+        dec tier, 2
+      let base = tryKey(preface & short)
+      if base.isSome:
+        let promoted = tryKey(preface & short & "_" & $yr)
+        return if promoted.isSome: promoted else: base
+    none(string)
+
+  var found = if ctx.season.len > 0: tryLadder(ctx.season & "_") else: none(string)
   if found.isNone:
-    found = tryKey(dayKey)
-  var tier = 2
-  while found.isNone and ctx.hearts >= tier:
-    found = tryKey(ctx.locationName & "_" & $tier)
-    inc tier
+    found = tryLadder("")
+  # Movement-triggered seam (checkForNewCurrentDialogue, NPC.cs:3938-3950):
+  # coordinate -> location_dayShort -> heart-tier suffixes -> bare location.
+  # Deferred contexts never reach here on real dumps, but hand-authored
+  # placeholders and future event overlays still route through it.
+  if found.isNone:
+    found = tryKey(ctx.locationName & "_" & $ctx.tileX & "_" & $ctx.tileY)
+  if found.isNone:
+    found = tryKey(ctx.locationName & "_" & shortDayName(dayOfMonth))
+  if found.isNone:
+    var tier = 2
+    while found.isNone and ctx.hearts >= tier:
+      found = tryKey(ctx.locationName & "_" & $tier)
+      inc tier
   if found.isNone:
     found = tryKey(ctx.locationName)
   if found.isNone:

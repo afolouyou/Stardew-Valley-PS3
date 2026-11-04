@@ -418,6 +418,12 @@ proc talkToNpc(index: int) =
     daysPlayed: uint32((gWorld.state.date.year - 1) * 112 +
                        (ord(gWorld.state.date.season)) * 28 +
                        gWorld.state.date.day),
+    # season/year drive the tryToRetrieveDialogue ladder in sim/dialogue
+    # (NPC.cs:3881-3884, 4038-4075): the season-prefixed pass runs first,
+    # then the bare pass. getSeasonKey stringifies lowercase (Utility.cs:
+    # 1676-1686), which is exactly what seasonName returns.
+    season: seasonName(gWorld.state.date.season),
+    year: gWorld.state.date.year,
     uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
   let resolved = resolveLine(gDialogues.getOrDefault(name), ctx,
                              gWorld.state.date.day)

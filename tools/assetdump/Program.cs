@@ -161,8 +161,11 @@ internal static class Program
             // heights ahead of time. Size.X must be 16 for the 4-direction
             // idle layout scene.nim emits (baseX in {0,16,32,48}); anything
             // else is skipped with a warning rather than producing garbage UVs.
-            int cellWidth = data.Size?.X ?? 16;
-            int cellHeight = data.Size?.Y ?? 32;
+            // Size is a non-nullable Point struct defaulting to (16, 32) in
+            // CharacterData.cs:203, so the ?. operator does not apply; read it
+            // directly and let the guard below catch genuine overrides.
+            int cellWidth = data.Size.X;
+            int cellHeight = data.Size.Y;
             if (cellWidth != 16 || cellHeight != 32)
             {
                 Console.WriteLine($"skipping {pair.Key}: non-standard cell size {cellWidth}x{cellHeight}");
