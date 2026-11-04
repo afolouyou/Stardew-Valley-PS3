@@ -111,6 +111,15 @@ internal static class Program
         // spritePath/portraitPath/schedules/atlasRows).
         var allCharacters = content.Load<Dictionary<string, CharacterData>>("Data/Characters");
         var townCharacters = new List<object>();
+        // Wave 2 social core: Characters/Dialogue/<Name> carries the same
+        // Dictionary<string,string> shape as schedules (NPC.cs:438-472), so we
+        // clone the schedule extraction pattern verbatim. Keys are vanilla's
+        // location_dayShort / location_x_y / $neutral forms; values keep their
+        // || candidate lists and %token/@/$h markers untouched because the
+        // runtime resolver (sim/dialogue.resolveLine) strips them at display
+        // time. Collected in the same Ordinal order as townCharacters so spawn
+        // index i addresses the i-th entry in both files.
+        var townDialogues = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         int atlasRowCursor = 0;
         foreach (var pair in allCharacters.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
@@ -130,6 +139,22 @@ internal static class Program
             {
                 Console.WriteLine($"schedule missing for {pair.Key}; spawning without movement");
             }
+            // Dialogue extraction mirrors the schedule block: same XNB type,
+            // same best-effort contract. A missing Characters/Dialogue/<Name>
+            // means the NPC simply has no authored lines yet, which
+            // resolveLine handles by returning none so talkToNpc falls back to
+            // its HUD notice instead of showing an empty box.
+            Dictionary<string, string>? dialogue = null;
+            try
+            {
+                dialogue = content.Load<Dictionary<string, string>>("Characters/Dialogue/" + pair.Key);
+            }
+            catch (ContentLoadException)
+            {
+                Console.WriteLine($"dialogue missing for {pair.Key}; runtime keeps placeholder");
+            }
+            if (dialogue is not null && dialogue.Count > 0)
+                townDialogues[pair.Key] = dialogue;
             // Every Town character occupies Size.Y rows of cells stacked
             // vertically in the sheet; we record the row count so the facade
             // can compute cumulative pixel offsets without knowing real sheet
@@ -171,6 +196,14 @@ internal static class Program
         File.WriteAllText(Path.Combine(output, "data", "characters.json"),
             JsonSerializer.Serialize(townCharacters, Indented));
         Console.WriteLine($"characters: {townCharacters.Count} Town NPCs -> data/characters.json");
+        // Nested-per-NPC shape (Dictionary<string, Dictionary<string, string>>)
+        // so the runtime loader can deserialize straight into gDialogues without
+        // a second pass. Empty dict means no Town NPC had authored dialogue yet;
+        // we still write the file so boot logic distinguishes "dump ran but had
+        // nothing" from "dump never ran".
+        File.WriteAllText(Path.Combine(output, "data", "dialogues.json"),
+            JsonSerializer.Serialize(townDialogues, Indented));
+        Console.WriteLine($"dialogues: {townDialogues.Count} Town NPCs with lines -> data/dialogues.json");
 
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
         {

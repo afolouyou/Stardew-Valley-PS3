@@ -1002,25 +1002,32 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     sdvLog("save parsed")
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
-    # Wave 2 social core: hand-authored placeholder dialogue tables until
-    # tools/assetdump extracts the real Characters/Dialogue/<Name> payloads.
-    # Shapes match vanilla's Dictionary<string,string> (NPC.cs:438-472): keys
-    # are location_dayShort / location_x_y / $neutral, values carry || candidate
-    # lists and %token/@ substitutions resolved by sim/dialogue.resolveLine.
-    gDialogues["Lewis"] = {
-      "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
-      "Town_Mon": "The museum could use a new donation.$h",
-      "Town_Tue": "My back ${hurts^aches}$ something fierce.",
-      "Town_16_10": "Mind watching where you step near my office?$u"
-    }.toTable
-    gDialogues["Pierre"] = {
-      "$neutral": "Need any seeds today, @?||Our stock is fresh every morning.",
-      "SeedShop_Mon": "Spring planting starts soon - parsnips are reliable."
-    }.toTable
-    gDialogues["Marnie"] = {
-      "$neutral": "Hello dear. The animals send their regards.",
-      "Town_Wed": "If you find a duck wandering loose, bring her home."
-    }.toTable
+    # Wave 2 social core: try loading real dialogue from dialogues.json first;
+    # fall back to hand-authored placeholders when the asset dump has not been
+    # run yet (or produced an empty table). Either way gDialogues ends up as
+    # Table[string, Table[string, string]] keyed by NPC name, shaped like
+    # vanilla's Characters/Dialogue/<Name> payload (NPC.cs:438-472).
+    let loadedDialogues = loadDialogues(AssetRoot & "/data/dialogues.json")
+    if loadedDialogues.len > 0:
+      gDialogues = loadedDialogues
+      sdvLog(("dialogues loaded: " & $loadedDialogues.len & " NPCs").cstring)
+    else:
+      # Hand-authored placeholders so Town still speaks before the dump runs.
+      gDialogues["Lewis"] = {
+        "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
+        "Town_Mon": "The museum could use a new donation.$h",
+        "Town_Tue": "My back ${hurts^aches}$ something fierce.",
+        "Town_16_10": "Mind watching where you step near my office?$u"
+      }.toTable
+      gDialogues["Pierre"] = {
+        "$neutral": "Need any seeds today, @?||Our stock is fresh every morning.",
+        "SeedShop_Mon": "Spring planting starts soon - parsnips are reliable."
+      }.toTable
+      gDialogues["Marnie"] = {
+        "$neutral": "Hello dear. The animals send their regards.",
+        "Town_Wed": "If you find a duck wandering loose, bring her home."
+      }.toTable
+      sdvLog("dialogues: using built-in placeholders")
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
     sdvLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")

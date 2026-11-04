@@ -290,6 +290,33 @@ proc loadObjects*(path: string): Table[string, ObjectData] =
   for key, node in root:
     result[key] = parseObject(key, node)
 
+proc loadDialogues*(path: string): Table[string, Table[string, string]] =
+  ## dialogues.json is optional at runtime: an install without it keeps the
+  ## hand-authored placeholders booted by ps3_main.nim, exactly like a missing
+  ## Characters/Dialogue/<Name> XNB leaves vanilla's NPC on its $neutral row.
+  ## Shape is the nested Dictionary<string, Dictionary<string, string>> emitted
+  ## by tools/assetdump for Characters/Dialogue/<Name> payloads (NPC.cs:438-472);
+  ## inner keys are location_dayShort / location_x_y / $neutral forms whose raw
+  ## markers (|| candidates, %tokens, $h/$u mood codes, ${male^female}$ blocks)
+  ## stay untouched because sim/dialogue.resolveLine strips them at display time.
+  result = initTable[string, Table[string, string]]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "dialogues must be an object: " & path)
+  for npcName, npcNode in root:
+    if npcNode.kind != JObject:
+      continue
+    var lines = initTable[string, string]()
+    for key, value in npcNode:
+      if value.kind == JString:
+        lines[key] = value.getStr
+    if lines.len > 0:
+      result[npcName] = lines
+
 proc loadContent*(dataDirectory: string): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")
