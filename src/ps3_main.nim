@@ -76,6 +76,11 @@ var
   # resolver falls back to $neutral when a contextual key is missing, exactly
   # as loadCurrentDialogue does (NPC.cs:3940-3950).
   gDialogues: Table[string, Table[string, string]]
+  # Wave 3 weather seam: flat Characters/Dialogue/rainy payload keyed by NPC
+  # name (loadCurrentDialogue consults it before the season/bare ladder when
+  # isRaining && NextBool, NPC.cs:3868-3880). Empty table disables the override
+  # entirely, matching a missing rainy.xnb in vanilla.
+  gRainyLines: Table[string, string]
   gLocation = locationFarm
   gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
@@ -424,9 +429,15 @@ proc talkToNpc(index: int) =
     # 1676-1686), which is exactly what seasonName returns.
     season: seasonName(gWorld.state.date.season),
     year: gWorld.state.date.year,
+    # Rainy override (NPC.cs:3868-3880): the resolver rolls NextBool with the
+    # same day-seeded RNG, so only isRaining needs threading here; npcName lets
+    # it look up this villager in the flat rainy table and apply the
+    # Krobus-on-Friday exclusion.
+    npcName: name,
+    rainy: gWorld.state.isRaining,
     uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
   let resolved = resolveLine(gDialogues.getOrDefault(name), ctx,
-                             gWorld.state.date.day)
+                             gWorld.state.date.day, gRainyLines)
   if resolved.isSome:
     gDialogueText = resolved.get
     gDialogueCharsShown = 0
@@ -1034,6 +1045,11 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         "Town_Wed": "If you find a duck wandering loose, bring her home."
       }.toTable
       sdvLog("dialogues: using built-in placeholders")
+    # Wave 3 weather seam: load the flat rainy payload. Optional like every
+    # other dump artifact; an empty table disables the override entirely,
+    # matching a missing Characters/Dialogue/rainy XNB in vanilla.
+    gRainyLines = loadRainyDialogue(AssetRoot & "/data/rainy.json")
+    sdvLog(("rainy dialogue loaded: " & $gRainyLines.len & " NPCs").cstring)
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
     sdvLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")

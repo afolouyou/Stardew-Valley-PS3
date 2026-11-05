@@ -317,6 +317,26 @@ proc loadDialogues*(path: string): Table[string, Table[string, string]] =
     if lines.len > 0:
       result[npcName] = lines
 
+proc loadRainyDialogue*(path: string): Table[string, string] =
+  ## rainy.json is optional at runtime: an install without it simply never
+  ## triggers the rain override, exactly like a missing Characters/Dialogue/
+  ## rainy XNB leaves vanilla's NPC on its regular ladder (NPC.cs:3874-3879
+  ## treats a null return as "fall through"). Shape is the flat
+  ## Dictionary<string,string> keyed by NPC name emitted by tools/assetdump;
+  ## values keep their raw $h#$e# markers because sim/dialogue.resolveLine
+  ## strips them at display time.
+  result = initTable[string, string]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "rainy dialogue must be an object: " & path)
+  for npcName, value in root:
+    if value.kind == JString:
+      result[npcName] = value.getStr
+
 proc loadContent*(dataDirectory: string): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")

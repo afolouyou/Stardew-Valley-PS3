@@ -7,15 +7,19 @@
 ##
 ## Vanilla selection order in loadCurrentDialogue (NPC.cs:3608):
 ##   1. Special contexts (green rain, festival, birthday, wedding) - deferred.
-##   2. Rainy-day override from Characters/Dialogue/rainy:<Name> - deferred
-##      until weather lands (Wave 3); we accept an optional rainyDict but
-##      ignore it when nil so the call site stays uniform.
-##   3. Location+coordinate key "<Location>_<x>_<y>", then "<Location>_<dayShort>",
-##      then heart-tier suffixes (_2/_3...) while hearts >= 2, then plain
-##      "<Location>" (NPC.cs:3920-3950).
-##   4. Fallback "$neutral" (Dialogue.cs:11).
-## The port implements step 3 + 4 today; steps 1-2 are stubs returning none so
-## the seam is explicit rather than implicit.
+##   2. Rainy-day override from Characters/Dialogue/rainy:<Name>, gated on
+##      Game1.isRaining && random.NextBool() inside valley context, with
+##      exclusion guards for Krobus-on-Friday, Penny-with-pamHouseUpgrade and
+##      Emily-in-fall-day-15 (NPC.cs:3868-3880). Implemented here via the
+##      separate rainyLines table; the two mail-gated guards stay deferred
+##      because mailReceived does not exist in the port yet, and the seam is
+##      documented at each skip site rather than silently omitted.
+##   3. Season-prefixed pass then bare pass through tryToRetrieveDialogue's
+##      ladder (NPC.cs:3881-3884, 4012-4075): <dayOfMonth>[_<year>|_*] ->
+##      <shortDay><tier>[_<year]> -> <shortDay>, year clamped to 2.
+##   4. Movement-triggered seam (checkForNewCurrentDialogue, NPC.cs:3938-3950):
+##      coordinate -> location_dayShort -> heart-tier suffixes -> bare location.
+##   5. Fallback "$neutral" (Dialogue.cs:11).
 ##
 ## Raw-string grammar handled here (Dialogue.cs:12-110 constants):
 ##   ||           multiple candidate lines; pick one by day-seeded RNG
@@ -50,6 +54,14 @@ type
                              ## season-prefixed pass.
     year*: int               ## Game1.year, clamped to 2 inside tryLadder so a
                              ## year-3 save reuses year-2 lines verbatim.
+    npcName*: string         ## Internal character name ("Lewis", "Pierre").
+                             ## Only consulted when rainy = true; empty or
+                             ## absent rows fall through to the ladder exactly
+                             ## like a null TryGetDialogue return (NPC.cs:3875).
+    rainy*: bool             ## Game1.isRaining && random.NextBool() gate from
+                             ## loadCurrentDialogue (NPC.cs:3868). The caller
+                             ## rolls NextBool with the same day-seeded RNG so
+                             ## the override stays deterministic across reloads.
 
 const
   NeutralKey* = "$neutral"
@@ -128,12 +140,21 @@ proc pickCandidate(candidates: seq[string], rng: var Rand): string =
   candidates[rng.rand(candidates.len - 1)].strip
 
 proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
-                  dayOfMonth: int): Option[string] =
+                  dayOfMonth: int,
+                  rainyLines: Table[string, string] = initTable[string, string]()
+                 ): Option[string] =
   ## Pick today's display line for one NPC. Returns none only when the
   ## dictionary has neither a contextual nor a $neutral entry, letting the
-  ## caller fall back to its own greeting notice.
-  if dialogues.len == 0:
-    return none(string)
+  ## caller fall back to its own greeting notice. rainyLines is the flat
+  ## Characters/Dialogue/rainy payload keyed by NPC name; it defaults to empty
+  ## so every existing call site (host tests included) keeps compiling without
+  ## threading a second table through unchanged code paths.
+  # Note: the empty-dictionary guard lives AFTER the rainy override below,
+  # because loadCurrentDialogue consults Characters/Dialogue/rainy
+  # independently of whether the per-NPC sheet has any usable key (NPC.cs:
+  # 3868). A villager with no regular rows still speaks in the rain when
+  # rainy:<Name> exists, so short-circuiting on len==0 first would silence
+  # them permanently on wet mornings.
   # Day-seeded RNG mirroring Utility.CreateDaySaveRandom(DaysPlayed*77,
   # 2f + defaultPosition.X*77f, defaultPosition.Y*777f) from
   # loadCurrentDialogue (NPC.cs:3613). The port approximates the float seeds
@@ -145,6 +166,18 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     (ctx.tileY * 777) xor
     int(ctx.uniqueIDForThisGame and 0xFFFF_FFFF'u64))
 
+  # Post-processing shared by every branch that returns early (the rainy
+  # override below) or falls out of the ladder at the bottom: gender block
+  # first so the chosen half participates in token substitution, then %tokens,
+  # then strip mood codes last so $neutral inside a candidate survives
+  # selection.
+  proc finish(raw: string): string =
+    let gendered = applyGenderBlock(raw, ctx.female)
+    let substituted = substituteTokens(gendered, ctx.playerName,
+                                       ctx.farmName,
+                                       timeBucket(ctx.timeOfDay))
+    stripCodes(substituted)
+
   # Each lookup may hold a "||" candidate list chosen by the day-seeded RNG.
   proc tryKey(key: string): Option[string] =
     if not dialogues.hasKey(key):
@@ -155,6 +188,37 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     if picked.len == 0:
       return none(string)
     some(picked)
+
+  # Rainy-day override (NPC.cs:3868-3880): fires before the season/bare ladder
+  # when Game1.isRaining && random.NextBool() inside valley context. Exclusion
+  # guards implemented here:
+  #   - Krobus on Friday (pure calendar math, NPC.cs:3868 condition)
+  # Deferred guards (mailReceived does not exist in the port yet):
+  #   - Penny with pamHouseUpgrade mail flag
+  #   - Emily in Fall day 15
+  # When the override hits, we look up ctx.npcName in rainyLines (the flat
+  # Dictionary<string,string> keyed by character name); a missing row falls
+  # through to the regular ladder exactly like vanilla's null TryGetDialogue
+  # return (NPC.cs:3875).
+  if ctx.rainy and rng.rand(1) == 1:
+    # Krobus-on-Friday exclusion (NPC.cs:3868).
+    let fridayExcluded = ctx.npcName == "Krobus" and
+                         shortDayName(dayOfMonth) == "Fri"
+    # Penny-pamHouseUpgrade and Emily-fall-15 guards deferred: the port has
+    # no mailReceived set, so these conditions cannot be evaluated. When that
+    # system lands, add them here alongside the krobus check.
+    if not fridayExcluded and ctx.npcName.len > 0 and
+       rainyLines.hasKey(ctx.npcName):
+      let parts = rainyLines[ctx.npcName].split("||")
+      let picked = pickCandidate(parts, rng)
+      if picked.len > 0:
+        return some(finish(picked))
+
+  # Empty-dictionary guard, positioned after the rainy override on purpose:
+  # with no regular rows AND no rain line there is nothing to say, so callers
+  # fall back to their own notice (pre-modal showActionNotice behavior).
+  if dialogues.len == 0:
+    return none(string)
 
   # Vanilla's daily greeting runs tryToRetrieveDialogue twice from
   # loadCurrentDialogue (NPC.cs:3881-3884): once with preface =
@@ -225,10 +289,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   if found.isNone:
     return none(string)
 
-  # Post-processing pipeline shared by every branch: gender block first (so
-  # the chosen half participates in token substitution), then %tokens, then
-  # strip mood codes last so $neutral inside a candidate survives selection.
-  let gendered = applyGenderBlock(found.get, ctx.female)
-  let substituted = substituteTokens(gendered, ctx.playerName,
-                                     ctx.farmName, timeBucket(ctx.timeOfDay))
-  some(stripCodes(substituted))
+  # Shared post-processing: gender block first so the chosen half participates
+  # in token substitution, then %tokens, then strip mood codes last so $neutral
+  # inside a candidate survives selection.
+  some(finish(found.get))

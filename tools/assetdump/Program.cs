@@ -207,6 +207,24 @@ internal static class Program
         File.WriteAllText(Path.Combine(output, "data", "dialogues.json"),
             JsonSerializer.Serialize(townDialogues, Indented));
         Console.WriteLine($"dialogues: {townDialogues.Count} Town NPCs with lines -> data/dialogues.json");
+        // Wave 3 weather seam: Characters/Dialogue/rainy is one flat
+        // Dictionary<string,string> keyed by NPC name (probed against the real
+        // XNB: 30 entries, values keep their $h#$e# markers because the runtime
+        // resolver strips them at display time). loadCurrentDialogue consults it
+        // before the season/bare ladder when Game1.isRaining && random.NextBool()
+        // (NPC.cs:3868-3880); missing rows fall through exactly like a per-NPC
+        // sheet lacking the day key.
+        try
+        {
+            var rainy = content.Load<Dictionary<string, string>>("Characters/Dialogue/rainy");
+            File.WriteAllText(Path.Combine(output, "data", "rainy.json"),
+                JsonSerializer.Serialize(rainy, Indented));
+            Console.WriteLine($"rainy dialogue: {rainy.Count} NPCs -> data/rainy.json");
+        }
+        catch (ContentLoadException)
+        {
+            Console.WriteLine("rainy dialogue missing; runtime skips the rain override");
+        }
 
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
         {

@@ -980,6 +980,196 @@ suite "daily dialogue resolution":
     let empty = initTable[string, string]()
     check resolveLine(empty, ctxBase, dayOfMonth = 1).isNone
 
+suite "rainy-day dialogue override":
+  ## Exercises the NPC.cs:3868-3880 seam in sim/dialogue.resolveLine: when
+  ## Game1.isRaining && random.NextBool() fires inside valley context, the flat
+  ## Characters/Dialogue/rainy payload keyed by NPC name is consulted BEFORE
+  ## the season/bare ladder; a missing row falls through like vanilla's null
+  ## TryGetDialogue return. The NextBool roll shares the day-seeded RNG, so
+  ## which villagers get rain lines on a given morning depends only on the
+  ## seed components - deterministic across reloads for identical context.
+  let lewisRegular = {
+    "Mon": "The museum could use a new donation.$h",
+    "$neutral": "Morning, @. The valley looks peaceful today."
+  }.toTable
+  let rainyLines = {
+    "Lewis": "Hi there, @. Taking a break?#$e#I hope the river doesn't overflow...$s",
+    "Pierre": "Rain keeps most folks indoors today.||Business is slow but steady.",
+    # Krobus carries a rainy row too, purely to prove the Friday exclusion wins
+    # over table presence (NPC.cs:3868 excludes him on Fridays regardless).
+    "Krobus": "You shouldn't be out in this weather."
+  }.toTable
+  proc baseCtx(npc: string, rainy: bool, tileX, tileY: int,
+               daysPlayed: uint32): DialogueContext =
+    DialogueContext(
+      playerName: "Fisher", farmName: "Sunrise",
+      female: false, timeOfDay: 900, locationName: "Town",
+      tileX: tileX, tileY: tileY, hearts: 0,
+      daysPlayed: daysPlayed, uniqueIDForThisGame: 1234567'u64,
+      season: "spring", year: 1,
+      npcName: npc, rainy: rainy)
+
+  test "dry days never consult the rainy table":
+    # isRaining=false must behave identically with and without a rainy payload:
+    # Lewis lands on his bare Mon row either way.
+    let dryWithTable = resolveLine(lewisRegular,
+      baseCtx("Lewis", rainy = false, tileX = 40, tileY = 40, daysPlayed = 8'u32),
+      dayOfMonth = 8, rainyLines)
+    let dryWithoutTable = resolveLine(lewisRegular,
+      baseCtx("Lewis", rainy = false, tileX = 40, tileY = 40, daysPlayed = 8'u32),
+      dayOfMonth = 8)
+    check dryWithTable.isSome and dryWithoutTable.isSome
+    check dryWithTable.get == dryWithoutTable.get
+    check dryWithTable.get == "The museum could use a new donation."
+
+  test "wet days swap in the rainy line whenever the seeded coin flip hits":
+    # Sweep seeds until one rolls heads: that save must show the rainy text
+    # with #$e#/$s markers stripped and @ substituted, proving the override
+    # runs the same finish pipeline as the ladder. Then sweep for tails: same
+    # inputs minus the flip must land on the regular Mon row.
+    var sawRain, sawDry = false
+    for salt in 0 ..< 64:
+      let wet = resolveLine(lewisRegular,
+        baseCtx("Lewis", rainy = true, tileX = 40 + salt, tileY = 40,
+                daysPlayed = 8'u32),
+        dayOfMonth = 8, rainyLines)
+      if wet.isSome and wet.get.startsWith("Hi there, Fisher"):
+        check "@" notin wet.get
+        check "#$e#" notin wet.get
+        sawRain = true
+        break
+    for salt in 0 ..< 64:
+      let dry = resolveLine(lewisRegular,
+        baseCtx("Lewis", rainy = true, tileX = 40 + salt, tileY = 40,
+                daysPlayed = 8'u32),
+        dayOfMonth = 8, rainyLines)
+      if dry.isSome and dry.get == "The museum could use a new donation.":
+        sawDry = true
+        break
+    check sawRain   # the coin flip does fire for some seeds...
+    check sawDry    # ...and stays tails for others, exactly like NextBool.
+
+  test "same context replays the same side of the coin after a reload":
+    # Determinism guard: two resolutions with byte-identical inputs must agree,
+    # which is what lets a save written mid-rainy-morning reopen with the same
+    # greeting instead of flickering between rain and sun lines.
+    let a = resolveLine(lewisRegular,
+      baseCtx("Lewis", rainy = true, tileX = 43, tileY = 41, daysPlayed = 8'u32),
+      dayOfMonth = 8, rainyLines)
+    let b = resolveLine(lewisRegular,
+      baseCtx("Lewis", rainy = true, tileX = 43, tileY = 41, daysPlayed = 8'u32),
+      dayOfMonth = 8, rainyLines)
+    check a.isSome and b.isSome
+    check a.get == b.get
+
+  test "a villager with no rainy row falls through to the ladder":
+    # Marnie-style absence: rainy=true, coin may hit, but the table lacks her
+    # key, so resolution continues into the normal season/bare pass instead of
+    # returning none or an empty box (NPC.cs:3875 treats null as fall-through).
+    # Her regular sheet deliberately carries only $neutral plus a Wed row that
+    # day 8 (Mon) cannot match, so every seed must land on the neutral line --
+    # sharing lewisRegular here would instead hit its Mon row for all seeds and
+    # mask the fall-through path entirely.
+    let marnieRegular = {
+      "$neutral": "Hello dear. The animals send their regards.",
+      "Wed": "If you find a duck wandering loose, bring her home."
+    }.toTable
+    var fellThrough = false
+    for salt in 0 ..< 64:
+      let line = resolveLine(marnieRegular,
+        baseCtx("Marnie", rainy = true, tileX = 40 + salt, tileY = 40,
+                daysPlayed = 8'u32),
+        dayOfMonth = 8, rainyLines)
+      if line.isSome and line.get == "Hello dear. The animals send their regards.":
+        fellThrough = true
+        break
+    check fellThrough
+
+  test "Krobus keeps his regular lines on Fridays even in the rain":
+    # Exclusion guard (NPC.cs:3868): Krobus-on-Friday never takes the rainy
+    # branch. Day 6 % 7 == 6 => Sat in the Sun-first table; day 5 => Fri. Give
+    # him a regular Friday row plus his rainy row and assert no seed ever
+    # surfaces the rainy text on that weekday.
+    let krobusRegular = {"Fri": "The darkness is quiet tonight."}.toTable
+    for salt in 0 ..< 64:
+      let line = resolveLine(krobusRegular,
+        baseCtx("Krobus", rainy = true, tileX = 40 + salt, tileY = 40,
+                daysPlayed = 8'u32),
+        dayOfMonth = 5, rainyLines)
+      check line.isSome
+      check line.get != "You shouldn't be out in this weather."
+
+  test "multi-candidate rainy rows split || before the pick":
+    # Pierre's rainy value carries two candidates; whichever seed wins must
+    # display exactly one of them fully processed, never the raw || form.
+    var sawOne = false
+    for salt in 0 ..< 64:
+      let line = resolveLine(initTable[string, string](),
+        baseCtx("Pierre", rainy = true, tileX = 40 + salt, tileY = 40,
+                daysPlayed = 8'u32),
+        dayOfMonth = 8, rainyLines)
+      if line.isSome:
+        check "||" notin line.get
+        sawOne = true
+        break
+    # Empty regular dict + no $neutral means every miss collapses to none;
+    # any Some here can only have come from the rainy branch itself.
+    check sawOne
+
+suite "weather forecast roll":
+  ## Exercises model.rollWeatherForecast / applyWeatherForNewDay against
+  ## getWeatherModificationsForDate's deterministic anchors (Game1.cs:
+  ## 8789-8830): day 1 or <=4 days played forces Sun, third day of play
+  ## forces Rain, summer day%13==0 forces Storm. The stochastic tail lives in
+  ## Data/LocationContexts WeatherConditions and is deferred to Wave 3 with
+  ## that dump, so every other day inherits the passed-in default.
+  test "fresh game wakes up sunny through day four":
+    var state = initGameSave()
+    check state.weatherForTomorrow == "Sun"
+    check not state.isRaining
+    # Sleeping into day 2: still within the <=4 grace window.
+    state.advanceToNextDay()
+    check state.date.day == 2
+    check state.weatherForTomorrow == "Sun"
+    check not state.isRaining
+
+  test "third day of play always rains":
+    # Matches Game1.cs:8797-8800: stats.DaysPlayed == 3 hard-forces "Rain"
+    # regardless of season, overriding the early-game Sun guard.
+    var state = initGameSave()
+    state.advanceToNextDay()   # -> spring 2, forecast rolled to Sun
+    state.advanceToNextDay()   # -> spring 3: today's sky comes from yesterday's
+                               #    forecast... wait, the Rain anchor applies to
+                               #    tomorrow's roll while playing day 3, so the
+                               #    wet morning lands on day 4 below.
+    check not state.isRaining
+    state.advanceToNextDay()   # -> spring 4: forecast was Rain
+    check state.isRaining
+    # And the following day returns to clear unless another anchor hits.
+    state.advanceToNextDay()   # -> spring 5
+    check not state.isRaining
+
+  test "summer storms strike every thirteenth":
+    # Game1.cs:8805-8808: Summer && dayOfMonth % 13 == 0 forces Storm, which
+    # LocationWeather maps to IsRaining && IsLightning (we collapse both into
+    # isRaining until lightning visuals land).
+    var state = initGameSave()
+    # Walk to summer 13 the cheap way: set the date directly, then sleep once
+    # so the storm forecast (rolled while entering day 13) becomes tomorrow.
+    state.date = initGameDate(12, Summer, 1)
+    state.weatherForTomorrow = "Sun"
+    state.advanceToNextDay()   # -> summer 13; forecast rolled at day 13 => Storm
+    state.advanceToNextDay()   # -> summer 14: sky comes from the Storm forecast
+    check state.isRaining
+
+  test "winter and fall inherit the default outside the anchors":
+    var state = initGameSave()
+    state.date = initGameDate(10, Winter, 2)
+    state.weatherForTomorrow = "Snow"
+    state.advanceToNextDay()   # -> winter 11 year 2: no anchor matches
+    check state.weatherForTomorrow == "Sun"
+    check not state.isRaining
+
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":
     ## Regression guard: nimble test only builds tests/all.nim, which imports

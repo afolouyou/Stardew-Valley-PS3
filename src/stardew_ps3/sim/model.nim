@@ -73,6 +73,15 @@ type
     ## absent (a brand-new save has no entries). Sync writes back only the
     ## typed fields listed above and leaves unknown nodes untouched.
     friendships*: Table[string, FriendshipState]
+    ## Wave 3 weather seam. Vanilla keeps these on Game1 statics rebuilt daily
+    ## by UpdateWeatherForNewDay -> LocationWeather.UpdateDailyWeather
+    ## (Game1.cs:8832-8875); the port stores them in the save so a reload mid-
+    ## day reopens with the same sky. weatherForTomorrow holds the forecast
+    ## string ("Sun"/"Rain"/"Storm"/"Snow"/"Wind"/"GreenRain"/"Festival") that
+    ## becomes tomorrow's Weather; isRaining is today's resolved flag consumed
+    ## by the rainy-dialogue override (NPC.cs:3868-3880).
+    weatherForTomorrow*: string
+    isRaining*: bool
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
@@ -92,6 +101,11 @@ proc initGameSave*(): GameSave =
   result.farmer.hairColor = 0x592717'u32
   result.farmer.inventory = initInventory(36)
   result.friendships = initTable[string, FriendshipState]()
+  # Fresh saves always wake up under clear skies: Game1.newGame seeds
+  # weatherForTomorrow = "Sun" (Game1.cs:3171) and the day-1 guard in
+  # getWeatherModificationsForDate keeps it that way through day 4.
+  result.weatherForTomorrow = "Sun"
+  result.isRaining = false
 
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack
@@ -105,10 +119,48 @@ proc sellShippingBin*(state: var GameSave): int64 =
   state.farmer.money += result
   state.shippingBin.setLen(0)
 
+proc daysPlayedFromDate(date: GameDate): int =
+  ## Same derivation talkToNpc uses for the dialogue seed: year*112 + season*
+  ## 28 + day, with year 1 starting at 0 so spring-1 of year 1 is day 1.
+  (date.year - 1) * 112 + ord(date.season) * 28 + date.day
+
+proc rollWeatherForecast(date: GameDate, defaultWeather: string): string =
+  ## Reproduces getWeatherModificationsForDate's deterministic anchors exactly
+  ## (Game1.cs:8789-8830). The stochastic tail lives in Data/LocationContexts
+  ## WeatherConditions and is deferred to Wave 3 alongside that dump; until
+  ## then every other day inherits whatever forecast was already set.
+  let played = daysPlayedFromDate(date)
+  result = defaultWeather
+  if date.day == 1 or played <= 4:
+    result = "Sun"
+  if played == 3:
+    result = "Rain"
+  if date.season == Summer and date.day mod 13 == 0:
+    result = "Storm"
+
+proc applyWeatherForNewDay(state: var GameSave) =
+  ## LocationWeather.InitializeDayWeather + UpdateDailyWeather's switch
+  ## (StardewValley.Network/LocationWeather.cs:96-158): today's sky comes from
+  ## yesterday's forecast, then the forecast resets to Sun before the next roll.
+  case state.weatherForTomorrow
+  of "Rain", "Storm":
+    state.isRaining = true
+  else:
+    state.isRaining = false
+  # Roll tomorrow AFTER resolving today's sky from yesterday's forecast,
+  # matching _newDayAfterFade -> UpdateWeatherForNewDay ordering where
+  # ApplyWeatherForNewDay consumes the old field and UpdateDailyWeather writes
+  # the new one into netWorldState (Game1.cs:8834-8851).
+  state.weatherForTomorrow = rollWeatherForecast(state.date, "Sun")
+
 proc advanceToNextDay*(state: var GameSave) =
   ## MVP new-day order: increment date, sell shipped items, clear bin, then
   ## run location DayUpdate (crops consume water), reset daily social flags.
   state.date.advanceDay()
+  # Wave 3 weather seam: resolve today's sky from yesterday's forecast and
+  ## roll the next one before crops read moisture (vanilla applies weather
+  ## inside _newDayAfterFade ahead of location DayUpdate, Game1.cs:7800+).
+  state.applyWeatherForNewDay()
   discard state.sellShippingBin()
   state.farm.updateDay()
   state.farmer.stamina = state.farmer.maxStamina
