@@ -29,7 +29,16 @@
 ## mailReceived("ccVault") (Game1.cs:12357-12360) which the port lacks, so the
 ## predicate returns false rather than guessing at an accessibility system.
 
-import std/[json, options, streams, strutils, tables]
+# No std/streams here: it drags std/private/osfiles into the generated C,
+# whose copyFile path emits posix_fadvise under `when defined(linux)`, and the
+# PS3 cross-toolchain (--os:linux --cpu:powerpc) has no such syscall in its
+# newlib headers. open()/readAll() come from system.nim like every other
+# sim/content loader; fileExists is imported surgically from oscommon (whose
+# generated TU is fadvise-free) to guard the optional-file contract, because
+# syncio.open raises IOError on an absent path in Nim 2.2.x rather than
+# returning nil like newFileStream would.
+import std/[json, options, strutils, tables]
+from std/private/oscommon import fileExists
 import ./calendar
 
 type
@@ -157,12 +166,16 @@ proc loadFestivals*(path: string): seq[FestivalInfo] =
   ## always false. Shape is the array-of-{id,displayName,locationName,
   ## startTime,endTime} emitted by tools/assetdump's StringBuilder block.
   result = @[]
-  # newFileStream returns nil for a missing path instead of raising like
-  # open()/fmRead does; this is the same optional-file contract loadShops and
-  # loadDialogues follow so a pre-dump install disables the gates silently.
-  let stream = newFileStream(path, fmRead)
-  if stream.isNil:
+  # Optional-file contract matching loadShops/loadDialogues: absent dump
+  # yields empty containers so booting without tools/assetdump output
+  # disables both gates silently. fileExists guards first because
+  # syncio.open raises IOError on an absent path in Nim 2.2.x (verified by
+  # host probe), unlike newFileStream's nil return which we cannot use here
+  # -- std/streams drags posix_fadvise into the generated C and breaks the
+  # PS3 cross-build.
+  if not fileExists(path):
     return
+  let stream = open(path, fmRead)
   defer: stream.close()
   let root = parseJson(stream.readAll())
   if root.kind != JArray:
@@ -189,11 +202,13 @@ proc loadPassiveFestivals*(path: string): Table[string, PassiveFestivalInfo] =
   ## mirror the dynamic-dispatch dump: season (lowercase name), startDay,
   ## endDay, condition (raw query string), mapReplacements (object or null).
   result = initTable[string, PassiveFestivalInfo]()
-  # Same optional-file contract as loadFestivals above: newFileStream returns
-  # nil for a missing path instead of raising like open()/fmRead does.
-  let stream = newFileStream(path, fmRead)
-  if stream.isNil:
+  # Same optional-file contract as loadFestivals above: fileExists guards
+  # first because syncio.open raises IOError on an absent path in Nim 2.2.x,
+  # and std/streams cannot be used here without dragging posix_fadvise into
+  # the generated C and breaking the PS3 cross-build.
+  if not fileExists(path):
     return
+  let stream = open(path, fmRead)
   defer: stream.close()
   let root = parseJson(stream.readAll())
   if root.kind != JObject:
