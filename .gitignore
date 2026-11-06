@@ -11,3 +11,7 @@ debug_start.txt
 # dotnet build output from tools/assetdump
 **/bin/Release/
 **/obj/Release/
+
+# Persistent RPCS3 extraction (moved out of tmpfs per user request)
+rpcs3-extracted/
+build/ps3/run/save.xml.tmp
