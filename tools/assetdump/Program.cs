@@ -13,6 +13,7 @@ using StardewValley.GameData.Crops;
 using StardewValley.GameData.Objects;
 using StardewValley.GameData.Buildings;
 using StardewValley.GameData.Shops;
+using StardewValley.GameData.LocationContexts;
 using xTile;
 using xTile.ObjectModel;
 
@@ -224,6 +225,54 @@ internal static class Program
         catch (ContentLoadException)
         {
             Console.WriteLine("rainy dialogue missing; runtime skips the rain override");
+        }
+
+        // Wave 3 stochastic weather: Data/LocationContexts carries the
+        // declarative WeatherConditions table that replaces the anchor-only
+        // roll in sim/model.nim. System.Text.Json serializes these records as
+        // {} because their members are compiler-generated backing fields with
+        // no public properties (probed against the real XNB), so we emit the
+        // shape by hand via dynamic dispatch on the two known members and keep
+        // only what the runtime evaluator consumes:
+        //   { "<contextId>": { "copyFrom": <location|null>,
+        //                      "conditions": [ {"weather","condition"}, ... ] } }
+        // Condition strings stay verbatim GameStateQuery payloads (comma-
+        // delimited terms, ! prefixes) so sim/weather.nim parses them exactly
+        // like CheckConditionsImpl does (GameStateQuery.cs:2166-2200).
+        {
+            var locCtxs = content.Load<Dictionary<string, LocationContextData>>("Data/LocationContexts");
+            var sb = new StringBuilder();
+            sb.Append('{');
+            bool firstCtx = true;
+            int totalConds = 0;
+            foreach (var pair in locCtxs.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                if (!firstCtx) sb.Append(',');
+                firstCtx = false;
+                sb.Append(JsonSerializer.Serialize(pair.Key)).Append(":{");
+                dynamic d = pair.Value;
+                string? copyFrom = d.CopyWeatherFromLocation;
+                sb.Append("\"copyFrom\":")
+                  .Append(copyFrom is null ? "null" : JsonSerializer.Serialize(copyFrom));
+                sb.Append(",\"conditions\":[");
+                var conds = pair.Value.WeatherConditions;
+                for (int i = 0; i < conds.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    dynamic c = conds[i];
+                    string weather = c.Weather ?? "";
+                    string condition = c.Condition ?? "";
+                    sb.Append('{')
+                      .Append("\"weather\":").Append(JsonSerializer.Serialize(weather))
+                      .Append(",\"condition\":").Append(JsonSerializer.Serialize(condition))
+                      .Append('}');
+                }
+                totalConds += conds.Count;
+                sb.Append("]}");
+            }
+            sb.Append('}');
+            File.WriteAllText(Path.Combine(output, "data", "location_contexts.json"), sb.ToString());
+            Console.WriteLine($"location contexts: {locCtxs.Count} contexts, {totalConds} weather conditions -> data/location_contexts.json");
         }
 
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })

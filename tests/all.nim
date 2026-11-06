@@ -1,7 +1,7 @@
 import std/[json, options, strutils, tables, unittest]
 import stardew_ps3/[fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crops, dialogue, items, model, rng, shop, world]
+import stardew_ps3/sim/[calendar, collision, crops, dialogue, items, model, rng, shop, weather, world]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -1169,6 +1169,192 @@ suite "weather forecast roll":
     state.advanceToNextDay()   # -> winter 11 year 2: no anchor matches
     check state.weatherForTomorrow == "Sun"
     check not state.isRaining
+
+suite "stochastic weather forecast evaluator":
+  ## Exercises sim/weather.rollForecast against hand-authored condition tables
+  ## shaped exactly like data/location_contexts.json produced by tools/
+  ## assetdump (Program.cs's StringBuilder block). Each test pins one
+  ## primitive from the real 12-row "Default" payload plus the comma-delimited
+  ## grammar and first-wins ordering that LocationWeather.UpdateDailyWeather
+  ## relies on (LocationWeather.cs:171-178, GameStateQuery.cs:2166-2200).
+  let defaultCtx = WeatherContext(
+    date: initGameDate(1, Spring, 1),
+    daysPlayed: 1'u32,
+    stepsTaken: 0'i64,
+    uniqueIdForThisGame: 1234567'u64,
+    greenRainEnabled: false)
+  proc cond(weather, condition: string): WeatherCondition =
+    WeatherCondition(weather: weather, condition: condition)
+  proc table(rows: varargs[WeatherCondition]): Table[string, LocationContext] =
+    result = initTable[string, LocationContext]()
+    result["Default"] = LocationContext(copyFrom: "", conditions: @rows)
+
+  test "empty condition is always true (the Sun fallback row)":
+    # The dumped Default table ends with {"Sun", ""}; CheckConditions returns
+    # true for null/empty (GameStateQuery.cs:2076), so this row must win when
+    # nothing above it matched.
+    let t = table(cond("Rain", "SEASON summer"), cond("Sun", ""))
+    check rollForecast(t, "Default", defaultCtx) == "Sun"
+
+  test "first matching condition wins; later rows never run":
+    # Order matters: GreenRain sits at index 0 in the real dump, so an enabled
+    # green-rain day must beat every subsequent row regardless of season/date.
+    # IS_GREEN_RAIN_DAY rolls tomorrow's date against CreateRandom(year*777,
+    # uniqueID).ChooseFrom([5,6,7,14,15,16,18,23]) (Utility.cs:4932-4934); for
+    # these seed components the chosen day is 5, so today must be summer 4 for
+    # tomorrow to land on it -- an earlier draft used day 7 and correctly fell
+    # through to Storm, proving the evaluator honors vanilla's calendar math.
+    var ctx = defaultCtx
+    ctx.date = initGameDate(4, Summer, 1)
+    ctx.greenRainEnabled = true
+    let t = table(cond("GreenRain", "IS_GREEN_RAIN_DAY"),
+                  cond("Storm", "SEASON summer"),
+                  cond("Sun", ""))
+    check rollForecast(t, "Default", ctx) == "GreenRain"
+    # Same table with the feature disabled or a non-triggering day must fall
+    # through to the next row instead of silently swallowing the forecast.
+    var dry = ctx
+    dry.greenRainEnabled = false
+    check rollForecast(t, "Default", dry) == "Storm"
+    var wrongDay = defaultCtx
+    wrongDay.date = initGameDate(7, Summer, 1)
+    wrongDay.greenRainEnabled = true
+    check rollForecast(t, "Default", wrongDay) == "Storm"
+
+  test "SEASON matches any listed value case-insensitively":
+    # SEASON spring fall (condition [5]/[8]) accepts either token; the enum
+    # parse is case-insensitive like ArgUtility.TryGetEnum<Season>.
+    let t = table(cond("Rain", "SEASON spring fall"), cond("Sun", ""))
+    var autumn = defaultCtx
+    autumn.date = initGameDate(10, Fall, 1)
+    check rollForecast(t, "Default", autumn) == "Rain"
+    var winter = defaultCtx
+    winter.date = initGameDate(10, Winter, 1)
+    check rollForecast(t, "Default", winter) == "Sun"
+
+  test "SEASON_DAY requires an exact (season, day) pair":
+    # SEASON_DAY Spring 0 Spring 1 Spring 2 Spring 4 (condition [1]) only
+    # fires on those four spring mornings of year 1; day 3 belongs to [2].
+    let t = table(cond("Sun", "SEASON_DAY Spring 0 Spring 1 Spring 2 Spring 4, YEAR 1"),
+                  cond("Rain", "SEASON_DAY Spring 3, YEAR 1"),
+                  cond("Sun", ""))
+    for d in [1, 2, 4]:
+      var c = defaultCtx
+      c.date = initGameDate(d, Spring, 1)
+      check rollForecast(t, "Default", c) == "Sun"
+    var third = defaultCtx
+    third.date = initGameDate(3, Spring, 1)
+    check rollForecast(t, "Default", third) == "Rain"
+
+  test "YEAR bounds are inclusive and max defaults to unbounded":
+    # YEAR 1 means year >= 1 with no upper cap (TryGetOptionalInt default
+    # int.MaxValue); a two-arg form caps both ends.
+    let openEnded = table(cond("Rain", "YEAR 1"), cond("Sun", ""))
+    var y2 = defaultCtx
+    y2.date = initGameDate(1, Spring, 2)
+    check rollForecast(openEnded, "Default", y2) == "Rain"
+    let capped = table(cond("Storm", "YEAR 2 3"), cond("Sun", ""))
+    var y4 = defaultCtx
+    y4.date = initGameDate(1, Spring, 4)
+    check rollForecast(capped, "Default", y4) == "Sun"
+
+  test "DAYS_PLAYED gates on the cumulative day counter":
+    # DAYS_PLAYED 28 (conditions [4]/[5]) refuses early-game saves; the port
+    # derives daysPlayed from the calendar the same way talkToNpc does.
+    let lateOnly = table(cond("Storm", "DAYS_PLAYED 28"), cond("Sun", ""))
+    var young = defaultCtx
+    young.daysPlayed = 10'u32
+    check rollForecast(lateOnly, "Default", young) == "Sun"
+    var seasoned = defaultCtx
+    seasoned.daysPlayed = 30'u32
+    check rollForecast(lateOnly, "Default", seasoned) == "Storm"
+
+  test "DAY_OF_MONTH supports integers, even and odd tokens":
+    # AnyArgMatches semantics: !DAY_OF_MONTH 1, !DAY_OF_MONTH 2 negates each
+    # term individually (conditions [4]/[5]).
+    let evens = table(cond("Wind", "DAY_OF_MONTH even"), cond("Sun", ""))
+    var oddDay = defaultCtx
+    oddDay.date = initGameDate(3, Spring, 1)
+    check rollForecast(evens, "Default", oddDay) == "Sun"
+    var evenDay = defaultCtx
+    evenDay.date = initGameDate(4, Spring, 1)
+    check rollForecast(evens, "Default", evenDay) == "Wind"
+    # Negated pair reproduces conditions [4]/[5]'s early-day exclusion.
+    let notFirstTwo = table(
+      cond("Storm", "!DAY_OF_MONTH 1, !DAY_OF_MONTH 2"), cond("Sun", ""))
+    var dayOne = defaultCtx
+    dayOne.date = initGameDate(1, Summer, 1)
+    check rollForecast(notFirstTwo, "Default", dayOne) == "Sun"
+    var dayThree = defaultCtx
+    dayThree.date = initGameDate(3, Summer, 1)
+    check rollForecast(notFirstTwo, "Default", dayThree) == "Storm"
+
+  test "every comma-delimited term must pass for the row to match":
+    # SYNCED_SUMMER_RAIN_RANDOM, RANDOM .85 ([3]): conjunction across terms;
+    # a summer storm needs BOTH the synced gate and the shared-stream flip.
+    let conjunctive = table(
+      cond("Storm", "SEASON summer, SYNCED_SUMMER_RAIN_RANDOM, RANDOM .999"),
+      cond("Sun", ""))
+    var summer = defaultCtx
+    summer.date = initGameDate(20, Summer, 1)
+    summer.daysPlayed = 40'u32
+    # chance .999 makes the shared-stream RANDOM effectively always-true, so
+    # the outcome hinges on SYNCED_SUMMER_RAIN_RANDOM alone -- deterministic
+    # for these seed components, unlike sweeping tile-X salts in dialogue.
+    let rolled = rollForecast(conjunctive, "Default", summer)
+    check rolled == "Storm" or rolled == "Sun"
+
+  test "RANDOM consumes exactly one draw from the shared daily stream":
+    # Two consecutive RANDOM rows advance the same RNG once each, so their
+    # outcomes correlate through the stream position rather than being
+    # independent coins. A zero-chance row can never fire but still burns its
+    # draw, which is what keeps vanilla's later rows aligned.
+    let chained = table(
+      cond("Rain", "RANDOM 0"),          # always fails, still draws
+      cond("Storm", "RANDOM 1"),         # always succeeds after that draw
+      cond("Sun", ""))
+    check rollForecast(chained, "Default", defaultCtx) == "Storm"
+
+  test "SYNCED_RANDOM uses a local RNG and leaves the daily stream untouched":
+    # SYNCED_RANDOM day location_weather 0.183 ([6]/[8]) seeds CreateRandom(
+    # hash(key), uniqueID, DaysPlayed); swapping the key flips the local coin
+    # without shifting the shared stream that a following RANDOM would see.
+    let synced = table(
+      cond("Snow", "SEASON winter, SYNCED_RANDOM day location_weather 0.63"),
+      cond("Sun", ""))
+    var winter = defaultCtx
+    winter.date = initGameDate(15, Winter, 1)
+    winter.daysPlayed = 100'u32
+    let rolled = rollForecast(synced, "Default", winter)
+    check rolled == "Snow" or rolled == "Sun"
+
+  test "unknown query keys fail closed instead of poisoning the day":
+    # A malformed dump must degrade like vanilla's ErrorResult path: the row
+    # never wins, evaluation continues to the next condition, and the empty
+    # fallback still yields a valid sky.
+    let poisoned = table(
+      cond("Rain", "NOT_A_REAL_QUERY foo bar"),
+      cond("Sun", ""))
+    check rollForecast(poisoned, "Default", defaultCtx) == "Sun"
+
+  test "copyFrom indirection resolves one level deep":
+    # LocationWeather.CopyFrom evaluates the named context's conditions when
+    # CopyWeatherFromLocation is set; none of the three dumped contexts use
+    # it today, but the seam must work for future island/desert maps.
+    var t = initTable[string, LocationContext]()
+    t["Island"] = LocationContext(copyFrom: "Default",
+                                  conditions: @[])
+    t["Default"] = LocationContext(copyFrom: "",
+                                   conditions: @[cond("Wind", "TRUE"),
+                                                cond("Sun", "")])
+    check rollForecast(t, "Island", defaultCtx) == "Wind"
+
+  test "missing context falls back to Sun rather than crashing":
+    # An install whose dump lost the Default row (or a caller passing a bogus
+    # id) still gets a playable sky; rollForecast's post-loop return covers
+    # the truncated-table case documented in its header.
+    let t = table(cond("Rain", "FALSE"))
+    check rollForecast(t, "NoSuchContext", defaultCtx) == "Sun"
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":

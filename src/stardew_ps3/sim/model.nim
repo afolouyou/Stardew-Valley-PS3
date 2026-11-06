@@ -23,6 +23,12 @@ type
     shirtIndex*, pantsIndex*, hairIndex*: int
     shirtColor*, pantsColor*, hairColor*: uint32
     female*: bool
+    stepsTaken*: int64       ## Game1.stats.StepsTaken role: cumulative walk
+                             ## counter feeding the daily weather seed
+                             ## (_newDayAfterFade, Game1.cs:7854). Monotonic
+                             ## across days like vanilla's Stats field
+                             ## (StardewValley/Stats.cs:344); never reset at
+                             ## sleep, only persisted with the save.
     inventory*: Inventory
 
   FurnitureState* = object

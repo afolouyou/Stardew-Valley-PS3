@@ -1,0 +1,385 @@
+## Stochastic weather forecasting for Wave 3.
+##
+## Replaces the anchor-only roll in sim/model.nim with vanilla's declarative
+## Data/LocationContexts WeatherConditions table, dumped offline by
+## tools/assetdump into data/location_contexts.json (System.Text.Json emits {}
+## for these records because their members are compiler-generated backing
+## fields with no public properties, so the extractor serializes them by hand
+## via dynamic dispatch).
+##
+## Evaluation contract reproduced here (LocationWeather.cs:171-178):
+##   - Conditions are tried IN ORDER; the first whose query passes wins and
+##     sets tomorrow's forecast; evaluation stops there.
+##   - An empty or missing condition string is TRUE (GameStateQuery.cs:2076:
+##     CheckConditions returns true for null/empty), which is why the dumped
+##     "Default" table ends with {"Sun", ""} as its unconditional fallback.
+##   - Every term inside one comma-delimited condition must pass
+##     (CheckConditionsImpl loops all parsed terms and returns false on the
+##     first failure), with a leading '!' negating that single term.
+##   - RANDOM consumes exactly one NextDouble() from the shared daily RNG in
+##     condition order (Helpers.RandomImpl -> random.NextDouble() < chance);
+##     SYNCED_* resolvers build their own local Random and never touch that
+##     stream, so skipping them keeps the daily stream aligned with vanilla.
+##
+## Query primitives implemented (the exact set the real "Default" payload
+## uses; unknown keys fail closed like vanilla's ErrorResult path but return
+## false instead of logging, since the port has no logger in sim):
+##   SEASON s...            case-insensitive enum match against any argument
+##   SEASON_DAY season day... alternating pairs, exact (season, day) match
+##   YEAR min [max]         inclusive range, max defaults to int.MaxValue
+##   DAYS_PLAYED min [max]  same shape against daysPlayed
+##   DAY_OF_MONTH n|even|odd... AnyArgMatches semantics
+##   RANDOM chance [@addDailyLuck]  shared-stream NextDouble() < chance
+##   SYNCED_RANDOM interval key chance  local CreateRandom(hash(key), uid, seedC)
+##   SYNCED_SUMMER_RAIN_RANDOM          local CreateDaySaveRandom(hash("summer_rain_chance")),
+##                                      chance = 0.12 + dayOfMonth * 0.003
+##   IS_GREEN_RAIN_DAY      tomorrow's date, Summer only, ChooseFrom options
+##                          via CreateRandom(year*777, uniqueID)
+##
+## Deferred contexts (documented seams, not silent gaps):
+##   - @addDailyLuck modifier: DailyLuck does not exist in the port yet, so a
+##     RANDOM carrying it evaluates at base chance. No dumped Default condition
+##     uses it today, so this seam is inert until luck lands.
+##   - Festival / passive-festival short-circuits (LocationWeather.cs:161-170)
+##     run BEFORE the condition loop in vanilla; they belong to the festival
+##     slice and are not part of this evaluator's contract.
+##   - SYNCED intervals other than "day" (tick/season/year) are parsed but
+##     tick needs Game1.ticks (presentation-side, not in the save) and
+##     season/year need hash(currentSeason & year) composition; none appear in
+##     the Default table today, so they raise ConditionUnknown rather than
+##     silently mis-seeding.
+
+import std/[json, options, sequtils, strutils, tables]
+# Deliberately NOT importing ./model: the caller in ps3_main bridges GameSave
+# fields into WeatherContext so sim stays acyclic and model's save round-trip
+# never learns about the weather table.
+import ./[calendar, rng]
+
+type
+  WeatherCondition* = object
+    ## One row of a LocationContextData.WeatherConditions list, flattened from
+    ## the dumped {"weather","condition"} pair. `condition` keeps the raw
+    ## comma-delimited GameStateQuery string verbatim; parseTerms splits it per
+    ## evaluation.
+    weather*: string      ## Forecast label: Sun/Rain/Storm/Snow/Wind/GreenRain.
+    condition*: string    ## Raw query string; empty means always-true.
+
+  LocationContext* = object
+    ## One entry of Data/LocationContexts keyed by id ("Default", "Desert",
+    ## "Island"). copyFrom mirrors CopyWeatherFromLocation: when non-empty the
+    ## runtime should evaluate the named context's conditions instead (vanilla
+    ## LocationWeather.CopyFrom path); none of the three dumped contexts use
+    ## it today, so it is carried for fidelity rather than behavior.
+    copyFrom*: string
+    conditions*: seq[WeatherCondition]
+
+  WeatherContext* = object
+    ## Everything the evaluator needs, kept value-typed and small so callers
+    ## never reach into GameSave directly. Mirrors the Game1 statics vanilla
+    ## reads inside UpdateDailyWeather and the query resolvers.
+    date*: GameDate           ## TODAY's date; the roll forecasts tomorrow.
+    daysPlayed*: uint32       ## Game1.stats.DaysPlayed role; derive from date
+                              ## via daysPlayedFromDate in model.nim.
+    stepsTaken*: int64        ## Game1.stats.StepsTaken component of the daily
+                              ## seed (_newDayAfterFade, Game1.cs:7854).
+    uniqueIdForThisGame*: uint64
+    greenRainEnabled*: bool   ## Placeholder for the GreenRain event system;
+                              ## false disables IS_GREEN_RAIN_DAY entirely,
+                              ## matching a world where the calendar feature
+                              ## has not unlocked yet.
+
+const
+  GreenRainDays* = [5, 6, 7, 14, 15, 16, 18, 23]
+    ## Utility.isGreenRainDay's option pool (Utility.cs:4933). Summer-only;
+    ## the chosen day is rolled for TOMORROW's date with seed components
+    ## (year*777, uniqueIDForThisGame).
+
+proc seasonFromString*(value: string): Option[Season] =
+  ## ArgUtility.TryGetEnum<Season> accepts the enum member names case-
+  ## insensitively (Spring/Summer/Fall/Winter). Returns none for anything
+  ## else so an unknown arg fails the whole term like vanilla's ErrorResult.
+  case value.toLowerAscii
+  of "spring": some(Spring)
+  of "summer": some(Summer)
+  of "fall": some(Fall)
+  of "winter": some(Winter)
+  else: none(Season)
+
+proc nextTerm(raw: string, startAt: int): tuple[text: string, stop: int] =
+  ## SplitRaw-equivalent: walk forward from startAt to the next top-level
+  ## comma (quotes respected) and return the trimmed term plus the index just
+  ## past the delimiter (or raw.len at end-of-string). Mirrors how Parse feeds
+  ## each element to ArgUtility.SplitBySpaceQuoteAware.
+  var depth = 0
+  var inQuote = false
+  var i = startAt
+  while i < raw.len:
+    let c = raw[i]
+    if c == '"':
+      inQuote = not inQuote
+    elif not inQuote and c == ',':
+      break
+    inc i
+  (raw[startAt ..< i].strip, min(i + 1, raw.len))
+
+proc splitArgs(term: string): seq[string] =
+  ## ArgUtility.SplitBySpaceQuoteAware subset: whitespace-separated tokens
+  ## honoring double quotes around multi-word args. The dumped Default table
+  ## contains no quoted args, but parsing them correctly keeps future dumps
+  ## (festival dialogue conditions reuse the same grammar) from corrupting.
+  result = @[]
+  var cur = ""
+  var inQuote = false
+  for c in term:
+    if c == '"':
+      inQuote = not inQuote
+    elif c == ' ' and not inQuote:
+      if cur.len > 0:
+        result.add cur
+        cur = ""
+    else:
+      cur.add c
+  if cur.len > 0:
+    result.add cur
+
+proc evalOneTerm(args: seq[string], ctx: WeatherContext,
+                 dailyRng: var CompatRandom): bool =
+  ## Evaluate a single parsed term (already stripped of its leading '!').
+  ## args[0] is the query key; the rest are arguments. Unknown keys return
+  ## false (fail closed) rather than raising, because a malformed dump must
+  ## degrade to "this condition never fires" instead of killing the day.
+  if args.len == 0:
+    return true # empty term behaves like empty condition: vacuously true
+  case args[0].toUpperAscii
+  of "TRUE":
+    true
+  of "FALSE":
+    false
+  of "SEASON":
+    var hit = false
+    for i in 1 ..< args.len:
+      let want = seasonFromString(args[i])
+      if want.isSome and want.get == ctx.date.season:
+        hit = true
+        break
+    hit
+  of "SEASON_DAY":
+    # Alternating (season, day) pairs starting at index 1 (GameStateQuery.cs:
+    # 276-291 walks i += 2 and requires both halves to parse).
+    var hit = false
+    var i = 1
+    while i + 1 < args.len + 1 and i + 1 <= args.high:
+      let wantSeason = seasonFromString(args[i])
+      var wantDay = 0
+      try:
+        wantDay = parseInt(args[i + 1])
+      except ValueError:
+        break
+      if wantSeason.isSome and wantSeason.get == ctx.date.season and
+         wantDay == ctx.date.day:
+        hit = true
+        break
+      inc i, 2
+    hit
+  of "YEAR":
+    # TryGetInt(min) + TryGetOptionalInt(max, default int.MaxValue).
+    var minYear = 0
+    try:
+      minYear = parseInt(args[1])
+    except ValueError, IndexDefect:
+      return false
+    var maxYear = high(int)
+    if args.len > 2:
+      try:
+        maxYear = parseInt(args[2])
+      except ValueError:
+        return false
+    ctx.date.year >= minYear and ctx.date.year <= maxYear
+  of "DAYS_PLAYED":
+    var minDays = 0
+    try:
+      minDays = parseInt(args[1])
+    except ValueError, IndexDefect:
+      return false
+    var maxDays = high(int)
+    if args.len > 2:
+      try:
+        maxDays = parseInt(args[2])
+      except ValueError:
+        return false
+    let played = int(ctx.daysPlayed)
+    played >= minDays and played <= maxDays
+  of "DAY_OF_MONTH":
+    # AnyArgMatches over ints / even / odd (GameStateQuery.cs:293-313).
+    var hit = false
+    for i in 1 ..< args.len:
+      let raw = args[i]
+      var parsed = 0
+      var ok = true
+      try:
+        parsed = parseInt(raw)
+      except ValueError:
+        ok = false
+      if ok:
+        if parsed == ctx.date.day:
+          hit = true
+          break
+      elif raw.toLowerAscii == "even":
+        if ctx.date.day mod 2 == 0:
+          hit = true
+          break
+      elif raw.toLowerAscii == "odd":
+        if ctx.date.day mod 2 != 0:
+          hit = true
+          break
+      else:
+        # Invalid literal: ErrorResult path; treat as non-match and keep
+        # scanning the remaining args like AnyArgMatches' null fall-through.
+        discard
+    hit
+  of "RANDOM":
+    # Helpers.RandomImpl(context.Random, query, 1): one NextDouble() from the
+    # SHARED daily stream. @addDailyLuck is deferred (no DailyLuck in the
+    # port); scanned-but-ignored so a future dump using it degrades to base
+    # chance instead of shifting the stream differently.
+    var chance = 0.0
+    try:
+      chance = parseFloat(args[1])
+    except ValueError, IndexDefect:
+      return false
+    nextBool(dailyRng, chance)
+  of "SYNCED_RANDOM":
+    # Utility.TryCreateIntervalRandom(interval, key) then RandomImpl(local,
+    # query, 3). Interval "day" seeds with DaysPlayed; "season"/"year" compose
+    # deterministic hashes of strings we can reproduce here. "tick" needs
+    # Game1.ticks (presentation-side, absent from the save) so it fails closed.
+    if args.len < 4:
+      return false
+    let keyHash = deterministicHash(args[2])
+    var seedC = 0.0
+    case args[1].toLowerAscii
+    of "day":
+      seedC = float64(ctx.daysPlayed)
+    of "season":
+      seedC = float64(deterministicHash(seasonName(ctx.date.season) & $ctx.date.year))
+    of "year":
+      seedC = float64(deterministicHash("year" & $ctx.date.year))
+    else:
+      return false
+    var chance = 0.0
+    try:
+      chance = parseFloat(args[3])
+    except ValueError:
+      return false
+    var local = createRandom(float64(keyHash),
+                             float64(ctx.uniqueIdForThisGame), seedC)
+    nextBool(local, chance)
+  of "SYNCED_SUMMER_RAIN_RANDOM":
+    # Ignores its arguments entirely (GameStateQuery.cs:1713-1719): fixed key
+    # "summer_rain_chance", chance boosted by dayOfMonth, evaluated on a local
+    # CreateDaySaveRandom so the daily stream stays untouched.
+    let keyHash = deterministicHash("summer_rain_chance")
+    var local = createDaySaveRandom(uint32(abs(keyHash.int)),
+                                    ctx.uniqueIdForThisGame)
+    let chance = 0.12 + float(ctx.date.day) * 0.003
+    nextBool(local, chance)
+  of "IS_GREEN_RAIN_DAY":
+    # Tomorrow's date (WorldDate.TotalDays++), Summer only, one of eight
+    # candidate days chosen via CreateRandom(year*777, uniqueID).
+    if not ctx.greenRainEnabled:
+      return false
+    var tomorrow = ctx.date
+    tomorrow.advanceDay()
+    if tomorrow.season != Summer:
+      return false
+    var local = createRandom(float64(tomorrow.year * 777),
+                             float64(ctx.uniqueIdForThisGame))
+    choose(local, GreenRainDays) == tomorrow.day
+  else:
+    false
+
+proc evalCondition(cond: string, ctx: WeatherContext,
+                   dailyRng: var CompatRandom): bool =
+  ## CheckConditions(queryString, ..., random) equivalent: empty/null is
+  ## true; otherwise every comma-delimited term must pass after applying its
+  ## optional '!' negation (CheckConditionsImpl returns false on the first
+  ## mismatch between Resolver(...) and Negated).
+  if cond.len == 0:
+    return true
+  var pos = 0
+  while pos < cond.len:
+    let (term, stop) = nextTerm(cond, pos)
+    pos = stop
+    if term.len == 0:
+      continue # trailing/embedded empties behave like vanilla's blank skip
+    var args = splitArgs(term)
+    var negated = false
+    if args.len > 0 and args[0].startsWith("!"):
+      negated = true
+      args[0] = args[0][1 .. ^1]
+      if args[0].len == 0 and args.len > 1:
+        # "!" alone before a real key cannot happen in practice; defensive
+        # unwrap so a lone bang does not swallow the following token.
+        args.delete(0)
+    let passed = evalOneTerm(args, ctx, dailyRng)
+    if passed != not negated:
+      return false
+  true
+
+proc rollForecast*(contexts: Table[string, LocationContext],
+                   contextId: string, ctx: WeatherContext): string =
+  ## LocationWeather.UpdateDailyWeather's condition loop: walk the context's
+  ## conditions in dumped order, evaluating each against ONE shared daily RNG
+  ## seeded exactly like _newDayAfterFade (Game1.cs:7854-7868), and return the
+  ## first winner's weather label. Falls back to "Sun" when nothing matches —
+  ## unreachable for the real Default table because its last row carries an
+  ## empty condition, but kept so a truncated dump still yields a valid sky.
+  var source = contexts.getOrDefault(contextId)
+  if source.conditions.len == 0 and source.copyFrom.len > 0:
+    # CopyWeatherFromLocation indirection; resolve one level deep like
+    # LocationWeather.CopyFrom does at load time.
+    source = contexts.getOrDefault(source.copyFrom)
+  # Seed the daily RNG: CreateRandomSeed(uniqueID/100, DaysPlayed*10+1,
+  # StepsTaken) then burn dayOfMonth calls of Next() so RANDOM consumers see
+  # the same stream position vanilla does.
+  let seed = createRandomSeed(
+    float64(ctx.uniqueIdForThisGame div 100'u64),
+    float64(ctx.daysPlayed) * 10.0 + 1.0,
+    float64(ctx.stepsTaken))
+  var dailyRng = initCompatRandom(seed)
+  for _ in 0 ..< ctx.date.day:
+    discard nextInt(dailyRng)
+  for cond in source.conditions:
+    if evalCondition(cond.condition, ctx, dailyRng):
+      return cond.weather
+  "Sun"
+
+proc loadLocationContexts*(path: string): Table[string, LocationContext] =
+  ## location_contexts.json is optional at runtime: an install without it
+  ## leaves the caller on the anchor-only roll in sim/model.nim, exactly like
+  ## a corrupted Data/LocationContexts XNB would crash vanilla's new-day
+  ## coroutine. Shape is the hand-emitted nested object produced by
+  ## tools/assetdump (see Program.cs's StringBuilder block).
+  result = initTable[string, LocationContext]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "location contexts must be an object: " & path)
+  for id, node in root:
+    if node.kind != JObject:
+      continue
+    var lc = LocationContext(
+      copyFrom: (if node.hasKey("copyFrom") and node["copyFrom"].kind == JString:
+                   node["copyFrom"].getStr else: ""),
+      conditions: @[])
+    if node.hasKey("conditions") and node["conditions"].kind == JArray:
+      for item in node["conditions"]:
+        if item.kind != JObject:
+          continue
+        lc.conditions.add WeatherCondition(
+          weather: item{"weather"}.getStr(""),
+          condition: item{"condition"}.getStr(""))
+    result[id] = lc

@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, dialogue, items, model, npc_facade, shop, world]
+import stardew_ps3/sim/[calendar, collision, dialogue, items, model, npc_facade, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -81,6 +81,13 @@ var
   # isRaining && NextBool, NPC.cs:3868-3880). Empty table disables the override
   # entirely, matching a missing rainy.xnb in vanilla.
   gRainyLines: Table[string, string]
+  # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table
+  # dumped by tools/assetdump into data/location_contexts.json. Empty table
+  # keeps the anchor-only roll in sim/model.nim's applyWeatherForNewDay, so a
+  # pre-dump install still produces correct early-game skies; once loaded,
+  # rerollStochasticForecast overrides that result with vanilla's declarative
+  # condition ladder (LocationWeather.cs:171-178).
+  gLocationContexts: Table[string, LocationContext]
   gLocation = locationFarm
   gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
@@ -210,6 +217,9 @@ proc updateFootsteps(oldX, oldY: float32) =
                    abs(gWorld.state.farmer.positionY - oldY)
   if gStepDistance >= 80.0'f32:
     gStepDistance = 0.0'f32
+    # One completed walk step feeds Game1.stats.StepsTaken, the cumulative
+    # component of tomorrow's weather seed (_newDayAfterFade, Game1.cs:7854).
+    inc gWorld.state.farmer.stepsTaken
     case gLocation
     of locationFarmHouse, locationSeedShop:
       playSfx(sfxWoodStep)
@@ -445,6 +455,38 @@ proc talkToNpc(index: int) =
   else:
     showActionNotice("Spoke with " & name)
   gDialogueNpcIndex = index
+
+proc rerollStochasticForecast() =
+  ## Wave 3 stochastic weather bridge between ps3_main's globals and
+  ## sim/weather's pure evaluator. applyWeatherForNewDay inside
+  ## advanceToNextDay already rolled tomorrow's sky through the anchor-only
+  ## path (Game1.cs:8789-8830) so host tests stay green without a dump;
+  ## when data/location_contexts.json is loaded we re-roll it through
+  ## vanilla's declarative condition ladder (LocationWeather.cs:171-178),
+  ## overwriting the anchor result with what a real 1.6.15 world would show.
+  ## The roll is deterministic given (date, stepsTaken, uniqueIDForThisGame),
+  ## so saveNow after this call persists the corrected forecast and a reload
+  ## mid-day reopens under the same sky. Skipped entirely when the table is
+  ## empty, leaving pre-dump installs on the anchors.
+  if gLocationContexts.len == 0:
+    return
+  let wctx = WeatherContext(
+    date: gWorld.state.date,
+    # Same derivation talkToNpc uses for the dialogue seed and model's private
+    # daysPlayedFromDate replicates inline because that proc is not exported
+    # and adding an export just for this bridge would widen model's surface.
+    daysPlayed: uint32((gWorld.state.date.year - 1) * 112 +
+                       ord(gWorld.state.date.season) * 28 +
+                       gWorld.state.date.day),
+    stepsTaken: gWorld.state.farmer.stepsTaken,
+    uniqueIdForThisGame: gSaveDocument.summary.uniqueIDForThisGame,
+    # Green rain belongs to its own event system (Wave 3+); disabled today so
+    # IS_GREEN_RAIN_DAY never fires, matching a world where the calendar
+    # feature has not unlocked yet.
+    greenRainEnabled: false)
+  gWorld.state.weatherForTomorrow =
+    rollForecast(gLocationContexts, "Default", wctx)
+
 #
 # Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
 # stock hint, rebuild the visible list from the current date/gold, and take over
@@ -912,6 +954,14 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if advanceDay:
     let previousSeason = gWorld.state.date.season
     gWorld.state.advanceToNextDay()
+    # Wave 3 stochastic weather: applyWeatherForNewDay inside advanceToNextDay
+    # rolled tomorrow's sky from the anchor-only table (pre-dump installs keep
+    # that path). When Data/LocationContexts is loaded, re-roll it through
+    # vanilla's declarative condition ladder so the forecast matches what a
+    # real 1.6.15 world would show. Deterministic given (date, stepsTaken,
+    # uniqueID), so saveNow below persists the corrected value and a reload
+    # mid-day reopens under the same sky.
+    rerollStochasticForecast()
     gClock.resetForNewDay()
     saveNow()
     setStatus("Advanced to " & seasonTitle(gWorld.state.date))
@@ -1050,6 +1100,18 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # matching a missing Characters/Dialogue/rainy XNB in vanilla.
     gRainyLines = loadRainyDialogue(AssetRoot & "/data/rainy.json")
     sdvLog(("rainy dialogue loaded: " & $gRainyLines.len & " NPCs").cstring)
+    # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table.
+    # Optional like every other dump artifact; an empty table keeps the
+    # anchor-only roll in sim/model.nim's applyWeatherForNewDay so a pre-dump
+    # install still produces correct early-game skies. Once loaded,
+    # rerollStochasticForecast overrides that result with vanilla's declarative
+    # condition ladder (LocationWeather.cs:171-178).
+    gLocationContexts = loadLocationContexts(AssetRoot & "/data/location_contexts.json")
+    var condTotal = 0
+    for _, lc in gLocationContexts:
+      inc condTotal, lc.conditions.len
+    sdvLog(("location contexts loaded: " & $gLocationContexts.len & " contexts, " &
+            $condTotal & " conditions").cstring)
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
     sdvLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
