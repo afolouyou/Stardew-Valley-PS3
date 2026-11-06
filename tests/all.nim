@@ -1484,6 +1484,145 @@ suite "festival and passive-festival calendar gates":
     check loadFestivals("/tmp/opencode/no-such-festivals.json").len == 0
     check loadPassiveFestivals("/tmp/opencode/no-such-passives.json").len == 0
 
+  proc festInfo(id: string, rows: Table[string, string]): FestivalInfo =
+    FestivalInfo(id: id, displayName: "Test Gala", locationName: "Town",
+                 startTime: 900, endTime: 1400, dialogueRows: rows)
+
+  test "year walk cycles modularly across contiguous _y{n} variants":
+    # Event.TryGetFestivalDataForYear (Event.cs:4425-4435) counts how many
+    # variants exist (num), then picks year mod num with zero wrapping to num,
+    # so {Lewis, Lewis_y2} alternates bare/y2/bare/y2 forever rather than
+    # locking onto the newest text from year 2 onward.
+    let twoVariants = {
+      "Lewis": "Enjoying yourself, @?$h",
+      "Lewis_y2": "Second year running the egg hunt!$h"
+    }.toTable
+    let gala = festInfo("spring13", twoVariants)
+    check festivalLineFor(gala, "Lewis", 1, false).get.startsWith "Enjoying"
+    check festivalLineFor(gala, "Lewis", 2, false).get.startsWith "Second"
+    check festivalLineFor(gala, "Lewis", 3, false).get.startsWith "Enjoying"
+    check festivalLineFor(gala, "Lewis", 4, false).get.startsWith "Second"
+
+  test "three-variant chain rotates through all three slots":
+    let threeVariants = {
+      "Marnie": "Welcome dear.$h",
+      "Marnie_y2": "Happy Feasting, @!$1",
+      "Marnie_y3": "Third time's the charm for this old hen house.$h"
+    }.toTable
+    let gala = festInfo("winter25", threeVariants)
+    check festivalLineFor(gala, "Marnie", 1, false).get.startsWith "Welcome"
+    check festivalLineFor(gala, "Marnie", 2, false).get.startsWith "Happy"
+    check festivalLineFor(gala, "Marnie", 3, false).get.startsWith "Third"
+    # Year 4 wraps back to slot 1 exactly like Game1.year % num does.
+    check festivalLineFor(gala, "Marnie", 4, false).get.startsWith "Welcome"
+
+  test "gap in the suffix chain stops the count at the first hole":
+    # The while loop walks upward from y2 and halts on the first missing key,
+    # so {Abigail, Abigail_y2, Abigail_y4} counts only two variants; y4 is
+    # unreachable dead data, matching vanilla's behavior with malformed rows.
+    let gapped = {
+      "Abigail": "Searching for eggs is fun.$h",
+      "Abigail_y2": "Beat you to the good basket this year.$u",
+      "Abigail_y4": "This row can never fire."
+    }.toTable
+    let gala = festInfo("spring13", gapped)
+    check festivalLineFor(gala, "Abigail", 1, false).get.startsWith "Searching"
+    check festivalLineFor(gala, "Abigail", 2, false).get.startsWith "Beat"
+    check festivalLineFor(gala, "Abigail", 3, false).get.startsWith "Searching"
+    # No year resolves to the orphaned y4 row.
+    var sawOrphan = false
+    for y in 1 .. 12:
+      if festivalLineFor(gala, "Abigail", y, false).get.contains "never fire":
+        sawOrphan = true
+    check not sawOrphan
+
+  test "bare-key-only NPC ignores the year entirely":
+    # num stays 1 when no _y2 exists, so year mod 1 == 0 wraps to 1 and
+    # actualKey collapses to the bare name for every year -- single-line NPCs
+    # behave identically across anniversaries.
+    let solo = {"Vincent": "Can we open presents now?!"}.toTable
+    let gala = festInfo("winter25", solo)
+    for y in [1, 2, 7]:
+      check festivalLineFor(gala, "Vincent", y, false).get ==
+        "Can we open presents now?!"
+
+  test "relationship lookup prefers roommate over spouse over bare name":
+    # Event.cs:12613-12666 tries actor.Name + "_roommate" first, then
+    # "_spouse", then the bare name, each through the same year walk. A villager
+    # carrying all three forms must resolve to whichever branch the caller's
+    # marriedToNpc flag selects, in that precedence order.
+    let relations = {
+      "Maru": "Hi, @.$h",
+      "Maru_spouse": "Hey, @. I'm ready to head home whenever you are.",
+      "Maru_roommate": "Sharing the coop beats sharing a bed, mostly."
+    }.toTable
+    let gala = festInfo("fall16", relations)
+    # Unmarried callers pass false and get the bare-name row untouched.
+    check festivalLineFor(gala, "Maru", 1, false).get.startsWith "Hi,"
+    # Married callers walk roommate -> spouse -> bare in that order.
+    check festivalLineFor(gala, "Maru", 1, true).get.startsWith "Sharing"
+    # Spouse-only payload falls through roommate (absent) to spouse.
+    let spouseOnly = {
+      "Sam": "I'm thankful for my guitar and my skateboard.",
+      "Sam_spouse": "*yawn*... I'm here for the gifts and the cookies.$h"
+    }.toTable
+    let fair = festInfo("fall16", spouseOnly)
+    check festivalLineFor(fair, "Sam", 1, true).get.startsWith "*yawn*"
+    check festivalLineFor(fair, "Sam", 1, false).get.startsWith "I'm thankful"
+
+  test "relationship variants carry their own year suffixes":
+    # _spouse_y2 is a distinct key from _spouse, so the walk applies per base
+    # form: married year 2 must land on the escalated spouse text, not the
+    # plain one, and unmarried years still rotate the bare chain independently.
+    let mixed = {
+      "Penny": "What a beautiful tree.$h",
+      "Penny_y2": "Powdermelon season again.$h",
+      "Penny_spouse": "I'm thankful to have met you...$l",
+      "Penny_spouse_y2": "I hope everyone likes my powdermelon crisp...$h"
+    }.toTable
+    let gala = festInfo("fall27", mixed)
+    check festivalLineFor(gala, "Penny", 1, false).get.startsWith "What a"
+    check festivalLineFor(gala, "Penny", 2, false).get.startsWith "Powdermelon"
+    check festivalLineFor(gala, "Penny", 1, true).get.startsWith "I'm thankful"
+    check festivalLineFor(gala, "Penny", 2, true).get.startsWith "I hope"
+
+  test "NPC absent from the festival payload resolves to nothing":
+    # festivalLineFor returns none so talkToNpc falls through to the ordinary
+    # daily resolver untouched -- a villager with no authored festival row keeps
+    # greeting normally instead of showing an empty box.
+    let sparse = {"Lewis": "Enjoying yourself, @?$h"}.toTable
+    let gala = festInfo("spring13", sparse)
+    check festivalLineFor(gala, "Krobus", 1, false).isNone
+    check festivalLineFor(gala, "Krobus", 1, true).isNone
+
+  test "empty dialogue table disables festival speech wholesale":
+    # Pre-dialogue dumps (the festivals.json shape before this slice added
+    # dialogueRows) parse into empty maps; every lookup must return none so
+    # the daily ladder runs unchanged.
+    let gala = festInfo("spring13", initTable[string, string]())
+    check festivalLineFor(gala, "Lewis", 1, false).isNone
+
+  test "loader reads dialogueRows out of the dumped JSON verbatim":
+    # Round-trip the real artifact shipped beside this test so a regression in
+    # tools/assetdump's structural-key filter or serialization surfaces here
+    # rather than at RPCS3 boot. Spring13 carries 77 speech rows including the
+    # exact Lewis line the probe captured; structural keys must not leak.
+    let loaded = loadFestivals(
+      "build/ps3/run/assets/data/festivals.json")
+    check loaded.len > 0
+    var spring13: Option[FestivalInfo] = none(FestivalInfo)
+    for info in loaded:
+      if info.id == "spring13":
+        spring13 = some(info)
+    check spring13.isSome
+    let rows = spring13.get.dialogueRows
+    check rows.hasKey("Lewis")
+    check rows["Lewis"] == "Enjoying yourself, @?$h"
+    check rows.hasKey("Abigail_spouse")
+    for leaked in ["conditions", "name", "set-up", "set-up_y2",
+                   "secretSanta", "secretSanta_y2"]:
+      check not rows.hasKey(leaked)
+
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":
     ## Regression guard: nimble test only builds tests/all.nim, which imports

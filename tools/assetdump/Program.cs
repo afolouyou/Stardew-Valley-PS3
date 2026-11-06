@@ -293,6 +293,7 @@ internal static class Program
             sb.Append('[');
             bool firstFest = true;
             int parsedCount = 0;
+            int dialogueRowCount = 0;
             foreach (var pair in festDates.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
                 if (!firstFest) sb.Append(',');
@@ -300,6 +301,16 @@ internal static class Program
                 string locationName = "";
                 int start = 0;
                 int end = 0;
+                // Per-NPC speech rows for this festival. Vanilla's event engine
+                // pulls them via TryGetFestivalDialogueForYear(actor,
+                // actor.Name [+ "_roommate"|"_spouse"]) (Event.cs:12613-12666)
+                // and walks year suffixes upward (while ContainsKey($"{key}_y{n+1}"),
+                // Event.cs:4426). We keep the raw key->text pairs verbatim so
+                // sim/festival can apply that exact ladder at runtime; mood
+                // codes ($h/$e/#$b#) and %tokens stay untouched because
+                // sim/dialogue's stripper already handles them once the line is
+                // chosen.
+                var dialogueRows = new Dictionary<string, string>(StringComparer.Ordinal);
                 try
                 {
                     var d = content.Load<Dictionary<string, string>>("Data/Festivals/" + pair.Key);
@@ -316,6 +327,13 @@ internal static class Program
                                 parsedCount++;
                         }
                     }
+                    foreach (var row in d)
+                    {
+                        if (IsFestivalStructuralKey(row.Key))
+                            continue;
+                        dialogueRows[row.Key] = row.Value;
+                    }
+                    dialogueRowCount += dialogueRows.Count;
                 }
                 catch (ContentLoadException)
                 {
@@ -327,11 +345,20 @@ internal static class Program
                   .Append(",\"locationName\":").Append(JsonSerializer.Serialize(locationName))
                   .Append(",\"startTime\":").Append(start)
                   .Append(",\"endTime\":").Append(end)
-                  .Append('}');
+                  .Append(",\"dialogueRows\":{");
+                bool firstRow = true;
+                foreach (var row in dialogueRows)
+                {
+                    if (!firstRow) sb.Append(',');
+                    firstRow = false;
+                    sb.Append(JsonSerializer.Serialize(row.Key)).Append(':')
+                      .Append(JsonSerializer.Serialize(row.Value));
+                }
+                sb.Append("}}");
             }
             sb.Append(']');
             File.WriteAllText(Path.Combine(output, "data", "festivals.json"), sb.ToString());
-            Console.WriteLine($"festivals: {festDates.Count} dates ({parsedCount} with parsed windows) -> data/festivals.json");
+            Console.WriteLine($"festivals: {festDates.Count} dates ({parsedCount} with parsed windows, {dialogueRowCount} speech rows) -> data/festivals.json");
         }
 
         // Passive festivals (Night Market, Desert Festival, Trout Derby, Squid
@@ -810,6 +837,32 @@ internal static class Program
         for (int bit = 0; bit < 8; bit++)
             crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
         return crc;
+    }
+
+    /// <summary>
+    /// True for the non-speech rows every Data/Festivals/&lt;id&gt; file carries:
+    /// conditions (the location/time window Event.tryToLoadFestivalData parses),
+    /// name (display label), set-up*/secretSanta* (event command payloads that
+    /// belong to the future event engine, not dialogue), and any key whose first
+    /// character is not an ASCII letter (the ??? / numeric oddities seen in the
+    /// spring13 census). Everything else is treated as a per-NPC speech row and
+    /// emitted verbatim so sim/festival can apply vanilla's year-suffix walk.
+    /// </summary>
+    private static bool IsFestivalStructuralKey(string key)
+    {
+        if (key.Length == 0)
+            return true;
+        char c0 = key[0];
+        if (!((c0 >= 'A' && c0 <= 'Z') || (c0 >= 'a' && c0 <= 'z')))
+            return true;
+        switch (key)
+        {
+            case "conditions":
+            case "name":
+                return true;
+        }
+        return key.StartsWith("set-up", StringComparison.Ordinal) ||
+               key.StartsWith("secretSanta", StringComparison.Ordinal);
     }
 
     private static Dictionary<string, string> DumpProperties(IPropertyCollection properties)

@@ -421,6 +421,29 @@ proc talkToNpc(index: int) =
     status: old.status
   )
   gWorld.state.friendships[name] = updated
+  # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
+  # dumped payload carries a row for this villager, serve it through the same
+  # modal instead of the ordinary daily line. This closes step 1 of
+  # loadCurrentDialogue's deferred special-context branch without pretending
+  # the event engine exists -- vanilla pulls these rows from Data/Festivals/<id>
+  # via TryGetFestivalDialogueForYear(actor.Name [+ _roommate|_spouse]) with a
+  # modular year-suffix walk (Event.cs:4401-4443); festivalLineFor reproduces
+  # both. Unlike the weather gate, which forecasts TOMORROW (LocationWeather.cs:
+  # 158-160), conversation happens during the live festival, so we look up
+  # today's date. The friendship grant above still fires exactly like vanilla,
+  # which awards points normally on festival days; only the text changes.
+  # None-result falls straight through to the daily resolver untouched.
+  var festivalLine = none(string)
+  let todayFest = festivalOn(gFestivals, gWorld.state.date)
+  if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
+    festivalLine = festivalLineFor(todayFest.get, name,
+                                   gWorld.state.date.year, false)
+  if festivalLine.isSome:
+    gDialogueText = festivalLine.get
+    gDialogueCharsShown = 0
+    gDialogueTypingTicks = 0
+    gDialogueNpcIndex = index
+    return
   # Resolve today's line through sim/dialogue so the modal shows real text
   # instead of a bare greeting notice. Falls back to the notice when the table
   # has no entry for this NPC or resolveLine returns none, preserving the

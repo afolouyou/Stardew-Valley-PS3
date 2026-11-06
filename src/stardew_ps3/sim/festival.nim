@@ -45,6 +45,14 @@ type
     displayName*: string
     locationName*: string
     startTime*, endTime*: int   ## HHMM, same units as GameClock.timeOfDay.
+    dialogueRows*: Table[string, string]
+    ## Per-NPC speech rows lifted verbatim from Data/Festivals/<id>, structural
+    ## keys filtered out by tools/assetdump's IsFestivalStructuralKey. Keys are
+    ## vanilla's raw forms: bare NPC name ("Lewis"), year variants ("Lewis_y2",
+    ## "Lewis_y3"...), and relationship suffixes ("Abigail_spouse",
+    ## "Abigail_roommate", plus their own _y{n} escalations). Values keep mood
+    ## codes ($h/$e/#$b#) and %tokens untouched because sim/dialogue's stripper
+    ## handles them once the line is chosen.
 
   PassiveFestivalInfo* = object
     ## One entry of Data/PassiveFestivals flattened from the dynamic-dispatch
@@ -85,6 +93,45 @@ proc festivalOn*(festivals: seq[FestivalInfo], date: GameDate): Option[FestivalI
       return some(info)
   none(FestivalInfo)
 
+proc resolveFestivalVariant(rows: Table[string, string], key: string,
+                             year: int): Option[string] =
+  ## Event.TryGetFestivalDataForYear (Event.cs:4417-4443) verbatim: walk the
+  ## contiguous _y{n} chain upward to find how many variants exist, then pick
+  ## one by modular cycling so anniversaries alternate instead of locking onto
+  ## the newest text forever. num=1 means only the bare key exists and every
+  ## year resolves to it.
+  var num = 1
+  while rows.hasKey(key & "_y" & $(num + 1)):
+    inc num
+  var num2 = year mod num
+  if num2 == 0:
+    num2 = num
+  let actualKey = if num2 > 1: key & "_y" & $num2 else: key
+  if rows.hasKey(actualKey):
+    some(rows[actualKey])
+  else:
+    none(string)
+
+proc festivalLineFor*(info: FestivalInfo, npcName: string, year: int,
+                      marriedToNpc: bool): Option[string] =
+  ## Pick this NPC's line for an active festival, reproducing the attempt order
+  ## the event engine uses when populating actor dialogue
+  ## (Event.cs:12613-12666): _roommate first, then _spouse, then the bare name,
+  ## each resolved through the same year-suffix walk. Roommate precedes spouse
+  ## because vanilla checks hasCurrentOrPendingRoommate() before spouse status;
+  ## this port has neither system yet, so callers pass false for both and only
+  ## the bare-name branch can fire -- the seam is explicit rather than implicit.
+  ## Returns none when the festival carries no row for this NPC, which lets
+  ## talkToNpc fall through to the ordinary daily resolver untouched.
+  if marriedToNpc:
+    let mate = resolveFestivalVariant(info.dialogueRows, npcName & "_roommate", year)
+    if mate.isSome:
+      return mate
+    let spouse = resolveFestivalVariant(info.dialogueRows, npcName & "_spouse", year)
+    if spouse.isSome:
+      return spouse
+  resolveFestivalVariant(info.dialogueRows, npcName, year)
+
 proc isPassiveActiveToday*(passives: Table[string, PassiveFestivalInfo],
                             date: GameDate): bool =
   ## TryGetPassiveFestivalDataForDay's window check (Utility.cs:5504-5509):
@@ -123,12 +170,18 @@ proc loadFestivals*(path: string): seq[FestivalInfo] =
   for node in root:
     if node.kind != JObject:
       continue
+    var rows = initTable[string, string]()
+    if node.hasKey("dialogueRows") and node["dialogueRows"].kind == JObject:
+      for key, value in node["dialogueRows"]:
+        if value.kind == JString:
+          rows[key] = value.getStr
     result.add FestivalInfo(
       id: node{"id"}.getStr(""),
       displayName: node{"displayName"}.getStr(""),
       locationName: node{"locationName"}.getStr(""),
       startTime: node{"startTime"}.getInt(0),
-      endTime: node{"endTime"}.getInt(0))
+      endTime: node{"endTime"}.getInt(0),
+      dialogueRows: rows)
 
 proc loadPassiveFestivals*(path: string): Table[string, PassiveFestivalInfo] =
   ## passive_festivals.json is optional like every other dump artifact; an
