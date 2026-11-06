@@ -52,8 +52,9 @@
 import std/[json, options, sequtils, strutils, tables]
 # Deliberately NOT importing ./model: the caller in ps3_main bridges GameSave
 # fields into WeatherContext so sim stays acyclic and model's save round-trip
-# never learns about the weather table.
-import ./[calendar, rng]
+# never learns about the weather table. ./festival is safe here because it
+# imports only ./calendar, so no cycle forms either way.
+import ./[calendar, festival, rng]
 
 type
   WeatherCondition* = object
@@ -327,18 +328,38 @@ proc evalCondition(cond: string, ctx: WeatherContext,
   true
 
 proc rollForecast*(contexts: Table[string, LocationContext],
-                   contextId: string, ctx: WeatherContext): string =
+                   contextId: string, ctx: WeatherContext,
+                   festivals: seq[FestivalInfo] = @[],
+                   passives: Table[string, PassiveFestivalInfo] =
+                     initTable[string, PassiveFestivalInfo]()): string =
   ## LocationWeather.UpdateDailyWeather's condition loop: walk the context's
   ## conditions in dumped order, evaluating each against ONE shared daily RNG
   ## seeded exactly like _newDayAfterFade (Game1.cs:7854-7868), and return the
   ## first winner's weather label. Falls back to "Sun" when nothing matches —
   ## unreachable for the real Default table because its last row carries an
   ## empty condition, but kept so a truncated dump still yields a valid sky.
+  ##
+  ## The two optional tables reproduce the short-circuits that run BEFORE the
+  ## condition ladder in vanilla (LocationWeather.cs:158-170): an active
+  ## festival tomorrow forces "Festival", an active passive festival forces
+  ## "Sun", and only then do the declarative conditions get their turn. Both
+  ## gates consult TOMORROW's date (WorldDate.TotalDays++), matching how
+  ## IS_GREEN_RAIN_DAY rolls ahead of today inside this same function. Empty
+  ## tables (pre-dump installs) disable both gates without changing any other
+  ## behavior, which is why every existing caller compiles unchanged.
   var source = contexts.getOrDefault(contextId)
   if source.conditions.len == 0 and source.copyFrom.len > 0:
     # CopyWeatherFromLocation indirection; resolve one level deep like
     # LocationWeather.CopyFrom does at load time.
     source = contexts.getOrDefault(source.copyFrom)
+  # Tomorrow's date drives both festival gates and IS_GREEN_RAIN_DAY alike;
+  # compute it once so the ladder below sees the same WorldDate vanilla builds.
+  var tomorrow = ctx.date
+  tomorrow.advanceDay()
+  if festivals.festivalOn(tomorrow).isSome:
+    return "Festival"
+  if passives.isPassiveActiveToday(tomorrow):
+    return "Sun"
   # Seed the daily RNG: CreateRandomSeed(uniqueID/100, DaysPlayed*10+1,
   # StepsTaken) then burn dayOfMonth calls of Next() so RANDOM consumers see
   # the same stream position vanilla does.

@@ -275,6 +275,120 @@ internal static class Program
             Console.WriteLine($"location contexts: {locCtxs.Count} contexts, {totalConds} weather conditions -> data/location_contexts.json");
         }
 
+        // Wave 3 festivals + birthdays: Data/Festivals/FestivalDates is the
+        // authoritative <seasonKey><day> -> festival-name table that
+        // Utility.isFestivalDay consults (Utility.cs:308-340, DataLoader.cs:
+        // 218-220); per-id files under Data/Festivals/<id> carry the required
+        // "conditions" row formatted locationName/start end plus ~80-105 NPC
+        // dialogue lines and structural keys (name/set-up/secretSanta) that
+        // belong to the event slice, not this one. We emit only what the
+        // calendar/weather short-circuits need: id, displayName, locationName,
+        // startTime, endTime. Rows whose map is not staged by this port (only
+        // Farm/FarmHouse/BusStop/Town/SeedShop are extracted below) are still
+        // written verbatim so a future interior dump lights them up without a
+        // re-extract; sim/festival filters by known maps at load time.
+        {
+            var festDates = content.Load<Dictionary<string, string>>("Data/Festivals/FestivalDates");
+            var sb = new StringBuilder();
+            sb.Append('[');
+            bool firstFest = true;
+            int parsedCount = 0;
+            foreach (var pair in festDates.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                if (!firstFest) sb.Append(',');
+                firstFest = false;
+                string locationName = "";
+                int start = 0;
+                int end = 0;
+                try
+                {
+                    var d = content.Load<Dictionary<string, string>>("Data/Festivals/" + pair.Key);
+                    if (d.TryGetValue("conditions", out var rawCond))
+                    {
+                        // Event.tryToLoadFestivalData splits on '/' then spaces
+                        // the second half into two ints (Event.cs:4337-4356).
+                        string[] parts = rawCond.Split('/', StringSplitOptions.TrimEntries);
+                        if (parts.Length >= 2)
+                        {
+                            locationName = parts[0];
+                            string[] times = parts[1].Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            if (times.Length >= 2 && int.TryParse(times[0], out start) && int.TryParse(times[1], out end))
+                                parsedCount++;
+                        }
+                    }
+                }
+                catch (ContentLoadException)
+                {
+                    Console.WriteLine($"festival {pair.Key}: per-id file missing; emitting with empty conditions");
+                }
+                sb.Append('{')
+                  .Append("\"id\":").Append(JsonSerializer.Serialize(pair.Key))
+                  .Append(",\"displayName\":").Append(JsonSerializer.Serialize(pair.Value))
+                  .Append(",\"locationName\":").Append(JsonSerializer.Serialize(locationName))
+                  .Append(",\"startTime\":").Append(start)
+                  .Append(",\"endTime\":").Append(end)
+                  .Append('}');
+            }
+            sb.Append(']');
+            File.WriteAllText(Path.Combine(output, "data", "festivals.json"), sb.ToString());
+            Console.WriteLine($"festivals: {festDates.Count} dates ({parsedCount} with parsed windows) -> data/festivals.json");
+        }
+
+        // Passive festivals (Night Market, Desert Festival, Trout Derby, Squid
+        // Fest): Utility.TryGetPassiveFestivalDataForDay gates on
+        // StartDay<=day<=EndDay + season + optional GameStateQuery condition,
+        // then forces WeatherForTomorrow="Sun" when active
+        // (LocationWeather.cs:166-170, Utility.cs:5491+). Members are again
+        // compiler-generated backing fields invisible to System.Text.Json
+        // (same trap as LocationContexts), so dynamic dispatch reads Season/
+        // StartDay/EndDay/Condition/MapReplacements by hand. MapReplacements
+        // is emitted as a flat {from,to} object or null.
+        {
+            var passive = content.Load<System.Collections.IDictionary>("Data/PassiveFestivals");
+            var sb = new StringBuilder();
+            sb.Append('{');
+            bool firstPf = true;
+            foreach (System.Collections.DictionaryEntry kv in passive)
+            {
+                if (!firstPf) sb.Append(',');
+                firstPf = false;
+                dynamic v = kv.Value!;
+                // Season is the StardewValley.Season enum, not a string
+                // (RuntimeBinderException on a direct cast); ToString gives
+                // "Winter"/"Spring" etc., lowercased to match getSeasonKey's
+                // form (Utility.cs:1676-1684) and npc.nim's birthdaySeason.
+                string seasonName = ((object)v.Season).ToString().ToLowerInvariant();
+                sb.Append(JsonSerializer.Serialize(kv.Key)).Append(":{");
+                sb.Append("\"season\":").Append(JsonSerializer.Serialize(seasonName));
+                sb.Append(",\"startDay\":").Append((int)v.StartDay);
+                sb.Append(",\"endDay\":").Append((int)v.EndDay);
+                string cond = v.Condition ?? "";
+                sb.Append(",\"condition\":").Append(JsonSerializer.Serialize(cond));
+                var mr = v.MapReplacements as System.Collections.IDictionary;
+                if (mr == null || mr.Count == 0)
+                {
+                    sb.Append(",\"mapReplacements\":null");
+                }
+                else
+                {
+                    sb.Append(",\"mapReplacements\":{");
+                    bool firstMr = true;
+                    foreach (System.Collections.DictionaryEntry mk in mr)
+                    {
+                        if (!firstMr) sb.Append(',');
+                        firstMr = false;
+                        sb.Append(JsonSerializer.Serialize(mk.Key.ToString())).Append(':')
+                          .Append(JsonSerializer.Serialize(mk.Value?.ToString() ?? ""));
+                    }
+                    sb.Append('}');
+                }
+                sb.Append('}');
+            }
+            sb.Append('}');
+            File.WriteAllText(Path.Combine(output, "data", "passive_festivals.json"), sb.ToString());
+            Console.WriteLine($"passive festivals: {passive.Count} entries -> data/passive_festivals.json");
+        }
+
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
         {
             var map = content.Load<Map>("Maps/" + name);

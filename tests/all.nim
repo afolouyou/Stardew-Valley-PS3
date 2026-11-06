@@ -1,7 +1,7 @@
 import std/[json, options, strutils, tables, unittest]
 import stardew_ps3/[fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crops, dialogue, items, model, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crops, dialogue, festival, items, model, rng, shop, weather, world]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -1355,6 +1355,134 @@ suite "stochastic weather forecast evaluator":
     # the truncated-table case documented in its header.
     let t = table(cond("Rain", "FALSE"))
     check rollForecast(t, "NoSuchContext", defaultCtx) == "Sun"
+
+suite "festival and passive-festival calendar gates":
+  ## Exercises sim/festival.nim's predicates plus the two short-circuits that
+  ## run BEFORE Data/LocationContexts WeatherConditions in vanilla's daily roll
+  ## (LocationWeather.cs:158-170). Fixtures mirror data/festivals.json and
+  ## data/passive_festivals.json shapes emitted by tools/assetdump; no game
+  ## install or XNB decoding is required because the dumps are plain JSON.
+  proc fest(id, displayName, locationName: string,
+            startTime, endTime: int): FestivalInfo =
+    FestivalInfo(id: id, displayName: displayName, locationName: locationName,
+                 startTime: startTime, endTime: endTime)
+  proc passive(season: Season, startDay, endDay: int,
+               condition: string): PassiveFestivalInfo =
+    PassiveFestivalInfo(season: season, startDay: startDay, endDay: endDay,
+                        condition: condition,
+                        mapReplacements: initTable[string, string]())
+  # A miniature of the real eight-row dump: only Town-relevant ids carry a
+  # staged locationName so the filter-by-known-map seam is exercised too.
+  let townFests = @[
+    fest("spring13", "Egg Festival", "Town", 900, 1400),
+    fest("fall16", "Stardew Valley Fair", "Town", 900, 1500),
+    fest("summer11", "Luau", "Beach", 900, 1400)]
+  let nightMarket = {"NightMarket": passive(Winter, 15, 17, "")}.toTable
+  let desertOnly = {"DesertFestival":
+    passive(Spring, 15, 17, "LOCATION_ACCESSIBLE Desert")}.toTable
+  # Contexts are scoped to each suite; this one mirrors the weather suite's
+  # defaultCtx but lives here so the gate tests below compile standalone.
+  let festCtx = WeatherContext(
+    date: initGameDate(1, Spring, 1),
+    daysPlayed: 1'u32,
+    stepsTaken: 0'i64,
+    uniqueIdForThisGame: 1234567'u64,
+    greenRainEnabled: false)
+  proc tomorrowOf(date: GameDate): GameDate =
+    ## WorldDate.TotalDays++ equivalent (LocationWeather.cs:158-159): copy and
+    ## advance one day so both gates consult tomorrow exactly like vanilla does.
+    result = date
+    result.advanceDay()
+  # cond/table are scoped to each suite; the weather suite's copies are not
+  # visible here, so declare them again for the gate tests below.
+  proc cond(weather, condition: string): WeatherCondition =
+    WeatherCondition(weather: weather, condition: condition)
+  proc table(rows: varargs[WeatherCondition]): Table[string, LocationContext] =
+    result = initTable[string, LocationContext]()
+    result["Default"] = LocationContext(copyFrom: "", conditions: @rows)
+
+  test "festival key is <seasonKey><day> with no separator":
+    # Utility.isFestivalDay builds $"{getSeasonKey(season)}{day}" before
+    # consulting FestivalDates (Utility.cs:320); fall16 must address the
+    # Stardew Valley Fair row exactly like vanilla does.
+    check festivalOn(townFests, initGameDate(16, Fall, 1)).isSome
+    check festivalOn(townFests, initGameDate(16, Fall, 1)).get.id == "fall16"
+    check festivalOn(townFests, initGameDate(17, Fall, 1)).isNone
+
+  test "gates consult TOMORROW, not today":
+    # LocationWeather.cs:158-160 advances WorldDate.TotalDays++ before both
+    # checks, so spring12's roll forecasts the Egg Festival landing on day 13;
+    # standing ON day 13 rolls day 14 instead, which has no festival.
+    var eve = festCtx
+    eve.date = initGameDate(12, Spring, 1)
+    check festivalOn(townFests, tomorrowOf(eve.date)).isSome
+    var morning = festCtx
+    morning.date = initGameDate(13, Spring, 1)
+    check festivalOn(townFests, tomorrowOf(morning.date)).isNone
+
+  test "empty tables disable every gate without touching the ladder":
+    # Pre-dump installs pass @[] / initTable through rollForecast's optional
+    # parameters; behavior must be byte-identical to omitting them entirely.
+    let t = table(cond("Storm", "SEASON summer"), cond("Sun", ""))
+    var summer = festCtx
+    summer.date = initGameDate(20, Summer, 1)
+    check rollForecast(t, "Default", summer) ==
+      rollForecast(t, "Default", summer, @[], initTable[string, PassiveFestivalInfo]())
+
+  test "active festival tomorrow forces Festival ahead of conditions":
+    # Even a TRUE-condition Storm row loses to the festival gate because
+    # UpdateDailyWeather returns before reaching WeatherConditions
+    # (LocationWeather.cs:161-165).
+    let t = table(cond("Storm", "TRUE"), cond("Sun", ""))
+    var eve = festCtx
+    eve.date = initGameDate(12, Spring, 1)   # tomorrow = spring13
+    check rollForecast(t, "Default", eve, townFests) == "Festival"
+
+  test "passive window fires inside StartDay..EndDay and its season":
+    # Night Market occupies winter 15-17 with an empty condition, so any of
+    # those three days' EVE rolls force Sun regardless of the ladder below.
+    let t = table(cond("Storm", "TRUE"), cond("Wind", "TRUE"), cond("Sun", ""))
+    for d in [14, 15, 16]:   # tomorrows 15, 16, 17
+      var c = festCtx
+      c.date = initGameDate(d, Winter, 1)
+      check rollForecast(t, "Default", c, @[], nightMarket) == "Sun"
+    # Day 18 -> tomorrow 19 sits outside the window; the ladder runs again.
+    var after = festCtx
+    after.date = initGameDate(18, Winter, 1)
+    check rollForecast(t, "Default", after, @[], nightMarket) == "Storm"
+    # Wrong season never matches even when the day number overlaps.
+    var wrongSeason = festCtx
+    wrongSeason.date = initGameDate(14, Fall, 1)
+    check rollForecast(t, "Default", wrongSeason, @[], nightMarket) == "Storm"
+
+  test "unsatisfiable conditions fail closed like LOCATION_ACCESSIBLE Desert":
+    # The real payload's only non-empty passive condition needs the ccVault
+    # mail flag (Game1.cs:12357-12360), which this port lacks; the predicate
+    # must return false so DesertFestival never hijacks a spring day.
+    let t = table(cond("Storm", "TRUE"), cond("Sun", ""))
+    var c = festCtx
+    c.date = initGameDate(14, Spring, 1)     # tomorrow = spring15, in-window
+    check rollForecast(t, "Default", c, @[], desertOnly) == "Storm"
+    check isPassiveActiveToday(desertOnly, initGameDate(15, Spring, 1)) == false
+
+  test "festival beats passive when both land on the same tomorrow":
+    # Ordering in UpdateDailyWeather puts the festival check first
+    # (LocationWeather.cs:161 vs :166), so a hypothetical overlap resolves to
+    # "Festival" rather than the passive's forced "Sun".
+    let t = table(cond("Storm", "TRUE"), cond("Sun", ""))
+    var c = festCtx
+    c.date = initGameDate(14, Spring, 1)
+    check rollForecast(t, "Default", c,
+                       @[fest("spring15", "Test Gala", "Town", 900, 1400)],
+                       {"SpringFair": passive(Spring, 15, 15, "")}.toTable) ==
+      "Festival"
+
+  test "loaders tolerate absent files and keep the runtime on the ladder":
+    # loadFestivals/loadPassiveFestivals follow loadShops' optional contract:
+    # a missing path yields empty containers instead of raising, so booting
+    # without a dump disables both gates silently.
+    check loadFestivals("/tmp/opencode/no-such-festivals.json").len == 0
+    check loadPassiveFestivals("/tmp/opencode/no-such-passives.json").len == 0
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":

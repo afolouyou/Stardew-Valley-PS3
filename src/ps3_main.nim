@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, dialogue, items, model, npc_facade, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, dialogue, festival, items, model, npc_facade, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -88,6 +88,14 @@ var
   # rerollStochasticForecast overrides that result with vanilla's declarative
   # condition ladder (LocationWeather.cs:171-178).
   gLocationContexts: Table[string, LocationContext]
+  # Wave 3 festivals + birthdays: Data/Festivals/FestivalDates joined with each
+  # per-id "conditions" row (Event.tryToLoadFestivalData, Event.cs:4312+), and
+  # Data/PassiveFestivals flattened by tools/assetdump's dynamic-dispatch
+  # block. Both optional like every other dump artifact; empty tables disable
+  # the two short-circuits that run BEFORE WeatherConditions in vanilla
+  # (LocationWeather.cs:158-170) without changing any other behavior.
+  gFestivals: seq[FestivalInfo]
+  gPassiveFestivals: Table[string, PassiveFestivalInfo]
   gLocation = locationFarm
   gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
@@ -484,8 +492,14 @@ proc rerollStochasticForecast() =
     # IS_GREEN_RAIN_DAY never fires, matching a world where the calendar
     # feature has not unlocked yet.
     greenRainEnabled: false)
+  # The two optional tables drive the pre-ladder short-circuits
+  # (LocationWeather.cs:158-170): an active festival tomorrow forces
+  # "Festival", an active passive festival forces "Sun", and only then does
+  # the declarative condition ladder run. Empty tables disable both gates,
+  # which is why pre-dump installs still get correct early-game skies.
   gWorld.state.weatherForTomorrow =
-    rollForecast(gLocationContexts, "Default", wctx)
+    rollForecast(gLocationContexts, "Default", wctx,
+                 gFestivals, gPassiveFestivals)
 
 #
 # Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
@@ -1112,6 +1126,15 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       inc condTotal, lc.conditions.len
     sdvLog(("location contexts loaded: " & $gLocationContexts.len & " contexts, " &
             $condTotal & " conditions").cstring)
+    # Wave 3 festivals + birthdays: the two tables feeding the short-circuits
+    # that run BEFORE WeatherConditions in vanilla's daily roll
+    # (LocationWeather.cs:158-170). Optional like every other dump artifact;
+    # empty tables disable both gates without changing any other behavior,
+    # which is why pre-dump installs still get correct early-game skies.
+    gFestivals = loadFestivals(AssetRoot & "/data/festivals.json")
+    gPassiveFestivals = loadPassiveFestivals(AssetRoot & "/data/passive_festivals.json")
+    sdvLog(("festivals loaded: " & $gFestivals.len & " dates, " &
+            $gPassiveFestivals.len & " passives").cstring)
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
     sdvLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
