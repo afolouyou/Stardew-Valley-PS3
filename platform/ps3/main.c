@@ -39,7 +39,8 @@ extern int sdv_init(int width, int height);
 extern const char *sdv_error(void);
 extern void sdv_tick(int up, int down, int left, int right, int use,
                      int prev_slot, int next_slot, int save,
-                     int advance_day, int warp, int audio_modifier);
+                     int advance_day, int warp, int craft,
+                     int audio_modifier);
 extern int sdv_frame(ps3_rsx2d_cmd *commands, int max_commands);
 extern void sdv_music_refresh(void);
 extern void sdv_shutdown(void);
@@ -53,7 +54,7 @@ void sdv_log(const char *message)
 typedef struct {
   int held_up, held_down, held_left, held_right;
   int up_pressed, down_pressed, left_pressed, right_pressed;
-  int use, prev_slot, next_slot, save, advance_day, warp;
+  int use, prev_slot, next_slot, save, advance_day, warp, craft;
   int l2_held, select_held, select_released;
   int quit;
 } input_state;
@@ -137,6 +138,10 @@ static void read_pad(input_state *out)
       !(previous_digital2 & PAD_CTRL_L1);
     out->next_slot = (held_digital2 & PAD_CTRL_R1) != 0 &&
       !(previous_digital2 & PAD_CTRL_R1);
+    /* Circle is the crafting shortcut, matching the console layout's
+     * dedicated crafting button. It is a normal control in both profiles. */
+    out->craft = (held_digital2 & PAD_CTRL_CIRCLE) != 0 &&
+      !(previous_digital2 & PAD_CTRL_CIRCLE);
     /* B3: Square=save, Triangle=advance-day+save and R2=debug location cycle
      * are development affordances, not shipped controls. They are compiled in
      * only under -DSDV_DEBUG (tools/build_ps3.sh --debug). Release builds leave
@@ -175,6 +180,7 @@ int main(void)
   int presentation_hz = 60;
   int pending_use = 0, pending_prev = 0, pending_next = 0;
   int pending_save = 0, pending_day = 0, pending_warp = 0;
+  int pending_craft = 0;
   int pending_presentation = 0;
   int select_chord_used = 0;
   double accumulator = 0.0;
@@ -300,10 +306,12 @@ int main(void)
         /* The modifier freezes gameplay and consumes its buttons. */
         pending_use = pending_prev = pending_next = 0;
         pending_save = pending_day = pending_warp = 0;
+        pending_craft = 0;
         input.held_up = input.held_down = 0;
         input.held_left = input.held_right = 0;
         input.use = input.prev_slot = input.next_slot = 0;
         input.save = input.advance_day = input.warp = 0;
+        input.craft = 0;
       } else {
         pending_use |= input.use;
         pending_prev |= input.prev_slot;
@@ -311,6 +319,7 @@ int main(void)
         pending_save |= input.save;
         pending_day |= input.advance_day;
         pending_warp |= input.warp;
+        pending_craft |= input.craft;
       }
 
       if (input.select_released && !input.l2_held) {
@@ -343,10 +352,11 @@ int main(void)
     while (accumulator >= TICK_SECONDS && steps < MAX_CATCHUP_STEPS) {
       sdv_tick(input.held_up, input.held_down, input.held_left,
                input.held_right, pending_use, pending_prev, pending_next,
-               pending_save, pending_day, pending_warp,
+               pending_save, pending_day, pending_warp, pending_craft,
                input.l2_held || input.select_held);
       pending_use = pending_prev = pending_next = 0;
       pending_save = pending_day = pending_warp = 0;
+      pending_craft = 0;
       accumulator -= TICK_SECONDS;
       steps++;
     }

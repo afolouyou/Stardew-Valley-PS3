@@ -40,6 +40,15 @@ type
     isDrink*: bool
     contextTags*: seq[string]
 
+  BigCraftableData* = object
+    ## Parsed from Data/BigCraftables (DataLoader.BigCraftables,
+    ## DataLoader.cs:96-102). Only the fields the crafting/shipping loops need
+    ## are typed; the rest of the JSON is ignored.
+    itemId*: string
+    name*: string
+    displayName*: string
+    price*: int
+
   QuantityModifier* = object
     modification*: string   ## "Add", "Multiply" or "Set"
     amount*: float64
@@ -91,8 +100,13 @@ type
   ContentData* = object
     crops*: Table[string, CropData]
     objects*: Table[string, ObjectData]
+    bigCraftables*: Table[string, BigCraftableData]
     shops*: Table[string, ShopDef]
     craftingRecipes*: Table[string, CraftingRecipeData]
+    ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
+    ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
+    ## so the menu wants the asset's own order instead of hash-table order.
+    craftingRecipeOrder*: seq[string]
 
 proc jsonInt(node: JsonNode, key: string, default = 0): int =
   if node.isNil or not node.hasKey(key):
@@ -301,6 +315,28 @@ proc loadObjects*(path: string): Table[string, ObjectData] =
   for key, node in root:
     result[key] = parseObject(key, node)
 
+proc parseBigCraftable(itemId: string, node: JsonNode): BigCraftableData =
+  result.itemId = itemId
+  result.name = jsonString(node, "Name")
+  result.displayName = jsonString(node, "DisplayName")
+  result.price = jsonInt(node, "Price")
+
+proc loadBigCraftables*(path: string): Table[string, BigCraftableData] =
+  ## big_craftables.json is optional at runtime, exactly like the recipe dump:
+  ## an older asset staging without it falls back to raw item ids for crafted
+  ## big craftables instead of refusing to boot.
+  result = initTable[string, BigCraftableData]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "big craftables must be an object: " & path)
+  for key, node in root:
+    if node.kind == JObject:
+      result[key] = parseBigCraftable(key, node)
+
 proc loadDialogues*(path: string): Table[string, Table[string, string]] =
   ## dialogues.json is optional at runtime: an install without it keeps the
   ## hand-authored placeholders booted by ps3_main.nim, exactly like a missing
@@ -354,22 +390,34 @@ proc parseCraftingRecipe*(raw: string): CraftingRecipeData =
   ##   {ingredients} / {unused} / {outputs} / {isBigCraftable} / {unlockConditions} / {displayName}
   ## Ingredients and outputs are space-separated (itemId, count) pairs.
   let fields = raw.split('/')
-  # Field 0: ingredients as "id count id count ..."
+  # Field 0: ingredients as "id count id count ...". A trailing id with no
+  # count means 1 (ArgUtility.GetInt(array, i + 1, 1), CraftingRecipe.cs:124-127).
   if fields.len > 0:
     let parts = fields[0].strip().splitWhitespace()
     var i = 0
-    while i + 1 < parts.len:
+    while i < parts.len:
       let itemId = parts[i]
-      let count = try: parseInt(parts[i+1]) except ValueError: 1
+      var count = 1
+      if i + 1 < parts.len:
+        try:
+          count = parseInt(parts[i + 1])
+        except ValueError:
+          count = 1
       result.ingredients.add (itemId, count)
       i += 2
-  # Field 2: outputs as "id count id count ..."
+  # Field 2: outputs, same paired format with implicit count 1
+  # (CraftingRecipe.cs:129-133).
   if fields.len > 2:
     let parts = fields[2].strip().splitWhitespace()
     var i = 0
-    while i + 1 < parts.len:
+    while i < parts.len:
       let itemId = parts[i]
-      let count = try: parseInt(parts[i+1]) except ValueError: 1
+      var count = 1
+      if i + 1 < parts.len:
+        try:
+          count = parseInt(parts[i + 1])
+        except ValueError:
+          count = 1
       result.outputs.add (itemId, count)
       i += 2
   # Field 3: isBigCraftable
@@ -386,10 +434,12 @@ proc parseCraftingRecipe*(raw: string): CraftingRecipeData =
     if result.displayName == "null":
       result.displayName = ""
 
-proc loadCraftingRecipes*(path: string): Table[string, CraftingRecipeData] =
+proc loadCraftingRecipes*(path: string,
+                          order: var seq[string]): Table[string, CraftingRecipeData] =
   ## crafting_recipes.json is optional at runtime: an install without it has no
   ## craftable items. Shape is Dictionary<string,string> emitted by assetdump;
-  ## values are slash-delimited strings parsed by parseCraftingRecipe.
+  ## values are slash-delimited strings parsed by parseCraftingRecipe. `order`
+  ## receives the JSON insertion order for menu display.
   result = initTable[string, CraftingRecipeData]()
   let stream = open(path, fmRead)
   if stream.isNil:
@@ -401,12 +451,15 @@ proc loadCraftingRecipes*(path: string): Table[string, CraftingRecipeData] =
   for key, node in root:
     if node.kind == JString:
       result[key] = parseCraftingRecipe(node.getStr)
+      order.add(key)
 
 proc loadContent*(dataDirectory: string): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")
+  result.bigCraftables = loadBigCraftables(dataDirectory & "/big_craftables.json")
   result.shops = loadShops(dataDirectory & "/shops.json")
-  result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json")
+  result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
+                                               result.craftingRecipeOrder)
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):

@@ -1800,6 +1800,31 @@ suite "crafting system":
     check outp.get.itemType == "BigCraftable"
     check outp.get.itemId == "130"
 
+  test "big craftables resolve name/price from Data/BigCraftables":
+    ## Data/BigCraftables DisplayName is a localized token in 1.6; the
+    ## internal Name is the English label the port can show without a Strings
+    ## dump. Chest price 0 is the vanilla value.
+    var content = makeTestContent()
+    content.bigCraftables["130"] = BigCraftableData(
+      itemId: "130", name: "Chest",
+      displayName: "[LocalizedText Strings\\BigCraftables:Chest_Name]", price: 0)
+    let outp = makeOutput(makeChestRecipe(), content)
+    check outp.isSome
+    check outp.get.name == "Chest"
+    check outp.get.price == 0
+
+  test "localized object labels fall back to the internal Name":
+    var content = makeTestContent()
+    content.objects["388"] = ObjectData(
+      itemId: "388", name: "Wood",
+      displayName: "[LocalizedText Strings\\Objects:Wood_Name]", price: 2)
+    check ingredientLabel("388", content) == "Wood"
+    let recipe = CraftingRecipeData(
+      ingredients: @[("388", 1)], outputs: @[("388", 1)])
+    let outp = makeOutput(recipe, content)
+    check outp.isSome
+    check outp.get.name == "Wood"
+
   test "unqualified numeric tokens match qualified inventory items":
     ## Data/CraftingRecipes writes "388", while inventory items qualify to
     ## "(O)388"; ItemMatchesForCrafting compares QualifiedItemId after
@@ -1845,6 +1870,71 @@ suite "crafting system":
     var inv = initInventory(4)
     discard add(inv, ItemStack(itemType: "Object", itemId: "Moss", stack: 10))
     check hasIngredients(inv, recipe, makeTestContent())
+
+  test "countMatching sums matching stacks for the menu readout":
+    var content = makeTestContent()
+    content.objects["128"] = ObjectData(
+      itemId: "128", name: "Pufferfish", displayName: "Pufferfish",
+      category: -4, price: 200)
+    var inv = initInventory(6)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 12))
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 8))
+    discard add(inv, ItemStack(itemType: "Object", itemId: "128", stack: 2))
+    check countMatching(inv, "388", content) == 20
+    check countMatching(inv, "(O)388", content) == 20
+    check countMatching(inv, "-4", content) == 2
+    check countMatching(inv, "-777", content) == 0
+
+  test "ingredientLabel names categories and resolves object ids":
+    var content = makeTestContent()
+    content.objects["128"] = ObjectData(
+      itemId: "128", name: "Pufferfish", displayName: "Pufferfish",
+      category: -4, price: 200)
+    content.objects["388"] = ObjectData(
+      itemId: "388", name: "Wood", displayName: "Wood", price: 2)
+    check ingredientLabel("-4", content) == "Fish"
+    check ingredientLabel("-777", content) == "Wild Seeds"
+    check ingredientLabel("388", content) == "Wood"
+    check ingredientLabel("(O)128", content) == "Pufferfish"
+    # Unknown tokens fall back verbatim instead of inventing a name.
+    check ingredientLabel("MysteryToken", content) == "MysteryToken"
+
+  test "parseCraftingRecipe reads the vanilla slash fields":
+    ## Chest row from Data/CraftingRecipes: 50 Wood / Home / 130 / true /
+    ## default / (empty display override).
+    let recipe = parseCraftingRecipe("388 50/Home/130/true/default/")
+    check recipe.ingredients.len == 1
+    check recipe.ingredients[0].itemId == "388"
+    check recipe.ingredients[0].count == 50
+    check recipe.outputs.len == 1
+    check recipe.outputs[0].itemId == "130"
+    check recipe.isBigCraftable
+    check recipe.unlockCondition == "default"
+    check recipe.displayName.len == 0
+
+  test "the staged recipe dump loads in data order":
+    ## The committed artifact beside the runtime assets is what ships to the
+    ## PS3; a regression in assetdump's payload shape must fail here before it
+    ## reaches a console smoke test.
+    var order: seq[string]
+    let recipes = loadCraftingRecipes(
+      "build/ps3/run/assets/data/crafting_recipes.json", order)
+    check recipes.len == 150
+    check order.len == 150
+    # JSON insertion order starts with the first Data/CraftingRecipes key.
+    check order[0] == "Wood Fence"
+    check recipes.hasKey("Chest")
+    check recipes["Chest"].isBigCraftable
+    check recipes["Chest"].outputs[0].itemId == "130"
+    check recipes["Chest"].ingredients[0].count == 50
+    # BigCraftables give the output its English name and price.
+    let bigs = loadBigCraftables(
+      "build/ps3/run/assets/data/big_craftables.json")
+    check bigs.len > 100
+    check bigs.hasKey("130")
+    check bigs["130"].name == "Chest"
+    check bigs["13"].name == "Furnace"
+    check bigs["13"].price == 50
 
   test "tryCraft succeeds atomically with correct ingredients":
     var inv = initInventory(12)

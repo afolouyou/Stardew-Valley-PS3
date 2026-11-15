@@ -9,6 +9,7 @@ using System.Text.Json;
 using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
 using StardewValley.GameData.Characters;
+using StardewValley.GameData.BigCraftables;
 using StardewValley.GameData.Crops;
 using StardewValley.GameData.Objects;
 using StardewValley.GameData.Buildings;
@@ -77,6 +78,14 @@ internal static class Program
         var objects = content.Load<Dictionary<string, ObjectData>>("Data/Objects");
         File.WriteAllText(Path.Combine(output, "data", "objects.json"),
             JsonSerializer.Serialize(objects, Indented));
+
+        // Wave 4 crafting: 62 of 150 Data/CraftingRecipes rows produce a
+        // BigCraftable. Without this table the runtime can only fall back to
+        // the raw item id for name/price, so crafted chests and furnaces
+        // would sell for 0g under a numeric label.
+        var bigCraftables = content.Load<Dictionary<string, BigCraftableData>>("Data/BigCraftables");
+        File.WriteAllText(Path.Combine(output, "data", "big_craftables.json"),
+            JsonSerializer.Serialize(bigCraftables, Indented));
 
         var furniture = content.Load<Dictionary<string, string>>("Data/Furniture");
         File.WriteAllText(Path.Combine(output, "data", "furniture.json"),

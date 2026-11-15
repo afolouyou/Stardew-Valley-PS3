@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, dialogue, festival, items, model, npc_facade, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -139,6 +139,16 @@ var
   gDialogueCharsShown = 0
   gDialogueTypingTicks = 0
   gShopQuantity = 1
+  # Wave 4 crafting menu. gCraftRecipes mirrors CraftingPage.GetRecipesToDisplay
+  # (known recipes in Data/CraftingRecipes order); gCraftReady caches the
+  # ingredient probe so row drawing stays allocation-free. Both rebuild on open
+  # and after every craft, because crafting is the only thing that can change
+  # readiness while the menu is up.
+  gCraftOpen = false
+  gCraftRecipes: seq[string]
+  gCraftReady: seq[bool]
+  gCraftCursor = 0
+  gCraftScroll = 0
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
   gError.cstring
@@ -742,6 +752,163 @@ proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   cint(1), 0xFFB0A898'u32)
 
 const
+  CraftVisibleRows = 7
+  CraftPanelW = 760
+  CraftPanelH = 560
+  CraftRowH = 38
+
+proc clampCraftCursor() =
+  ## Same window arithmetic as the shop list; the pure helper works on any
+  ## (entriesLen, cursor, scroll, visibleRows) tuple.
+  let clamped = shop_helpers.clampShopCursor(
+    gCraftRecipes.len, gCraftCursor, gCraftScroll, CraftVisibleRows)
+  gCraftCursor = clamped.cursor
+  gCraftScroll = clamped.scroll
+
+proc rebuildCraftList() =
+  ## CraftingPage.GetRecipesToDisplay (CraftingPage.cs:110-123): walk
+  ## Data/CraftingRecipes in data order and keep the keys present in
+  ## Farmer.craftingRecipes. Readiness is cached per row because
+  ## hasIngredients allocates a token table.
+  gCraftRecipes.setLen(0)
+  gCraftReady.setLen(0)
+  for name in gContent.craftingRecipeOrder:
+    if not gWorld.state.farmer.knownRecipes.contains(name):
+      continue
+    if not gContent.craftingRecipes.hasKey(name):
+      continue
+    gCraftRecipes.add name
+    gCraftReady.add hasIngredients(gWorld.state.farmer.inventory,
+                                   gContent.craftingRecipes[name], gContent)
+  clampCraftCursor()
+
+proc openCraftMenu() =
+  rebuildCraftList()
+  if gCraftRecipes.len == 0:
+    showActionNotice("No crafting recipes learned")
+    return
+  gCraftOpen = true
+  gCraftCursor = 0
+  gCraftScroll = 0
+  clampCraftCursor()
+  playSfx(sfxSelect)
+
+proc closeCraftMenu() =
+  gCraftOpen = false
+  playSfx(sfxCancel)
+
+proc craftSelected() =
+  ## CraftingPage.clickCraftingRecipe gamepad path (CraftingPage.cs:433-497):
+  ## consume the ingredients, add the product straight to the inventory and
+  ## play "coin". tryCraft stays atomic, so a full backpack refuses before
+  ## anything is consumed (vanilla would hold the item on the cursor instead).
+  let recipeName = gCraftRecipes[gCraftCursor]
+  let (outcome, crafted) = tryCraft(gWorld.state.farmer.inventory, recipeName,
+                                    gContent.craftingRecipes, gContent)
+  case outcome
+  of craftOk:
+    playSfx(sfxCoin)
+    setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
+  of craftMissingIngredients:
+    playSfx(sfxCancel)
+    setStatus("Missing ingredients")
+  of craftInventoryFull:
+    playSfx(sfxCancel)
+    setStatus("Inventory full")
+  of craftUnknownRecipe:
+    playSfx(sfxCancel)
+    setStatus("Recipe unavailable")
+  rebuildCraftList()
+
+proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
+  ## D-pad moves the highlighted recipe, L1/R1 page by a window, Cross crafts.
+  ## The clock keeps running underneath, matching an open vanilla CraftingPage.
+  if up:
+    dec gCraftCursor
+    clampCraftCursor()
+    playSfx(sfxSelect)
+  elif down:
+    inc gCraftCursor
+    clampCraftCursor()
+    playSfx(sfxSelect)
+  if prevSlot:
+    gCraftCursor -= CraftVisibleRows
+    clampCraftCursor()
+    playSfx(sfxSelect)
+  elif nextSlot:
+    gCraftCursor += CraftVisibleRows
+    clampCraftCursor()
+    playSfx(sfxSelect)
+  if use:
+    craftSelected()
+
+proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Text-only recipe list until the object/portrait atlases carry icons, so
+  ## each row is the recipe name plus a Ready/Missing marker and the panel
+  ## footer expands the highlighted recipe's ingredient counts.
+  result = count
+  let panelW = cint(CraftPanelW)
+  let panelH = cint(CraftPanelH)
+  let px = cint((gScreenWidth - int(panelW)) div 2)
+  let py = cint((gScreenHeight - int(panelH)) div 2)
+  result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
+                   0xE0201810'u32)
+  result = uiFill(commands, result, maxCommands, px, py, panelW, cint(4),
+                  0xFFC8A050'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A050'u32)
+  let title = "Crafting  (" & $gCraftRecipes.len & " recipes)"
+  result = uiText(commands, result, maxCommands, px + cint(24), py + cint(16),
+                  title.cstring, cint(2), 0xFFFFE0A0'u32)
+  let last = min(gCraftScroll + CraftVisibleRows, gCraftRecipes.len)
+  for i in gCraftScroll ..< last:
+    let name = gCraftRecipes[i]
+    let y = py + cint(56 + (i - gCraftScroll) * CraftRowH)
+    let highlighted = i == gCraftCursor
+    if highlighted:
+      result = uiBlend(commands, result, maxCommands, px + cint(12), y - cint(4),
+                       panelW - cint(24), cint(36), 0x40FFFFFF'u32)
+    var label = name
+    if gContent.craftingRecipes.hasKey(name) and
+       gContent.craftingRecipes[name].outputs.len > 0:
+      let produced = gContent.craftingRecipes[name].outputs[0].count
+      if produced > 1:
+        label.add "  x" & $produced
+    result = uiText(commands, result, maxCommands, px + cint(24), y,
+                    label.cstring, cint(2),
+                    if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
+    let ready = gCraftReady[i]
+    result = uiText(commands, result, maxCommands, px + panelW - cint(140), y,
+                    (if ready: "Ready" else: "Missing").cstring, cint(2),
+                    if ready: 0xFF80E080'u32 else: 0xFFE08080'u32)
+  # Divider between the list and the selected recipe's ingredient detail.
+  result = uiFill(commands, result, maxCommands, px + cint(16),
+                  py + cint(330), panelW - cint(32), cint(2),
+                  0x60C8A050'u32)
+  if gCraftCursor >= 0 and gCraftCursor < gCraftRecipes.len:
+    let name = gCraftRecipes[gCraftCursor]
+    if gContent.craftingRecipes.hasKey(name):
+      result = uiText(commands, result, maxCommands, px + cint(24),
+                      py + cint(340), ("Ingredients: " & name).cstring,
+                      cint(2), 0xFFFFE0A0'u32)
+      let recipe = gContent.craftingRecipes[name]
+      var lineY = py + cint(368)
+      for ing in recipe.ingredients:
+        let owned = countMatching(gWorld.state.farmer.inventory, ing.itemId,
+                                  gContent)
+        let line = ingredientLabel(ing.itemId, gContent) & "   " &
+          $owned & "/" & $ing.count
+        result = uiText(commands, result, maxCommands, px + cint(32), lineY,
+                        line.cstring, cint(2),
+                        if owned >= ing.count: 0xFF80E080'u32
+                        else: 0xFFE08080'u32)
+        lineY += cint(26)
+  result = uiText(commands, result, maxCommands, px + cint(24),
+                  py + panelH - cint(32),
+                  "Cross craft   L1/R1 page   Circle back".cstring,
+                  cint(1), 0xFFB0A898'u32)
+
+const
   DialogueTypingFramesPerChar = 2 ## ~33 ms per glyph at 60 Hz, close to
                                   ## Menus/DialogueBox.cs characterDelay.
   DialoguePanelW = 760
@@ -955,7 +1122,7 @@ proc advanceClockAndTickNpcs() =
     discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay)
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
-          advanceDay: bool) =
+          advanceDay, openCraft: bool) =
   if gStatusTicks > 0:
     dec gStatusTicks
     if gStatusTicks == 0:
@@ -990,6 +1157,22 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       return
     tickShopInput(up, down, left, right, use, prevSlot, nextSlot)
     advanceClockAndTickNpcs()
+    return
+
+  if gCraftOpen:
+    # An open crafting page owns the pad. Circle or the debug Triangle close
+    # it; the rest navigates or crafts.
+    if advanceDay or openCraft:
+      closeCraftMenu()
+      return
+    tickCraftInput(up, down, use, prevSlot, nextSlot)
+    advanceClockAndTickNpcs()
+    return
+
+  if openCraft:
+    # Circle opens the crafting page anywhere, like the console Crafting
+    # shortcut. The tick is consumed so the same press cannot also move.
+    openCraftMenu()
     return
 
   let oldSlot = gWorld.selectedSlot
@@ -1122,6 +1305,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
     sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
+    sdvLog(("big craftables loaded: " & $gContent.bigCraftables.len).cstring)
     # Wave 2 social core: try loading real dialogue from dialogues.json first;
     # fall back to hand-authored placeholders when the asset dump has not been
     # run yet (or produced an empty table). Either way gDialogues ends up as
@@ -1200,6 +1384,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let debugBusStop = debugStart == "busstop"
     let debugFarmGate = debugStart == "farmgate"
     let debugBusGate = debugStart == "busgate"
+    let debugCraftMenu = debugStart == "craftmenu"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
       gSaveDocument.summary.currentLocation)
@@ -1319,13 +1504,23 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       return 0
     sdvLog("textures uploaded")
     setStatus("Loaded " & locationName(startLocation))
+    if debugCraftMenu:
+      # RPCS3 smoke affordance: open the crafting page at boot so the recipe
+      # list, ingredient detail and overlay draw path run without pad input.
+      openCraftMenu()
+      var readyCount = 0
+      for ready in gCraftReady:
+        if ready:
+          inc readyCount
+      sdvLog(("craft menu built: " & $gCraftRecipes.len & " recipes, " &
+              $readyCount & " craftable").cstring)
     return 1
   except CatchableError as error:
     gError = "init: " & error.msg
     return 0
 
 proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
-              advanceDay, warp, audioModifier: cint)
+              advanceDay, warp, openCraft, audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
   if gWorld.isNil:
     return
@@ -1340,7 +1535,8 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     advanceClockAndTickNpcs()
     return
   tick(up != 0, down != 0, left != 0, right != 0, use != 0,
-       prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0)
+       prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
+       openCraft != 0)
   advanceClockAndTickNpcs()
 
 proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
@@ -1484,6 +1680,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   count = int(drawHud(commands, cint(count), maxCommands))
   if gShopOpen:
     count = int(drawShopMenu(commands, cint(count), maxCommands))
+  if gCraftOpen:
+    count = int(drawCraftMenu(commands, cint(count), maxCommands))
   if gDialogueNpcIndex >= 0:
     # The dialogue modal sits above the HUD/shop chrome but below the fade so a
     # day-end or warp transition still washes it out cleanly.

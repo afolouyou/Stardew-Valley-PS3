@@ -49,6 +49,65 @@ proc matchesIngredient*(item: ItemStack, token: string,
   let want = if token.startsWith("("): token else: "(O)" & token
   qualifiedId(item) == want
 
+proc countMatching*(inventory: Inventory, token: string,
+                    content: ContentData): int =
+  ## Live count of inventory items matching one ingredient token, for the
+  ## crafting menu's owned/required readout. Mirrors the per-token counts
+  ## DoesFarmerHaveAdditionalIngredientsInInventory accumulates
+  ## (CraftingRecipe.cs:335-356). Allocation-free so the menu can call it for
+  ## every visible ingredient line each frame.
+  for slot in inventory.slots:
+    if slot.isSome and matchesIngredient(slot.get, token, content):
+      result += slot.get.stack
+
+proc plainLabel(displayName, internalName: string): string =
+  ## Data/Objects and Data/BigCraftables ship DisplayName as a
+  ## "[LocalizedText Strings\\...]" token because the port dumps no Strings
+  ## asset. The internal Name is the authored English label, so prefer it
+  ## whenever the display value is a token (or empty).
+  if displayName.len > 0 and not displayName.startsWith("[LocalizedText"):
+    displayName
+  elif internalName.len > 0:
+    internalName
+  else:
+    displayName
+
+proc ingredientLabel*(token: string, content: ContentData): string =
+  ## Human-readable name for an ingredient token. Category tokens use the
+  ## Object category constants (Object.cs:185-241), -777 is the wild-seeds
+  ## special rule (CraftingRecipe.cs:264-271), and anything else resolves
+  ## through Data/Objects with the raw token as a fallback.
+  case token
+  of "-777": return "Wild Seeds"
+  of "-81": return "Greens"
+  of "-80": return "Flowers"
+  of "-79": return "Fruit"
+  of "-75": return "Vegetables"
+  of "-74": return "Seeds"
+  of "-26": return "Artisan Goods"
+  of "-25": return "Ingredients"
+  of "-24": return "Furniture"
+  of "-22": return "Tackle"
+  of "-21": return "Bait"
+  of "-20": return "Junk"
+  of "-19": return "Fertilizer"
+  of "-16": return "Building Resources"
+  of "-15": return "Metal Resources"
+  of "-14": return "Meat"
+  of "-12": return "Minerals"
+  of "-9": return "Big Craftable"
+  of "-8": return "Crafting"
+  of "-7": return "Cooking"
+  of "-6": return "Milk"
+  of "-5": return "Eggs"
+  of "-4": return "Fish"
+  of "-2": return "Gems"
+  else: discard
+  let obj = objectById(content, unqualifyId(token))
+  if obj.isSome:
+    return plainLabel(obj.get.displayName, obj.get.name)
+  token
+
 proc hasIngredients*(inventory: Inventory,
                      recipe: CraftingRecipeData,
                      content: ContentData): bool =
@@ -111,17 +170,29 @@ proc makeOutput*(recipe: CraftingRecipeData,
     return none(ItemStack)
   let outp = recipe.outputs[0]
   let itemType = if recipe.isBigCraftable: "BigCraftable" else: "Object"
-  # Always resolve price from objects table so sellToStorePrice works on
-  # crafted items shipped via the bin. Display name falls back to the object's
-  # DisplayName when the recipe doesn't override it.
+  # Resolve display name/price from the table that owns the output namespace:
+  # Data/BigCraftables for big craftables, Data/Objects otherwise. Recipe
+  # display overrides win when present.
   var displayName = recipe.displayName
+  if displayName.startsWith("[LocalizedText"):
+    # Recipe-level display overrides are localized tokens too (Transmute,
+    # Wild Seeds); fall back to the produced item's own label.
+    displayName = ""
   var price = 0
-  let objOpt = objectById(content, outp.itemId)
-  if objOpt.isSome:
-    price = objOpt.get.price
-    if displayName.len == 0:
-      displayName = objOpt.get.displayName
-  elif displayName.len == 0:
+  let localId = unqualifyId(outp.itemId)
+  if recipe.isBigCraftable:
+    if content.bigCraftables.hasKey(localId):
+      let crafted = content.bigCraftables[localId]
+      price = crafted.price
+      if displayName.len == 0:
+        displayName = plainLabel(crafted.displayName, crafted.name)
+  else:
+    let objOpt = objectById(content, localId)
+    if objOpt.isSome:
+      price = objOpt.get.price
+      if displayName.len == 0:
+        displayName = plainLabel(objOpt.get.displayName, objOpt.get.name)
+  if displayName.len == 0:
     displayName = outp.itemId
   some(ItemStack(
     uid: 0,  # caller assigns unique ID before persisting
