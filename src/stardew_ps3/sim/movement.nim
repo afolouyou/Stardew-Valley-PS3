@@ -8,7 +8,7 @@
 ## isBuildingPassable; NEVER redefines shared types. Keep presentation-free.
 
 import std/options
-import ./[collision, model, types]
+import ./[collision, crops, model, types]
 
 proc facing*(world: FarmWorld): Direction =
   case world.state.farmer.facing
@@ -32,6 +32,11 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   if not world.map.isTilePassable(tx, ty):
     return false
   if not isBuildingPassable(world.state.buildings, tx, ty):
+    return false
+  # Object.IsWeeds/IsTwig/IsBreakableStone all fall through to the default
+  # false of Object.isPassable (Object.cs:2932-3046), so every litter object
+  # blocks its tile.
+  if world.state.farm.objectIndexAt(tx, ty) >= 0:
     return false
   if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
     return false

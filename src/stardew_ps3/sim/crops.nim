@@ -35,8 +35,31 @@ type
     fertilizer*: string
     crop*: Option[CropState]
 
+  MapObjectState* = object
+    ## One litter object placed on the Farm (`GameLocation.objects` in
+    ## vanilla). Only the resource litter spawned by the Paths layer is typed
+    ## today: weeds, twigs and breakable stones. Every other object (chests,
+    ## machines, forage) stays byte-for-byte in the save DOM and is not
+    ## simulated yet.
+    tileX*: int
+    tileY*: int
+    itemId*: string        ## <itemId>: "676", "343", "294", ...
+    spriteIndex*: string   ## <parentSheetIndex>, used for drawing
+    name*: string          ## internal Name: "Weeds", "Twig", "Stone"
+    category*: int         ## <category>; litter is -999
+    health*: int           ## Object.minutesUntilReady
+    flipped*: bool
+
   FarmState* = object
     terrain*: seq[HoeDirtState]
+    ## Paths-layer litter. Loaded from the Farm <objects> node when present;
+    ## a brand-new location spawns them through sim/resources.spawnPathsLitter
+    ## (GameLocation(string,string) -> loadObjects, GameLocation.cs:1565).
+    objects*: seq[MapObjectState]
+    ## Set as soon as the Farm location is loaded from XML. Vanilla only runs
+    ## loadObjects() from the map constructor, never from XML deserialization,
+    ## so a save that already has a Farm node must not re-spawn litter.
+    objectsLoaded*: bool
 
   HarvestResult* = object
     items*: seq[ItemStack]
@@ -117,6 +140,26 @@ proc hydrateCrops*(farm: var FarmState, content: ContentData) =
         crop.overrideTexturePath = data.texture
     dirt.crop = some(crop)
 
+
+proc objectIndexAt*(farm: FarmState, x, y: int): int =
+  for i, obj in farm.objects:
+    if obj.tileX == x and obj.tileY == y:
+      return i
+  -1
+
+proc objectAt*(farm: FarmState, x, y: int): Option[MapObjectState] =
+  let index = farm.objectIndexAt(x, y)
+  if index >= 0:
+    some(farm.objects[index])
+  else:
+    none(MapObjectState)
+
+proc removeObjectAt*(farm: var FarmState, x, y: int): bool =
+  let index = farm.objectIndexAt(x, y)
+  if index < 0:
+    return false
+  farm.objects.delete(index)
+  true
 
 proc dirtIndexAt*(farm: FarmState, x, y: int): int =
   for i, dirt in farm.terrain:

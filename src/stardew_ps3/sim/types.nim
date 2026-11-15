@@ -45,6 +45,8 @@ type
     actionRefilled
     actionPlanted
     actionHarvested
+    actionChopped       ## axe cleared a twig/weed from the Paths layer
+    actionMined         ## pickaxe broke a small stone
     actionShipped
     actionBlocked
 

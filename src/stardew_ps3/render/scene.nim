@@ -303,6 +303,28 @@ proc farmBuildingSprite(buildingType: string): tuple[found: bool,
   else:
     (false, BuildingSprite())
 
+const
+  ObjectsGridColumns = 24   ## Maps/springobjects.rgba is 384px wide = 24 tiles.
+  ObjectTilePx = 16         ## Vanilla sprite cells are 16x16 pixels.
+  HotbarIconScale = 4       ## 16x16 source -> 64x64 drawn, matching tile zoom.
+
+type IconRect = tuple[x, y, w, h: int]
+
+proc objectSourceRect(sheetIndex: string): Option[IconRect] =
+  ## Maps/springobjects indexes items by parentSheetIndex on a 24-column grid
+  ## of 16x16 cells (vanilla Item.parentSheetIndex semantics). Returns none for
+  ## non-numeric or negative indices so callers fall back to colored squares
+  ## instead of drawing garbage UVs.
+  try:
+    let index = parseInt(sheetIndex)
+    if index < 0:
+      return none(IconRect)
+    let col = index mod ObjectsGridColumns
+    let row = index div ObjectsGridColumns
+    some((col * ObjectTilePx, row * ObjectTilePx, ObjectTilePx, ObjectTilePx))
+  except ValueError:
+    none(IconRect)
+
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
@@ -335,6 +357,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     furnitureIndex: int
     buildingIndex: int
     npcIndex: int
+    objectIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -349,7 +372,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      sprite.sortOffset) * 64.0
       entries.add Entry(depth: anchorY / DepthScale + BuildingBaseBias,
                         order: 0, dirtIndex: -1,
-                        furnitureIndex: -1, buildingIndex: i, npcIndex: -1)
+                        furnitureIndex: -1, buildingIndex: i, npcIndex: -1,
+                        objectIndex: -1)
   if includeFurniture:
     for i, furniture in state.furniture:
       # Mid-line of the bounding box, nudged down so a farmer overlapping the
@@ -357,7 +381,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let midY = float(furniture.boxY + furniture.boxH div 2)
       entries.add Entry(depth: midY / DepthScale + FurnitureBias,
                         order: 0, dirtIndex: -1, furnitureIndex: i,
-                        buildingIndex: -1, npcIndex: -1)
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1)
   if includeCrops:
     for i, dirt in state.farm.terrain:
       if dirt.crop.isNone:
@@ -367,7 +391,17 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let footY = float(dirt.tileY * 64 + 32)
       entries.add Entry(depth: footY / DepthScale + CropBias, order: 1,
                         dirtIndex: i, furnitureIndex: -1,
-                        buildingIndex: -1, npcIndex: -1)
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1)
+    # Paths-layer litter. Vanilla draws a non-big-craftable object centred on
+    # the tile at 4x scale with layer depth (boundingBox.Center.Y)/10000
+    # (Object.cs:5599-5603); the 64x64 sprite therefore starts at the tile
+    # origin exactly like crops.
+    if view.bank[ObjectsSlot].width > 0:
+      for i, obj in state.farm.objects:
+        let footY = float(obj.tileY * 64 + 32)
+        entries.add Entry(depth: footY / DepthScale, order: 1,
+                          dirtIndex: -1, furnitureIndex: -1,
+                          buildingIndex: -1, npcIndex: -1, objectIndex: i)
   # Wave 2 NPC draw. One entry per live character whose atlas row resolves;
   # depth is the tile-center Y plus NpcDepthBias so an NPC on the same row as
   # a crop draws behind it and ahead of furniture, matching vanilla's
@@ -379,13 +413,13 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let footY = float(npc.tileY * 64 + 32)
       entries.add Entry(depth: footY / DepthScale + NpcDepthBias,
                         order: 2, dirtIndex: -1, furnitureIndex: -1,
-                        buildingIndex: -1, npcIndex: i)
+                        buildingIndex: -1, npcIndex: i, objectIndex: -1)
   # Player uses StandingPixel.Y equivalent: positionY + 32 (box center-ish),
   # no extra bias beyond the default 0 disambiguator.
   let playerY = float(int(state.farmer.positionY) + 32)
   entries.add Entry(depth: playerY / DepthScale, order: 3,
                     dirtIndex: -1, furnitureIndex: -1,
-                    buildingIndex: -1, npcIndex: -1)
+                    buildingIndex: -1, npcIndex: -1, objectIndex: -1)
   entries.sort(proc (a, b: Entry): int =
     # Float compare first; NaN cannot appear here because every term is finite.
     if a.depth < b.depth:
@@ -445,6 +479,16 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      npc.tileX * 64 - camX, npc.tileY * 64 - 128 - camY,
                      64, 128, baseX, srcY, 16, 32, flipX = flip)
       continue
+    if entry.objectIndex >= 0:
+      let obj = state.farm.objects[entry.objectIndex]
+      let source = objectSourceRect(obj.spriteIndex)
+      if source.isNone:
+        continue
+      let s = source.get
+      view.addSprite(ObjectsSlot, obj.tileX * 64 - camX,
+                     obj.tileY * 64 - camY, 64, 64,
+                     s.x, s.y, s.w, s.h, flipX = obj.flipped)
+      continue
     if entry.dirtIndex < 0:
       let direction = state.farmer.facing
       let playerX = int(state.farmer.positionX) - camX
@@ -482,28 +526,6 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    dirt.tileX * 64 - camX, dirt.tileY * 64 - 64 - camY,
                    64, 128, source.x, source.y, source.w, source.h,
                    flipX = crop.flip)
-
-const
-  ObjectsGridColumns = 24   ## Maps/springobjects.rgba is 384px wide = 24 tiles.
-  ObjectTilePx = 16         ## Vanilla sprite cells are 16x16 pixels.
-  HotbarIconScale = 4       ## 16x16 source -> 64x64 drawn, matching tile zoom.
-
-type IconRect = tuple[x, y, w, h: int]
-
-proc objectSourceRect(sheetIndex: string): Option[IconRect] =
-  ## Maps/springobjects indexes items by parentSheetIndex on a 24-column grid
-  ## of 16x16 cells (vanilla Item.parentSheetIndex semantics). Returns none for
-  ## non-numeric or negative indices so callers fall back to colored squares
-  ## instead of drawing garbage UVs.
-  try:
-    let index = parseInt(sheetIndex)
-    if index < 0:
-      return none(IconRect)
-    let col = index mod ObjectsGridColumns
-    let row = index div ObjectsGridColumns
-    some((col * ObjectTilePx, row * ObjectTilePx, ObjectTilePx, ObjectTilePx))
-  except ValueError:
-    none(IconRect)
 
 proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
                 viewportHeight: int) =

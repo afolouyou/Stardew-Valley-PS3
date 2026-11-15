@@ -5,7 +5,7 @@
 
 import std/[options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[calendar, crops, items, model]
+import ./sim/[calendar, crops, items, model, resources]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -39,6 +39,11 @@ type
     shippingBinNode: XmlNode
     farmNode: XmlNode
     terrainNode: XmlNode
+    # Farm <objects>: typed Paths-layer litter plus the exact <item> nodes it
+    # came from, keyed by tile. Cleared litter deletes its node; every other
+    # object (chests, machines, forage) stays in the DOM untouched.
+    objectsNode: XmlNode
+    objectNodes: Table[(int, int), XmlNode]
     nextUid: int
     itemNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
@@ -156,7 +161,56 @@ proc loadFurniture(save: SaveDocument) =
       )
     return
 
+proc loadFarmObjects(save: SaveDocument) =
+  ## Typed subset of the Farm <objects> dictionary: only the Paths-layer litter
+  ## (weeds, twigs, breakable stones, category -999). Every other object stays
+  ## in the DOM and is not simulated yet, so typing it would force a partial
+  ## model with no behaviour behind it.
+  save.state.farm.objectsLoaded = true
+  save.objectsNode = childNamed(save.farmNode, "objects")
+  if save.objectsNode.isNil:
+    return
+  for item in save.objectsNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let key = childNamed(item, "key")
+    let value = childNamed(item, "value")
+    if value.isNil or value.len == 0:
+      continue
+    var objectNode: XmlNode
+    for candidate in value:
+      if candidate.kind == xnElement:
+        objectNode = candidate
+        break
+    if objectNode.isNil or objectNode.tag != "Object":
+      continue
+    if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
+      continue
+    let name = nodeText(childNamed(objectNode, "name"))
+    if name != "Weeds" and name != "Twig" and name != "Stone":
+      continue
+    let keyTile = childNamed(key, "Vector2")
+    let valueTile = childNamed(objectNode, "tileLocation")
+    let tileX = parseIntOr(childNamed(keyTile, "X"),
+                           parseIntOr(childNamed(valueTile, "X"), 0))
+    let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                           parseIntOr(childNamed(valueTile, "Y"), 0))
+    let itemId = nodeText(childNamed(objectNode, "itemId"))
+    let sprite = nodeText(childNamed(objectNode, "parentSheetIndex"))
+    save.state.farm.objects.add MapObjectState(
+      tileX: tileX,
+      tileY: tileY,
+      itemId: itemId,
+      spriteIndex: if sprite.len > 0: sprite else: itemId,
+      name: name,
+      category: LitterCategory,
+      health: parseIntOr(childNamed(objectNode, "minutesUntilReady"), 0),
+      flipped: save_dom.parseBool(nodeText(childNamed(objectNode, "flipped")))
+    )
+    save.objectNodes[(tileX, tileY)] = item
+
 proc loadFarm(save: SaveDocument) =
+  save.loadFarmObjects()
   save.terrainNode = childNamed(save.farmNode, "terrainFeatures")
   if save.terrainNode.isNil:
     return
@@ -372,6 +426,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.itemNodes = initTable[int, XmlNode]()
   result.cropNodes = initTable[int, XmlNode]()
   result.dirtNodes = initTable[int, XmlNode]()
+  result.objectNodes = initTable[(int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
 
@@ -677,8 +732,37 @@ proc syncCraftingRecipes(save: SaveDocument) =
     save.craftingRecipesNode.add(itemNode)
     save.craftingRecipesValues[recipeName] = 0
 
+proc syncFarmObjects(save: SaveDocument) =
+  ## Remove the <item> nodes for litter the player cleared, and write back the
+  ## health of survivors that the pickaxe damaged. Non-litter object nodes are
+  ## never touched, so chests/machines/forage still round-trip verbatim.
+  if save.objectsNode.isNil:
+    return
+  var live: Table[(int, int), MapObjectState]
+  for obj in save.state.farm.objects:
+    live[(obj.tileX, obj.tileY)] = obj
+  var removals: seq[(int, int)]
+  for tile, node in save.objectNodes:
+    if not live.hasKey(tile):
+      removals.add tile
+      continue
+    # setChildText only edits an existing element; it never fabricates XML for
+    # a hand-written fixture that omitted minutesUntilReady.
+    discard setChildText(node, "minutesUntilReady", $live[tile].health)
+  for tile in removals:
+    let node = save.objectNodes[tile]
+    save.objectNodes.del(tile)
+    var index = -1
+    for i in 0 ..< save.objectsNode.len:
+      if save.objectsNode[i] == node:
+        index = i
+        break
+    if index >= 0:
+      save.objectsNode.delete(index)
+
 proc syncState(save: SaveDocument) =
   save.ensureTerrainNodes()
+  save.syncFarmObjects()
   discard setChildText(save.playerNode, "money", $save.state.farmer.money)
   discard setChildText(save.playerNode, "stamina", $save.state.farmer.stamina)
   discard setChildText(save.playerNode, "Speed", $save.state.farmer.speed)

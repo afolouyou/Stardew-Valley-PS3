@@ -46,6 +46,10 @@ Implemented and validated on the host and in RPCS3:
   first-talk point grant and untouched-save byte-for-byte round-trip.
 - Pierre's SeedShop buy/sell overlay driven by `Data/Shops` stock hints,
   seasonal filtering, and quantity stepping.
+- Farm Paths-layer weeds, twigs, and breakable stones: spawned for new
+  locations, loaded from `<objects>`, cleared with the axe/pickaxe using
+  vanilla stamina and drops, blocking movement, and removed from the save DOM
+  when cleared.
 
 Not implemented yet:
 

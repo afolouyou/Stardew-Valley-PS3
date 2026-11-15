@@ -1,7 +1,7 @@
 import std/[json, options, sets, strutils, tables, unittest]
 import stardew_ps3/[fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, resources, rng, shop, weather, world]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -611,6 +611,197 @@ suite "harvest quality and yield":
     # gets one extra item.
     let extra = harvestAt(0, 6, 0, 0, 0'u64, maxStack = 2, extra = 0.5)
     check extra.items[0].stack == 2
+
+suite "farm paths litter":
+  ## GameLocation.loadObjects -> loadPathsLayerObjectsInArea creates weeds,
+  ## small stones and twigs from the Paths layer indices 13-18
+  ## (GameLocation.cs:17278-17420). The spawn must consume Game1.random in
+  ## x-major order so the sprite choices match vanilla.
+  const pathsMapJson = """{
+    "format": "sdv-map-1", "width": 2, "height": 2,
+    "tileWidth": 64, "tileHeight": 64,
+    "properties": {"Outdoors": "T"},
+    "tileSheets": [],
+    "layers": [
+      {"id": "Back", "width": 2, "height": 2, "properties": {},
+       "tiles": [1,1,1,1]},
+      {"id": "Paths", "width": 2, "height": 2, "properties": {},
+       "tiles": [15,0,17,19]}
+    ]
+  }"""
+
+  test "spawn follows the Paths layer in x-major order":
+    let map = loadMapFromString(pathsMapJson)
+    var rng = initCompatRandom(42)
+    let spawned = spawnPathsLitter(map, Summer, rng)
+    check spawned.len == 3
+    check spawned[0].tileX == 0 and spawned[0].tileY == 0
+    check spawned[0].name == "Weeds"
+    check spawned[0].itemId in ["785", "676", "677"]
+    check spawned[0].health == 0
+    check spawned[1].tileX == 0 and spawned[1].tileY == 1
+    check spawned[1].name == "Stone"
+    check spawned[1].itemId in ["343", "450"]
+    check spawned[1].health == 1
+    check spawned[2].tileX == 1 and spawned[2].tileY == 1
+    check spawned[2].name == "Twig"
+    check spawned[2].itemId in ["294", "295"]
+    # Same Game1.random stream -> identical objects.
+    var again = initCompatRandom(42)
+    check spawnPathsLitter(map, Summer, again) == spawned
+
+  test "winter skips outdoor weeds but keeps stones and twigs":
+    let map = loadMapFromString(pathsMapJson)
+    var rng = initCompatRandom(42)
+    let spawned = spawnPathsLitter(map, Winter, rng)
+    check spawned.len == 2
+    check spawned[0].name == "Stone"
+    check spawned[1].name == "Twig"
+
+  test "axe clears weeds and twigs, pickaxe breaks stones":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farm.objects = @[
+      makeLitter("676", 0, 0, flipped = true),
+      makeLitter("294", 1, 0),
+      makeLitter("343", 2, 0),
+      makeLitter("677", 3, 0)
+    ]
+    state.farmer.inventory = initInventory(6)
+    state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Axe", itemId: "Axe", name: "Axe", stack: 1,
+      salePriceOverride: -1))
+    state.farmer.inventory.slots[1] = some(ItemStack(
+      itemType: "Pickaxe", itemId: "Pickaxe", name: "Pickaxe", stack: 1,
+      salePriceOverride: -1))
+    let game = newFarmWorld(testMap, state, testContent(), 5)
+    # Seed 1's first NextBool is true -> the weed drops one Fiber.
+    game.rng = initCompatRandom(1)
+
+    game.setSelectedSlot(0)
+    var result = game.useSelectedItem(0, 0)
+    check result.kind == actionChopped
+    check result.items.len == 1
+    check result.items[0].itemId == "771"
+    check game.state.farm.objectIndexAt(0, 0) < 0
+    check game.state.farmer.stamina == 268
+
+    result = game.useSelectedItem(1, 0)
+    check result.kind == actionChopped
+    check result.items.len == 1
+    check result.items[0].itemId == "388"
+    check game.state.farm.objectIndexAt(1, 0) < 0
+    check game.state.farmer.stamina == 266
+
+    game.setSelectedSlot(1)
+    result = game.useSelectedItem(2, 0)
+    check result.kind == actionMined
+    check game.state.farm.objectIndexAt(2, 0) < 0
+    check game.state.farmer.stamina == 264
+    var hasStone = false
+    for item in result.items:
+      if item.itemId == "390":
+        hasStone = true
+    check hasStone
+
+    # Pickaxe is a heavy hitter too: weeds cut exactly like the axe.
+    result = game.useSelectedItem(3, 0)
+    check result.kind == actionChopped
+    check result.items.len == 1
+    check result.items[0].itemId == "771"
+    check game.state.farm.objectIndexAt(3, 0) < 0
+    check game.state.farmer.stamina == 262
+
+  test "a full inventory blocks the clear and keeps the object":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farm.objects = @[makeLitter("294", 0, 0)]
+    state.farmer.inventory = initInventory(2)
+    state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Axe", itemId: "Axe", name: "Axe", stack: 1,
+      salePriceOverride: -1))
+    state.farmer.inventory.slots[1] = some(ItemStack(
+      itemType: "Object", itemId: "390", name: "Stone", stack: MaxItemStack,
+      salePriceOverride: -1))
+    let game = newFarmWorld(testMap, state, testContent(), 5)
+    game.setSelectedSlot(0)
+    let result = game.useSelectedItem(0, 0)
+    check result.kind == actionBlocked
+    check result.message == "Inventory full"
+    check result.items.len == 0
+    check game.state.farm.objectIndexAt(0, 0) >= 0
+    check game.state.farmer.inventory.slots[1].get.stack == MaxItemStack
+    # The swing still costs stamina, like vanilla's failed tool use.
+    check game.state.farmer.stamina == 268
+
+  test "litter blocks movement and hoeing":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    let game = newFarmWorld(testMap, state, testContent(), 5)
+    check game.isTilePassable(2, 2)
+    game.state.farm.objects = @[makeLitter("450", 2, 2)]
+    check not game.isTilePassable(2, 2)
+    let result = game.useHoe(2, 2)
+    check result.kind == actionBlocked
+    check result.message == "Something is in the way"
+    check game.state.farm.dirtIndexAt(2, 2) < 0
+
+  const objectsFixture = farmFixture.replace(
+    "</terrainFeatures></GameLocation>",
+    "</terrainFeatures><objects>" &
+    "<item><key><Vector2><X>0</X><Y>0</Y></Vector2></key>" &
+    "<value><Object><name>Twig</name><itemId>294</itemId>" &
+    "<parentSheetIndex>294</parentSheetIndex><category>-999</category>" &
+    "<minutesUntilReady>0</minutesUntilReady><flipped>false</flipped>" &
+    "</Object></value></item>" &
+    "<item><key><Vector2><X>1</X><Y>0</Y></Vector2></key>" &
+    "<value><Object><name>Weeds</name><itemId>676</itemId>" &
+    "<parentSheetIndex>676</parentSheetIndex><category>-999</category>" &
+    "<minutesUntilReady>0</minutesUntilReady><flipped>true</flipped>" &
+    "</Object></value></item>" &
+    "<item><key><Vector2><X>2</X><Y>0</Y></Vector2></key>" &
+    "<value><Object><name>Chest</name><itemId>130</itemId>" &
+    "<parentSheetIndex>130</parentSheetIndex><category>-9</category>" &
+    "<minutesUntilReady>0</minutesUntilReady></Object></value></item>" &
+    "</objects></GameLocation>")
+
+  test "objects load typed litter and leave every other object in the DOM":
+    let save = loadSaveXml(objectsFixture)
+    check save.state.farm.objectsLoaded
+    check save.state.farm.objects.len == 2
+    check save.state.farm.objectAt(0, 0).get.name == "Twig"
+    check save.state.farm.objectAt(1, 0).get.name == "Weeds"
+    check save.state.farm.objectAt(1, 0).get.flipped
+    check save.state.farm.objectAt(2, 0).isNone
+    # An untouched document still returns its source bytes exactly.
+    check save.toXml() == objectsFixture
+
+  test "cleared litter deletes its item node and survives reload":
+    let save = loadSaveXml(objectsFixture)
+    let testMap = loadMapFromString(testMapJson)
+    save.state.farmer.inventory = initInventory(2)
+    save.state.farmer.inventory.slots[0] = some(ItemStack(
+      itemType: "Axe", itemId: "Axe", name: "Axe", stack: 1,
+      salePriceOverride: -1))
+    let game = newFarmWorld(testMap, save.state, testContent(), 5)
+    game.setSelectedSlot(0)
+    check game.useSelectedItem(0, 0).kind == actionChopped
+    check game.state.farm.objectAt(0, 0).isNone
+
+    save.setGameState(game.state)
+    let written = save.toXml()
+    check "<name>Twig</name>" notin written
+    check "<itemId>294</itemId>" notin written
+    # The weeds and the non-litter chest keep their nodes.
+    check "<name>Weeds</name>" in written
+    check "<name>Chest</name>" in written
+    check "<itemId>130</itemId>" in written
+
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farm.objectsLoaded
+    check reloaded.state.farm.objects.len == 1
+    check reloaded.state.farm.objectAt(1, 0).get.name == "Weeds"
+    check reloaded.state.farm.objectAt(0, 0).isNone
 
 suite "shipping bin and bed":
   test "using the shipping bin moves the selected stack into the bin":

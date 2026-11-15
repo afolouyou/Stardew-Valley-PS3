@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -288,6 +288,16 @@ proc useLocation(location: LocationKind, spawnX, spawnY: int,
   gLocation = location
   sdvLog(("location " & locationName(location)).cstring)
   gWorld.map = mapFor(location)
+  # GameLocation.loadObjects only runs from the map constructor, never when a
+  # location is restored from XML (GameLocation.cs:1549-1566). The port mirrors
+  # that with objectsLoaded: a save with a Farm node keeps exactly the litter
+  # it had, and only a brand-new Farm gets the Paths spawn.
+  if location == locationFarm and not gWorld.state.farm.objectsLoaded:
+    gWorld.state.farm.objects = spawnPathsLitter(
+      gWorld.map, gWorld.state.date.season, gWorld.rng)
+    gWorld.state.farm.objectsLoaded = true
+    sdvLog(("farm litter spawned: " &
+            $gWorld.state.farm.objects.len).cstring)
   let fallback = defaultSpawn(location)
   let spawn = safeSpawn(gWorld.map, spawnX, spawnY,
                         fallback.x, fallback.y)
@@ -1274,6 +1284,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     playSfx(sfxSeeds)
   of actionHarvested:
     playSfx(sfxHarvest)
+  of actionChopped, actionMined:
+    # Dedicated axchop/hammer cues are not extracted yet; the hoe hit is the
+    # closest thud in the current bank.
+    playSfx(sfxHoe)
   of actionShipped:
     playSfx(sfxShip)
   of actionBlocked, actionNone:
@@ -1304,6 +1318,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     sdvLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
     sdvLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
             " gameId: " & $gSaveDocument.state.uniqueIdForThisGame).cstring)
+    sdvLog(("farm litter loaded: " &
+            $gSaveDocument.state.farm.objects.len).cstring)
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
     sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
