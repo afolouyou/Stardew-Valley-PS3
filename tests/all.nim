@@ -1,7 +1,7 @@
-import std/[json, options, strutils, tables, unittest]
+import std/[json, options, sets, strutils, tables, unittest]
 import stardew_ps3/[fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crops, dialogue, festival, items, model, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, rng, shop, weather, world]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -808,6 +808,93 @@ suite "shop transactions":
     check sold == 6
     check state.farmer.money == 35 * 6
     check state.farmer.inventory.slots[0].isNone
+
+  proc recipeShop(content: var ContentData): ShopDef =
+    ## Torch recipe row shaped like the real Carpenter entries:
+    ## ItemId "(O)934", IsRecipe true, explicit price. The recipe key vanilla
+    ## stores is the object's internal Name ("Torch"), not the item id.
+    content.objects["934"] = ObjectData(
+      itemId: "934", name: "Torch", displayName: "Torch", price: 5)
+    result = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                     priceModifiers: @[], owners: @[], items: @[])
+    var def = seedItemDef("(O)934", 500)
+    def.isRecipe = true
+    result.items.add def
+
+  test "recipe purchase charges gold and teaches without touching inventory":
+    ## ShopMenu.tryToPurchaseItem charges first, then Item.LearnRecipe adds
+    ## BaseName to Farmer.craftingRecipes (ShopMenu.cs:1364-1375,
+    ## Item.cs:598-605). No Object ever enters the inventory.
+    var content = shopContent()
+    let shop = recipeShop(content)
+    var state = initGameSave()
+    state.farmer.money = 1000
+    state.farmer.inventory = initInventory(4)
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    check stock.len == 1
+    check purchase(state, stock[0], 1) == purchaseOk
+    check state.farmer.money == 500
+    check state.farmer.knownRecipes.contains("Torch")
+    var hasItems = false
+    for slot in state.farmer.inventory.slots:
+      if slot.isSome:
+        hasItems = true
+    check not hasItems
+
+  test "recipes already learned are hidden from resolved stock":
+    ## ShopMenu.AddForSale skips known recipes entirely (ShopMenu.cs:436-448).
+    var content = shopContent()
+    let shop = recipeShop(content)
+    var env = defaultConditionEnv(initGameDate(1, Spring, 1))
+    check resolveShopStock("SeedShop", shop, content, env).len == 1
+    env.knownRecipes["Torch"] = true
+    check resolveShopStock("SeedShop", shop, content, env).len == 0
+
+suite "crafting recipes in save XML":
+  ## Farmer.craftingRecipes is NetStringDictionary<string,int> serialized as
+  ## <item><key><string>Name</string></key><value><int>N</int></value></item>.
+  ## The port keeps membership only but must preserve the original int values
+  ## and any unknown siblings verbatim.
+  const craftingFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Lin</name><money>500</money><craftingRecipes><item><key><string>Torch</string></key><value><int>3</int></value></item><item><key><string>Chest</string></key><value><int>0</int></value></item><unknownRecipeMeta keep="yes" /></craftingRecipes><cookingRecipes><item><key><string>Fried Egg</string></key><value><int>2</int></value></item></cookingRecipes></player><dayOfMonth>5</dayOfMonth><currentSeason>spring</currentSeason><year>1</year></SaveGame>"""
+
+  test "loader reads craftingRecipes and ignores cookingRecipes":
+    let save = loadSaveXml(craftingFixture)
+    check save.state.farmer.knownRecipes.len == 2
+    check save.state.farmer.knownRecipes.contains("Torch")
+    check save.state.farmer.knownRecipes.contains("Chest")
+    # Item.LearnRecipe routes Category == -7 to cookingRecipes (Item.cs:604);
+    # cooking knowledge must not leak into the crafting set.
+    check not save.state.farmer.knownRecipes.contains("Fried Egg")
+
+  test "untouched craftingRecipes round-trip byte-for-byte":
+    let save = loadSaveXml(craftingFixture)
+    check save.toXml() == craftingFixture
+
+  test "learning a new recipe appends an item and preserves unknown siblings":
+    let save = loadSaveXml(craftingFixture)
+    save.state.farmer.knownRecipes.incl("Furnace")
+    let written = save.toXml()
+    check "<string>Furnace</string>" in written
+    check "<unknownRecipeMeta keep=\"yes\" />" in written
+    # Existing times-crafted digits stay exactly as loaded.
+    check "<string>Torch</string></key><value><int>3</int></value>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.knownRecipes.len == 3
+    check reloaded.state.farmer.knownRecipes.contains("Furnace")
+
+  test "a save without craftingRecipes gains the node only when learning":
+    const bare = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Lin</name><money>500</money></player><dayOfMonth>5</dayOfMonth><currentSeason>spring</currentSeason><year>1</year></SaveGame>"""
+    let untouched = loadSaveXml(bare)
+    check untouched.toXml() == bare
+    untouched.state.farmer.knownRecipes.incl("Torch")
+    let written = untouched.toXml()
+    check "<craftingRecipes>" in written
+    check "<string>Torch</string>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.knownRecipes.contains("Torch")
 
 suite "daily dialogue resolution":
   ## Exercises sim/dialogue.nim against hand-authored dictionaries shaped like
@@ -1622,6 +1709,225 @@ suite "festival and passive-festival calendar gates":
     for leaked in ["conditions", "name", "set-up", "set-up_y2",
                    "secretSanta", "secretSanta_y2"]:
       check not rows.hasKey(leaked)
+
+suite "crafting system":
+  proc makeTestRecipe(): CraftingRecipeData =
+    ## Torch: 1 Wood -> 1 Torch (Object). Mirrors vanilla's simplest recipe.
+    CraftingRecipeData(
+      ingredients: @[("(O)388", 1)],
+      outputs: @[("934", 1)],
+      isBigCraftable: false,
+      unlockCondition: "",
+      displayName: "Torch"
+    )
+
+  proc makeChestRecipe(): CraftingRecipeData =
+    ## Chest: 50 Wood -> 1 Chest (BigCraftable).
+    CraftingRecipeData(
+      ingredients: @[("(O)388", 50)],
+      outputs: @[("130", 1)],
+      isBigCraftable: true,
+      unlockCondition: "",
+      displayName: "Chest"
+    )
+
+  proc makeMultiIngredientRecipe(): CraftingRecipeData =
+    ## Furnace: 20 Copper Ore + 1 Stone -> 1 Furnace (BigCraftable).
+    CraftingRecipeData(
+      ingredients: @[("(O)378", 20), ("(O)390", 1)],
+      outputs: @[("114", 1)],
+      isBigCraftable: true,
+      unlockCondition: "",
+      displayName: "Furnace"
+    )
+
+  proc makeTestContent(): ContentData =
+    var objects = initTable[string, ObjectData]()
+    objects["934"] = ObjectData(itemId: "934", name: "Torch", displayName: "Torch", price: 5)
+    objects["130"] = ObjectData(itemId: "130", name: "Chest", displayName: "Chest", price: 0)
+    objects["114"] = ObjectData(itemId: "114", name: "Furnace", displayName: "Furnace", price: 0)
+    ContentData(objects: objects)
+
+  test "hasIngredients returns true when inventory satisfies the recipe":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 5))
+    check hasIngredients(inv, makeTestRecipe(), makeTestContent())
+
+  test "hasIngredients returns false when a required item is missing":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "390", stack: 5))
+    check not hasIngredients(inv, makeTestRecipe(), makeTestContent())
+
+  test "hasIngredients returns false when count is insufficient":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 30))
+    check not hasIngredients(inv, makeChestRecipe(), makeTestContent())
+
+  test "hasIngredients sums across multiple stacks of the same item":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 30))
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 25))
+    check hasIngredients(inv, makeChestRecipe(), makeTestContent())
+
+  test "consumeIngredients removes exact counts and clears empty slots":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 5))
+    consumeIngredients(inv, makeTestRecipe(), makeTestContent())
+    # 5 - 1 = 4 remaining
+    check inv.slots[0].isSome
+    check inv.slots[0].get.stack == 4
+
+  test "consumeIngredients clears the slot when stack reaches zero":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 1))
+    consumeIngredients(inv, makeTestRecipe(), makeTestContent())
+    check inv.slots[0].isNone
+
+  test "makeOutput produces an Object for non-big-craftable recipes":
+    let content = makeTestContent()
+    let outp = makeOutput(makeTestRecipe(), content)
+    check outp.isSome
+    check outp.get.itemType == "Object"
+    check outp.get.itemId == "934"
+    check outp.get.name == "Torch"
+    check outp.get.stack == 1
+    check outp.get.price == 5
+
+  test "makeOutput produces a BigCraftable for big-craftable recipes":
+    let content = makeTestContent()
+    let outp = makeOutput(makeChestRecipe(), content)
+    check outp.isSome
+    check outp.get.itemType == "BigCraftable"
+    check outp.get.itemId == "130"
+
+  test "unqualified numeric tokens match qualified inventory items":
+    ## Data/CraftingRecipes writes "388", while inventory items qualify to
+    ## "(O)388"; ItemMatchesForCrafting compares QualifiedItemId after
+    ## canonicalising the token (CraftingRecipe.cs:372-377).
+    let recipe = CraftingRecipeData(
+      ingredients: @[("388", 2)], outputs: @[("934", 1)])
+    var inv = initInventory(4)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 2))
+    check hasIngredients(inv, recipe, makeTestContent())
+
+  test "category tokens match any object in that category":
+    ## Recipe "92 4 -4 1" (Quality Fertilizer): 4 sap plus 1 fish. Fish
+    ## category is -4 (Object.cs:191) and matching reads Object.Category
+    ## (CraftingRecipe.cs:364-367).
+    var content = makeTestContent()
+    content.objects["128"] = ObjectData(
+      itemId: "128", name: "Pufferfish", displayName: "Pufferfish",
+      category: -4, price: 200)
+    let recipe = CraftingRecipeData(
+      ingredients: @[("92", 1), ("-4", 1)], outputs: @[("465", 1)])
+    var inv = initInventory(4)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "92", stack: 1))
+    check not hasIngredients(inv, recipe, content)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "128", stack: 1))
+    check hasIngredients(inv, recipe, content)
+
+  test "-777 matches the four wild-seed items only":
+    ## Tea Sapling uses -777, the hardcoded wild-seeds rule
+    ## (CraftingRecipe.cs:264-271).
+    let recipe = CraftingRecipeData(
+      ingredients: @[("-777", 2)], outputs: @[("251", 1)])
+    var inv = initInventory(4)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "128", stack: 2))
+    check not hasIngredients(inv, recipe, makeTestContent())
+    inv = initInventory(4)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "495", stack: 2))
+    check hasIngredients(inv, recipe, makeTestContent())
+
+  test "string ingredient ids match by name":
+    ## 1.6 recipes reference string item ids directly ("Moss 10").
+    let recipe = CraftingRecipeData(
+      ingredients: @[("Moss", 10)], outputs: @[("BlueGrassStarter", 1)])
+    var inv = initInventory(4)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "Moss", stack: 10))
+    check hasIngredients(inv, recipe, makeTestContent())
+
+  test "tryCraft succeeds atomically with correct ingredients":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 5))
+    var recipes = initTable[string, CraftingRecipeData]()
+    recipes["Torch"] = makeTestRecipe()
+    let (res, item) = tryCraft(inv, "Torch", recipes, makeTestContent())
+    check res == craftOk
+    check item.isSome
+    check item.get.itemId == "934"
+    # Ingredients consumed: 5 - 1 = 4 wood left
+    check inv.slots[0].isSome
+    check inv.slots[0].get.itemId == "388"
+    check inv.slots[0].get.stack == 4
+    # Output added to second slot
+    check inv.slots[1].isSome
+    check inv.slots[1].get.itemId == "934"
+
+  test "tryCraft returns craftUnknownRecipe for missing recipe":
+    var inv = initInventory(12)
+    let recipes = initTable[string, CraftingRecipeData]()
+    let (res, _) = tryCraft(inv, "Nonexistent", recipes, makeTestContent())
+    check res == craftUnknownRecipe
+
+  test "tryCraft returns craftMissingIngredients when inputs are short":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 10))
+    var recipes = initTable[string, CraftingRecipeData]()
+    recipes["Chest"] = makeChestRecipe()
+    let (res, _) = tryCraft(inv, "Chest", recipes, makeTestContent())
+    check res == craftMissingIngredients
+    # Inventory untouched on failure
+    check inv.slots[0].get.stack == 10
+
+  test "tryCraft returns craftInventoryFull when output cannot fit":
+    var inv = initInventory(2)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 5))
+    # Fill the second slot so there is no room for the output
+    discard add(inv, ItemStack(itemType: "Object", itemId: "390", stack: 1))
+    var recipes = initTable[string, CraftingRecipeData]()
+    recipes["Torch"] = makeTestRecipe()
+    let (res, _) = tryCraft(inv, "Torch", recipes, makeTestContent())
+    check res == craftInventoryFull
+    # Inventory untouched on failure
+    check inv.slots[0].get.stack == 5
+
+  test "multi-ingredient recipe consumes from separate stacks":
+    var inv = initInventory(12)
+    discard add(inv, ItemStack(itemType: "Object", itemId: "378", stack: 25))
+    discard add(inv, ItemStack(itemType: "Object", itemId: "390", stack: 3))
+    var recipes = initTable[string, CraftingRecipeData]()
+    recipes["Furnace"] = makeMultiIngredientRecipe()
+    let (res, item) = tryCraft(inv, "Furnace", recipes, makeTestContent())
+    check res == craftOk
+    check item.isSome
+    check item.get.itemId == "114"
+    check item.get.itemType == "BigCraftable"
+    # 25 copper - 20 = 5 remaining
+    check inv.slots[0].get.stack == 5
+    # 3 stone - 1 = 2 remaining
+    check inv.slots[1].get.stack == 2
+
+  test "parseCraftingRecipe handles slash-delimited format correctly":
+    ## Verifies the parser matches CraftingRecipe.cs:88-148 field indices.
+    let raw = "388 50 390 1 / -1 / 130 1 / true / null / Chest"
+    let recipe = parseCraftingRecipe(raw)
+    check recipe.ingredients.len == 2
+    check recipe.ingredients[0] == ("388", 50)
+    check recipe.ingredients[1] == ("390", 1)
+    check recipe.outputs.len == 1
+    check recipe.outputs[0] == ("130", 1)
+    check recipe.isBigCraftable == true
+    check recipe.unlockCondition == ""
+    check recipe.displayName == "Chest"
+
+  test "parseCraftingRecipe handles missing optional fields":
+    let raw = "388 1 / -1 / 934 1 / false"
+    let recipe = parseCraftingRecipe(raw)
+    check recipe.ingredients.len == 1
+    check recipe.outputs.len == 1
+    check recipe.isBigCraftable == false
+    check recipe.unlockCondition == ""
+    check recipe.displayName == ""
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":

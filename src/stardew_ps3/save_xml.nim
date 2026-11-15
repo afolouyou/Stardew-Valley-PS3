@@ -3,7 +3,7 @@
 ## source XML; typed mutations edit only their own nodes, then serialize the
 ## retained tree so unknown elements and attributes survive.
 
-import std/[options, strutils, strtabs, tables, xmlparser, xmltree]
+import std/[options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
 import ./sim/[calendar, crops, items, model]
 
@@ -56,6 +56,13 @@ type
     # as items/crops/dirt).
     friendshipNode: XmlNode
     friendshipNodes: Table[string, XmlNode]
+    # Wave 4 crafting: <craftingRecipes> node retained for DOM-preserving sync.
+    # Format mirrors friendships: <item><key><string>Name</string></key>
+    # <value><int>N</int></value></item> where N is times-crafted (Farmer.cs:
+    # NetStringDictionary<string,int>). The port only tracks membership (set),
+    # but preserves the int values verbatim on round-trip.
+    craftingRecipesNode: XmlNode
+    craftingRecipesValues: Table[string, int]
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -237,6 +244,36 @@ proc friendshipStatusToText(status: FriendshipStatus): string =
   of friendMarried: "Married"
   of friendDivorced: "Divorced"
 
+proc loadCraftingRecipes(save: SaveDocument) =
+  ## Reads <craftingRecipes> from the player node into
+  ## state.farmer.knownRecipes. Farmer.craftingRecipes is a
+  ## NetStringDictionary<string,int> (recipe name -> times crafted), serialized
+  ## as <item><key><string>Name</string></key><value><int>N</int></value></item>.
+  ## The port tracks membership only; the int values are retained in
+  ## craftingRecipesValues so unknown digits round-trip untouched. Cooking
+  ## recipes live in a sibling <cookingRecipes> node and are deliberately not
+  ## folded in: Item.LearnRecipe splits on Category == -7 (Item.cs:604).
+  save.craftingRecipesNode = childNamed(save.playerNode, "craftingRecipes")
+  if save.craftingRecipesNode.isNil:
+    return
+  for item in save.craftingRecipesNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let keyNode = childNamed(item, "key")
+    let valueNode = childNamed(item, "value")
+    if keyNode.isNil or valueNode.isNil:
+      continue
+    var recipeName = ""
+    for kid in keyNode:
+      if kid.kind == xnElement and kid.tag == "string":
+        recipeName = nodeText(kid).strip
+        break
+    if recipeName.len == 0:
+      continue
+    save.state.farmer.knownRecipes.incl(recipeName)
+    save.craftingRecipesValues[recipeName] =
+      parseIntOr(childNamed(valueNode, "int"), 0)
+
 proc loadFriendships(save: SaveDocument) =
   ## Reads <friendshipData> from the player node into state.friendships.
   ## Format confirmed against the committed real save and Farmer.cs:771-772
@@ -307,6 +344,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.cropNodes = initTable[int, XmlNode]()
   result.dirtNodes = initTable[int, XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
+  result.craftingRecipesValues = initTable[string, int]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
   # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
@@ -387,6 +425,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadFurniture()
   result.loadBuildings()
   result.loadFriendships()
+  result.loadCraftingRecipes()
   result.initialState = result.state
 
 proc summary*(save: SaveDocument): SaveSummary =
@@ -578,6 +617,32 @@ proc syncFriendships(save: SaveDocument) =
     if state.status != save.initialState.friendships.getOrDefault(name).status:
       discard setChildText(node, "Status", friendshipStatusToText(state.status))
 
+proc syncCraftingRecipes(save: SaveDocument) =
+  ## Wave 4: append recipes learned since load to <craftingRecipes>. Existing
+  ## entries are left untouched because the port does not rewrite times-crafted
+  ## counts; anything vanilla wrote stays byte-for-byte. The node itself is
+  ## created lazily only when there is something to add, matching how a real
+  ## save omits it until the first recipe is learned.
+  if save.craftingRecipesNode.isNil:
+    save.craftingRecipesNode = newElement("craftingRecipes")
+    save.playerNode.add(save.craftingRecipesNode)
+  for recipeName in save.state.farmer.knownRecipes:
+    if save.craftingRecipesValues.hasKey(recipeName):
+      continue
+    let itemNode = newElement("item")
+    let keyNode = newElement("key")
+    let nameNode = newElement("string")
+    nameNode.add(newText(recipeName))
+    keyNode.add(nameNode)
+    itemNode.add(keyNode)
+    let valueNode = newElement("value")
+    let countNode = newElement("int")
+    countNode.add(newText("0"))
+    valueNode.add(countNode)
+    itemNode.add(valueNode)
+    save.craftingRecipesNode.add(itemNode)
+    save.craftingRecipesValues[recipeName] = 0
+
 proc syncState(save: SaveDocument) =
   save.ensureTerrainNodes()
   discard setChildText(save.playerNode, "money", $save.state.farmer.money)
@@ -617,6 +682,8 @@ proc syncState(save: SaveDocument) =
     save.syncShippingBin()
   if save.state.friendships != save.initialState.friendships:
     save.syncFriendships()
+  if save.state.farmer.knownRecipes != save.initialState.farmer.knownRecipes:
+    save.syncCraftingRecipes()
   for dirt in save.state.farm.terrain:
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)

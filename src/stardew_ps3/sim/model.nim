@@ -1,6 +1,6 @@
 ## Aggregate persistent state for the Farm MVP.
 
-import std/tables
+import std/[sets, tables]
 import ./[calendar, crops, items]
 
 type
@@ -30,6 +30,11 @@ type
                              ## (StardewValley/Stats.cs:344); never reset at
                              ## sleep, only persisted with the save.
     inventory*: Inventory
+    ## Wave 4 crafting: set of recipe names the farmer has learned. Populated
+    ## from <craftingRecipes> at load; empty set for brand-new saves. Shop
+    ## purchases with isRecipe=true add entries here instead of inventory.
+    ## Mirrors Farmer.craftingRecipes (Farmer.cs:608, NetStringDictionary).
+    knownRecipes*: HashSet[string]
 
   FurnitureState* = object
     name*: string
@@ -106,6 +111,7 @@ proc initGameSave*(): GameSave =
   result.farmer.pantsColor = 0x2E55B7'u32
   result.farmer.hairColor = 0x592717'u32
   result.farmer.inventory = initInventory(36)
+  result.farmer.knownRecipes = initHashSet[string]()
   result.friendships = initTable[string, FriendshipState]()
   # Fresh saves always wake up under clear skies: Game1.newGame seeds
   # weatherForTomorrow = "Sun" (Game1.cs:3171) and the day-1 guard in

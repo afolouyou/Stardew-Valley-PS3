@@ -2,7 +2,7 @@
 ## below is the same save/content/simulation/renderer core used by the host
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
-import std/[options, strformat, strutils, tables]
+import std/[options, sets, strformat, strutils, tables]
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
@@ -538,7 +538,12 @@ proc openShopMenu(shopId: string) =
   if shopId.len == 0 or not gContent.shops.hasKey(shopId):
     showActionNotice("Unavailable: " & shopId)
     return
-  let env = defaultConditionEnv(gWorld.state.date)
+  var env = defaultConditionEnv(gWorld.state.date)
+  # ShopMenu.AddForSale filters recipes the player already knows
+  # (ShopMenu.cs:436-448), so the same knowledge set has to reach the stock
+  # resolver.
+  for recipe in gWorld.state.farmer.knownRecipes:
+    env.knownRecipes[recipe] = true
   gShopId = shopId
   gShopEntries = resolveShopStock(shopId, gContent, env)
   if gShopEntries.len == 0:
@@ -574,11 +579,20 @@ proc buySelected() =
   ## leaves money and stock untouched, matching vanilla's early returns.
   let entryAddr = addr gShopEntries[gShopCursor]
   let units = gShopQuantity
+  let isRecipe = entryAddr[].isRecipe
+  let itemName = entryAddr[].item.name
   let outcome = purchase(gWorld.state, entryAddr[], units)
   case outcome
   of purchaseOk:
-    playSfx(sfxCoin)
-    setStatus("Bought " & $units & "x " & entryAddr[].item.name)
+    if isRecipe:
+      # Item.LearnRecipe plays "newRecipe" (ShopMenu.cs:1374); the port has no
+      # dedicated cue yet, so sfxSelect marks the learn without pretending a
+      # sale happened.
+      playSfx(sfxSelect)
+      setStatus("Learned recipe: " & itemName)
+    else:
+      playSfx(sfxCoin)
+      setStatus("Bought " & $units & "x " & itemName)
   of purchaseNoMoney:
     playSfx(sfxCancel)
     setStatus("Not enough gold")
@@ -1104,8 +1118,10 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       return 0
     gSaveDocument = loadSaveXml(saveXml)
     sdvLog("save parsed")
+    sdvLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
+    sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
     # Wave 2 social core: try loading real dialogue from dialogues.json first;
     # fall back to hand-authored placeholders when the asset dump has not been
     # run yet (or produced an empty table). Either way gDialogues ends up as

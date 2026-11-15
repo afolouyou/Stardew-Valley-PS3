@@ -209,6 +209,7 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
   for name in \
     Characters_Farmer_farmer_base Characters_Farmer_pants \
     Characters_Farmer_shirts Characters_Farmer_hairstyles \
+    Characters_NPCs_atlas \
     TileSheets_crops TileSheets_furniture TerrainFeatures_hoeDirt \
     Buildings_farm_atlas LooseSprites_Cursors; do
     source="$ASSET_ROOT/textures/$name.rgba"

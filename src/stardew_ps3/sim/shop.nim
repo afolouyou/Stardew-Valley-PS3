@@ -12,7 +12,7 @@
 ##   * ActionsOnPurchase trigger scripts;
 ##   * trade-item currency shops (every SeedShop row is cash-only).
 
-import std/[math, options, strutils, tables]
+import std/[math, options, sets, strutils, tables]
 import ../content/data
 import ./[calendar, items, model]
 
@@ -329,6 +329,11 @@ proc resolveShopStock*(shopId: string, shop: ShopDef,
     if built.isNone:
       continue
     var item = built.get
+    # ShopMenu.AddForSale hides recipes the player already knows
+    # (ShopMenu.cs:436-448, Game1.player.knowsRecipe(item.Name)). The recipe
+    # key is the object's internal Name, which matches Data/CraftingRecipes.
+    if def.isRecipe and env.knownRecipes.getOrDefault(item.name, false):
+      continue
     var value = getBasePrice(item, def, shop, content, outOfSeason, env)
     if not def.ignoreShopPriceModifiers:
       value = applyQuantityModifiers(value, shop.priceModifiers, env)
@@ -406,6 +411,21 @@ proc purchase*(state: var GameSave, entry: var StockEntry,
     return purchaseOutOfStock
   if entry.stock <= 0:
     return purchaseOutOfStock
+  # ShopMenu.tryToPurchaseItem recipe branch (ShopMenu.cs:1364-1375): the gold
+  # is charged first, then Item.LearnRecipe adds the item's BaseName (= the
+  # object's internal Name) to Farmer.craftingRecipes (Item.cs:598-605). A
+  # recipe never enters the inventory and only ever costs one unit.
+  if entry.isRecipe:
+    if units > 1:
+      return purchaseOutOfStock
+    let cost = int64(entry.price)
+    if state.farmer.money < cost:
+      return purchaseNoMoney
+    state.farmer.money -= cost
+    if entry.stock != HighValueStock:
+      entry.stock = max(0, entry.stock - 1)
+    state.farmer.knownRecipes.incl(entry.item.name)
+    return purchaseOk
   # Vanilla guarantees the menu never submits a request larger than visible
   # stock or one stack, so an over-request is invalid input: refuse cleanly
   # instead of silently filling a smaller amount. This keeps money untouched

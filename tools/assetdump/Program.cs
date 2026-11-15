@@ -416,6 +416,20 @@ internal static class Program
             Console.WriteLine($"passive festivals: {passive.Count} entries -> data/passive_festivals.json");
         }
 
+        // Wave 4 crafting: Data/CraftingRecipes is a flat Dictionary<string,string>
+        // where each value is a slash-delimited string parsed by CraftingRecipe's
+        // constructor (CraftingRecipe.cs:88-148). Format:
+        //   {ingredients} / {unused} / {outputs} / {isBigCraftable} / {unlockConditions} / {displayName}
+        // Ingredients and outputs are space-separated (itemId, count) pairs.
+        // We emit the raw strings verbatim so the Nim runtime can parse them
+        // with the same field indices vanilla uses.
+        {
+            var recipes = content.Load<Dictionary<string, string>>("Data/CraftingRecipes");
+            File.WriteAllText(Path.Combine(output, "data", "crafting_recipes.json"),
+                JsonSerializer.Serialize(recipes, Indented));
+            Console.WriteLine($"crafting recipes: {recipes.Count} -> data/crafting_recipes.json");
+        }
+
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
         {
             var map = content.Load<Map>("Maps/" + name);

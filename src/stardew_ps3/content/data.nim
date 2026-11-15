@@ -78,10 +78,21 @@ type
     owners*: seq[ShopOwnerDef]
     items*: seq[ShopItemDef]
 
+  CraftingRecipeData* = object
+    ## Parsed from Data/CraftingRecipes slash-delimited strings
+    ## (CraftingRecipe.cs:88-148). Ingredients and outputs are space-separated
+    ## (itemId, count) pairs; isBigCraftable selects BigCraftable vs Object output.
+    ingredients*: seq[tuple[itemId: string, count: int]]
+    outputs*: seq[tuple[itemId: string, count: int]]
+    isBigCraftable*: bool
+    unlockCondition*: string
+    displayName*: string
+
   ContentData* = object
     crops*: Table[string, CropData]
     objects*: Table[string, ObjectData]
     shops*: Table[string, ShopDef]
+    craftingRecipes*: Table[string, CraftingRecipeData]
 
 proc jsonInt(node: JsonNode, key: string, default = 0): int =
   if node.isNil or not node.hasKey(key):
@@ -337,10 +348,65 @@ proc loadRainyDialogue*(path: string): Table[string, string] =
     if value.kind == JString:
       result[npcName] = value.getStr
 
+proc parseCraftingRecipe*(raw: string): CraftingRecipeData =
+  ## Parses the slash-delimited recipe string from Data/CraftingRecipes
+  ## (CraftingRecipe.cs:88-148). Format:
+  ##   {ingredients} / {unused} / {outputs} / {isBigCraftable} / {unlockConditions} / {displayName}
+  ## Ingredients and outputs are space-separated (itemId, count) pairs.
+  let fields = raw.split('/')
+  # Field 0: ingredients as "id count id count ..."
+  if fields.len > 0:
+    let parts = fields[0].strip().splitWhitespace()
+    var i = 0
+    while i + 1 < parts.len:
+      let itemId = parts[i]
+      let count = try: parseInt(parts[i+1]) except ValueError: 1
+      result.ingredients.add (itemId, count)
+      i += 2
+  # Field 2: outputs as "id count id count ..."
+  if fields.len > 2:
+    let parts = fields[2].strip().splitWhitespace()
+    var i = 0
+    while i + 1 < parts.len:
+      let itemId = parts[i]
+      let count = try: parseInt(parts[i+1]) except ValueError: 1
+      result.outputs.add (itemId, count)
+      i += 2
+  # Field 3: isBigCraftable
+  if fields.len > 3:
+    result.isBigCraftable = fields[3].strip().toLowerAscii == "true"
+  # Field 4: unlock conditions
+  if fields.len > 4:
+    result.unlockCondition = fields[4].strip()
+    if result.unlockCondition == "null":
+      result.unlockCondition = ""
+  # Field 5: display name override
+  if fields.len > 5:
+    result.displayName = fields[5].strip()
+    if result.displayName == "null":
+      result.displayName = ""
+
+proc loadCraftingRecipes*(path: string): Table[string, CraftingRecipeData] =
+  ## crafting_recipes.json is optional at runtime: an install without it has no
+  ## craftable items. Shape is Dictionary<string,string> emitted by assetdump;
+  ## values are slash-delimited strings parsed by parseCraftingRecipe.
+  result = initTable[string, CraftingRecipeData]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "crafting recipes must be an object: " & path)
+  for key, node in root:
+    if node.kind == JString:
+      result[key] = parseCraftingRecipe(node.getStr)
+
 proc loadContent*(dataDirectory: string): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")
   result.shops = loadShops(dataDirectory & "/shops.json")
+  result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):
