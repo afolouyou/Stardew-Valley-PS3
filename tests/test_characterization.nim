@@ -215,7 +215,9 @@ suite "characterization: hoe / water / plant / harvest":
       w.state.farm.terrain[idx].crop.get.currentPhase = 99
       w.state.farm.terrain[idx].crop.get.fullyGrown = true
       w.state.farm.terrain[idx].crop.get.dayOfCurrentPhase = 0
-      let harvested = w.state.farm.terrain[idx].harvestCrop(c, w.rng)
+      let harvested = w.state.farm.terrain[idx].harvestCrop(
+        c, w.state.farmer.farmingLevel, w.state.daysPlayed,
+        w.state.uniqueIdForThisGame)
       var total = 0
       for item in harvested.items:
         total += item.stack

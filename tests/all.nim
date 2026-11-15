@@ -543,6 +543,75 @@ suite "farm actions":
     for slot in game.state.farmer.inventory.slots:
       check slot.get.itemId == "999"
 
+suite "harvest quality and yield":
+  ## Crop.harvest rolls quality and stack from a per-tile RNG
+  ## Utility.CreateRandom(x*7, y*11, DaysPlayed, uniqueIDForThisGame)
+  ## (Crop.cs:561-604). The expected values below are vectors from that
+  ## formula: they guard the draw order (gold/quality/normal), the clamp and
+  ## the extra-harvest loop against silent drift.
+  proc harvestAt(x, y, level, days: int, uid: uint64,
+                 minQuality = 0, maxQuality = none(int),
+                 maxStack = 1, extra = 0.0,
+                 fertilizer = ""): HarvestResult =
+    var content = testContent()
+    content.crops["472"] = CropData(
+      seedItemId: "472", seasons: {Spring}, daysInPhase: @[1],
+      regrowDays: -1, needsWatering: true, harvestItemId: "24",
+      harvestMinStack: 1, harvestMaxStack: maxStack,
+      extraHarvestChance: extra, harvestMinQuality: minQuality,
+      harvestMaxQuality: maxQuality, spriteIndex: 0)
+    var dirt = HoeDirtState(tileX: x, tileY: y, state: DirtWatered,
+                            fertilizer: fertilizer)
+    dirt.crop = some(CropState(
+      phaseDays: @[1, 99999], harvestItemId: "24", seedIndex: "472",
+      regrowDays: -1, needsWatering: true, currentPhase: 1,
+      dayOfCurrentPhase: 0, fullyGrown: true))
+    dirt.harvestCrop(content, level, days, uid)
+
+  test "fertilizer ids map to quality boost levels":
+    # HoeDirt.cs:1124-1142, both stored id shapes accepted.
+    check fertilizerQualityBoostLevel("368") == 1
+    check fertilizerQualityBoostLevel("(O)369") == 2
+    check fertilizerQualityBoostLevel("919") == 3
+    check fertilizerQualityBoostLevel("") == 0
+    check fertilizerQualityBoostLevel("771") == 0
+
+  test "same tile, day and game id reproduce the same roll":
+    let a = harvestAt(0, 2, 2, 6, 0'u64)
+    let b = harvestAt(0, 2, 2, 6, 0'u64)
+    check a.items.len == 1
+    check b.items.len == 1
+    check a.items[0].quality == b.items[0].quality
+    check a.items[0].stack == b.items[0].stack
+
+  test "farming level and day/id seed decide quality":
+    # Level 2, day 6, no game id: the second draw lands inside the 0.05
+    # silver chance, so the crop comes out quality 1.
+    let leveled = harvestAt(0, 2, 2, 6, 0'u64)
+    check leveled.items[0].quality == 1
+    # The same tile on a different day (and the real save's game id) falls
+    # through all three draws: quality 0.
+    let later = harvestAt(0, 2, 2, 31, 413783253'u64)
+    check later.items[0].quality == 0
+    # Level 10 with deluxe fertilizer always clears the gold branch.
+    let deluxe = harvestAt(0, 2, 10, 6, 0'u64, fertilizer = "919")
+    check deluxe.items[0].quality == 4
+
+  test "HarvestMaxQuality clamps the roll":
+    # Deluxe fertilizer would roll gold, but the crop data caps it at 0.
+    let capped = harvestAt(0, 2, 10, 6, 0'u64,
+                           maxQuality = some(0), fertilizer = "919")
+    check capped.items[0].quality == 0
+
+  test "stack range and extra harvest rolls":
+    # 1..3 harvest: this tile draws the top of the range.
+    let wide = harvestAt(0, 4, 0, 0, 0'u64, maxStack = 3)
+    check wide.items[0].stack == 3
+    # ExtraHarvestChance repeats until a draw misses the 0.9 cap; this tile
+    # gets one extra item.
+    let extra = harvestAt(0, 6, 0, 0, 0'u64, maxStack = 2, extra = 0.5)
+    check extra.items[0].stack == 2
+
 suite "shipping bin and bed":
   test "using the shipping bin moves the selected stack into the bin":
     let testMap = loadMapFromString(testMapJson)
@@ -652,6 +721,33 @@ suite "world save round-trip":
     check reloaded.state.farmer.inventory.slots[0].get.itemId == "24"
     check reloaded.state.farmer.inventory.slots[0].get.stack == 1
     check "<unknownSaveField attr=\"keep\">" in written
+
+  test "stats.daysPlayed seeds the harvest rng and survives sleep":
+    ## Vanilla seeds crop quality from Game1.stats.DaysPlayed, not from the
+    ## date, so an edited save whose stats disagree with its calendar must
+    ## still load the stored value (Crop.cs:561). Sleeping increments and
+    ## writes it back into the stats dictionary (Game1.cs:7796).
+    let xml = farmFixture
+      .replace("</player>",
+        "<stats><Values><item><key><string>daysPlayed</string></key>" &
+        "<value><unsignedInt>31</unsignedInt></value></item>" &
+        "<item><key><string>stepsTaken</string></key>" &
+        "<value><unsignedInt>19247</unsignedInt></value></item>" &
+        "</Values></stats></player>")
+      .replace("<locations>",
+        "<uniqueIDForThisGame>413783253</uniqueIDForThisGame><locations>")
+    let save = loadSaveXml(xml)
+    # Date says Spring 5 year 1 (4 days), stats say 31: the stored value wins.
+    check save.state.daysPlayed == 31
+    check save.state.uniqueIdForThisGame == 413783253'u64
+    save.state.advanceToNextDay()
+    check save.state.daysPlayed == 32
+    let written = save.toXml()
+    check "<key><string>daysPlayed</string></key><value><unsignedInt>32" in written
+    # Sibling stats and the DOM ordering are untouched.
+    check "<key><string>stepsTaken</string></key><value><unsignedInt>19247" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.daysPlayed == 32
 
 # --- shop model fixtures ----------------------------------------------------
 #

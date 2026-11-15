@@ -116,7 +116,10 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   if dirt.crop.isNone or not dirt.crop.get.canHarvest:
     result.message = "Nothing to harvest"
     return
-  let harvested = dirt.harvestCrop(world.content, world.rng)
+  let harvested = dirt.harvestCrop(world.content,
+                                   world.state.farmer.farmingLevel,
+                                   world.state.daysPlayed,
+                                   world.state.uniqueIdForThisGame)
   if harvested.items.len == 0:
     result.message = "Nothing to harvest"
     return

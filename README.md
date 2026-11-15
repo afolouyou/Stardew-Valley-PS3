@@ -139,6 +139,7 @@ Keyboard controls used by the RPCS3 test setup:
 | --- | --- |
 | Arrow keys | D-pad |
 | X | Cross |
+| C | Circle |
 | Z | Square |
 | E | R1 |
 | Q | L1 |
@@ -150,6 +151,10 @@ Keyboard controls used by the RPCS3 test setup:
 Hold **Select** (Space) or **L2** with Up/Down for master volume,
 Left/Right for music volume, and Cross/Triangle for SFX volume. Select alone
 toggles 30/60 Hz presentation.
+
+**Circle** (C) opens the crafting menu: D-pad selects a known recipe, Cross
+crafts it when the ingredients are available, L1/R1 page through the list, and
+Circle closes it.
 
 The R2 debug cycle is `Farm -> FarmHouse -> Bus Stop -> Town -> Pierre's -> Farm`. It is
 only for testing map loading; normal play uses the map warps.

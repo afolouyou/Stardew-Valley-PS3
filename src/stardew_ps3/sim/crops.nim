@@ -162,10 +162,28 @@ proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
   dirt.crop = some(crop)
   true
 
+proc fertilizerQualityBoostLevel*(fertilizer: string): int =
+  ## HoeDirt.GetFertilizerQualityBoostLevel (HoeDirt.cs:1124-1142): basic,
+  ## quality and deluxe fertilizers map to 1/2/3; both qualified and bare ids
+  ## are accepted because the save stores whichever form was applied.
+  case fertilizer
+  of "368", "(O)368": 1
+  of "369", "(O)369": 2
+  of "919", "(O)919": 3
+  else: 0
+
 proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
-                  rng: var CompatRandom): HarvestResult =
-  ## The ordinary-object branch of Crop.harvest. Quality/fertilizer/profession
-  ## modifiers and extra-harvest rolls are not implemented yet.
+                  farmingLevel, daysPlayed: int,
+                  uniqueIdForThisGame: uint64): HarvestResult =
+  ## The ordinary-object branch of Crop.harvest (Crop.cs:484-700).
+  ##
+  ## The yield/quality RNG is per tile, not the world stream:
+  ##   Utility.CreateRandom(xTile * 7.0, yTile * 11.0, stats.DaysPlayed,
+  ##                        uniqueIDForThisGame)          (Crop.cs:561)
+  ## so the same tile gives the same harvest all day and across a reload.
+  ## Luck doubling, scythe harvests and colored/program-colored crops are not
+  ## modeled yet; fertilizer quality boost and the profession-free quality
+  ## formula are.
   if dirt.crop.isNone:
     return
   var crop = dirt.crop.get
@@ -175,17 +193,59 @@ proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
   let itemId = crop.harvestItemId
   if itemId.len > 0:
     let objectData = content.objectById(itemId)
+    let hasData = content.crops.hasKey(crop.seedIndex)
+    var data: CropData
+    if hasData:
+      data = content.crops[crop.seedIndex]
+
+    var harvestRng = createRandom(
+      float64(dirt.tileX) * 7.0,
+      float64(dirt.tileY) * 11.0,
+      float64(daysPlayed),
+      float64(uniqueIdForThisGame))
+
+    # Quality roll (Crop.cs:562-578). The three NextDouble draws are
+    # deliberately ordered: the gold branch only runs for deluxe fertilizer,
+    # and a failed first draw still consumes the second and third.
+    let boost = fertilizerQualityBoostLevel(dirt.fertilizer)
+    let chance = 0.2 * (float64(farmingLevel) / 10.0) +
+                 0.2 * float64(boost) * ((float64(farmingLevel) + 2.0) / 12.0) +
+                 0.01
+    let lowChance = min(0.75, chance * 2.0)
+    var quality = 0
+    if boost >= 3 and harvestRng.nextDouble() < chance / 2.0:
+      quality = 4
+    elif harvestRng.nextDouble() < chance:
+      quality = 2
+    elif harvestRng.nextDouble() < lowChance or boost >= 3:
+      quality = 1
+    let minQuality = if hasData: data.harvestMinQuality else: 0
+    let maxQuality =
+      if hasData and data.harvestMaxQuality.isSome: data.harvestMaxQuality.get
+      else: quality
+    quality = max(minQuality, min(maxQuality, quality))
+
+    # Stack roll (Crop.cs:579-594): min..max inclusive through Random.Next,
+    # widened by the data's per-farming-level bonus, then the extra-harvest
+    # loop at a 0.9 cap. A flat 1-yield crop consumes no draws, like vanilla.
     var stack = 1
-    if content.crops.hasKey(crop.seedIndex):
-      let cropData = content.crops[crop.seedIndex]
-      let minimum = max(1, cropData.harvestMinStack)
-      let maximum = max(minimum, cropData.harvestMaxStack)
-      stack = minimum + rng.nextInt(int32(maximum - minimum + 1))
+    if hasData:
+      let minimum = data.harvestMinStack
+      var maximum = max(minimum, data.harvestMaxStack)
+      if data.harvestMaxIncreasePerFarmingLevel > 0:
+        maximum += farmingLevel * data.harvestMaxIncreasePerFarmingLevel
+      if minimum > 1 or maximum > 1:
+        stack = harvestRng.nextInt(int32(minimum), int32(maximum + 1))
+      if data.extraHarvestChance > 0.0:
+        let cap = min(0.9, data.extraHarvestChance)
+        while harvestRng.nextDouble() < cap:
+          inc stack
+
     var item = ItemStack(
       itemType: "Object",
       itemId: itemId,
       stack: stack,
-      quality: 0,
+      quality: quality,
       price: 0,
       salePriceOverride: -1
     )

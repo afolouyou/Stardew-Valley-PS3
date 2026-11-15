@@ -93,6 +93,13 @@ type
     ## by the rainy-dialogue override (NPC.cs:3868-3880).
     weatherForTomorrow*: string
     isRaining*: bool
+    ## Game1.stats.DaysPlayed: 0 on Spring 1 of year 1, incremented exactly
+    ## once per sleep (Game1.cs:7796). Seeded from <stats> on load because
+    ## vanilla RNGs use the stored value directly, not a date derivation.
+    daysPlayed*: int
+    ## Game1.uniqueIDForThisGame, the fourth seed component of every
+    ## Utility.CreateRandom call. Preserved from the save root.
+    uniqueIdForThisGame*: uint64
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
@@ -134,7 +141,15 @@ proc sellShippingBin*(state: var GameSave): int64 =
 proc daysPlayedFromDate(date: GameDate): int =
   ## Same derivation talkToNpc uses for the dialogue seed: year*112 + season*
   ## 28 + day, with year 1 starting at 0 so spring-1 of year 1 is day 1.
+  ## This is the 1-based day number; stats.DaysPlayed is one lower (0-based
+  ## index of the day just finished), see statsDaysPlayedFromDate.
   (date.year - 1) * 112 + ord(date.season) * 28 + date.day
+
+proc statsDaysPlayedFromDate*(date: GameDate): int =
+  ## Fallback for save files without a <stats> block (hand-written fixtures):
+  ## stats.DaysPlayed starts at 0 on Spring 1 and reaches day-1 on every later
+  ## date, so the derivation is simply the 1-based day number minus one.
+  max(0, daysPlayedFromDate(date) - 1)
 
 proc rollWeatherForecast(date: GameDate, defaultWeather: string): string =
   ## Reproduces getWeatherModificationsForDate's deterministic anchors exactly
@@ -169,6 +184,9 @@ proc advanceToNextDay*(state: var GameSave) =
   ## MVP new-day order: increment date, sell shipped items, clear bin, then
   ## run location DayUpdate (crops consume water), reset daily social flags.
   state.date.advanceDay()
+  # Game1._newDayAfterFade increments the day counter beside dayOfMonth
+  # (Game1.cs:7793-7797); every per-day RNG seed sees the new value.
+  inc state.daysPlayed
   # Wave 3 weather seam: resolve today's sky from yesterday's forecast and
   ## roll the next one before crops read moisture (vanilla applies weather
   ## inside _newDayAfterFade ahead of location DayUpdate, Game1.cs:7800+).

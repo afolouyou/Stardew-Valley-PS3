@@ -230,7 +230,9 @@ proc runSoak(iterations: int): tuple[hash: string, ok: bool] =
     for idx in plotIdx:
       let dirt = world.state.farm.terrain[idx]
       if dirt.crop.isSome and dirt.crop.get.canHarvest:
-        let harvested = world.state.farm.terrain[idx].harvestCrop(content, world.rng)
+        let harvested = world.state.farm.terrain[idx].harvestCrop(
+          content, world.state.farmer.farmingLevel, world.state.daysPlayed,
+          world.state.uniqueIdForThisGame)
         for item in harvested.items:
           discard world.state.farmer.inventory.add(item)
           world.state.shippingBin.add item

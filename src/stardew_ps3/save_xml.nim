@@ -318,6 +318,35 @@ proc loadFriendships(save: SaveDocument) =
     )
     save.friendshipNodes[npcName] = friendship
 
+proc loadStats(save: SaveDocument) =
+  ## <stats> preserves Game1.stats. DaysPlayed lives in the Values dictionary
+  ## (<item><key><string>daysPlayed</string></key><value><unsignedInt>N, with
+  ## the pre-1.4 <daysPlayed> element kept as a fallback (Stats.cs:60-61,
+  ## 229-244). Modern saves leave that obsolete element xsi:nil, so it only
+  ## counts when it actually carries text. Vanilla seeds crop-harvest RNG with
+  ## this exact value (Crop.cs:561), so an edited save with a stale date cannot
+  ## re-derive it.
+  let statsNode = childNamed(save.playerNode, "stats")
+  if statsNode.isNil:
+    return
+  let values = childNamed(statsNode, "Values")
+  if not values.isNil:
+    for item in values:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let keyNode = childNamed(item, "key")
+      if keyNode.isNil or
+         nodeText(childNamed(keyNode, "string")).strip != "daysPlayed":
+        continue
+      let valueNode = childNamed(item, "value")
+      if not valueNode.isNil:
+        save.state.daysPlayed = parseIntOr(
+          childNamed(valueNode, "unsignedInt"), save.state.daysPlayed)
+      return
+  let obsolete = childNamed(statsNode, "daysPlayed")
+  if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
+    save.state.daysPlayed = parseIntOr(obsolete, save.state.daysPlayed)
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -417,6 +446,11 @@ proc loadSaveXml*(xml: string): SaveDocument =
     seasonFromSaveIndex(saveSeason),
     max(1, saveYear)
   )
+  # Stats fallbacks first: a fixture without <stats> still gets a coherent
+  # 0-based day count, and every later loadStats assignment wins.
+  result.state.daysPlayed = statsDaysPlayedFromDate(result.state.date)
+  result.state.uniqueIdForThisGame = result.uniqueIDForThisGame
+  result.loadStats()
 
   result.parseInventory(result.state.farmer.maxItems)
   result.parseShippingBin()
@@ -676,6 +710,32 @@ proc syncState(save: SaveDocument) =
                          $save.uniqueIDForThisGame)
   if save.latestID != 0:
     discard setChildText(save.root, "latestID", $save.latestID)
+  # The day counter feeds every per-day RNG (Crop.cs:561); write the typed
+  # value back in place when the stats dictionary already carries the key.
+  let statsNode = childNamed(save.playerNode, "stats")
+  if not statsNode.isNil:
+    var wrote = false
+    let values = childNamed(statsNode, "Values")
+    if not values.isNil:
+      for item in values:
+        if item.kind != xnElement or item.tag != "item":
+          continue
+        let keyNode = childNamed(item, "key")
+        if keyNode.isNil or
+           nodeText(childNamed(keyNode, "string")).strip != "daysPlayed":
+          continue
+        let valueNode = childNamed(item, "value")
+        if not valueNode.isNil:
+          discard setChildText(valueNode, "unsignedInt",
+                               $save.state.daysPlayed)
+        wrote = true
+        break
+    if not wrote:
+      let obsolete = childNamed(statsNode, "daysPlayed")
+      # Modern saves keep this element as xsi:nil; only edit it when the
+      # legacy pre-1.4 shape actually stored a number there.
+      if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
+        discard setChildText(statsNode, "daysPlayed", $save.state.daysPlayed)
   if save.state.farmer.inventory != save.initialState.farmer.inventory:
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:

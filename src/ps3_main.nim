@@ -1302,6 +1302,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gSaveDocument = loadSaveXml(saveXml)
     sdvLog("save parsed")
     sdvLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
+    sdvLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
+            " gameId: " & $gSaveDocument.state.uniqueIdForThisGame).cstring)
     gContent = loadContent(AssetRoot & "/data")
     sdvLog("content parsed")
     sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
