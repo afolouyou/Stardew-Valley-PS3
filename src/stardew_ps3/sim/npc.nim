@@ -38,20 +38,24 @@ type
 const
   DefaultFacing* = 2           ## Down, matching vanilla's faceDirection(2)
                                ## default in NPC constructors (NPC.cs:783-801).
-  NpcSpeed = 2                 ## Character.speed default for a walking NPC.
+  NpcSpeed = 2                 ## Character.speed default for a walking NPC
+                               ## (NPC.cs:784 passes 2 to the Character ctor).
   MsPerGameMinute = 700        ## Game1.cs:2139 clock pacing.
-  NpcPixelsPerTenMinutes* = 924 ## NpcSpeed * 0.066 * MsPerGameMinute * 10:
-                               ## Character movement applies
-                               ## speed*0.066 px per elapsed millisecond every
-                               ## frame (Character.MovePosition ->
-                               ## PathFindController, Farmer.cs:8063-8082
-                               ## formula), so ten in-game minutes cover 924px
-                               ## of continuous walking. The port runs NPCs
-                               ## once per ten-minute clock step, so it spends
-                               ## this budget in whole tiles per step and
-                               ## carries the sub-tile remainder forward,
+  NpcPixelsPerTenMinutes* = 840 ## NPCs walk through Character.MovePosition
+                               ## (NPC.cs:3084-3090 -> Character.cs:822+),
+                               ## which shifts position by speed + addedSpeed
+                               ## pixels PER FRAME with no elapsed-time term.
+                               ## At 60 fps with speed 2 that is 120 px/s, and
+                               ## ten in-game minutes take 7 s of wall time
+                               ## (700 ms each, Game1.cs:2139), so a 10-minute
+                               ## step covers 840 px = 13.125 tiles. The port
+                               ## runs NPCs once per ten-minute clock step, so
+                               ## it spends this budget in whole tiles per step
+                               ## and carries the sub-tile remainder forward,
                                ## keeping the long-run rate identical to the
-                               ## PC's per-frame walk.
+                               ## PC's per-frame walk. (The Farmer formula
+                               ## speed * 0.066 * elapsedMs, Farmer.cs:8063-8082,
+                               ## does not apply to NPCs.)
 
 proc newNpcEntity*(character: CharacterData,
                    schedule: ParsedSchedule): NpcEntity =
@@ -151,13 +155,13 @@ proc updateNpc*(npc: NpcEntity,
                 currentTime: int) =
   ## Advance one NPC by a single schedule tick (called once per ten-minute
   ## clock step, mirroring Game1.performTenMinuteClockUpdate -> NPC.update
-  ## dispatch in vanilla). Vanilla walks NPCs every frame at
-  ## speed*0.066 px per millisecond (Character.MovePosition ->
-  ## PathFindController), so ten in-game minutes equal
-  ## NpcPixelsPerTenMinutes of continuous walking: this step pulls the next
-  ## due entry and immediately spends that budget in whole tiles, carrying
-  ## the sub-tile remainder so the long-run pace matches the PC. Idling NPCs
-  ## with no pending movement simply wait until their time arrives.
+  ## dispatch in vanilla). Vanilla walks NPCs every frame at speed px per
+  ## frame through Character.MovePosition (Character.cs:838/:854/:870), so ten
+  ## in-game minutes equal NpcPixelsPerTenMinutes of continuous walking: this
+  ## step pulls the next due entry and immediately spends that budget in whole
+  ## tiles, carrying the sub-tile remainder so the long-run pace matches the
+  ## PC. Idling NPCs with no pending movement simply wait until their time
+  ## arrives.
   if npc.finished:
     return
   if npc.activeRoute.len == 0:
