@@ -194,19 +194,46 @@ proc advanceToNextDay*(state: var GameSave) =
   discard state.sellShippingBin()
   state.farm.updateDay()
   state.farmer.stamina = state.farmer.maxStamina
-  # Wave 2 social core: TalkedToToday and GiftsToday are per-day counters that
-  # vanilla clears at the start of each new day (NPC.checkAction gates the +20
-  # grant on talkedToToday being false; Farmer.newDay resets both). Without
-  # this reset every villager stays "already spoke today" forever after the
-  # first conversation. GiftsThisWeek is NOT cleared here - it rolls over only
-  # when dayOfWeek == Monday in vanilla (Farmer.cs ~4100s); the port defers
-  # weekly gift caps until the gifting system lands, so we leave it untouched.
+  # Wave 2 social core, upgraded to the faithful daily cycle of
+  # Farmer.resetFriendshipsForNewDay (Farmer.cs:4102-4137). Per registered
+  # entry, in vanilla's order:
+  #   * datable-singleton flag (:4114-4117) lowers the decay threshold to 2000;
+  #     the port does not store per-NPC datable in the save state, so it
+  #     resolves false (threshold stays 2500) — seam to CharacterData.datable.
+  #   * spouse -20 when not talked (:4120-4121). The port never advances
+  #     marriage, but a loaded PC save can carry Status=Married; that entry IS
+  #     the spouse (only the spouse holds Married status in friendshipData).
+  #   * dating -8 when not talked and Points < 2500 (:4122-4124). IsDating()
+  #     covers Dating, Engaged and Married (Friendship.cs:237-244); the spouse
+  #     branch above takes precedence exactly like vanilla's else-if.
+  #   * talked -> clear TalkedToToday (:4126-4128); otherwise decay -2 when
+  #     (not flag and Points < 2500) or (flag and Points < 2000)
+  #     (:4129-4133), floored at 0 like changeFriendship's Math.Max
+  #     (Farmer.cs:5589).
+  #   * GiftsToday clears every morning (updateFriendshipGifts sees a fresh
+  #     date, Farmer.cs:4146-4150); GiftsThisWeek rolls over only on Mondays
+  #     (:4152-4158) and stays untouched until the gifting system lands.
+  # Deferred, inert without their subsystems: the datable flag above, wedding
+  # dates, and the +10 point grant for gifts delivered by quests.
   for name, friendship in state.friendships.mpairs:
-    if friendship.talkedToToday or friendship.giftsToday != 0:
-      state.friendships[name] = FriendshipState(
-        points: friendship.points,
-        giftsThisWeek: friendship.giftsThisWeek,
-        giftsToday: 0,
-        talkedToToday: false,
-        status: friendship.status
-      )
+    var points = friendship.points
+    let dating = friendship.status in
+        {friendDated, friendEngaged, friendMarried}
+    let isSpouse = friendship.status == friendMarried
+    let talkedToToday = friendship.talkedToToday
+    if isSpouse and not talkedToToday:
+      points = max(0, points - 20)          # Farmer.cs:4120-4121
+    elif dating and not talkedToToday and points < 2500:
+      points = max(0, points - 8)           # Farmer.cs:4122-4124
+    if talkedToToday:
+      discard                               # TalkedToToday = false below
+    elif points < 2500:
+      # flag resolves false in the port (see seam above): the !flag arm only.
+      points = max(0, points - 2)           # Farmer.cs:4129-4133
+    state.friendships[name] = FriendshipState(
+      points: points,
+      giftsThisWeek: friendship.giftsThisWeek,
+      giftsToday: 0,
+      talkedToToday: false,
+      status: friendship.status
+    )

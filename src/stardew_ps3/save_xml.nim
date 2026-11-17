@@ -293,7 +293,7 @@ proc friendshipStatusFromText(value: string): FriendshipStatus =
   ## only when it matches a known name, otherwise it leaves the node untouched.
   case value.strip.toLowerAscii
   of "friendly": friendFriendly
-  of "dated": friendDated
+  of "dating": friendDated
   of "engaged": friendEngaged
   of "married": friendMarried
   of "divorced": friendDivorced
@@ -304,7 +304,7 @@ proc friendshipStatusToText(status: FriendshipStatus): string =
   ## XmlSerializer emits for the FriendshipStatus enum (PascalCase).
   case status
   of friendFriendly: "Friendly"
-  of friendDated: "Dated"
+  of friendDated: "Dating"
   of friendEngaged: "Engaged"
   of friendMarried: "Married"
   of friendDivorced: "Divorced"
