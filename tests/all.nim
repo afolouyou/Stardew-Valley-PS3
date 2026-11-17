@@ -1,5 +1,5 @@
-import std/[json, options, sets, strutils, tables, unittest]
-import stardew_ps3/[fixed_step, save_xml]
+import std/[json, options, os, sets, strutils, tables, unittest]
+import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, resources, rng, shop, weather, world]
 
@@ -2650,6 +2650,24 @@ suite "crafting system":
     check recipe.isBigCraftable == false
     check recipe.unlockCondition == ""
     check recipe.displayName == ""
+
+suite "atomic save writes":
+  test "writeAtomic replaces an existing file and clears the temp":
+    ## Regression guard for the save path: the port writes save.xml.tmp and
+    ## renames it over save.xml. Host rename(2) replaces the destination, so
+    ## this test pins the intended contract; the PS3 fallback for
+    ## cellFsRename's CELL_EEXIST lives in fileio.writeAtomic.
+    let dir = getTempDir() / "sdv-write-atomic-test"
+    removeDir(dir)
+    createDir(dir)
+    defer: removeDir(dir)
+    let path = dir / "save.xml"
+    check writeAtomic(path, "first")
+    check readFile(path) == "first"
+    check not fileExists(path & ".tmp")
+    check writeAtomic(path, "second")
+    check readFile(path) == "second"
+    check not fileExists(path & ".tmp")
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":

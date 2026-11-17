@@ -14,7 +14,7 @@
 ## translate failure into "empty string" / "false" exactly as before.
 
 import std/syncio
-from std/private/oscommon import fileExists, tryMoveFSObject
+from std/private/oscommon import fileExists
 from std/private/ospaths2 import splitPath
 
 # unlink comes straight from <unistd.h>, which newlib provides on the PS3 --
@@ -22,6 +22,10 @@ from std/private/ospaths2 import splitPath
 # Routing through std/files would drag std/private/osfiles back into the
 # graph via its own `from osfiles import removeFile` line.
 proc c_unlink(filename: cstring): cint {.importc: "unlink", header: "<unistd.h>".}
+# Keep the raw rename return code: tryMoveFSObject raises OSError when the
+# destination exists, which is exactly the normal case on the PS3.
+proc c_rename(oldname, newname: cstring): cint
+  {.importc: "rename", header: "<stdio.h>".}
 
 proc readTextFile*(path: string): string =
   ## Returns "" when the file is absent or unreadable, matching the old
@@ -44,9 +48,9 @@ proc writeAtomic*(path, contents: string): bool =
   ## S3: write to a temp file in the SAME directory as the target, flush and
   ## close it, then rename over the destination. A crash or failed write leaves
   ## the previous save intact; only a fully-written temp file ever becomes the
-  ## real path. tryMoveFSObject wraps rename(2), an atomic replace on both
-  ## POSIX hosts and the PS3's ext2-backed filesystems, so readers never
-  ## observe a half-written document.
+  ## real path. rename(2) replaces the destination atomically on POSIX hosts.
+  ## The PS3's cellFsRename has no replace mode, so the fallback below removes
+  ## the old target first.
   let dir = path.splitPath.head
   let tmpName = path.splitPath.tail & ".tmp"
   let tmpPath = if dir.len == 0: tmpName else: dir & "/" & tmpName
@@ -61,11 +65,19 @@ proc writeAtomic*(path, contents: string): bool =
     close(stream)
   except IOError:
     return false
-  # tryMoveFSObject returns false instead of raising when rename fails, so a
-  # vanished temp file or blocked replace lands in the cleanup branch below.
-  if not tryMoveFSObject(tmpPath, path, false):
-    discard c_unlink(tmpPath.cstring)
-    return false
+  # POSIX rename(2) replaces an existing destination, but the PS3's
+  # cellFsRename (and RPCS3's sys_fs_rename) reports CELL_EEXIST instead.
+  # Keep the atomic path on hosts and fall back to unlink+rename on the
+  # console, otherwise the first save works and every later save silently
+  # fails to replace save.xml.
+  if c_rename(tmpPath.cstring, path.cstring) != 0:
+    if not fileExists(path) or c_unlink(path.cstring) != 0:
+      discard c_unlink(tmpPath.cstring)
+      return false
+    if c_rename(tmpPath.cstring, path.cstring) != 0:
+      # The old target is already gone and the temp file is now the only
+      # copy of the document; leave it in place for manual recovery.
+      return false
   if not fileExists(path) or fileExists(tmpPath):
     # Rename did not complete cleanly; best-effort cleanup so a stale .tmp
     # never shadows the next save attempt.
