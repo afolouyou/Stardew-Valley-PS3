@@ -261,16 +261,10 @@ proc makeObjectStack(content: ContentData, qualifiedId: string,
   let obj = content.objectById(unqualified(qualifiedId))
   if obj.isNone:
     return none(ItemStack)
-  some ItemStack(
-    uid: 0,
-    itemType: "Object",
-    itemId: obj.get.itemId,
-    name: obj.get.name,
-    stack: 1,
-    quality: max(0, quality),
-    price: obj.get.price,
-    salePriceOverride: -1
-  )
+  var item = initItemStack("Object", obj.get.itemId, 1,
+                           quality = max(0, quality))
+  item.applyObjectData(obj.get)   # new Object ctor data fill (Object.cs:886-900)
+  some item
 
 proc getBasePrice(item: ItemStack, def: ShopItemDef, shop: ShopDef,
                   content: ContentData, outOfSeason: bool,

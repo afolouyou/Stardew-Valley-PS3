@@ -1164,6 +1164,71 @@ suite "farm overnight debris":
     check reloaded.state.farm.objectAt(0, 2).get.isWeeds
     check reloaded.state.farm.objectAt(0, 2).get.health == 1
 
+suite "new item serialization":
+  ## The save layer must emit vanilla-valid <Item> nodes for stacks the port
+  ## creates. Big craftables serialize as xsi:type="Object" +
+  ## bigCraftable=true because Item.cs:21-28's XmlInclude list registers no
+  ## BigCraftable type; <parentSheetIndex> is a NetInt fed by
+  ## ResetParentSheetIndex (Object.cs:874) and is omitted when unknown
+  ## (Item.cs:331-335).
+  const itemFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>500</money><maxItems>1</maxItems><items><Item xsi:nil="true" /></items></player><dayOfMonth>5</dayOfMonth><currentSeason>spring</currentSeason><year>1</year></SaveGame>"""
+
+  test "a string-id object keeps a numeric sprite index and full payload":
+    let save = loadSaveXml(itemFixture)
+    var item = initItemStack("Object", "MixedFlowerSeeds", 1)
+    item.applyObjectData(ObjectData(
+      itemId: "MixedFlowerSeeds", name: "Mixed Flower Seeds", kind: "Seeds",
+      category: -74, price: 0, edibility: -300, spriteIndex: 8))
+    save.state.farmer.inventory.slots[0] = some(item)
+    let written = save.toXml()
+    check "<Item xsi:type=\"Object\">" in written
+    check "<parentSheetIndex>8</parentSheetIndex>" in written
+    check "<itemId>MixedFlowerSeeds</itemId>" in written
+    check "<category>-74</category>" in written
+    check "<type>Seeds</type>" in written
+    check "<edibility>-300</edibility>" in written
+    check "<canBeSetDown>true</canBeSetDown>" in written
+    check "destroyOvernight" notin written
+    let reloaded = loadSaveXml(written)
+    let back = reloaded.state.farmer.inventory.slots[0].get
+    check back.itemId == "MixedFlowerSeeds"
+    check back.stack == 1
+
+  test "an object without data omits parentSheetIndex like vanilla's -1":
+    let save = loadSaveXml(itemFixture)
+    var item = initItemStack("Object", "Mystery", 3)
+    item.name = "Mystery"
+    save.state.farmer.inventory.slots[0] = some(item)
+    let written = save.toXml()
+    check "<parentSheetIndex>" notin written
+    check "<itemId>Mystery</itemId>" in written
+    # The Object field initialisers apply: inedible, no type string, and the
+    # constructor's canBeSetDown=true (Object.cs:903).
+    check "<edibility>-300</edibility>" in written
+    check "<type></type>" in written or "<type />" in written
+    check "<canBeSetDown>true</canBeSetDown>" in written
+
+  test "big craftables serialize as Object with bigCraftable true":
+    let save = loadSaveXml(itemFixture)
+    var item = initItemStack("BigCraftable", "130", 1)
+    item.name = "Chest"
+    item.price = 50
+    item.applyBigCraftableData(BigCraftableData(
+      itemId: "130", name: "Chest", displayName: "Chest", price: 50,
+      spriteIndex: 130))
+    save.state.farmer.inventory.slots[0] = some(item)
+    let written = save.toXml()
+    check "<Item xsi:type=\"Object\">" in written
+    check "<bigCraftable>true</bigCraftable>" in written
+    check "<parentSheetIndex>130</parentSheetIndex>" in written
+    check "<category>-9</category>" in written
+    check "<type>Crafting</type>" in written
+    let reloaded = loadSaveXml(written)
+    let back = reloaded.state.farmer.inventory.slots[0].get
+    check back.itemId == "130"
+    check back.qualifiedId == "(BC)130"
+
 suite "shipping bin and bed":
   test "using the shipping bin moves the selected stack into the bin":
     let testMap = loadMapFromString(testMapJson)

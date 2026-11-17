@@ -86,6 +86,13 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   )
   if item.itemType.len == 0:
     item.itemType = "Object"
+  # Vanilla has no BigCraftable item type: a big craftable is an Object whose
+  # <bigCraftable> flag is true (Item.cs:21-28). The sim discriminator maps
+  # back to "BigCraftable" so (BC) ids survive a reload, and the writer
+  # serializes it as Object + flag again.
+  if item.itemType == "Object" and
+     save_dom.parseBool(nodeText(childNamed(node, "bigCraftable"))):
+    item.itemType = "BigCraftable"
   item.name = nodeText(childNamed(node, "name"))
   item.itemId = nodeText(childNamed(node, "itemId"))
   if item.itemId.len == 0:

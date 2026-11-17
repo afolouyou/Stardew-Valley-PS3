@@ -199,15 +199,24 @@ proc makeOutput*(recipe: CraftingRecipeData,
         displayName = plainLabel(objOpt.get.displayName, objOpt.get.name)
   if displayName.len == 0:
     displayName = outp.itemId
-  some(ItemStack(
-    uid: 0,  # caller assigns unique ID before persisting
-    itemType: itemType,
-    itemId: outp.itemId,
-    name: displayName,
-    stack: outp.count,
-    quality: 0,
-    price: price
-  ))
+  var item = initItemStack(itemType, outp.itemId, outp.count)
+  item.name = displayName
+  item.price = price
+  let localDataId = unqualifyId(outp.itemId)
+  if recipe.isBigCraftable:
+    if content.bigCraftables.hasKey(localDataId):
+      # Big-craftable constructor (Object.cs:860-879): type "Crafting",
+      # Category -9, sprite index from Data/BigCraftables.
+      item.applyBigCraftableData(content.bigCraftables[localDataId])
+      item.name = displayName
+      item.price = price
+  elif content.objects.hasKey(localDataId):
+    # Object constructor data resolution (Object.cs:886-900), keeping the
+    # recipe's display label in <name> for the menu readout.
+    item.applyObjectData(content.objects[localDataId])
+    item.name = displayName
+    item.price = price
+  some(item)
 
 proc tryCraft*(inventory: var Inventory,
                recipeName: string,

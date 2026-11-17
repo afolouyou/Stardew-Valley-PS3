@@ -142,17 +142,10 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   result.message = "Harvested"
 
 proc dropItem(world: FarmWorld, drop: ResourceDrop): ItemStack =
-  result = ItemStack(
-    itemType: "Object",
-    itemId: drop.itemId,
-    stack: drop.count,
-    price: 0,
-    salePriceOverride: -1
-  )
+  result = initItemStack("Object", drop.itemId, drop.count)
   let data = world.content.objectById(drop.itemId)
   if data.isSome:
-    result.name = data.get.name
-    result.price = data.get.price
+    result.applyObjectData(data.get)
 
 proc collectDrops(world: FarmWorld, drops: openArray[ResourceDrop],
                   action: var ActionResult): bool =

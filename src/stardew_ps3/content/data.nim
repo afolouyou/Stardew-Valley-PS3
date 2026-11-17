@@ -48,6 +48,8 @@ type
     name*: string
     displayName*: string
     price*: int
+    spriteIndex*: int      ## Data SpriteIndex; feeds <parentSheetIndex> for
+                           ## crafted big craftables (Object.cs:872-874).
 
   QuantityModifier* = object
     modification*: string   ## "Add", "Multiply" or "Set"
@@ -320,6 +322,7 @@ proc parseBigCraftable(itemId: string, node: JsonNode): BigCraftableData =
   result.name = jsonString(node, "Name")
   result.displayName = jsonString(node, "DisplayName")
   result.price = jsonInt(node, "Price")
+  result.spriteIndex = jsonInt(node, "SpriteIndex")
 
 proc loadBigCraftables*(path: string): Table[string, BigCraftableData] =
   ## big_craftables.json is optional at runtime, exactly like the recipe dump:

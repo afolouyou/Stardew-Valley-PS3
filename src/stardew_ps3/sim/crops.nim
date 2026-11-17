@@ -296,17 +296,10 @@ proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
         while harvestRng.nextDouble() < cap:
           inc stack
 
-    var item = ItemStack(
-      itemType: "Object",
-      itemId: itemId,
-      stack: stack,
-      quality: quality,
-      price: 0,
-      salePriceOverride: -1
-    )
+    var item = initItemStack("Object", itemId, stack, quality)
     if objectData.isSome:
-      item.name = objectData.get.name
-      item.price = objectData.get.price
+      # new Object(itemId, ...) data resolution (Object.cs:886-900).
+      item.applyObjectData(objectData.get)
     result.items.add item
 
   if crop.regrowDays > 0:

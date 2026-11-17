@@ -2,11 +2,17 @@
 ## this module is platform-neutral and deterministic.
 
 import std/[options, strutils]
+import ../content/data
 
 type
   ItemStack* = object
     uid*: int              ## Stable in-document identity, not a game item ID.
-    itemType*: string      ## XML xsi:type, e.g. "Object", "Hoe".
+    itemType*: string      ## XML xsi:type, e.g. "Object", "Hoe". Big craftables
+                           ## use "BigCraftable" here (a sim discriminator for
+                           ## (BC) ids); the save layer maps them to
+                           ## xsi:type="Object" + bigCraftable=true because
+                           ## vanilla registers no BigCraftable item type
+                           ## (Item.cs:21-28 XmlInclude list).
     itemId*: string        ## Unqualified local item ID, e.g. "24".
     name*: string
     stack*: int
@@ -16,6 +22,16 @@ type
     waterLeft*: int
     upgradeLevel*: int
     isBottomless*: bool
+    ## Serializer-relevant Object payload, filled by the producers that resolve
+    ## Data/Objects (crops harvest, tool drops, crafting, shop). Defaults
+    ## mirror the Object() field initialisers for a data-less item:
+    ## edibility -300 (Object.cs:389-390), category 0, no type string, and
+    ## parentSheetIndex -1 which the save layer omits entirely
+    ## (Item.cs:331-335 ShouldSerializeparentSheetIndex).
+    category*: int
+    objType*: string       ## the <type> net string: "Basic", "Seeds", ...
+    edibility*: int
+    spriteIndex*: int
 
   Inventory* = object
     slots*: seq[Option[ItemStack]]
@@ -24,6 +40,42 @@ type
     items*: seq[ItemStack]
 
 const MaxItemStack* = 999
+
+proc initItemStack*(itemType, itemId: string, stack: int, quality = 0,
+                    price = 0, salePriceOverride = -1): ItemStack =
+  ## Default-initialise a stack the way the Object field initialisers do
+  ## before data resolution: inedible (-300), category 0, no <type> string and
+  ## parentSheetIndex -1 (omitted from the save, Item.cs:331-335). Producers
+  ## that resolve Data/Objects then call applyObjectData on the result.
+  ItemStack(itemType: itemType, itemId: itemId, stack: stack,
+            quality: quality, price: price,
+            salePriceOverride: salePriceOverride,
+            edibility: -300, spriteIndex: -1)
+
+proc applyObjectData*(item: var ItemStack, data: ObjectData) =
+  ## Fill the Object-constructor fields from Data/Objects, exactly the
+  ## assignments `new Object(itemId, ...)` makes when the id resolves
+  ## (Object.cs:886-900): internal name, stored price, edibility, the <type>
+  ## net string and Category; ResetParentSheetIndex at :874 then takes the
+  ## data's SpriteIndex for <parentSheetIndex>.
+  item.name = data.name
+  item.price = data.price
+  item.category = data.category
+  item.objType = data.kind
+  item.edibility = data.edibility
+  item.spriteIndex = data.spriteIndex
+
+proc applyBigCraftableData*(item: var ItemStack, data: BigCraftableData) =
+  ## The big-craftable constructor (Object.cs:860-879): name/price from
+  ## Data/BigCraftables, type "Crafting", Category -9, and the data sprite
+  ## index for <parentSheetIndex>. Placement flags (setOutdoors/setIndoors/
+  ## isLamp) stay at the serializer defaults; the port does not place
+  ## big craftables yet, so carrying them on ItemStack buys nothing.
+  item.name = data.name
+  item.price = data.price
+  item.category = -9
+  item.objType = "Crafting"
+  item.spriteIndex = data.spriteIndex
 
 proc initInventory*(capacity = 36): Inventory =
   doAssert capacity >= 0
