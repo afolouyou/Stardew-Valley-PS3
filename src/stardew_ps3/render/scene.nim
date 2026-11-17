@@ -30,10 +30,12 @@ type
     ## Flat primitive record passed from ps3_main (via sim/npc_facade) into the
     ## renderer. Deliberately free of Table/Option/composite types so scene.nim
     ## never pulls std/tables transitively and the explicit cint discipline in
-    ## ps3_main stays intact. Fields mirror what the facade exposes:
-    ## tileX/tileY from npcTileX/npcTileY, facing from npcFacing, and
-    ## srcYOffset is this character's block origin inside Characters_NPCs_atlas.
-    tileX*, tileY*: int
+    ## ps3_main stays intact. positionX/positionY are the NPC's raw pixel
+    ## position (Character.Position, fed by npcPositionX/npcPositionY); a
+    ## schedule-snapped NPC sits at tile * 64 (NPC.cs:7128-7131), identical to
+    ## what tileX/tileY used to encode, so per-frame walking now slides the
+    ## sprite smoothly.
+    positionX*, positionY*: float32
     facing*: int        ## 0=up 1=right 2=down 3=left, same encoding as Farmer.
     srcYOffset*: int    ## Top-left Y of this character's block inside
                         ## Characters_NPCs_atlas.rgba, in pixels. Computed by
@@ -410,7 +412,10 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
   if npcs.len > 0 and view.npcSlot >= 0 and
      view.bank[view.npcSlot].width > 0:
     for i, npc in npcs:
-      let footY = float(npc.tileY * 64 + 32)
+      # StandingPixel.Y (position + 32): bounding-box center, the vanilla
+      # sort point for characters (Character.cs:352). A schedule-snapped NPC
+      # at tile*64 keeps the same value the tile formula produced.
+      let footY = npc.positionY + 32.0
       entries.add Entry(depth: footY / DepthScale + NpcDepthBias,
                         order: 2, dirtIndex: -1, furnitureIndex: -1,
                         buildingIndex: -1, npcIndex: i, objectIndex: -1)
@@ -476,7 +481,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       # heights between characters are absorbed entirely by the offset.
       let srcY = npc.srcYOffset
       view.addSprite(view.npcSlot,
-                     npc.tileX * 64 - camX, npc.tileY * 64 - 128 - camY,
+                     int(npc.positionX) - camX,
+                     int(npc.positionY) - 128 - camY,
                      64, 128, baseX, srcY, 16, 32, flipX = flip)
       continue
     if entry.objectIndex >= 0:

@@ -1130,15 +1130,21 @@ proc npcTerrainBonus(tx, ty: int): int =
   gWorld.map.scheduleTerrainBonus(tx, ty)
 
 proc advanceClockAndTickNpcs() =
-  ## Single owner of the game clock step. Returns how many ten-minute updates
-  ## occurred and advances every live NPC once per update, in the order vanilla
-  ## uses: performTenMinuteClockUpdate -> UpdateCharacters (Game1.cs:5882-6023).
+  ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
+  ## runs Character.MovePosition every frame and pulls schedule entries on
+  ## ten-minute boundaries (Game1.cs:5882-6023); the port mirrors both here.
   ## Replacing the bare `discard gClock.advance(...)` at all three call sites
   ## keeps NPC motion framerate-independent and stops it running while a menu
   ## owns the pad only if the caller decides so; today every site ticks.
   ## NpcHandle is a distinct int, so equality goes through its underlying value
   ## rather than lifting == onto the nominal type.
   let steps = gClock.advance(FixedStepSeconds)
+  if int(gNpcHandle) != -1:
+    # Per-frame pixel walk (PathFindController.cs:163 -> Character.cs:822+):
+    # speed 2 px per fixed step at 60 Hz reproduces vanilla's 840 px per
+    # ten-minute step exactly. Runs every tick, not only on ten-minute
+    # boundaries.
+    npcWalkFrame(gNpcHandle)
   if steps > 0 and int(gNpcHandle) != -1:
     discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay,
                          npcTerrainBonus)
@@ -1697,8 +1703,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     for i in 0 ..< liveCount:
       if npcLocationName(gNpcHandle, i) == locationName(gLocation):
         npcList.add NpcDrawInfo(
-          tileX: npcTileX(gNpcHandle, i),
-          tileY: npcTileY(gNpcHandle, i),
+          positionX: npcPositionX(gNpcHandle, i),
+          positionY: npcPositionY(gNpcHandle, i),
           facing: npcFacing(gNpcHandle, i),
           srcYOffset: npcSrcYOffset(gNpcHandle, i))
   gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,

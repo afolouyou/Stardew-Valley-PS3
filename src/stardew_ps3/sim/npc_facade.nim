@@ -95,6 +95,16 @@ proc npcUpdateAll*(handle: NpcHandle,
       inc moving
   moving
 
+proc npcWalkFrame*(handle: NpcHandle) =
+  ## One per-frame pixel walk for every live NPC, then refresh the spatial
+  ## index. Caller invokes this on the fixed-step frame loop, exactly where
+  ## vanilla's Game1.Update runs PathFindController.moveCharacter ->
+  ## Character.MovePosition each frame (PathFindController.cs:163).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.walkAll()
+
 # --- queries (draw / collision / interaction) --------------------------------
 
 proc npcCount*(handle: NpcHandle): int =
@@ -119,16 +129,32 @@ proc npcSpritePath*(handle: NpcHandle, index: int): string =
   if found.isNone: "" else: found.get.data.spritePath
 
 proc npcTileX*(handle: NpcHandle, index: int): int =
+  ## Standing tile derived from the pixel position (Character.Tile,
+  ## Character.cs:361-369), so a walking NPC reports the tile under its
+  ## bounding-box center just like the PC does.
   let runtime = resolve(handle)
   if runtime.isNil: -1 else:
     let found = runtime.npcAt(index)
-    if found.isNone: -1 else: found.get.tileX
+    if found.isNone: -1 else: found.get.standingTileX
 
 proc npcTileY*(handle: NpcHandle, index: int): int =
   let runtime = resolve(handle)
   if runtime.isNil: -1 else:
     let found = runtime.npcAt(index)
-    if found.isNone: -1 else: found.get.tileY
+    if found.isNone: -1 else: found.get.standingTileY
+
+proc npcPositionX*(handle: NpcHandle, index: int): float32 =
+  ## Raw pixel position (Character.Position), the renderer's draw anchor.
+  let runtime = resolve(handle)
+  if runtime.isNil: 0 else:
+    let found = runtime.npcAt(index)
+    if found.isNone: 0 else: found.get.positionX
+
+proc npcPositionY*(handle: NpcHandle, index: int): float32 =
+  let runtime = resolve(handle)
+  if runtime.isNil: 0 else:
+    let found = runtime.npcAt(index)
+    if found.isNone: 0 else: found.get.positionY
 
 proc npcFacing*(handle: NpcHandle, index: int): int =
   let runtime = resolve(handle)
@@ -162,7 +188,7 @@ proc npcAtTile*(handle: NpcHandle, tx, ty: int): int =
   if runtime.isNil:
     return -1
   for i, entity in runtime.entities.mpairs:
-    if entity.tileX == tx and entity.tileY == ty:
+    if entity.standingTileX == tx and entity.standingTileY == ty:
       return i
   -1
 

@@ -42,7 +42,8 @@ proc rebuildTileIndex(runtime: NpcRuntime) =
   runtime.tileIndex.clear()
   for i, entity in runtime.entities:
     if not entity.finished:
-      runtime.tileIndex[packTile(entity.tileX, entity.tileY)] = i
+      runtime.tileIndex[packTile(entity.standingTileX,
+                                 entity.standingTileY)] = i
 
 proc newNpcRuntime*(): NpcRuntime =
   new(result)
@@ -91,13 +92,24 @@ proc updateAll*(runtime: NpcRuntime,
                 mapIsPassable: proc(tx, ty: int): bool,
                 currentTime: int,
                 tileBonus: proc(tx, ty: int): int = nil) =
-  ## Advance every live NPC by one ten-minute step, then refresh the spatial
-  ## index. Called from the FarmWorld tenMinuteHandler registered in
-  ## ps3_main.sdvInit. `tileBonus` threads the map's terrain preference into
-  ## each route search (PathFindController.cs:539-548); nil keeps ties broken
-  ## by Manhattan order alone.
+  ## Pull every live NPC's next due schedule entry, then refresh the spatial
+  ## index. Called once per ten-minute clock step, exactly where vanilla runs
+  ## performTenMinuteClockUpdate -> UpdateCharacters (Game1.cs:5882-6023).
+  ## `tileBonus` threads the map's terrain preference into each route search
+  ## (PathFindController.cs:539-548); nil keeps ties broken by Manhattan
+  ## order alone.
   for entity in runtime.entities.mitems:
     updateNpc(entity, mapIsPassable, currentTime, tileBonus)
+  runtime.rebuildTileIndex()
+
+proc walkAll*(runtime: NpcRuntime) =
+  ## One per-frame pixel walk for every live NPC, then refresh the spatial
+  ## index so collision and interaction read the tile the NPC stands on right
+  ## now. Vanilla runs controller.moveCharacter -> Character.MovePosition
+  ## every frame (PathFindController.cs:163, Character.cs:822+); the port's
+  ## equivalent lives on the fixed-step frame loop.
+  for entity in runtime.entities.mitems:
+    entity.walkFrame()
   runtime.rebuildTileIndex()
 
 proc respawnForSeason*(runtime: NpcRuntime,

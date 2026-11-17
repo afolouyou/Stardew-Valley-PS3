@@ -129,32 +129,112 @@ suite "living NPC schedule tick":
   test "spawn sits on the first entry position":
     let (npc, _) = pierreLikeEntity()
     check npc.locationName == "Town"
-    check npc.tileX == 2
-    check npc.tileY == 2
+    check npc.standingTileX == 2
+    check npc.standingTileY == 2
+    # setTilePosition snap: position = tile * 64 exactly (NPC.cs:7128-7131).
+    check npc.positionX == 128.0
+    check npc.positionY == 128.0
     check not npc.finished
 
   test "early clock idles until the 900 departure time":
     let (npc, passable) = pierreLikeEntity()
     # Before 900 nothing should move: pullNextEntry gates on entry.time.
     updateNpc(npc, passable, 610)
-    check npc.tileX == 2
-    check npc.tileY == 2
+    check npc.standingTileX == 2
+    check npc.standingTileY == 2
     check npc.activeRoute.len == 0
 
   test "at departure time the NPC walks toward the next waypoint":
     let (npc, passable) = pierreLikeEntity()
     updateNpc(npc, passable, 900)
-    # Route computed from (2,2) toward (6,2); first tick consumes one tile.
-    check npc.tileX > 2 or npc.activeRoute.len > 0
-    # Tick repeatedly until arrival at the scheduled target tile.
+    # Route computed from (2,2) toward (6,2); per-frame walkFrame consumes it.
+    check npc.activeRoute.len > 0
+    let routeLen = npc.activeRoute.len
+    # Walk until the route finishes (one in-game ten-minute step holds 420
+    # frames, far more than a 4-tile walk needs).
     var guard = 0
-    while (npc.activeRoute.len > 0 or npc.entryIndex < npc.schedule.entries.len) and guard < 100:
-      updateNpc(npc, passable, 900)
+    while npc.activeRoute.len > 0 and guard < 420:
+      npc.walkFrame()
       inc guard
-    check npc.tileX == 6
-    check npc.tileY == 2
-    # End-of-route facing/behavior applied: entry said faceDirection + message.
-    check npc.facing == 2   # Down is the vanilla default when unspecified here
+    check guard <= routeLen * 32 + 1
+    check npc.standingTileX == 6
+    check npc.standingTileY == 2
+    check npc.entryIndex == 2
+    # End-of-route facing applied: the entry's faceDirection value.
+    check npc.facing == 2
+
+  test "walking shifts position 2 px per frame toward the waypoint":
+    ## Character.MovePosition shifts speed + addedSpeed px per frame
+    ## (Character.cs:838/:854/:870); with speed 2 and addedSpeed 0 that is
+    ## exactly 2. The first waypoint's inflated rect (x +2..x +62,
+    ## PathFindController.cs:262-263) stops the walk with the box fully
+    ## inside, so one 64px hop costs 29 frames, not 32.
+    var scripts = initTable[string, string]()
+    scripts["default"] = "610 Town 2 2 / 900 Town 3 2"
+    let parsed = parseScheduleScript("default", scripts["default"], scripts)
+    let npc = newNpcEntity(CharacterData(name: "Walker", homeLocation: "Town",
+                                         defaultTileX: 2, defaultTileY: 2,
+                                         scheduleRaw: scripts), parsed)
+    let passable = makeGrid(10, 10, @[])
+    check npc.positionX == 128.0
+    updateNpc(npc, passable, 900)
+    check npc.activeRoute.len == 1
+    npc.walkFrame()
+    check npc.positionX == 130.0
+    check npc.facing == 1          # moving right
+    for _ in 1 ..< 29:
+      npc.walkFrame()
+    check npc.positionX == 186.0   # 128 + 58: box fully inside the rect
+    check npc.entryIndex == 1      # pop happens on the NEXT frame, like
+                                   # moveCharacter's pop-and-return
+    check npc.activeRoute.len == 1
+    npc.walkFrame()
+    check npc.entryIndex == 2      # waypoint popped, entry consumed
+    check npc.activeRoute.len == 0
+
+  test "420 walking frames cover exactly 840 px":
+    ## The pacing contract: MovePosition shifts 2 px per frame
+    ## (Character.cs:838/:854/:870) at 60 fps, so one ten-minute step's 7000 ms
+    ## (Game1.cs:2139) covers NpcPixelsPerTenMinutes = 840 px. Waypoint pops
+    ## stall one frame each - vanilla's moveCharacter also pops and returns
+    ## without a MovePosition call (PathFindController.cs:266-285) - so the
+    ## count here is of frames that actually moved, which is what the PC's
+    ## animation loop charges against distance.
+    var scripts = initTable[string, string]()
+    scripts["default"] = "610 Town 0 0 / 900 Town 14 0"
+    let parsed = parseScheduleScript("default", scripts["default"], scripts)
+    let npc = newNpcEntity(CharacterData(name: "Pacer", homeLocation: "Town",
+                                         defaultTileX: 0, defaultTileY: 0,
+                                         scheduleRaw: scripts), parsed)
+    let passable = makeGrid(20, 10, @[])
+    updateNpc(npc, passable, 900)
+    var moved = 0
+    var last = npc.positionX
+    while moved < 420:
+      npc.walkFrame()
+      if npc.positionX != last:
+        inc moved
+      last = npc.positionX
+    check npc.positionX == float32(NpcPixelsPerTenMinutes)
+    check npc.activeRoute.len > 0  # 890 px route: one waypoint still pending
+    for _ in 1 ..< 60:
+      npc.walkFrame()
+    check npc.positionX == 890.0
+    check npc.entryIndex == 2
+
+  test "an unfinished walk holds the schedule instead of pulling early":
+    ## Vanilla keeps the live controller until the route ends; a new entry
+    ## only pulls when the previous one finished (NPC.update's controller
+    ## check). Pierre-style NPC has a 1800 entry after the 900 one.
+    let (npc, passable) = pierreLikeEntity()
+    updateNpc(npc, passable, 900)
+    check npc.activeRoute.len > 0
+    # Walk partway, then let the clock pass the next entry's time.
+    for _ in 1 ..< 10:
+      npc.walkFrame()
+    updateNpc(npc, passable, 1800)
+    check npc.entryIndex == 1      # 1800 entry NOT pulled mid-walk
+    check npc.activeRoute.len > 0
 
   test "cross-map entry teleports instead of walking":
     var scripts = initTable[string, string]()
@@ -166,18 +246,24 @@ suite "living NPC schedule tick":
     let npc = newNpcEntity(character, parsed)
     let passable = makeGrid(10, 10, @[])
     updateNpc(npc, passable, 900)
-    # Different location => instant teleport, no walk segment built.
+    # Different location => instant teleport, snapped to tile * 64
+    # (NPC.cs:7128-7131); no walk segment built.
     check npc.locationName == "Mountain"
-    check npc.tileX == 5
-    check npc.tileY == 5
+    check npc.positionX == 320.0
+    check npc.positionY == 320.0
+    check npc.standingTileX == 5
+    check npc.standingTileY == 5
     check npc.activeRoute.len == 0
 
   test "finished flag set after last entry consumed":
     let (npc, passable) = pierreLikeEntity()
     var guard = 0
-    while not npc.finished and guard < 200:
+    while not npc.finished and guard < 600:
+      # Both the ten-minute pull and the per-frame walk run like the real
+      # loop: pull when idle, walk every frame.
       updateNpc(npc, passable, 1800)
+      npc.walkFrame()
       inc guard
     check npc.finished
-    check npc.tileX == 2
-    check npc.tileY == 2
+    check npc.standingTileX == 2
+    check npc.standingTileY == 2
