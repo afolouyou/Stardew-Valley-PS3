@@ -942,9 +942,10 @@ suite "farm overnight debris":
       check farm.objects[i].tileY == tileY
       check farm.objects[i].itemId == itemId
       check farm.objects[i].flipped == flipped
-      # Every overnight spawn starts at full health, including the tile whose
-      # old weed was replaced.
-      check farm.objects[i].health == 1
+      # Object(string) leaves weeds at the 0 default and gives only breakable
+      # stones minutesUntilReady 1 (Object.cs:912-945); this seed yields only
+      # weeds, so every spawn sits at 0 including the replaced tile.
+      check farm.objects[i].health == 0
       check farm.objects[i].category == LitterCategory
 
   test "winter and object-less farms spawn nothing":
@@ -982,7 +983,31 @@ suite "farm overnight debris":
     let spawned = farm.objectAt(0, 2).get
     check spawned.isWeeds
     check spawned.itemId == "785"
-    check spawned.health == 1
+    check spawned.health == 0
+
+  test "overnight stones start at 1, twigs and weeds at 0":
+    ## Object(string) gives minutesUntilReady 1 only in the IsBreakableStone
+    ## branch (Object.cs:912-945); weeds and twigs keep the NetIntDelta
+    ## default 0. Seed 1 from a twig base yields twigs plus one stone.
+    let map = loadMapFromString(debrisMapJson)
+    var farm = FarmState()
+    farm.objects = @[makeLitter("294", 1, 1)]
+    var rng = initCompatRandom(1)
+    let spawned = respawnFarmLitter(farm, map, @[], initGameDate(8, Summer, 1),
+                                    false, rng)
+    check spawned == 11
+    var stones = 0
+    var twigs = 0
+    for i in 1 ..< farm.objects.len:
+      if farm.objects[i].isBreakableStone:
+        check farm.objects[i].health == 1
+        inc stones
+      else:
+        check farm.objects[i].isTwig
+        check farm.objects[i].health == 0
+        inc twigs
+    check stones == 1
+    check twigs == 5
 
   test "unmodelled terrain and non-litter objects block instead of overwrite":
     ## Vanilla removes most objects and HoeDirt/Flooring here. The port keeps
@@ -1041,7 +1066,8 @@ suite "farm overnight debris":
       check farm.objects[i].tileY == tileY
       check farm.objects[i].itemId == itemId
       check farm.objects[i].flipped == flipped
-      check farm.objects[i].health == 1
+      # All nine spawns are weeds (785/677/676), so minutesUntilReady stays 0.
+      check farm.objects[i].health == 0
 
     var winter = FarmState()
     winter.objects = @[makeLitter("676", 1, 1)]
@@ -1104,7 +1130,8 @@ suite "farm overnight debris":
       check world.state.farm.objects[i].tileY == tileY
       check world.state.farm.objects[i].itemId == itemId
       check world.state.farm.objects[i].flipped == flipped
-      check world.state.farm.objects[i].health == 1
+      # Spring weed ids only; minutesUntilReady stays 0 like Object(string).
+      check world.state.farm.objects[i].health == 0
 
   test "new litter writes full object nodes and keeps typed order":
     let save = loadSaveXml(objectsFixture)
@@ -1162,7 +1189,7 @@ suite "farm overnight debris":
     check reloaded.state.farm.terrain[0].tileY == 12
     check reloaded.state.farm.objects.len == 2
     check reloaded.state.farm.objectAt(0, 2).get.isWeeds
-    check reloaded.state.farm.objectAt(0, 2).get.health == 1
+    check reloaded.state.farm.objectAt(0, 2).get.health == 0
 
 suite "new item serialization":
   ## The save layer must emit vanilla-valid <Item> nodes for stacks the port

@@ -288,8 +288,12 @@ proc spawnFarmDayLitter*(farm: var FarmState, map: GameMap,
     if removedDirt >= 0:
       farm.terrain.delete(removedDirt)
     let flipped = rng.nextBool()   # Object(string) ctor, Object.cs:904
+    # Object(string) leaves minutesUntilReady at the NetIntDelta default 0 for
+    # weeds/twigs and sets 1 only in the IsBreakableStone branch
+    # (Object.cs:912-945), so the vanilla-default health resolution lives in
+    # makeLitter, not here.
     farm.objects.add makeLitter(itemId, tileX, tileY,
-                                health = 1, flipped = flipped)
+                                flipped = flipped)
     inc result
 
 proc respawnFarmLitter*(farm: var FarmState, map: GameMap,
