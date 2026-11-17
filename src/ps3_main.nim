@@ -1108,16 +1108,26 @@ proc seasonTitle(date: GameDate): string
 
 proc npcTilePassable(tx, ty: int): bool =
   ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
-  ## GameLocation.isTilePassable for schedule movement (NPC.cs:5378 uses the
-  ## same tile grid the player walks on), minus the NPC-vs-NPC test: two
-  ## characters sharing a tile is tolerated here because schedules are authored
-  ## so Town NPCs never collide, and blocking each other would deadlock routes
-  ## that only exist for one frame.
-  ## collision.isTilePassable takes (map, x, y) with no layer argument: it
-  ## already applies the Back/Buildings rules internally, matching
-  ## GameLocation.isTilePassable(Rectangle)'s corner sampling.
-  tx >= 0 and ty >= 0 and tx < gWorld.map.width and ty < gWorld.map.height and
-    gWorld.map.isTilePassable(tx, ty)
+  ## isPositionImpassableForNPCSchedule (PathFindController.cs:513-536)
+  ## through map.tilePassableForNpcSchedule, then blocks the location's warp
+  ## source tiles the same way vanilla walks loc.warps (:531-534). The
+  ## NPC-vs-NPC test stays out: two characters sharing a tile is tolerated
+  ## here because schedules are authored so Town NPCs never collide, and
+  ## blocking each other would deadlock routes that only exist for one frame.
+  if not (tx >= 0 and ty >= 0 and tx < gWorld.map.width and
+          ty < gWorld.map.height and
+          gWorld.map.tilePassableForNpcSchedule(tx, ty)):
+    return false
+  let warps = gWarps.getOrDefault(gLocation)
+  for warp in warps:
+    if warp.sourceX == tx and warp.sourceY == ty:
+      return false
+  true
+
+proc npcTerrainBonus(tx, ty: int): int =
+  ## getPreferenceValueForTerrainType for the live map
+  ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
+  gWorld.map.scheduleTerrainBonus(tx, ty)
 
 proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step. Returns how many ten-minute updates
@@ -1130,7 +1140,8 @@ proc advanceClockAndTickNpcs() =
   ## rather than lifting == onto the nominal type.
   let steps = gClock.advance(FixedStepSeconds)
   if steps > 0 and int(gNpcHandle) != -1:
-    discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay)
+    discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay,
+                         npcTerrainBonus)
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft: bool) =

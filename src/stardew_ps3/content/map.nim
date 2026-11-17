@@ -245,3 +245,51 @@ proc effectiveTileProperty*(map: GameMap, layerId: string, x, y: int,
   result = map.layerTileProperty(layerId, x, y, propertyName)
   if result.len == 0:
     result = map.tileProperty(layerId, x, y, propertyName)
+
+proc hasTilePropertyAnywhere*(map: GameMap, layerId: string, x, y: int,
+                              propertyName: string): bool =
+  ## GameLocation.doesTileHaveProperty presence test
+  ## (GameLocation.cs:13203-13219): per-tile Properties first, then the
+  ## shared tile-sheet index property, regardless of the stored value.
+  map.hasLayerTileProperty(layerId, x, y, propertyName) or
+    map.hasTileProperty(layerId, x, y, propertyName)
+
+proc tilePassableForNpcSchedule*(map: GameMap, x, y: int): bool =
+  ## PathFindController.isPositionImpassableForNPCSchedule, inverted
+  ## (PathFindController.cs:513-536). The warp and terrain-feature halves
+  ## live with the caller; this covers the map-driven half: the Buildings
+  ## layer's Action/Passable/NPCPassable vocabulary and Back's NoPath.
+  if not isTileOnMap(map, x, y):
+    return false
+  let buildings = map.tileAt("Buildings", x, y)
+  if buildings.present:
+    # TileIndexProperties first, then the per-tile Properties override
+    # (PathFindController.cs:518-519; note the reverse order of
+    # doesTileHaveProperty).
+    var action = map.tileProperty("Buildings", x, y, "Action")
+    if action.len == 0:
+      action = map.layerTileProperty("Buildings", x, y, "Action")
+    if action.len > 0:
+      if action.startsWith("LockedDoorWarp"):
+        return false
+      if not (action.contains("Door") or action.contains("Passable")):
+        return false
+    elif not map.hasTilePropertyAnywhere("Buildings", x, y, "Passable") and
+         not map.hasTilePropertyAnywhere("Buildings", x, y, "NPCPassable"):
+      return false
+  if map.hasTilePropertyAnywhere("Back", x, y, "NoPath"):
+    return false
+  true
+
+proc scheduleTerrainBonus*(map: GameMap, x, y: int): int =
+  ## getPreferenceValueForTerrainType (PathFindController.cs:539-548): lower
+  ## values attract the schedule A*; only the Back layer's Type property
+  ## counts, case-insensitively.
+  if not isTileOnMap(map, x, y):
+    return 0
+  case map.effectiveTileProperty("Back", x, y, "Type").toLowerAscii
+  of "stone": -7
+  of "wood": -4
+  of "dirt": -2
+  of "grass": -1
+  else: 0

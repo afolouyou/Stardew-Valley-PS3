@@ -61,6 +61,58 @@ suite "grid A* pathfinding":
     let route = findPath(passable, Point(x: 3, y: 3), Point(x: 3, y: 3))
     check route.len == 0
 
+  test "straight-line tie-break keeps the route single-turn":
+    ## PathFindController.cs:465-467 adds -2 to a candidate's priority when
+    ## it continues a straight line through the current node and its parent.
+    ## On an open diagonal run every 8-tile route costs the same, so this is
+    ## the only thing stopping the A* from zig-zagging (removing the term
+    ## turns this route into (3,5),(3,6),(4,6),(4,7),(4,8),(5,8),(5,9)). The
+    ## exact tile list is pinned; changing the tie-break must update it.
+    let passable = makeGrid(10, 10, @[])
+    let route = findPath(passable, Point(x: 2, y: 5), Point(x: 6, y: 9))
+    const expected = [
+      Point(x: 3, y: 5), Point(x: 4, y: 5), Point(x: 5, y: 5),
+      Point(x: 6, y: 5), Point(x: 6, y: 6), Point(x: 6, y: 7),
+      Point(x: 6, y: 8), Point(x: 6, y: 9)]
+    check route == @expected
+
+  test "a zero bonus does not perturb the pinned route":
+    ## getPreferenceValueForTerrainType contributes 0 when the Back layer
+    ## carries no Type property, so threading the hook in must not move the
+    ## route (PathFindController.cs:463-467 with a 0-everywhere map).
+    let passable = makeGrid(10, 10, @[])
+    let bonus = proc(tx, ty: int): int = 0
+    let route = findPath(passable, Point(x: 2, y: 5), Point(x: 6, y: 9),
+                         bonus)
+    const expected = [
+      Point(x: 3, y: 5), Point(x: 4, y: 5), Point(x: 5, y: 5),
+      Point(x: 6, y: 5), Point(x: 6, y: 6), Point(x: 6, y: 7),
+      Point(x: 6, y: 8), Point(x: 6, y: 9)]
+    check route == @expected
+
+  test "terrain bonus steers the route onto cheaper tiles":
+    ## A Stone column should win over the pinned open-grid route when the
+    ## bonus (-7) outweighs the straight-line -2 per step
+    ## (PathFindController.cs:463-467 with :539-548's preference values).
+    let passable = makeGrid(10, 10, @[])
+    var stoneColumn = initTable[int, bool]()
+    for y in 0 ..< 10:
+      stoneColumn[5 * 10 + y] = true
+    let bonus = proc(tx, ty: int): int =
+      if stoneColumn.hasKey(tx * 10 + ty): -7 else: 0
+    let route = findPath(passable, Point(x: 2, y: 5), Point(x: 6, y: 9),
+                         bonus)
+    check route.len == 8
+    check route[^1] == Point(x: 6, y: 9)
+    for p in route:
+      check passable(p.x, p.y)
+    # The route must actually detour through the stone column.
+    var crosses = false
+    for p in route:
+      if stoneColumn.hasKey(p.x * 10 + p.y):
+        crosses = true
+    check crosses
+
 suite "living NPC schedule tick":
   proc pierreLikeEntity(): tuple[npc: NpcEntity, passable: proc(tx,ty:int):bool] =
     ## A character shaped like Pierre's default schedule but confined to a

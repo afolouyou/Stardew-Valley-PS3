@@ -78,7 +78,8 @@ proc npcRespawnForSeason*(handle: NpcHandle,
 
 proc npcUpdateAll*(handle: NpcHandle,
                    mapIsPassable: proc(tx, ty: int): bool,
-                   currentTime: int): int =
+                   currentTime: int,
+                   tileBonus: proc(tx, ty: int): int = nil): int =
   ## Advance every live NPC by one ten-minute step against the supplied
   ## passability predicate, then refresh the spatial index. Returns the count
   ## of NPCs still moving (finished==false). Caller invokes this once per
@@ -87,7 +88,7 @@ proc npcUpdateAll*(handle: NpcHandle,
   let runtime = resolve(handle)
   if runtime.isNil:
     return 0
-  runtime.updateAll(mapIsPassable, currentTime)
+  runtime.updateAll(mapIsPassable, currentTime, tileBonus)
   var moving = 0
   for entity in runtime.entities:
     if not entity.finished:

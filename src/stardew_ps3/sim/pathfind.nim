@@ -52,11 +52,17 @@ proc `<`(a, b: QueueItem): bool =
   a.fScore < b.fScore
 
 proc findPath*(mapIsPassable: proc(tx, ty: int): bool,
-               start, goal: Point): seq[Point] =
+               start, goal: Point,
+               tileBonus: proc(tx, ty: int): int = nil): seq[Point] =
   ## Returns the list of tiles from start (exclusive) to goal (inclusive),
   ## in travel order, or an empty seq when no path exists within
   ## MaxExpansions. Uses a binary heap keyed on fScore with lazy deletion via
   ## the closed set, avoiding decrease-key bookkeeping.
+  ##
+  ## `tileBonus` reproduces getPreferenceValueForTerrainType
+  ## (PathFindController.cs:539-548): lower values win ties, so paths prefer
+  ## Stone over Wood over Dirt over Grass when the map marks Back Type.
+  ## Nil keeps plain g + Manhattan ordering for the generic caller.
   result = newSeq[Point]()
   if start == goal:
     return
@@ -68,7 +74,11 @@ proc findPath*(mapIsPassable: proc(tx, ty: int): bool,
   let startKey = packKey(start.x, start.y)
   let goalKey = packKey(goal.x, goal.y)
   gScore[startKey] = 0
-  open.push(QueueItem(fScore: manhattan(start, goal), key: startKey))
+  var startBonus = 0
+  if tileBonus != nil:
+    startBonus = tileBonus(start.x, start.y)
+  open.push(QueueItem(fScore: manhattan(start, goal) + startBonus,
+                      key: startKey))
 
   var expansions = 0
   while open.len > 0 and expansions < MaxExpansions:
@@ -101,6 +111,17 @@ proc findPath*(mapIsPassable: proc(tx, ty: int): bool,
         dec hi
       return
 
+    # Vanilla adds -2 to a candidate's priority when it continues a straight
+    # line through the current node and its parent
+    # (PathFindController.cs:465-467), which keeps routes from zig-zagging
+    # when two directions tie.
+    var prevX = -1
+    var prevY = -1
+    let prevKey = cameFrom.getOrDefault(current.key, 0)
+    if cameFrom.hasKey(current.key):
+      prevX = prevKey and 0xFFFF
+      prevY = prevKey shr 16
+
     for nb in neighbors(Point(x: cx, y: cy)):
       let nk = packKey(nb.x, nb.y)
       if closed.hasKey(nk):
@@ -111,7 +132,11 @@ proc findPath*(mapIsPassable: proc(tx, ty: int): bool,
       if tentativeG < gScore.getOrDefault(nk, int.high):
         cameFrom[nk] = current.key
         gScore[nk] = tentativeG
-        let f = tentativeG + manhattan(nb, goal)
+        var f = tentativeG + manhattan(nb, goal)
+        if tileBonus != nil:
+          f += tileBonus(nb.x, nb.y)
+        if (nb.x == cx and nb.x == prevX) or (nb.y == cy and nb.y == prevY):
+          f -= 2
         open.push(QueueItem(fScore: f, key: nk))
   # Unreachable within budget: caller decides whether to teleport or idle.
   result.setLen(0)

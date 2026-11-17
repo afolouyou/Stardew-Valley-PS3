@@ -93,7 +93,8 @@ proc currentTarget(npc: NpcEntity): Option[ScheduleEntry] =
 
 proc pullNextEntry(npc: NpcEntity,
                    mapIsPassable: proc(tx, ty: int): bool,
-                   currentTime: int) =
+                   currentTime: int,
+                   tileBonus: proc(tx, ty: int): int = nil) =
   ## Begin pursuing the next schedule entry: either teleport (instant or
   ## cross-map) or compute a walking route. Advances entryIndex so repeated
   ## pulls don't revisit the same target.
@@ -114,10 +115,13 @@ proc pullNextEntry(npc: NpcEntity,
     npc.activeRoute = @[]
     inc npc.entryIndex
     return
-  # Same-location walking hop: compute the A* segment now.
+  # Same-location walking hop: compute the A* segment now, with the map's
+  # terrain preference feeding getPreferenceValueForTerrainType
+  # (PathFindController.cs:539-548) when the caller supplies it.
   npc.activeRoute = findPath(mapIsPassable,
                              Point(x: npc.tileX, y: npc.tileY),
-                             Point(x: entry.tileX, y: entry.tileY))
+                             Point(x: entry.tileX, y: entry.tileY),
+                             tileBonus)
   if npc.activeRoute.len == 0:
     # Unreachable within MaxExpansions: snap to target like vanilla's
     # teleport-on-failure fallback, then mark the entry consumed.
@@ -152,7 +156,8 @@ proc advanceOneTile(npc: NpcEntity): bool =
 
 proc updateNpc*(npc: NpcEntity,
                 mapIsPassable: proc(tx, ty: int): bool,
-                currentTime: int) =
+                currentTime: int,
+                tileBonus: proc(tx, ty: int): int = nil) =
   ## Advance one NPC by a single schedule tick (called once per ten-minute
   ## clock step, mirroring Game1.performTenMinuteClockUpdate -> NPC.update
   ## dispatch in vanilla). Vanilla walks NPCs every frame at speed px per
@@ -165,7 +170,7 @@ proc updateNpc*(npc: NpcEntity,
   if npc.finished:
     return
   if npc.activeRoute.len == 0:
-    npc.pullNextEntry(mapIsPassable, currentTime)
+    npc.pullNextEntry(mapIsPassable, currentTime, tileBonus)
     # The pull may have built a route; fall through so this same step already
     # walks, exactly like a PathFindController that starts the moment the
     # schedule time arrives. Teleports and unreachable entries consumed the

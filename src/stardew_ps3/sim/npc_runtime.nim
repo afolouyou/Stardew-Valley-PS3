@@ -89,12 +89,15 @@ proc npcBlocksTile*(runtime: NpcRuntime, tx, ty: int): bool =
 
 proc updateAll*(runtime: NpcRuntime,
                 mapIsPassable: proc(tx, ty: int): bool,
-                currentTime: int) =
+                currentTime: int,
+                tileBonus: proc(tx, ty: int): int = nil) =
   ## Advance every live NPC by one ten-minute step, then refresh the spatial
   ## index. Called from the FarmWorld tenMinuteHandler registered in
-  ## ps3_main.sdvInit.
+  ## ps3_main.sdvInit. `tileBonus` threads the map's terrain preference into
+  ## each route search (PathFindController.cs:539-548); nil keeps ties broken
+  ## by Manhattan order alone.
   for entity in runtime.entities.mitems:
-    updateNpc(entity, mapIsPassable, currentTime)
+    updateNpc(entity, mapIsPassable, currentTime, tileBonus)
   runtime.rebuildTileIndex()
 
 proc respawnForSeason*(runtime: NpcRuntime,

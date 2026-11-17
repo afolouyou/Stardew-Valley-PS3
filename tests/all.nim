@@ -379,6 +379,113 @@ suite "map collision":
     check game.state.farmer.positionX == 0
     check game.state.farmer.facing == ord(Right)
 
+const scheduleMapJson = """{
+  "format": "sdv-map-1", "width": 6, "height": 3,
+  "tileWidth": 64, "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "id": "bsheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+      "tileWidth": 16, "tileHeight": 16, "tileCount": 7,
+      "tileProperties": {
+        "1": {"Action": "LockedDoorWarp 6 29 SeedShop 900 2100"},
+        "2": {"Action": "Door 6 29"},
+        "3": {"Action": "Blacksmith"},
+        "4": {"Passable": "T"},
+        "5": {"NPCPassable": "T"},
+        "6": {"Shadow": "T"}
+      }
+    },
+    {
+      "id": "ksheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+      "tileWidth": 16, "tileHeight": 16, "tileCount": 6,
+      "tileProperties": {
+        "0": {"Type": "Stone"},
+        "1": {"Type": "Wood"},
+        "2": {"Type": "Dirt"},
+        "3": {"Type": "Grass"},
+        "5": {"NoPath": "T"}
+      }
+    }
+  ],
+  "layers": [
+    {"id": "Back", "width": 6, "height": 3, "properties": {},
+     "tiles": [65541,65541,65541,65541,65541,65541,
+               65541,65541,65541,65541,65542,65541,
+               65537,65538,65539,65540,65541,65541],
+     "tileProperties": {"17": {"Type": "Stone"}}},
+    {"id": "Buildings", "width": 6, "height": 3, "properties": {},
+     "tiles": [1,2,3,4,7,7,
+               5,6,7,0,0,0,
+               0,0,0,0,0,0],
+     "tileProperties": {"4": {"Action": "LockedDoorWarp 6 29 SeedShop 900 2100"},
+                        "5": {"NPCPassable": "T"}}}
+  ]
+}"""
+
+suite "npc schedule passability":
+  ## PathFindController.isPositionImpassableForNPCSchedule
+  ## (PathFindController.cs:509-536), reproduced by
+  ## content/map.tilePassableForNpcSchedule. Codes: 1 + sheet*65536 + index.
+
+  test "Buildings Action vocabulary matches the vanilla order":
+    let map = loadMapFromString(scheduleMapJson)
+    # LockedDoorWarp blocks BEFORE the contains("Door") test could accept it:
+    # the string literally contains "Door" but StartsWith wins (:519-521).
+    check not map.tilePassableForNpcSchedule(1, 0)
+    # A plain door action contains "Door" and stays walkable for schedules
+    # (:522-524), unlike the player rule where doors block.
+    check map.tilePassableForNpcSchedule(2, 0)
+    # Any other Action (shop counters, bundles, wells) blocks an NPC.
+    check not map.tilePassableForNpcSchedule(3, 0)
+
+  test "per-tile Action is read after the sheet property, reversed from doesTileHaveProperty":
+    let map = loadMapFromString(scheduleMapJson)
+    # TileIndexProperties first, then the layer override
+    # (PathFindController.cs:518-519) - the reverse order of
+    # GameLocation.doesTileHaveProperty (GameLocation.cs:13206-13213).
+    check not map.tilePassableForNpcSchedule(4, 0)
+    check map.layerTileProperty("Buildings", 4, 0, "Action").
+      startsWith("LockedDoorWarp")
+
+  test "no Action means Passable or NPCPassable is required":
+    let map = loadMapFromString(scheduleMapJson)
+    # Sheet Passable/NPCPassable keep the tile walkable (:525-528).
+    check map.tilePassableForNpcSchedule(0, 1)
+    check map.tilePassableForNpcSchedule(1, 1)
+    # Shadow-only blocks for NPC schedules; the player rule treats Shadow as
+    # passable, but the schedule path never checks it.
+    check not map.tilePassableForNpcSchedule(2, 1)
+    # An empty Buildings cell (TileIndex -1 / absent) is walkable.
+    check map.tilePassableForNpcSchedule(3, 1)
+    # Per-tile NPCPassable on an otherwise plain sheet tile (:525-528 via
+    # doesTileHaveProperty's per-tile branch, GameLocation.cs:13206-13209).
+    check map.tilePassableForNpcSchedule(5, 0)
+
+  test "Back NoPath blocks regardless of Buildings":
+    let map = loadMapFromString(scheduleMapJson)
+    check map.hasTilePropertyAnywhere("Back", 4, 1, "NoPath")
+    check not map.tilePassableForNpcSchedule(4, 1)
+
+  test "out-of-bounds tiles are impassable":
+    let map = loadMapFromString(scheduleMapJson)
+    check not map.tilePassableForNpcSchedule(-1, 0)
+    check not map.tilePassableForNpcSchedule(6, 0)
+    check not map.tilePassableForNpcSchedule(0, 3)
+
+  test "terrain preference follows getPreferenceValueForTerrainType":
+    let map = loadMapFromString(scheduleMapJson)
+    check map.scheduleTerrainBonus(0, 2) == -7   # Stone
+    check map.scheduleTerrainBonus(1, 2) == -4   # Wood
+    check map.scheduleTerrainBonus(2, 2) == -2   # Dirt
+    check map.scheduleTerrainBonus(3, 2) == -1   # Grass
+    check map.scheduleTerrainBonus(4, 2) == 0    # untyped
+    # The Back layer's per-tile Type overrides the sheet value
+    # (doesTileHaveProperty, GameLocation.cs:13206-13213).
+    check map.layerTileProperty("Back", 5, 2, "Type") == "Stone"
+    check map.scheduleTerrainBonus(5, 2) == -7
+    check map.scheduleTerrainBonus(-1, -1) == 0
+
 suite "map warps":
   test "inside and edge warps match vanilla source rules":
     let map = loadMapFromString(testWarpJson)
