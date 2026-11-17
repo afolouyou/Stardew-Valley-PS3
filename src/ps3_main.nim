@@ -400,8 +400,10 @@ proc showActionNotice(message: string) =
 
 # --- social core ---------------------------------------------------------------
 #
-# NPC.checkAction's first-conversation-of-the-day grant. Vanilla awards 20 points
-# when talkedToToday is false and then sets it true (NPC.cs:2604);
+# NPC.checkAction's first-conversation-of-the-day grant: grantConversationFriendship
+# awards 20 points when talkedToToday is false and then sets it true
+# (NPC.cs:2923-2937; call-sites in checkAction at :2766/:2807;
+# Farmer.talkToFriend is the second path, Farmer.cs:5639).
 # Farmer.changeFriendship clamps the total to (maxHearts + 1) * 250 - 1
 # (Farmer.cs:5589), with maxHearts = 10 for ordinary villagers so the ceiling is
 # 2749. The port has no DialogueBox render yet, so talking is a one-shot
@@ -409,7 +411,7 @@ proc showActionNotice(message: string) =
 # modal; the input-routing seam (gDialogueNpcIndex) exists for when the text box
 # lands.
 const
-  FirstTalkPoints* = 20          # NPC.cs:2604
+  FirstTalkPoints* = 20          # NPC.cs:2923 grantConversationFriendship default
   MaxFriendshipPoints* = 2749    # (10 hearts + 1) * 250 - 1, Farmer.cs:5589
 
 proc talkToNpc(index: int) =
@@ -813,8 +815,11 @@ proc craftSelected() =
   ## play "coin". tryCraft stays atomic, so a full backpack refuses before
   ## anything is consumed (vanilla would hold the item on the cursor instead).
   let recipeName = gCraftRecipes[gCraftCursor]
+  # Game1.random is the shared per-session stream on the PC (recreated each
+  # morning, Game1.cs:7854-7865); the port's equivalent is the world stream.
   let (outcome, crafted) = tryCraft(gWorld.state.farmer.inventory, recipeName,
-                                    gContent.craftingRecipes, gContent)
+                                    gContent.craftingRecipes, gContent,
+                                    gWorld.rng)
   case outcome
   of craftOk:
     playSfx(sfxCoin)

@@ -156,6 +156,49 @@ suite "farm save and day update":
     check "<unknownSaveField attr=\"keep\">" in written
     check "<customItemField note=\"keep\">preserved</customItemField>" in written
 
+  test "friendshipData round-trips byte-for-byte and preserves unknown fields":
+    const friendshipFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items><friendshipData><item><key><string>Lewis</string></key><value><Friendship><Points>100</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage><customFriendField note="keep">preserved</customFriendField></Friendship></value></item><item><key><string>Gus</string></key><value><Friendship><Points>50</Points><GiftsThisWeek>1</GiftsThisWeek><GiftsToday>2</GiftsToday><TalkedToToday>true</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Abigail</string></key><value><Friendship><Points>6</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Dating</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Spouse</string></key><value><Friendship><Points>2500</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Married</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Capped</string></key><value><Friendship><Points>2500</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item></friendshipData></player><locations /></SaveGame>"""
+    let save = loadSaveXml(friendshipFixture)
+    check save.state.friendships["Lewis"].points == 100
+    check save.state.friendships["Gus"].talkedToToday
+    check save.state.friendships["Abigail"].status == friendDated
+    check save.state.friendships["Spouse"].status == friendMarried
+    check save.toXml() == friendshipFixture
+
+  test "friendship daily cycle applies vanilla decay and flag resets":
+    const friendshipFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items><friendshipData><item><key><string>Lewis</string></key><value><Friendship><Points>100</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage><customFriendField note="keep">preserved</customFriendField></Friendship></value></item><item><key><string>Gus</string></key><value><Friendship><Points>50</Points><GiftsThisWeek>1</GiftsThisWeek><GiftsToday>2</GiftsToday><TalkedToToday>true</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Abigail</string></key><value><Friendship><Points>6</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Dating</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Spouse</string></key><value><Friendship><Points>2500</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Married</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item><item><key><string>Capped</string></key><value><Friendship><Points>2500</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><ProposalRejected>false</ProposalRejected><Status>Friendly</Status><Proposer>0</Proposer><RoommateMarriage>false</RoommateMarriage></Friendship></value></item></friendshipData></player><locations /></SaveGame>"""
+    let save = loadSaveXml(friendshipFixture)
+    save.state.advanceToNextDay()
+    # Lewis: friendly, not talked -> -2 (Farmer.cs:4129-4133, floor 0 via
+    # changeFriendship's Math.Max, Farmer.cs:5589).
+    check save.state.friendships["Lewis"].points == 98
+    check not save.state.friendships["Lewis"].talkedToToday
+    # Gus: talked -> points preserved, TalkedToToday cleared (:4126-4128) and
+    # GiftsToday reset by the fresh-date pass of updateFriendshipGifts
+    # (:4146-4150). GiftsThisWeek stays: rollover is Monday-only (:4152-4158).
+    check save.state.friendships["Gus"].points == 50
+    check not save.state.friendships["Gus"].talkedToToday
+    check save.state.friendships["Gus"].giftsToday == 0
+    check save.state.friendships["Gus"].giftsThisWeek == 1
+    # Abigail: dating, not talked, 6 points -> -8 floored at 0 (:4122-4124),
+    # then the -2 arm recomputes from 0 and stays 0.
+    check save.state.friendships["Abigail"].points == 0
+    # Spouse: married at 2500, not talked -> -20 (:4120-4121) leaves 2480,
+    # which is still below 2500, so the -2 arm also fires: 2478. Vanilla's
+    # else-if chain applies both penalties exactly this way.
+    check save.state.friendships["Spouse"].points == 2478
+    # Friendly at the 2500 cap never decays (threshold check, :4130).
+    check save.state.friendships["Capped"].points == 2500
+    # The decayed Points are written back into the original DOM node and the
+    # unknown sub-element survives the edit.
+    let written = save.toXml()
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.friendships["Lewis"].points == 98
+    check "<Points>98</Points>" in written
+    check "<customFriendField note=\"keep\">preserved</customFriendField>" in written
+
 const testMapJson = """{
   "format": "sdv-map-1",
   "width": 4,
@@ -2365,7 +2408,8 @@ suite "crafting system":
 
   test "makeOutput produces an Object for non-big-craftable recipes":
     let content = makeTestContent()
-    let outp = makeOutput(makeTestRecipe(), content)
+    var rng = initCompatRandom(1)
+    let outp = makeOutput(makeTestRecipe(), content, rng)
     check outp.isSome
     check outp.get.itemType == "Object"
     check outp.get.itemId == "934"
@@ -2375,7 +2419,8 @@ suite "crafting system":
 
   test "makeOutput produces a BigCraftable for big-craftable recipes":
     let content = makeTestContent()
-    let outp = makeOutput(makeChestRecipe(), content)
+    var rng = initCompatRandom(1)
+    let outp = makeOutput(makeChestRecipe(), content, rng)
     check outp.isSome
     check outp.get.itemType == "BigCraftable"
     check outp.get.itemId == "130"
@@ -2388,7 +2433,8 @@ suite "crafting system":
     content.bigCraftables["130"] = BigCraftableData(
       itemId: "130", name: "Chest",
       displayName: "[LocalizedText Strings\\BigCraftables:Chest_Name]", price: 0)
-    let outp = makeOutput(makeChestRecipe(), content)
+    var rng = initCompatRandom(1)
+    let outp = makeOutput(makeChestRecipe(), content, rng)
     check outp.isSome
     check outp.get.name == "Chest"
     check outp.get.price == 0
@@ -2401,7 +2447,8 @@ suite "crafting system":
     check ingredientLabel("388", content) == "Wood"
     let recipe = CraftingRecipeData(
       ingredients: @[("388", 1)], outputs: @[("388", 1)])
-    let outp = makeOutput(recipe, content)
+    var rng = initCompatRandom(1)
+    let outp = makeOutput(recipe, content, rng)
     check outp.isSome
     check outp.get.name == "Wood"
 
@@ -2521,7 +2568,8 @@ suite "crafting system":
     discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 5))
     var recipes = initTable[string, CraftingRecipeData]()
     recipes["Torch"] = makeTestRecipe()
-    let (res, item) = tryCraft(inv, "Torch", recipes, makeTestContent())
+    var rng = initCompatRandom(1)
+    let (res, item) = tryCraft(inv, "Torch", recipes, makeTestContent(), rng)
     check res == craftOk
     check item.isSome
     check item.get.itemId == "934"
@@ -2536,7 +2584,8 @@ suite "crafting system":
   test "tryCraft returns craftUnknownRecipe for missing recipe":
     var inv = initInventory(12)
     let recipes = initTable[string, CraftingRecipeData]()
-    let (res, _) = tryCraft(inv, "Nonexistent", recipes, makeTestContent())
+    var rng = initCompatRandom(1)
+    let (res, _) = tryCraft(inv, "Nonexistent", recipes, makeTestContent(), rng)
     check res == craftUnknownRecipe
 
   test "tryCraft returns craftMissingIngredients when inputs are short":
@@ -2544,7 +2593,8 @@ suite "crafting system":
     discard add(inv, ItemStack(itemType: "Object", itemId: "388", stack: 10))
     var recipes = initTable[string, CraftingRecipeData]()
     recipes["Chest"] = makeChestRecipe()
-    let (res, _) = tryCraft(inv, "Chest", recipes, makeTestContent())
+    var rng = initCompatRandom(1)
+    let (res, _) = tryCraft(inv, "Chest", recipes, makeTestContent(), rng)
     check res == craftMissingIngredients
     # Inventory untouched on failure
     check inv.slots[0].get.stack == 10
@@ -2556,7 +2606,8 @@ suite "crafting system":
     discard add(inv, ItemStack(itemType: "Object", itemId: "390", stack: 1))
     var recipes = initTable[string, CraftingRecipeData]()
     recipes["Torch"] = makeTestRecipe()
-    let (res, _) = tryCraft(inv, "Torch", recipes, makeTestContent())
+    var rng = initCompatRandom(1)
+    let (res, _) = tryCraft(inv, "Torch", recipes, makeTestContent(), rng)
     check res == craftInventoryFull
     # Inventory untouched on failure
     check inv.slots[0].get.stack == 5
@@ -2567,7 +2618,8 @@ suite "crafting system":
     discard add(inv, ItemStack(itemType: "Object", itemId: "390", stack: 3))
     var recipes = initTable[string, CraftingRecipeData]()
     recipes["Furnace"] = makeMultiIngredientRecipe()
-    let (res, item) = tryCraft(inv, "Furnace", recipes, makeTestContent())
+    var rng = initCompatRandom(1)
+    let (res, item) = tryCraft(inv, "Furnace", recipes, makeTestContent(), rng)
     check res == craftOk
     check item.isSome
     check item.get.itemId == "114"

@@ -5,6 +5,7 @@
 
 import std/[options, strutils, tables]
 import ./items
+import ./rng
 import ../content/data
 
 type
@@ -160,15 +161,19 @@ proc consumeIngredients*(inventory: var Inventory,
         break
 
 proc makeOutput*(recipe: CraftingRecipeData,
-                 content: ContentData): Option[ItemStack] =
-  ## Creates the first output item from the recipe. Vanilla picks randomly
-  ## from itemToProduce when multiple outputs exist (CraftingRecipe.cs:194),
-  ## but the port always takes index 0 because random selection adds no
-  ## gameplay value for MVP crafting. Returns none when the recipe has no
-  ## outputs or the object lookup fails.
+                 content: ContentData,
+                 rng: var CompatRandom): Option[ItemStack] =
+  ## Creates the crafted output item. Vanilla resolves the produced id with
+  ## GetItemData(useFirst: false) -> Game1.random.ChooseFrom(itemToProduce)
+  ## (CraftingRecipe.cs:194-200): the pick draws Next(count) from the shared
+  ## Game1.random stream even for single-entry lists, so the port draws the
+  ## same way instead of always taking index 0. Callers feed the world's
+  ## shared stream; the port does not yet re-seed it from the day RNG for
+  ## every draw site, so per-day draw-order parity with PC is a documented
+  ## seam. Returns none when the recipe has no outputs or the lookup fails.
   if recipe.outputs.len == 0:
     return none(ItemStack)
-  let outp = recipe.outputs[0]
+  let outp = rng.choose(recipe.outputs)
   let itemType = if recipe.isBigCraftable: "BigCraftable" else: "Object"
   # Resolve display name/price from the table that owns the output namespace:
   # Data/BigCraftables for big craftables, Data/Objects otherwise. Recipe
@@ -207,17 +212,20 @@ proc makeOutput*(recipe: CraftingRecipeData,
 proc tryCraft*(inventory: var Inventory,
                recipeName: string,
                recipes: Table[string, CraftingRecipeData],
-               content: ContentData): tuple[result: CraftResult, item: Option[ItemStack]] =
+               content: ContentData,
+               rng: var CompatRandom): tuple[result: CraftResult, item: Option[ItemStack]] =
   ## End-to-end craft attempt: validate recipe exists, check ingredients,
   ## probe inventory capacity, consume inputs, and produce output. Atomic —
   ## either fully succeeds or leaves the inventory untouched. Mirrors the
-  ## sequence in CraftingPage.clickCraftButton (CraftingPage.cs:460-520).
+  ## sequence in CraftingPage.clickCraftButton (CraftingPage.cs:460-520); the
+  ## output id draws from the shared Game1.random stream via makeOutput
+  ## (CraftingRecipe.cs:194-200).
   if not recipes.hasKey(recipeName):
     return (craftUnknownRecipe, none(ItemStack))
   let recipe = recipes[recipeName]
   if not hasIngredients(inventory, recipe, content):
     return (craftMissingIngredients, none(ItemStack))
-  let output = makeOutput(recipe, content)
+  let output = makeOutput(recipe, content, rng)
   if output.isNone:
     return (craftMissingIngredients, none(ItemStack))
   if not canAddAll(inventory, @[output.get]):
