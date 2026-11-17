@@ -90,6 +90,9 @@ proc canSleep*(world: FarmWorld): bool =
 proc sleep*(world: FarmWorld): bool =
   interaction.sleep(world)
 
+proc advanceToNextDay*(world: FarmWorld) =
+  interaction.advanceToNextDay(world)
+
 # --- WorldEvents skeleton -----------------------------------------------------
 # Minimal registration surface for the 10-minute clock, day start/end, and
 # season change. Nothing fires yet beyond leaving these seams documented;

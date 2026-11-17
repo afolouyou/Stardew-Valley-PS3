@@ -50,6 +50,12 @@ Implemented and validated on the host and in RPCS3:
   locations, loaded from `<objects>`, cleared with the axe/pickaxe using
   vanilla stamina and drops, blocking movement, and removed from the save DOM
   when cleared.
+- Overnight Farm debris: `Farm.DayUpdate` grows weeds, twigs, and stones on
+  Diggable tiles around existing litter using the daily `CreateRandomSeed`
+  stream (rain doubles the attempts, day 1 multiplies by five, winter skips);
+  new spawns get full `<objects>` nodes, destroyed tilled soil loses its
+  terrain node, and trees/chests/machines are preserved rather than
+  overwritten. Grass growth (`spawnWeeds`) is not modelled yet.
 
 Not implemented yet:
 

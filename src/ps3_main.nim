@@ -1197,7 +1197,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     saveNow()
   if advanceDay:
     let previousSeason = gWorld.state.date.season
-    gWorld.state.advanceToNextDay()
+    gWorld.advanceToNextDay()
     # Wave 3 stochastic weather: applyWeatherForNewDay inside advanceToNextDay
     # rolled tomorrow's sky from the anchor-only table (pre-dump installs keep
     # that path). When Data/LocationContexts is loaded, re-roll it through
@@ -1226,8 +1226,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # owns the use button before any map action, door, bed or tool dispatch.
     # Vanilla resolves this inside GameLocation.checkAction via bounding-box
     # intersection with each character (GameLocation.cs:7695) and NPC.checkAction
-    # granting +20 points on the first conversation of the day
-    # (NPC.cs:2604, Farmer.changeFriendship Farmer.cs:5559). The port approximates
+    # granting +20 points on the first conversation of the day via
+    # grantConversationFriendship (NPC.cs:2923-2937; call-sites in checkAction
+    # at :2766/:2807; Farmer.talkToFriend is the second path, Farmer.cs:5639).
+    # changeFriendship clamps to (maxHearts + 1) * 250 - 1 (Farmer.cs:5589). The port approximates
     # the bbox test with the same frontTile lookup tryMapAction already uses, so
     # the trigger fires exactly when the farmer faces an occupied tile.
     let dialogueTarget = frontTile(int(gWorld.state.farmer.positionX),
@@ -1486,6 +1488,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         int32(h) * 11'i32 + int32(gSaveDocument.state.date.day) *
             int32(gSaveDocument.state.date.year + 1)
     gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
+    # Day updates always run against the Farm location, even when the player
+    # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
+    gWorld.farmMap = gFarmMap
     sdvLog("world built")
     # Wave 2: allocate the NPC registry and spawn every Town-home character
     # resolved for today's season. The characters JSON ships with the staged

@@ -88,6 +88,83 @@ proc createCropNode*(crop: CropState): XmlNode =
     children.add newItemText("overrideTexturePath", crop.overrideTexturePath)
   newXmlTree("crop", children)
 
+proc createObjectNode*(obj: MapObjectState): XmlNode =
+  ## XmlSerializer shape vanilla writes for a Paths-layer litter Object
+  ## (Object.cs:700-810 field order, constructor defaults at :880-945). The
+  ## save loader only reads name/itemId/parentSheetIndex/category/tile/
+  ## minutesUntilReady/flipped back, but the full payload keeps the file
+  ## loadable by the PC client too.
+  let sprite = int(parseIntOrZero(obj.spriteIndex))
+  let fragility = if obj.name == "Weeds" or obj.name == "Twig": 2 else: 0
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", obj.category)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", obj.name)
+  children.add newIntText("parentSheetIndex", sprite)
+  children.add newItemText("itemId", obj.itemId)
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", 0)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", obj.tileX)
+  tileLocation.add newIntText("Y", obj.tileY)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "Litter")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "true")
+  children.add newItemText("isSpawnedObject", "false")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "true")
+  children.add newIntText("fragility", fragility)
+  children.add newIntText("price", 0)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "false")
+  children.add newItemText("setOutdoors", "false")
+  children.add newItemText("setIndoors", "false")
+  children.add newItemText("readyForHarvest", "false")
+  children.add newItemText("showNextIndex", "false")
+  children.add newItemText("flipped", $obj.flipped)
+  children.add newItemText("isLamp", "false")
+  children.add newIntText("minutesUntilReady", obj.health)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", obj.tileX * 64)
+  box.add newIntText("Y", obj.tileY * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let location = newElement("Location")
+  location.add newIntText("X", obj.tileX * 64)
+  location.add newIntText("Y", obj.tileY * 64)
+  box.add location
+  let size = newElement("Size")
+  size.add newIntText("X", 64)
+  size.add newIntText("Y", 64)
+  box.add size
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  # destroyOvernight intentionally omitted: [XmlIgnore] in Object.cs:435-436
+  # (netfield-synced at :819, never plain XML). save_player.createItemNode
+  # follows the same rule for player-created items.
+  let objectNode = newXmlTree("Object", children)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", obj.tileX)
+  vector.add newIntText("Y", obj.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
 proc createDirtNode*(dirt: HoeDirtState,
                      cropNode: XmlNode): tuple[item, feature: XmlNode] =
   var children: seq[XmlNode]

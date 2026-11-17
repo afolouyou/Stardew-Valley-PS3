@@ -73,6 +73,16 @@ suite "deterministic RNG":
     check deterministicHash([1'i32, 2, 3]) == 525831304
     check deterministicHash([0x12345678'i32, -1]) == -718209309
 
+  test "daily random seeds from ids and burns dayOfMonth draws":
+    ## Game1._newDayAfterFade (Game1.cs:7854-7868). These values pin the
+    ## CreateRandomSeed(uniqueID/100, DaysPlayed*10+1, StepsTaken) inputs and
+    ## the new-day-of-month burn; changing either moves the sequence.
+    var daily = createDailyRandom(12345'u64, 31, 6789, 7)
+    let expected = [1700861887'i32, 2117916099, 582870210,
+                    329887063, 1810274183]
+    for value in expected:
+      check daily.nextInt() == value
+
 suite "save XML preservation":
   const fixture = """<?xml version="1.0" encoding="utf-8"?>
 <SaveGame><player><name>Abigail</name><money>1250</money><currentLocation>Farm</currentLocation><unknownPlayerField keep="yes">x</unknownPlayerField></player><dayOfMonth>5</dayOfMonth><season>spring</season><yearForSaveGame>1</yearForSaveGame><unimplemented attr="preserve"><child /></unimplemented></SaveGame>"""
@@ -612,6 +622,27 @@ suite "harvest quality and yield":
     let extra = harvestAt(0, 6, 0, 0, 0'u64, maxStack = 2, extra = 0.5)
     check extra.items[0].stack == 2
 
+## Farm <objects> fixture shared by the Paths-litter and overnight-debris
+## suites: two typed litter objects plus a chest that must stay untouched.
+const objectsFixture = farmFixture.replace(
+  "</terrainFeatures></GameLocation>",
+  "</terrainFeatures><objects>" &
+  "<item><key><Vector2><X>0</X><Y>0</Y></Vector2></key>" &
+  "<value><Object><name>Twig</name><itemId>294</itemId>" &
+  "<parentSheetIndex>294</parentSheetIndex><category>-999</category>" &
+  "<minutesUntilReady>0</minutesUntilReady><flipped>false</flipped>" &
+  "</Object></value></item>" &
+  "<item><key><Vector2><X>1</X><Y>0</Y></Vector2></key>" &
+  "<value><Object><name>Weeds</name><itemId>676</itemId>" &
+  "<parentSheetIndex>676</parentSheetIndex><category>-999</category>" &
+  "<minutesUntilReady>0</minutesUntilReady><flipped>true</flipped>" &
+  "</Object></value></item>" &
+  "<item><key><Vector2><X>2</X><Y>0</Y></Vector2></key>" &
+  "<value><Object><name>Chest</name><itemId>130</itemId>" &
+  "<parentSheetIndex>130</parentSheetIndex><category>-9</category>" &
+  "<minutesUntilReady>0</minutesUntilReady></Object></value></item>" &
+  "</objects></GameLocation>")
+
 suite "farm paths litter":
   ## GameLocation.loadObjects -> loadPathsLayerObjectsInArea creates weeds,
   ## small stones and twigs from the Paths layer indices 13-18
@@ -746,25 +777,6 @@ suite "farm paths litter":
     check result.message == "Something is in the way"
     check game.state.farm.dirtIndexAt(2, 2) < 0
 
-  const objectsFixture = farmFixture.replace(
-    "</terrainFeatures></GameLocation>",
-    "</terrainFeatures><objects>" &
-    "<item><key><Vector2><X>0</X><Y>0</Y></Vector2></key>" &
-    "<value><Object><name>Twig</name><itemId>294</itemId>" &
-    "<parentSheetIndex>294</parentSheetIndex><category>-999</category>" &
-    "<minutesUntilReady>0</minutesUntilReady><flipped>false</flipped>" &
-    "</Object></value></item>" &
-    "<item><key><Vector2><X>1</X><Y>0</Y></Vector2></key>" &
-    "<value><Object><name>Weeds</name><itemId>676</itemId>" &
-    "<parentSheetIndex>676</parentSheetIndex><category>-999</category>" &
-    "<minutesUntilReady>0</minutesUntilReady><flipped>true</flipped>" &
-    "</Object></value></item>" &
-    "<item><key><Vector2><X>2</X><Y>0</Y></Vector2></key>" &
-    "<value><Object><name>Chest</name><itemId>130</itemId>" &
-    "<parentSheetIndex>130</parentSheetIndex><category>-9</category>" &
-    "<minutesUntilReady>0</minutesUntilReady></Object></value></item>" &
-    "</objects></GameLocation>")
-
   test "objects load typed litter and leave every other object in the DOM":
     let save = loadSaveXml(objectsFixture)
     check save.state.farm.objectsLoaded
@@ -802,6 +814,285 @@ suite "farm paths litter":
     check reloaded.state.farm.objects.len == 1
     check reloaded.state.farm.objectAt(1, 0).get.name == "Weeds"
     check reloaded.state.farm.objectAt(0, 0).isNone
+
+suite "farm overnight debris":
+  ## Farm.DayUpdate -> spawnWeedsAndStones(spawnFromOldWeeds=true)
+  ## (Farm.cs:532-539, GameLocation.cs:15266-15432). New litter grows on
+  ## Diggable tiles next to existing objects, so these fixtures are all-soil
+  ## maps with a single base object.
+  const debrisMapJson = """{
+    "format": "sdv-map-1", "width": 3, "height": 3,
+    "tileWidth": 64, "tileHeight": 64,
+    "properties": {"Outdoors": "T"},
+    "tileSheets": [
+      {"id": "sheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+       "tileWidth": 16, "tileHeight": 16, "tileCount": 1,
+       "tileProperties": {"0": {"Diggable": "T"}}}
+    ],
+    "layers": [
+      {"id": "Back", "width": 3, "height": 3, "properties": {},
+       "tiles": [1,1,1, 1,1,1, 1,1,1]}
+    ]
+  }"""
+
+  const debris5MapJson = """{
+    "format": "sdv-map-1", "width": 5, "height": 5,
+    "tileWidth": 64, "tileHeight": 64,
+    "properties": {"Outdoors": "T"},
+    "tileSheets": [
+      {"id": "sheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+       "tileWidth": 16, "tileHeight": 16, "tileCount": 1,
+       "tileProperties": {"0": {"Diggable": "T"}}}
+    ],
+    "layers": [
+      {"id": "Back", "width": 5, "height": 5, "properties": {},
+       "tiles": [1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1, 1,1,1,1,1]}
+    ]
+  }"""
+
+  const houseMapJson = """{
+    "format": "sdv-map-1", "width": 1, "height": 1,
+    "tileWidth": 64, "tileHeight": 64,
+    "properties": {"Indoors": "T"},
+    "tileSheets": [],
+    "layers": [
+      {"id": "Back", "width": 1, "height": 1, "properties": {},
+       "tiles": [1]}
+    ]
+  }"""
+
+  ## farmFixture's HoeDirt moved onto the one Diggable tile of testMapJson, so
+  ## an overnight weed can destroy it (GameLocation.cs:15413-15426).
+  const farmFixtureDirtAt02 = farmFixture.replace(
+    "<X>10</X><Y>12</Y>", "<X>0</X><Y>2</Y>")
+
+  proc debrisCount(map: GameMap, baseItem: string, baseX, baseY, seed: int,
+                   day: int, rain: bool): int =
+    var farm = FarmState()
+    farm.objects = @[makeLitter(baseItem, baseX, baseY)]
+    var rng = initCompatRandom(int32(seed))
+    spawnFarmDayLitter(farm, map, @[], Summer, day, rain, rng)
+
+  test "spawn follows vanilla's adjacencies and RNG order":
+    ## Seed 7 pins the full draw order: offset rolls (re-rolled only on 0,0),
+    ## TryGetRandom over the typed object list, the stone/twig gate, Choose,
+    ## and the Object constructor's flipped roll.
+    let map = loadMapFromString(debrisMapJson)
+    var farm = FarmState()
+    farm.objects = @[makeLitter("676", 1, 1)]
+    var rng = initCompatRandom(7)
+    check spawnFarmDayLitter(farm, map, @[], Summer, 7, false, rng) == 21
+    check farm.objects.len == 8
+    const expected = [
+      (1, 0, "785", true),
+      (2, 2, "676", true),
+      (2, 1, "676", true),
+      (1, 2, "676", false),
+      (0, 2, "785", false),
+      (1, 1, "677", true),
+      (2, 0, "677", true),
+      (0, 1, "676", false)
+    ]
+    for i in 0 ..< expected.len:
+      let (tileX, tileY, itemId, flipped) = expected[i]
+      check farm.objects[i].tileX == tileX
+      check farm.objects[i].tileY == tileY
+      check farm.objects[i].itemId == itemId
+      check farm.objects[i].flipped == flipped
+      # Every overnight spawn starts at full health, including the tile whose
+      # old weed was replaced.
+      check farm.objects[i].health == 1
+      check farm.objects[i].category == LitterCategory
+
+  test "winter and object-less farms spawn nothing":
+    let map = loadMapFromString(debrisMapJson)
+    var farm = FarmState()
+    farm.objects = @[makeLitter("676", 1, 1)]
+    var rng = initCompatRandom(7)
+    check spawnFarmDayLitter(farm, map, @[], Winter, 7, false, rng) == 0
+    check farm.objects.len == 1
+    # The winter return happens before the first draw (GameLocation.cs:15274).
+    check rng.nextInt() == 822959691
+
+    var empty = FarmState()
+    var emptyRng = initCompatRandom(7)
+    check spawnFarmDayLitter(empty, map, @[], Summer, 7, false, emptyRng) == 0
+
+  test "rain doubles the attempts and day one multiplies them by five":
+    let map = loadMapFromString(debris5MapJson)
+    check debrisCount(map, "294", 2, 2, 7, 7, false) == 17
+    check debrisCount(map, "294", 2, 2, 7, 7, true) == 30
+    check debrisCount(map, "294", 2, 2, 7, 1, false) == 68
+    check debrisCount(map, "294", 2, 2, 7, 1, true) == 126
+
+  test "a weed replaces tilled soil and its crop":
+    let map = loadMapFromString(testMapJson)
+    var farm = FarmState()
+    farm.objects = @[makeLitter("676", 0, 1)]
+    farm.terrain.add HoeDirtState(
+      tileX: 0, tileY: 2, state: DirtWatered,
+      crop: some(CropState(seedIndex: "472", harvestItemId: "24",
+                           phaseDays: @[1, 2, 99999])))
+    var rng = initCompatRandom(1)
+    check spawnFarmDayLitter(farm, map, @[], Summer, 7, false, rng) == 1
+    check farm.terrain.len == 0
+    let spawned = farm.objectAt(0, 2).get
+    check spawned.isWeeds
+    check spawned.itemId == "785"
+    check spawned.health == 1
+
+  test "unmodelled terrain and non-litter objects block instead of overwrite":
+    ## Vanilla removes most objects and HoeDirt/Flooring here. The port keeps
+    ## everything it cannot represent and skips those tiles. Seed 1 would
+    ## otherwise spawn on (0,0), so its absence is observable.
+    let map = loadMapFromString(debrisMapJson)
+    var terrainFarm = FarmState()
+    terrainFarm.objects = @[makeLitter("676", 1, 1)]
+    terrainFarm.otherTerrainTiles.incl (0, 0)
+    var terrainRng = initCompatRandom(1)
+    check spawnFarmDayLitter(terrainFarm, map, @[], Summer, 7, false,
+                             terrainRng) == 16
+    check terrainFarm.objects.len == 7
+    check terrainFarm.objectAt(0, 0).isNone
+
+    var objectFarm = FarmState()
+    objectFarm.objects = @[makeLitter("676", 1, 1)]
+    objectFarm.otherObjectTiles.incl (0, 0)
+    var objectRng = initCompatRandom(1)
+    check spawnFarmDayLitter(objectFarm, map, @[], Summer, 7, false,
+                             objectRng) == 16
+    check objectFarm.objects.len == 7
+    check objectFarm.objectAt(0, 0).isNone
+
+    let save = loadSaveXml(objectsFixture)
+    check save.state.farm.otherObjectTiles.contains((2, 0))
+    check not save.state.farm.otherObjectTiles.contains((0, 0))
+
+  test "the daily stream drives the overnight spawn":
+    ## Game1._newDayAfterFade seeds Game1.random with
+    ## CreateRandomSeed(uid/100, DaysPlayed*10+1, StepsTaken) and burns
+    ## dayOfMonth draws before Farm.DayUpdate runs (Game1.cs:7854-7868).
+    let map = loadMapFromString(debrisMapJson)
+    var farm = FarmState()
+    farm.objects = @[makeLitter("676", 1, 1)]
+    check respawnFarmLitter(farm, map, @[], 31, 6789, 12345'u64,
+                            initGameDate(8, Summer, 1), false) == 20
+    check farm.objects.len == 9
+    const expected = [
+      (2, 0, "785", true),
+      (1, 2, "785", true),
+      (0, 0, "677", false),
+      (1, 1, "676", true),
+      (0, 1, "677", false),
+      (2, 1, "785", false),
+      (2, 2, "676", true),
+      (1, 0, "677", false),
+      (0, 2, "785", false)
+    ]
+    for i in 0 ..< expected.len:
+      let (tileX, tileY, itemId, flipped) = expected[i]
+      check farm.objects[i].tileX == tileX
+      check farm.objects[i].tileY == tileY
+      check farm.objects[i].itemId == itemId
+      check farm.objects[i].flipped == flipped
+      check farm.objects[i].health == 1
+
+    var winter = FarmState()
+    winter.objects = @[makeLitter("676", 1, 1)]
+    check respawnFarmLitter(winter, map, @[], 31, 6789, 12345'u64,
+                            initGameDate(8, Winter, 1), false) == 0
+    check winter.objects.len == 1
+
+  test "advancing the world runs the Farm update while standing elsewhere":
+    let farmMap = loadMapFromString(debrisMapJson)
+    let houseMap = loadMapFromString(houseMapJson)
+    var state = initGameSave()
+    state.farm.objects = @[makeLitter("676", 1, 1)]
+    let world = newFarmWorld(houseMap, state, testContent(), 5)
+    check world.dayUpdateMap == houseMap
+    world.farmMap = farmMap
+    check world.dayUpdateMap == farmMap
+    world.advanceToNextDay()
+    check world.state.date.day == 2
+    check world.state.date.season == Spring
+    check world.state.daysPlayed == 1
+    check not world.state.isRaining
+    check world.state.farm.objects.len == 8
+    const expected = [
+      (2, 0, "675", true),
+      (2, 2, "675", true),
+      (0, 1, "784", false),
+      (0, 2, "674", true),
+      (0, 0, "784", true),
+      (1, 0, "675", true),
+      (1, 2, "675", false),
+      (1, 1, "784", false)
+    ]
+    for i in 0 ..< expected.len:
+      let (tileX, tileY, itemId, flipped) = expected[i]
+      check world.state.farm.objects[i].tileX == tileX
+      check world.state.farm.objects[i].tileY == tileY
+      check world.state.farm.objects[i].itemId == itemId
+      check world.state.farm.objects[i].flipped == flipped
+      check world.state.farm.objects[i].health == 1
+
+  test "new litter writes full object nodes and keeps typed order":
+    let save = loadSaveXml(objectsFixture)
+    check save.state.farm.objects.len == 2
+    let weeds = save.state.farm.objects[1]
+    # Overnight growth replaced the twig with a stone, and a fresh weed
+    # appeared below it. Vanilla's dictionary order puts removed-then-added
+    # entries last, so typed order is the spawn order.
+    save.state.farm.objects = @[
+      weeds,
+      makeLitter("343", 0, 0, flipped = true),
+      makeLitter("676", 0, 1)
+    ]
+    let written = save.toXml()
+    check "<objects>" in written
+    check "<name>Stone</name>" in written
+    check "<itemId>294</itemId>" notin written
+    check "<name>Chest</name>" in written
+    check "<itemId>130</itemId>" in written
+
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farm.objects.len == 3
+    check reloaded.state.farm.objects[0].tileX == 1
+    check reloaded.state.farm.objects[0].name == "Weeds"
+    check reloaded.state.farm.objects[1].name == "Stone"
+    check reloaded.state.farm.objects[1].itemId == "343"
+    check reloaded.state.farm.objects[1].flipped
+    check reloaded.state.farm.objects[1].health == 1
+    check reloaded.state.farm.objects[2].tileX == 0
+    check reloaded.state.farm.objects[2].tileY == 1
+    check reloaded.state.farm.objects[2].name == "Weeds"
+    check reloaded.state.farm.objects[2].health == 0
+    check reloaded.state.farm.otherObjectTiles.contains((2, 0))
+
+  test "destroyed tilled soil loses its terrain node on write":
+    let save = loadSaveXml(farmFixtureDirtAt02)
+    let testMap = loadMapFromString(testMapJson)
+    check save.state.farm.terrain.len == 2
+    check save.state.farm.terrain[0].tileX == 0
+    check save.state.farm.terrain[0].tileY == 2
+    save.state.farm.objects = @[makeLitter("676", 0, 1)]
+    var rng = initCompatRandom(1)
+    check spawnFarmDayLitter(save.state.farm, testMap, @[], Summer, 7,
+                             false, rng) == 1
+    check save.state.farm.terrain.len == 1
+
+    let written = save.toXml()
+    # Only the untouched dirt at (11,12) still carries the fixture's crop.
+    check written.count("<seedIndex>472</seedIndex>") == 1
+    check written.count("<TerrainFeature xsi:type=\"HoeDirt\">") == 1
+    check "<objects>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farm.terrain.len == 1
+    check reloaded.state.farm.terrain[0].tileX == 11
+    check reloaded.state.farm.terrain[0].tileY == 12
+    check reloaded.state.farm.objects.len == 2
+    check reloaded.state.farm.objectAt(0, 2).get.isWeeds
+    check reloaded.state.farm.objectAt(0, 2).get.health == 1
 
 suite "shipping bin and bed":
   test "using the shipping bin moves the selected stack into the bin":
@@ -901,7 +1192,9 @@ suite "world save round-trip":
     save.setGameState(game.state)
     let written = save.toXml()
     check written.contains("<TerrainFeature xsi:type=\"HoeDirt\">")
-    check written.contains("<seedIndex>472</seedIndex>")
+    # The crop was harvested, so typed state has no crop on the new dirt and
+    # the serializer must not leave the fixture's old crop node behind.
+    check "<seedIndex>472</seedIndex>" notin written
     check written.contains("<name>Parsnip</name>")
 
     let reloaded = loadSaveXml(written)

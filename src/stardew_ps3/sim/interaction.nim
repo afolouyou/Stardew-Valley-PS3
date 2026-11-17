@@ -7,7 +7,7 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils]
-import ./[collision, model, types]
+import ./[collision, model, resources, types]
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
   for building in world.state.buildings:
@@ -33,6 +33,20 @@ proc canSleep*(world: FarmWorld): bool =
   player.x < b.boxX + b.boxW and player.x + player.w > b.boxX and
     player.y < b.boxY + b.boxH and player.y + player.h > b.boxY
 
+proc advanceToNextDay*(world: FarmWorld) =
+  ## Game1.newDay's location DayUpdate pass for the Farm. model.nim advances
+  ## the date, weather, bin and crops; Farm.DayUpdate then ends with
+  ## spawnWeedsAndStones + spawnWeeds (Farm.cs:532-539). The grass half is not
+  ## modelled yet, so only the litter spawn runs. The Farm map comes from
+  ## dayUpdateMap because sleeping happens in the FarmHouse, not on the Farm.
+  world.state.advanceToNextDay()
+  discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
+                            world.state.buildings,
+                            world.state.daysPlayed,
+                            world.state.farmer.stepsTaken,
+                            world.state.uniqueIdForThisGame,
+                            world.state.date, world.state.isRaining)
+
 proc sleep*(world: FarmWorld): bool =
   ## Sleep at the parsed bed. The PC loader resumes at lastSleepLocation and
   ## lastSleepPoint, so update both together with the new day.
@@ -41,7 +55,7 @@ proc sleep*(world: FarmWorld): bool =
   let bed = world.bedFurniture.get
   let spotX = bed.tileX + 1
   let spotY = bed.tileY + 1
-  world.state.advanceToNextDay()
+  world.advanceToNextDay()
   world.state.farmer.lastSleepLocation = "FarmHouse"
   world.state.farmer.lastSleepPointX = spotX
   world.state.farmer.lastSleepPointY = spotY

@@ -223,3 +223,19 @@ proc createDaySaveRandom*(daysPlayed: uint32, uniqueIdForThisGame: uint64,
   ## before it is widened to double.
   createRandom(float64(daysPlayed), float64(uniqueIdForThisGame div 2),
                seedA, seedB, seedC)
+
+proc createDailyRandom*(uniqueIdForThisGame: uint64, daysPlayed: uint32,
+                        stepsTaken: int64, dayOfMonth: int): CompatRandom =
+  ## Game1._newDayAfterFade's daily Game1.random stream (Game1.cs:7854-7868):
+  ##   seed = CreateRandomSeed(uniqueIDForThisGame / 100,
+  ##                           stats.DaysPlayed * 10 + 1,
+  ##                           stats.StepsTaken)
+  ##   random = CreateRandom(seed)
+  ##   dayOfMonth times random.Next()
+  ## The burn makes every later consumer see the same stream position vanilla
+  ## does on that morning (dayOfMonth is the NEW day of month).
+  result = createRandom(float64(uniqueIdForThisGame div 100'u64),
+                        float64(daysPlayed) * 10.0 + 1.0,
+                        float64(stepsTaken))
+  for _ in 0 ..< dayOfMonth:
+    discard result.nextInt()

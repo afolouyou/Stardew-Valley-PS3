@@ -8,9 +8,9 @@
 ## Leaf module: no render/platform imports. Keep the spawn and drop rules pure
 ## so host tests can pin them without a PS3 toolchain.
 
-import std/strutils
+import std/[options, sets, strutils]
 import ../content/map
-import ./[calendar, crops, rng]
+import ./[calendar, collision, crops, model, rng]
 
 type
   ResourceDrop* = object
@@ -165,3 +165,143 @@ proc makeLitter*(itemId: string, tileX, tileY: int,
     health: resolvedHealth,
     flipped: flipped
   )
+
+proc isNoSpawnTile(map: GameMap, buildings: seq[BuildingState],
+                   tileX, tileY: int): bool =
+  ## GameLocation.IsNoSpawnTile with the default type "All"
+  ## (GameLocation.cs:13148-13174). A "Grass"/"Tree" value only matches a
+  ## matching type, so it falls through; "true" blocks, "false" does not, and
+  ## any other present value (including the bare "T" maps use) fails
+  ## bool.TryParse and therefore blocks. Absent means "check buildings".
+  let present =
+    map.hasLayerTileProperty("Back", tileX, tileY, "NoSpawn") or
+    map.hasTileProperty("Back", tileX, tileY, "NoSpawn")
+  if present:
+    let text = map.effectiveTileProperty("Back", tileX, tileY, "NoSpawn")
+    if text == "Grass" or text == "Tree":
+      discard
+    elif text.toLowerAscii == "true":
+      return true
+    elif text.toLowerAscii != "false":
+      return true
+  buildingOccupies(buildings, tileX, tileY)
+
+proc canPlaceHere(farm: FarmState, map: GameMap,
+                  buildings: seq[BuildingState], tileX, tileY: int): bool =
+  ## GameLocation.CanItemBePlacedHere for an ordinary object with the default
+  ## collision masks (GameLocation.cs:7311-7342): on-map, Back tile present,
+  ## not water, no NoFurniture, no crop, no object, non-passable building
+  ## tiles block, and the map itself must be passable.
+  if not map.isTileOnMap(tileX, tileY):
+    return false
+  if not map.tileAt("Back", tileX, tileY).present:
+    return false
+  if map.hasTileProperty("Back", tileX, tileY, "Water"):
+    return false
+  if map.effectiveTileProperty("Back", tileX, tileY, "NoFurniture").len > 0:
+    return false
+  let dirt = farm.dirtAt(tileX, tileY)
+  if dirt.isSome and dirt.get.crop.isSome:
+    return false
+  if farm.objectIndexAt(tileX, tileY) >= 0:
+    return false
+  if farm.otherObjectTiles.contains((tileX, tileY)):
+    return false
+  if not isBuildingPassable(buildings, tileX, tileY):
+    return false
+  map.isTilePassable(tileX, tileY)
+
+proc spawnFarmDayLitter*(farm: var FarmState, map: GameMap,
+                         buildings: seq[BuildingState],
+                         season: Season, dayOfMonth: int, isRaining: bool,
+                         rng: var CompatRandom): int =
+  ## GameLocation.spawnWeedsAndStones with spawnFromOldWeeds=true, as called by
+  ## Farm.DayUpdate for a non-winter morning (Farm.cs:532-539,
+  ## GameLocation.cs:15266-15420).
+  ##
+  ## Each iteration picks an existing object, then an adjacent tile, and grows
+  ## fresh litter there. Vanilla draws from the full `objects` dictionary; the
+  ## port only types Paths litter, so non-litter object tiles are tracked in
+  ## farm.otherObjectTiles and skipped instead of being removed (vanilla
+  ## destroys everything except fences, chests, 590 and Mushroom Logs -
+  ## GameLocation.cs:15408-15420). Tilled soil (HoeDirt) is destroyed exactly
+  ## like vanilla, including a crop on it, and other terrain features block
+  ## placement instead of being overwritten.
+  ##
+  ## RNG order is faithful: two Next(-1,2) rolls per offset (re-rolled only on
+  ## (0,0)), one Next(objects.Count) for TryGetRandom, one NextBool for the
+  ## stone/twig gate, one Choose for the item id, and one NextBool for the
+  ## Object constructor's flipped roll (Object.cs:904). Green rain is not
+  ## modelled, so that day is treated as ordinary rain.
+  result = 0
+  if season == Winter:
+    return
+  if map.width <= 0 or farm.objects.len == 0:
+    return
+  var num = if season == Summer: 30 else: 20
+  if isRaining:
+    num *= 2
+  if dayOfMonth == 1:
+    num *= 5
+  for _ in 0 ..< num:
+    var offsetX = int(rng.nextInt(-1, 2))
+    var offsetY = int(rng.nextInt(-1, 2))
+    while offsetX == 0 and offsetY == 0:
+      offsetX = int(rng.nextInt(-1, 2))
+      offsetY = int(rng.nextInt(-1, 2))
+    let base = farm.objects[int(rng.nextInt(int32(farm.objects.len)))]
+    let tileX = base.tileX + offsetX
+    let tileY = base.tileY + offsetY
+    if map.effectiveTileProperty("Back", tileX, tileY, "Diggable").len == 0:
+      continue
+    if map.effectiveTileProperty("Back", tileX, tileY, "Type") == "Wood":
+      continue
+    if isNoSpawnTile(map, buildings, tileX, tileY):
+      continue
+    let dirtIndex = farm.dirtIndexAt(tileX, tileY)
+    let hasOtherTerrain = farm.otherTerrainTiles.contains((tileX, tileY))
+    var canSpawn = false
+    if dirtIndex < 0 and not hasOtherTerrain and
+       canPlaceHere(farm, map, buildings, tileX, tileY):
+      canSpawn = true
+    elif farm.objectIndexAt(tileX, tileY) >= 0 and not hasOtherTerrain:
+      # spawnFromOldWeeds accepts an occupied tile unless an unmodelled
+      # terrain feature would stop vanilla at the later terrain check.
+      canSpawn = true
+    elif dirtIndex >= 0:
+      # HoeDirt/Flooring is destroyed by the weed that grows here.
+      canSpawn = true
+    if not canSpawn:
+      continue
+    var itemId = ""
+    let wantsStoneOrTwig = rng.nextBool()
+    if wantsStoneOrTwig and (base.isBreakableStone or base.isTwig):
+      itemId = rng.choose(["294", "295", "343", "450"])
+    elif base.isWeeds:
+      itemId = weedForSeason(season, rng)
+    else:
+      continue
+    # Vanilla removes the old object/terrain feature before creating the new
+    # one (GameLocation.cs:15408-15432).
+    discard farm.removeObjectAt(tileX, tileY)
+    let removedDirt = farm.dirtIndexAt(tileX, tileY)
+    if removedDirt >= 0:
+      farm.terrain.delete(removedDirt)
+    let flipped = rng.nextBool()   # Object(string) ctor, Object.cs:904
+    farm.objects.add makeLitter(itemId, tileX, tileY,
+                                health = 1, flipped = flipped)
+    inc result
+
+proc respawnFarmLitter*(farm: var FarmState, map: GameMap,
+                        buildings: seq[BuildingState],
+                        daysPlayed: int, stepsTaken: int64,
+                        uniqueIdForThisGame: uint64,
+                        date: GameDate, isRaining: bool): int =
+  ## The Farm.DayUpdate tail for the new date, seeded from that morning's
+  ## Game1.random stream. Kept separate from spawnFarmDayLitter so host tests
+  ## can pin the spawn rules against a known seed without rebuilding the daily
+  ## hash, and so the caller decides which map is today's Farm.
+  var rng = createDailyRandom(uniqueIdForThisGame, uint32(daysPlayed),
+                              stepsTaken, date.day)
+  spawnFarmDayLitter(farm, map, buildings, date.season, date.day, isRaining,
+                     rng)

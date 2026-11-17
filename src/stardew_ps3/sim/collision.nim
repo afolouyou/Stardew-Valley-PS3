@@ -71,6 +71,18 @@ proc isBuildingPassable*(buildings: seq[BuildingState],
     return true
   true
 
+proc buildingOccupies*(buildings: seq[BuildingState],
+                       tileX, tileY: int): bool =
+  ## Building.occupiesTile: the tile lies inside the building footprint.
+  ## Vanilla also expands the footprint by tile-property radii (doors,
+  ## kitchens); the port builds from save data only and does not model those.
+  for building in buildings:
+    if tileX >= building.tileX and tileY >= building.tileY and
+       tileX < building.tileX + building.tilesWide and
+       tileY < building.tileY + building.tilesHigh:
+      return true
+  false
+
 proc isTilePassable*(map: GameMap, tileX, tileY: int): bool =
   if not map.isTileOnMap(tileX, tileY):
     return false

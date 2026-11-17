@@ -184,17 +184,19 @@ proc loadFarmObjects(save: SaveDocument) =
         break
     if objectNode.isNil or objectNode.tag != "Object":
       continue
-    if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
-      continue
-    let name = nodeText(childNamed(objectNode, "name"))
-    if name != "Weeds" and name != "Twig" and name != "Stone":
-      continue
     let keyTile = childNamed(key, "Vector2")
     let valueTile = childNamed(objectNode, "tileLocation")
     let tileX = parseIntOr(childNamed(keyTile, "X"),
                            parseIntOr(childNamed(valueTile, "X"), 0))
     let tileY = parseIntOr(childNamed(keyTile, "Y"),
                            parseIntOr(childNamed(valueTile, "Y"), 0))
+    if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
+      save.state.farm.otherObjectTiles.incl (tileX, tileY)
+      continue
+    let name = nodeText(childNamed(objectNode, "name"))
+    if name != "Weeds" and name != "Twig" and name != "Stone":
+      save.state.farm.otherObjectTiles.incl (tileX, tileY)
+      continue
     let itemId = nodeText(childNamed(objectNode, "itemId"))
     let sprite = nodeText(childNamed(objectNode, "parentSheetIndex"))
     save.state.farm.objects.add MapObjectState(
@@ -226,14 +228,23 @@ proc loadFarm(save: SaveDocument) =
       if candidate.kind == xnElement:
         feature = candidate
         break
-    if feature.isNil or (feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt"):
+    if feature.isNil:
+      continue
+    let keyTile = childNamed(key, "Vector2")
+    let valueTile = childNamed(feature, "Tile")
+    let tileX = parseIntOr(childNamed(keyTile, "X"),
+                           parseIntOr(childNamed(valueTile, "X"), 0))
+    let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                           parseIntOr(childNamed(valueTile, "Y"), 0))
+    if feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt":
+      # Trees, grass, flooring: not simulated, but their tiles still block
+      # overnight litter placement (GameLocation.cs:15298-15330).
+      save.state.farm.otherTerrainTiles.incl (tileX, tileY)
       continue
 
     var dirt = HoeDirtState(uid: save.allocUid())
-    let keyTile = childNamed(key, "Vector2")
-    let valueTile = childNamed(feature, "Tile")
-    dirt.tileX = parseIntOr(childNamed(keyTile, "X"), parseIntOr(childNamed(valueTile, "X"), 0))
-    dirt.tileY = parseIntOr(childNamed(keyTile, "Y"), parseIntOr(childNamed(valueTile, "Y"), 0))
+    dirt.tileX = tileX
+    dirt.tileY = tileY
     dirt.state = parseIntOr(childNamed(feature, "state"), DirtDry)
     dirt.fertilizer = nodeText(childNamed(feature, "fertilizer"))
     let cropNode = childNamed(feature, "crop")
@@ -732,23 +743,71 @@ proc syncCraftingRecipes(save: SaveDocument) =
     save.craftingRecipesNode.add(itemNode)
     save.craftingRecipesValues[recipeName] = 0
 
+proc firstValueElement(item: XmlNode): XmlNode =
+  ## First element under <item><value>: an <Object> for the object dictionary,
+  ## a <TerrainFeature> for the terrain dictionary.
+  let value = childNamed(item, "value")
+  if value.isNil:
+    return nil
+  for child in value:
+    if child.kind == xnElement:
+      return child
+  nil
+
 proc syncFarmObjects(save: SaveDocument) =
-  ## Remove the <item> nodes for litter the player cleared, and write back the
-  ## health of survivors that the pickaxe damaged. Non-litter object nodes are
-  ## never touched, so chests/machines/forage still round-trip verbatim.
-  if save.objectsNode.isNil:
+  ## Keep the Farm <objects> dictionary in step with typed Paths litter:
+  ## removed litter loses its <item>, replaced litter (overnight weeds can grow
+  ## a stone/twig over an existing weed) is rebuilt in place, survivors get
+  ## their health/flipped flags written back, and brand-new spawns gain full
+  ## Object nodes. Non-litter object nodes are never touched, so chests,
+  ## machines and forage still round-trip verbatim.
+  if save.farmNode.isNil:
     return
+  if save.objectsNode.isNil:
+    if save.state.farm.objects.len == 0:
+      return
+    # A brand-new Farm spawned Paths litter into typed state before any save
+    # existed; materialise the <objects> node on first write.
+    save.objectsNode = newElement("objects")
+    save.farmNode.add save.objectsNode
   var live: Table[(int, int), MapObjectState]
   for obj in save.state.farm.objects:
     live[(obj.tileX, obj.tileY)] = obj
+  var tiles: seq[(int, int)]
+  for tile in save.objectNodes.keys:
+    tiles.add tile
   var removals: seq[(int, int)]
-  for tile, node in save.objectNodes:
+  for tile in tiles:
+    let node = save.objectNodes[tile]
     if not live.hasKey(tile):
       removals.add tile
       continue
-    # setChildText only edits an existing element; it never fabricates XML for
-    # a hand-written fixture that omitted minutesUntilReady.
-    discard setChildText(node, "minutesUntilReady", $live[tile].health)
+    let obj = live[tile]
+    let valueNode = firstValueElement(node)
+    let oldName =
+      if valueNode.isNil: "" else: nodeText(childNamed(valueNode, "name"))
+    let oldItemId =
+      if valueNode.isNil: "" else: nodeText(childNamed(valueNode, "itemId"))
+    if valueNode.isNil or
+       (oldName.len > 0 and oldItemId.len > 0 and
+        (oldName != obj.name or oldItemId != obj.itemId)):
+      let created = createObjectNode(obj)
+      var index = -1
+      for i in 0 ..< save.objectsNode.len:
+        if save.objectsNode[i] == node:
+          index = i
+          break
+      if index >= 0:
+        save.objectsNode.delete(index)
+        save.objectsNode.insert(created, index)
+      else:
+        save.objectsNode.add created
+      save.objectNodes[tile] = created
+    else:
+      # setChildText only edits an existing element; it never fabricates XML
+      # for a hand-written fixture that omitted a field.
+      discard setChildText(valueNode, "minutesUntilReady", $obj.health)
+      discard setChildText(valueNode, "flipped", $obj.flipped)
   for tile in removals:
     let node = save.objectNodes[tile]
     save.objectNodes.del(tile)
@@ -759,9 +818,81 @@ proc syncFarmObjects(save: SaveDocument) =
         break
     if index >= 0:
       save.objectsNode.delete(index)
+  for obj in save.state.farm.objects:
+    let tile = (obj.tileX, obj.tileY)
+    if save.objectNodes.hasKey(tile):
+      continue
+    let created = createObjectNode(obj)
+    save.objectsNode.add created
+    save.objectNodes[tile] = created
+  # Save dictionary order is gameplay-relevant: Utility.TryGetRandom picks an
+  # entry by index. Removing a litter object and adding its replacement moves
+  # it to the end of vanilla's NetDictionary, so when typed order and document
+  # order diverge, refill the typed-litter slots in typed order. Non-litter
+  # items keep their bytes and their positions; litter nodes themselves are
+  # reused, so unknown per-object XML survives.
+  var stateOrder: seq[(int, int)]
+  for obj in save.state.farm.objects:
+    stateOrder.add (obj.tileX, obj.tileY)
+  var nodeTiles: seq[(XmlNode, (int, int))]
+  for tile, node in save.objectNodes:
+    nodeTiles.add (node, tile)
+  var docOrder: seq[(int, int)]
+  var litterSlots: seq[int]
+  for i in 0 ..< save.objectsNode.len:
+    let child = save.objectsNode[i]
+    if child.kind != xnElement or child.tag != "item":
+      continue
+    for (node, tile) in nodeTiles:
+      if node == child:
+        litterSlots.add i
+        docOrder.add tile
+        break
+  if docOrder != stateOrder and litterSlots.len == stateOrder.len:
+    for i in countdown(litterSlots.high, 0):
+      save.objectsNode.delete(litterSlots[i])
+    for i, tile in stateOrder:
+      save.objectsNode.insert(save.objectNodes[tile], litterSlots[i])
+
+proc syncTerrainFeatures(save: SaveDocument) =
+  ## Typed state is authoritative for HoeDirt. Overnight weeds can destroy a
+  ## tilled tile (GameLocation.cs:15413-15426), so drop any HoeDirt node whose
+  ## tile no longer exists in farm.terrain. Other terrain features (trees,
+  ## grass, flooring) are not simulated and stay byte-for-byte untouched.
+  if save.terrainNode.isNil:
+    return
+  var liveTiles: Table[(int, int), bool]
+  for dirt in save.state.farm.terrain:
+    liveTiles[(dirt.tileX, dirt.tileY)] = true
+  var removals: seq[XmlNode]
+  for item in save.terrainNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let feature = firstValueElement(item)
+    if feature.isNil:
+      continue
+    if feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt":
+      continue
+    let keyTile = childNamed(childNamed(item, "key"), "Vector2")
+    let valueTile = childNamed(feature, "Tile")
+    let tileX = parseIntOr(childNamed(keyTile, "X"),
+                           parseIntOr(childNamed(valueTile, "X"), 0))
+    let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                           parseIntOr(childNamed(valueTile, "Y"), 0))
+    if not liveTiles.hasKey((tileX, tileY)):
+      removals.add item
+  for item in removals:
+    var index = -1
+    for i in 0 ..< save.terrainNode.len:
+      if save.terrainNode[i] == item:
+        index = i
+        break
+    if index >= 0:
+      save.terrainNode.delete(index)
 
 proc syncState(save: SaveDocument) =
   save.ensureTerrainNodes()
+  save.syncTerrainFeatures()
   save.syncFarmObjects()
   discard setChildText(save.playerNode, "money", $save.state.farmer.money)
   discard setChildText(save.playerNode, "stamina", $save.state.farmer.stamina)

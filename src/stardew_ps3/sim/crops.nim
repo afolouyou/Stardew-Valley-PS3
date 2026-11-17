@@ -1,6 +1,6 @@
 ## Crop and HoeDirt state matching the save format and Crop.newDay ordering.
 
-import std/[options, tables]
+import std/[options, sets, tables]
 import ../content/data
 import ./[calendar, items, rng]
 
@@ -60,6 +60,18 @@ type
     ## loadObjects() from the map constructor, never from XML deserialization,
     ## so a save that already has a Farm node must not re-spawn litter.
     objectsLoaded*: bool
+    ## Tiles carrying a terrain feature the port does not simulate yet (trees,
+    ## grass, flooring). Vanilla's spawnWeedsAndStones refuses to place
+    ## overnight debris on any terrainFeatures tile, and the port only types
+    ## HoeDirt, so this save-derived set keeps weeds from growing through a
+    ## tree that renders/collides elsewhere. Populated by the save loader;
+    ## HoeDirt tiles live in `terrain` instead.
+    otherTerrainTiles*: HashSet[(int, int)]
+    ## Non-litter <objects> tiles (chests, machines, forage). Vanilla removes
+    ## most of these when overnight weeds spawn on their tile; without an
+    ## object-drop model the port skips those tiles rather than delete an
+    ## object it cannot represent.
+    otherObjectTiles*: HashSet[(int, int)]
 
   HarvestResult* = object
     items*: seq[ItemStack]

@@ -363,13 +363,8 @@ proc rollForecast*(contexts: Table[string, LocationContext],
   # Seed the daily RNG: CreateRandomSeed(uniqueID/100, DaysPlayed*10+1,
   # StepsTaken) then burn dayOfMonth calls of Next() so RANDOM consumers see
   # the same stream position vanilla does.
-  let seed = createRandomSeed(
-    float64(ctx.uniqueIdForThisGame div 100'u64),
-    float64(ctx.daysPlayed) * 10.0 + 1.0,
-    float64(ctx.stepsTaken))
-  var dailyRng = initCompatRandom(seed)
-  for _ in 0 ..< ctx.date.day:
-    discard nextInt(dailyRng)
+  var dailyRng = createDailyRandom(ctx.uniqueIdForThisGame, ctx.daysPlayed,
+                                   ctx.stepsTaken, ctx.date.day)
   for cond in source.conditions:
     if evalCondition(cond.condition, ctx, dailyRng):
       return cond.weather

@@ -10,6 +10,10 @@ import ./[calendar, collision, crops, items, model, rng]
 type
   FarmWorld* = ref object
     map*: GameMap
+    ## The Farm location map. Day updates must use it even when the player is
+    ## standing somewhere else (sleep happens in the FarmHouse). Host tests
+    ## that build the world directly on the Farm map leave this empty.
+    farmMap*: GameMap
     state*: GameSave
     content*: ContentData
     rng*: CompatRandom
@@ -59,6 +63,11 @@ type
 
 const
   FixedStepSeconds* = 1.0 / 60.0
+
+proc dayUpdateMap*(world: FarmWorld): GameMap =
+  ## The Farm map for location DayUpdate work. Falls back to the active map
+  ## for host worlds constructed on the Farm map directly.
+  if world.farmMap.width > 0: world.farmMap else: world.map
 
 # --- Slot helpers (kept here so extracted modules can call them without
 # importing ./world, which would recreate the circular dependency) -----------
