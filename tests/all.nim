@@ -1015,11 +1015,14 @@ suite "farm overnight debris":
     ## Game1._newDayAfterFade seeds Game1.random with
     ## CreateRandomSeed(uid/100, DaysPlayed*10+1, StepsTaken) and burns
     ## dayOfMonth draws before Farm.DayUpdate runs (Game1.cs:7854-7868).
+    ## respawnFarmLitter continues that stream instead of reseeding, so the
+    ## caller hands in the same createDailyRandom the world uses.
     let map = loadMapFromString(debrisMapJson)
     var farm = FarmState()
     farm.objects = @[makeLitter("676", 1, 1)]
-    check respawnFarmLitter(farm, map, @[], 31, 6789, 12345'u64,
-                            initGameDate(8, Summer, 1), false) == 20
+    var rng = createDailyRandom(12345'u64, 31, 6789, 8)
+    check respawnFarmLitter(farm, map, @[], initGameDate(8, Summer, 1),
+                            false, rng) == 20
     check farm.objects.len == 9
     const expected = [
       (2, 0, "785", true),
@@ -1042,9 +1045,33 @@ suite "farm overnight debris":
 
     var winter = FarmState()
     winter.objects = @[makeLitter("676", 1, 1)]
-    check respawnFarmLitter(winter, map, @[], 31, 6789, 12345'u64,
-                            initGameDate(8, Winter, 1), false) == 0
+    var winterRng = createDailyRandom(12345'u64, 31, 6789, 8)
+    check respawnFarmLitter(winter, map, @[], initGameDate(8, Winter, 1),
+                            false, winterRng) == 0
     check winter.objects.len == 1
+
+  test "litter draws continue the caller's stream without reseeding":
+    ## The PC runs one Game1.random through weather and every DayUpdate
+    ## consumer (Game1.cs:8851, Farm.cs:532-539). If respawnFarmLitter seeded
+    ## a private stream, the farm whose caller pre-consumed a draw upstream
+    ## would spawn identically to a fresh-seeded one.
+    let map = loadMapFromString(debrisMapJson)
+    let date = initGameDate(8, Summer, 1)
+    var shiftedFarm = FarmState()
+    shiftedFarm.objects = @[makeLitter("676", 1, 1)]
+    var shifted = createDailyRandom(12345'u64, 31, 6789, 8)
+    # Stand in for an unmodelled upstream consumer (shared daily luck,
+    # Game1.cs:7929) before the litter spawn runs.
+    discard shifted.nextInt()
+    let shiftedSpawn = respawnFarmLitter(shiftedFarm, map, @[], date, false,
+                                         shifted)
+
+    var plainFarm = FarmState()
+    plainFarm.objects = @[makeLitter("676", 1, 1)]
+    var plain = createDailyRandom(12345'u64, 31, 6789, 8)
+    discard respawnFarmLitter(plainFarm, map, @[], date, false, plain)
+    # Same attempt budget can coincide; the tile/id/flipped layout cannot.
+    check shiftedFarm.objects != plainFarm.objects
 
   test "advancing the world runs the Farm update while standing elsewhere":
     let farmMap = loadMapFromString(debrisMapJson)
@@ -1905,6 +1932,38 @@ suite "stochastic weather forecast evaluator":
     # nothing above it matched.
     let t = table(cond("Rain", "SEASON summer"), cond("Sun", ""))
     check rollForecast(t, "Default", defaultCtx) == "Sun"
+
+  test "the rng variant advances the caller's shared daily stream":
+    ## UpdateDailyWeather receives the morning Game1.random straight through
+    ## (Game1.cs:8851); rollForecastRng must keep that contract by consuming
+    ## the caller's stream instead of seeding its own. RANDOM is the only
+    ## condition primitive that draws, so the table leads with RANDOM 1.0
+    ## (Helpers.RandomImpl: one NextDouble per evaluation, always true).
+    let t = table(cond("Rain", "RANDOM 1.0"), cond("Sun", ""))
+    var rng = createDailyRandom(defaultCtx.uniqueIdForThisGame,
+                                defaultCtx.daysPlayed, defaultCtx.stepsTaken,
+                                defaultCtx.date.day)
+    # Simulate an unmodelled consumer upstream of weather (vanilla draws
+    # shared daily luck and friendship mail off the same stream before
+    # UpdateWeatherForNewDay, Game1.cs:7920-7930): the weather call must
+    # continue from this shifted position, not restart.
+    discard rng.nextInt()
+    check rollForecastRng(t, "Default", defaultCtx, rng) == "Rain"
+    # A fresh stream that only the weather roll drove lands elsewhere.
+    var fresh = createDailyRandom(defaultCtx.uniqueIdForThisGame,
+                                  defaultCtx.daysPlayed,
+                                  defaultCtx.stepsTaken,
+                                  defaultCtx.date.day)
+    check rollForecastRng(t, "Default", defaultCtx, fresh) == "Rain"
+    check rng.nextInt() != fresh.nextInt()
+    # Delegation check: the standalone wrapper reproduces the rng variant
+    # exactly when the variant is seeded the same way it seeds internally.
+    var twin = createDailyRandom(defaultCtx.uniqueIdForThisGame,
+                                 defaultCtx.daysPlayed,
+                                 defaultCtx.stepsTaken,
+                                 defaultCtx.date.day)
+    check rollForecastRng(t, "Default", defaultCtx, twin) ==
+      rollForecast(t, "Default", defaultCtx)
 
   test "first matching condition wins; later rows never run":
     # Order matters: GreenRain sits at index 0 in the real dump, so an enabled

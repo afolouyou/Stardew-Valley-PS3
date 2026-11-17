@@ -79,8 +79,9 @@ type
     ## never reach into GameSave directly. Mirrors the Game1 statics vanilla
     ## reads inside UpdateDailyWeather and the query resolvers.
     date*: GameDate           ## TODAY's date; the roll forecasts tomorrow.
-    daysPlayed*: uint32       ## Game1.stats.DaysPlayed role; derive from date
-                              ## via daysPlayedFromDate in model.nim.
+    daysPlayed*: uint32       ## Game1.stats.DaysPlayed; callers read the value
+                              ## stored in the save (<stats>), not a date
+                              ## derivation.
     stepsTaken*: int64        ## Game1.stats.StepsTaken component of the daily
                               ## seed (_newDayAfterFade, Game1.cs:7854).
     uniqueIdForThisGame*: uint64
@@ -327,17 +328,21 @@ proc evalCondition(cond: string, ctx: WeatherContext,
       return false
   true
 
-proc rollForecast*(contexts: Table[string, LocationContext],
-                   contextId: string, ctx: WeatherContext,
-                   festivals: seq[FestivalInfo] = @[],
-                   passives: Table[string, PassiveFestivalInfo] =
-                     initTable[string, PassiveFestivalInfo]()): string =
+proc rollForecastRng*(contexts: Table[string, LocationContext],
+                      contextId: string, ctx: WeatherContext,
+                      rng: var CompatRandom,
+                      festivals: seq[FestivalInfo] = @[],
+                      passives: Table[string, PassiveFestivalInfo] =
+                        initTable[string, PassiveFestivalInfo]()): string =
   ## LocationWeather.UpdateDailyWeather's condition loop: walk the context's
   ## conditions in dumped order, evaluating each against ONE shared daily RNG
-  ## seeded exactly like _newDayAfterFade (Game1.cs:7854-7868), and return the
-  ## first winner's weather label. Falls back to "Sun" when nothing matches —
-  ## unreachable for the real Default table because its last row carries an
-  ## empty condition, but kept so a truncated dump still yields a valid sky.
+  ## and return the first winner's weather label. The caller owns the stream:
+  ## vanilla passes its morning `Game1.random` straight into
+  ## UpdateDailyWeather (Game1.cs:8851), so the sim day-advance threads the
+  ## same CompatRandom here instead of seeding a private one. Falls back to
+  ## "Sun" when nothing matches — unreachable for the real Default table
+  ## because its last row carries an empty condition, but kept so a truncated
+  ## dump still yields a valid sky.
   ##
   ## The two optional tables reproduce the short-circuits that run BEFORE the
   ## condition ladder in vanilla (LocationWeather.cs:158-170): an active
@@ -360,15 +365,24 @@ proc rollForecast*(contexts: Table[string, LocationContext],
     return "Festival"
   if passives.isPassiveActiveToday(tomorrow):
     return "Sun"
-  # Seed the daily RNG: CreateRandomSeed(uniqueID/100, DaysPlayed*10+1,
-  # StepsTaken) then burn dayOfMonth calls of Next() so RANDOM consumers see
-  # the same stream position vanilla does.
-  var dailyRng = createDailyRandom(ctx.uniqueIdForThisGame, ctx.daysPlayed,
-                                   ctx.stepsTaken, ctx.date.day)
   for cond in source.conditions:
-    if evalCondition(cond.condition, ctx, dailyRng):
+    if evalCondition(cond.condition, ctx, rng):
       return cond.weather
   "Sun"
+
+proc rollForecast*(contexts: Table[string, LocationContext],
+                   contextId: string, ctx: WeatherContext,
+                   festivals: seq[FestivalInfo] = @[],
+                   passives: Table[string, PassiveFestivalInfo] =
+                     initTable[string, PassiveFestivalInfo]()): string =
+  ## Standalone wrapper around rollForecastRng for callers outside a day
+  ## advance (host tests): seeds a private daily stream with the same
+  ## CreateRandomSeed + dayOfMonth burn as _newDayAfterFade
+  ## (Game1.cs:7854-7868). The world's shared stream goes through
+  ## rollForecastRng instead, so consumers stay ordered like vanilla.
+  var dailyRng = createDailyRandom(ctx.uniqueIdForThisGame, ctx.daysPlayed,
+                                   ctx.stepsTaken, ctx.date.day)
+  rollForecastRng(contexts, contextId, ctx, dailyRng, festivals, passives)
 
 proc loadLocationContexts*(path: string): Table[string, LocationContext] =
   ## location_contexts.json is optional at runtime: an install without it

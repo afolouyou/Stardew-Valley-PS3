@@ -294,14 +294,12 @@ proc spawnFarmDayLitter*(farm: var FarmState, map: GameMap,
 
 proc respawnFarmLitter*(farm: var FarmState, map: GameMap,
                         buildings: seq[BuildingState],
-                        daysPlayed: int, stepsTaken: int64,
-                        uniqueIdForThisGame: uint64,
-                        date: GameDate, isRaining: bool): int =
-  ## The Farm.DayUpdate tail for the new date, seeded from that morning's
-  ## Game1.random stream. Kept separate from spawnFarmDayLitter so host tests
-  ## can pin the spawn rules against a known seed without rebuilding the daily
-  ## hash, and so the caller decides which map is today's Farm.
-  var rng = createDailyRandom(uniqueIdForThisGame, uint32(daysPlayed),
-                              stepsTaken, date.day)
+                        date: GameDate, isRaining: bool,
+                        rng: var CompatRandom): int =
+  ## The Farm.DayUpdate tail for the new date, drawing from the caller's
+  ## morning Game1.random stream — vanilla passes its single shared stream
+  ## through every DayUpdate consumer, so this proc must not reseed.
+  ## Host tests that want a known seed call createDailyRandom themselves and
+  ## hand it in; the caller also decides which map is today's Farm.
   spawnFarmDayLitter(farm, map, buildings, date.season, date.day, isRaining,
                      rng)

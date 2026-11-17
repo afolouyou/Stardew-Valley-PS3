@@ -18,7 +18,7 @@
 ## Deliberately NOT importing ./model or ./weather so sim stays acyclic and
 ## model's save round-trip never learns about the festival tables; the caller
 ## in ps3_main bridges GameSave fields into these predicates exactly like the
-## rerollStochasticForecast seam does for weather.
+## world's weatherReroll seam does for weather.
 ##
 ## Known-data filter: only Farm/FarmHouse/BusStop/Town/SeedShop maps are
 ## extracted by tools/assetdump today, so festivals whose conditions row names

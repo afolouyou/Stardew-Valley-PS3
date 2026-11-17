@@ -31,6 +31,14 @@ type
     ## is - it only asks this predicate - so movement/collision stay free of
     ## std/json and std/tables transitive imports.
     npcBlocker*: proc(tx, ty: int): bool
+    ## Wave 3 stochastic weather hook. Set by ps3_main when Data/LocationContexts
+    ## is loaded: advanceToNextDay calls it with the freshly seeded daily
+    ## stream and replaces weatherForTomorrow with the returned forecast,
+    ## matching UpdateWeatherForNewDay consuming Game1.random before any
+    ## location DayUpdate (Game1.cs:8851, before the DayUpdate pass). Nil
+    ## keeps the anchor-only roll in model.nim, which is correct for pre-dump
+    ## installs and every host test.
+    weatherReroll*: proc(rng: var CompatRandom): string
 
   PlayerInput* = object
     up*: bool

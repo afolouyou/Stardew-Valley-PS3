@@ -34,11 +34,20 @@ proc canSleep*(world: FarmWorld): bool =
     player.y < b.boxY + b.boxH and player.y + player.h > b.boxY
 
 proc advanceToNextDay*(world: FarmWorld) =
-  ## Game1.newDay's location DayUpdate pass for the Farm. model.nim advances
-  ## the date, weather, bin and crops; Farm.DayUpdate then ends with
-  ## spawnWeedsAndStones + spawnWeeds (Farm.cs:532-539). The grass half is not
-  ## modelled yet, so only the litter spawn runs. The Farm map comes from
-  ## dayUpdateMap because sleeping happens in the FarmHouse, not on the Farm.
+  ## Game1._newDayAfterFade's day pass for the Farm, in vanilla's consumption
+  ## order: date/ bin / crops (model.nim), then the morning `Game1.random`
+  ## stream (Game1.cs:7864-7868), then the stochastic weather roll that
+  ## consumes it (UpdateWeatherForNewDay, Game1.cs:8359 -> LocationWeather
+  ## :8851), then Farm.DayUpdate's litter spawn (Farm.cs:532-539).
+  ##
+  ## Stream-parity seam: vanilla draws from `random` between its creation and
+  ## the weather roll (shared daily luck, friendship mail) and again inside
+  ## Farm.DayUpdate before spawnWeedsAndStones (forage, farm-type variants,
+  ## trees, crows). None of those systems exist in the port yet, so the stream
+  ## position matches vanilla only through the weather roll; litter and
+  ## gameplay draws continue from there without the omitted consumers. The
+  ## Farm map comes from dayUpdateMap because sleeping happens in the
+  ## FarmHouse, not on the Farm.
   world.state.advanceToNextDay()
   # Game1.random is recreated every morning from the new-day seed and burns
   # dayOfMonth draws before any consumer runs (Game1.cs:7854-7868); the port
@@ -49,12 +58,14 @@ proc advanceToNextDay*(world: FarmWorld) =
                                 uint32(world.state.daysPlayed),
                                 world.state.farmer.stepsTaken,
                                 world.state.date.day)
+  if world.weatherReroll != nil:
+    # One shared stream, exactly like vanilla's UpdateDailyWeather(..., random)
+    # call: tomorrow's forecast replaces the anchor-only result model.nim wrote.
+    world.state.weatherForTomorrow = world.weatherReroll(world.rng)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
-                            world.state.daysPlayed,
-                            world.state.farmer.stepsTaken,
-                            world.state.uniqueIdForThisGame,
-                            world.state.date, world.state.isRaining)
+                            world.state.date, world.state.isRaining,
+                            world.rng)
 
 proc sleep*(world: FarmWorld): bool =
   ## Sleep at the parsed bed. The PC loader resumes at lastSleepLocation and
