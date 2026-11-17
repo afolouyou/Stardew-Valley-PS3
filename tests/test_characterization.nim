@@ -79,24 +79,30 @@ suite "characterization: movement step size":
 
   test "two axes held scale distance by 0.707 before truncation":
     ## Diagonal factor applied after the base step (Farmer.cs:8074-8077).
-    ## Walk diagonal: 2.2 * 0.707 ~= 1.56 -> truncated to 1 on each axis.
-    ## Single-axis cardinal priority unchanged: up > right > down > left.
+    ## Walk diagonal: 2.2 * 0.707 ~= 1.56 -> truncated to 1 on each axis, and
+    ## BOTH held axes move per tick (Farmer.MovePosition's chain calls
+    ## MovePositionImpl for every held direction, Farmer.cs:8544-8551).
+    ## Facing priority is vanilla's left > right > up > down, taken from held
+    ## keys (Farmer.updateMovementAnimation, Farmer.cs:8703-8714), so up+right
+    ## faces Right.
     let w = newCharWorld(1'i32)
     let startX = w.state.farmer.positionX
     let startY = w.state.farmer.positionY
     w.updateMovement(PlayerInput(up: true, right: true), TickDt)
-    check w.state.farmer.facing == ord(Up)      # Up wins for facing
+    check w.state.farmer.facing == ord(Right)   # right beats up (Farmer.cs:8703-8714)
     check w.state.farmer.positionX == startX + 1.0'f32
     check w.state.farmer.positionY == startY - 1.0'f32
 
-  test "cardinal priority is up > right > down > left":
-    ## Matches the elif chain in updateMovement. Facing updates even when the
-    ## step is rejected by collision, so assert facing AND position change
-    ## together on open ground.
+  test "same-axis conflict resolves Up over Down, per-axis delta truncation":
+    ## Vanilla forbids opposites in movementDirections (setMoving guards,
+    ## Farmer.cs:6881-6906); the port resolves the tie deterministically to
+    ## Up. The walk step 2.2 px truncates to 2 BEFORE hitting the position
+    ## (int(delta), not int(position + delta)), so 208 -> 206, not 205.
     let w = newCharWorld(1'i32)
     let startY = w.state.farmer.positionY
     w.updateMovement(PlayerInput(down: true, up: true), TickDt)
-    check w.state.farmer.facing == ord(Up)     # Up wins over Down
+    check w.state.farmer.facing == ord(Up)     # Up resolves over Down
+    check w.state.farmer.positionY == startY - 2.0'f32   # walk delta</think><tool_call>edit<arg_key>newString</arg_key><arg_value>    check w.state.farmer.facing == ord(Up)     # Up resolves over Down
     check w.state.farmer.positionY == startY - 2.0'f32   # walk delta
 
   test "no input leaves position untouched":

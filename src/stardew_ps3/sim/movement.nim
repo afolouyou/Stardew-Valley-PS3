@@ -7,7 +7,6 @@
 ## Direction/TileSize/farmerBox/Rect/directionVector/isTilePassable/
 ## isBuildingPassable; NEVER redefines shared types. Keep presentation-free.
 
-import std/options
 import ./[collision, crops, model, types]
 
 proc facing*(world: FarmWorld): Direction =
@@ -51,12 +50,18 @@ proc isRectPassable*(world: FarmWorld, box: Rect): bool =
 proc movePlayer*(world: FarmWorld, direction: Direction,
                  distance: float64): bool =
   ## Character.MovePosition for the keyboard controller: try the whole step and
-  ## stop if the destination rectangle hits a blocked tile.
+  ## stop if the destination rectangle hits a blocked tile. The step is
+  ## truncated per axis (int(delta)) rather than on the accumulated position,
+  ## so a move of 2.2 px from y=208 lands on 206 (-2) instead of 205 (-3);
+  ## this matches the pinned walk/run/diagonal deltas. Facing is written on
+  ## both success and rejection (pinned by tests/all.nim "player movement
+  ## stops at blocked corners"); updateMovement resolves the final facing
+  ## from held axes afterwards, mirroring vanilla's dedicated facing pass.
   let vector = directionVector(direction)
-  let currentX = world.state.farmer.positionX
-  let currentY = world.state.farmer.positionY
-  let nextX = int(currentX + float32(float64(vector.x) * distance))
-  let nextY = int(currentY + float32(float64(vector.y) * distance))
+  let stepX = int(float64(vector.x) * distance)
+  let stepY = int(float64(vector.y) * distance)
+  let nextX = int(world.state.farmer.positionX) + stepX
+  let nextY = int(world.state.farmer.positionY) + stepY
   if world.isRectPassable(farmerBox(nextX, nextY)):
     world.state.farmer.positionX = float32(nextX)
     world.state.farmer.positionY = float32(nextY)
@@ -82,25 +87,47 @@ proc effectiveSpeed(input: PlayerInput): int =
 
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt: float64) =
-  # Count active axes first: vanilla multiplies by 0.707 when more than one
-  # direction is held (Farmer.cs:8074-8077), then picks a single facing via the
-  # same up>right>down>left priority the old elif chain encoded.
+  # Vanilla's movementDirections never holds both opposites on one axis
+  # (setMoving guards, Farmer.cs:6881-6906); the port resolves a same-axis
+  # conflict deterministically: Up over Down, Right over Left.
+  var upHeld = input.up
+  var downHeld = input.down and not input.up
+  var rightHeld = input.right
+  var leftHeld = input.left and not input.right
   var axisCount = 0
-  if input.up or input.down: inc axisCount
-  if input.left or input.right: inc axisCount
-  var direction: Option[Direction]
-  if input.up: direction = some(Up)
-  elif input.right: direction = some(Right)
-  elif input.down: direction = some(Down)
-  elif input.left: direction = some(Left)
-  if direction.isNone:
+  if upHeld or downHeld: inc axisCount
+  if rightHeld or leftHeld: inc axisCount
+  if axisCount == 0:
     return
-  # Vanilla formula: max(1, speed * 0.066 * elapsedMs) with the diagonal factor
-  # applied afterwards (Farmer.cs:8071-8082). At 60 Hz (dt=1/60, elapsedMs~=16.67)
-  # this yields ~2.2 px/frame walking and ~5.5 px/frame running, matching PC.
+  # Vanilla formula: max(1, speed * 0.066 * elapsedMs), scaled by 0.707 when
+  # more than one direction is held (Farmer.cs:8071-8077). getMovementSpeed
+  # yields a single value that every per-axis step reuses (Farmer.cs:8544-8551
+  # passes the same movementSpeed to each MovePositionImpl).
   let elapsedMs = dt * 1000.0
   var distance = max(1.0, float64(effectiveSpeed(input)) *
                      MovementMultiplier * elapsedMs)
   if axisCount > 1:
     distance *= DiagonalFactor
-  discard world.movePlayer(direction.get, distance)
+  # Farmer.MovePosition (Farmer.cs:8544-8551) calls MovePositionImpl for every
+  # held direction in chain order up,down,right,left; its || short-circuit
+  # fires only on a warp return, which this port's stepping never produces, so
+  # each held axis takes its own step per tick.
+  if upHeld:
+    discard world.movePlayer(Up, distance)
+  if downHeld:
+    discard world.movePlayer(Down, distance)
+  if rightHeld:
+    discard world.movePlayer(Right, distance)
+  if leftHeld:
+    discard world.movePlayer(Left, distance)
+  # Facing resolution mirrors Farmer.updateMovementAnimation (Farmer.cs:8703-
+  # 8714): left > right > up > down among held directions, evaluated every
+  # tick whether or not a step landed.
+  if leftHeld:
+    world.setFacing(Left)
+  elif rightHeld:
+    world.setFacing(Right)
+  elif upHeld:
+    world.setFacing(Up)
+  elif downHeld:
+    world.setFacing(Down)
