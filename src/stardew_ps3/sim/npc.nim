@@ -27,22 +27,31 @@ type
     schedule*: ParsedSchedule  ## Resolved for today's season/day.
     entryIndex*: int           ## Index of the next schedule entry to pursue.
     activeRoute*: seq[Point]   ## Tiles still to walk this segment.
-    waitingUntilTime*: int     ## In-game minute until which the NPC idles at
-                               ## its current waypoint before pulling the next
-                               ## schedule entry. Mirrors vanilla's per-entry
-                               ## time gate (NPC.cs:4117-4154).
+    pixelCarry*: int           ## Sub-tile walking budget left over from the
+                               ## last ten-minute step (NpcPixelsPerTenMinutes
+                               ## mod TileSize), so multi-step movement keeps
+                               ## vanilla's exact long-run pace instead of
+                               ## losing up to 63px per step.
     finished*: bool            ## True after the last schedule entry resolves;
                                ## caller may keep ticking but nothing moves.
 
 const
   DefaultFacing* = 2           ## Down, matching vanilla's faceDirection(2)
                                ## default in NPC constructors (NPC.cs:783-801).
-  NpcWalkSpeedTilesPerTick* = 1 ## One tile per schedule-tick step. Vanilla
-                               ## interpolates smoothly between tiles inside a
-                               ## PathFindController frame budget; the port
-                               ## discretizes to keep host tests deterministic
-                               ## and avoid sub-pixel drift accumulating across
-                               ## many ticks.
+  NpcSpeed = 2                 ## Character.speed default for a walking NPC.
+  MsPerGameMinute = 700        ## Game1.cs:2139 clock pacing.
+  NpcPixelsPerTenMinutes* = 924 ## NpcSpeed * 0.066 * MsPerGameMinute * 10:
+                               ## Character movement applies
+                               ## speed*0.066 px per elapsed millisecond every
+                               ## frame (Character.MovePosition ->
+                               ## PathFindController, Farmer.cs:8063-8082
+                               ## formula), so ten in-game minutes cover 924px
+                               ## of continuous walking. The port runs NPCs
+                               ## once per ten-minute clock step, so it spends
+                               ## this budget in whole tiles per step and
+                               ## carries the sub-tile remainder forward,
+                               ## keeping the long-run rate identical to the
+                               ## PC's per-frame walk.
 
 proc newNpcEntity*(character: CharacterData,
                    schedule: ParsedSchedule): NpcEntity =
@@ -68,7 +77,7 @@ proc newNpcEntity*(character: CharacterData,
     result.facing = DefaultFacing
     result.entryIndex = 0
   result.activeRoute = @[]
-  result.waitingUntilTime = 0
+  result.pixelCarry = 0
   result.finished = false
 
 proc currentTarget(npc: NpcEntity): Option[ScheduleEntry] =
@@ -91,7 +100,6 @@ proc pullNextEntry(npc: NpcEntity,
   let entry = entryOpt.get
   if entry.time > currentTime:
     # Not yet scheduled to depart; idle here.
-    npc.waitingUntilTime = entry.time
     return
   if entry.instant or entry.locationName != npc.locationName:
     # Instantaneous ('a'-prefixed) or cross-map: teleport directly.
@@ -143,20 +151,36 @@ proc updateNpc*(npc: NpcEntity,
                 currentTime: int) =
   ## Advance one NPC by a single schedule tick (called once per ten-minute
   ## clock step, mirroring Game1.performTenMinuteClockUpdate -> NPC.update
-  ## dispatch in vanilla). Steps along the active route if present; otherwise
-  ## pulls the next due entry. Idling NPCs with no pending movement simply
-  ## wait until their time arrives.
+  ## dispatch in vanilla). Vanilla walks NPCs every frame at
+  ## speed*0.066 px per millisecond (Character.MovePosition ->
+  ## PathFindController), so ten in-game minutes equal
+  ## NpcPixelsPerTenMinutes of continuous walking: this step pulls the next
+  ## due entry and immediately spends that budget in whole tiles, carrying
+  ## the sub-tile remainder so the long-run pace matches the PC. Idling NPCs
+  ## with no pending movement simply wait until their time arrives.
   if npc.finished:
     return
-  if npc.activeRoute.len > 0:
-    discard npc.advanceOneTile()
-    if npc.activeRoute.len == 0:
-      # Arrived at the waypoint; apply end-of-route facing/behavior next tick.
-      let arrivedAt = currentTarget(npc)
-      if arrivedAt.isSome:
-        let entry = arrivedAt.get
-        npc.facing = entry.facing
-        inc npc.entryIndex
+  if npc.activeRoute.len == 0:
+    npc.pullNextEntry(mapIsPassable, currentTime)
+    # The pull may have built a route; fall through so this same step already
+    # walks, exactly like a PathFindController that starts the moment the
+    # schedule time arrives. Teleports and unreachable entries consumed the
+    # entry inside the pull and leave no route behind.
+  if npc.activeRoute.len == 0:
     return
-  # No route in flight: try to start the next scheduled move.
-  npc.pullNextEntry(mapIsPassable, currentTime)
+  let budgetPx = NpcPixelsPerTenMinutes + npc.pixelCarry
+  var steps = budgetPx div TileSize
+  npc.pixelCarry = budgetPx mod TileSize
+  while steps > 0 and npc.activeRoute.len > 0:
+    discard npc.advanceOneTile()
+    dec steps
+  if npc.activeRoute.len == 0:
+    # Arrived at the waypoint: apply the entry's end-of-route facing and
+    # consume it. Unspent budget is discarded - vanilla NPCs also stop
+    # accruing distance the moment they stand still.
+    npc.pixelCarry = 0
+    let arrivedAt = currentTarget(npc)
+    if arrivedAt.isSome:
+      let entry = arrivedAt.get
+      npc.facing = entry.facing
+      inc npc.entryIndex

@@ -7,7 +7,7 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils]
-import ./[collision, model, resources, types]
+import ./[collision, model, resources, rng, types]
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
   for building in world.state.buildings:
@@ -40,6 +40,15 @@ proc advanceToNextDay*(world: FarmWorld) =
   ## modelled yet, so only the litter spawn runs. The Farm map comes from
   ## dayUpdateMap because sleeping happens in the FarmHouse, not on the Farm.
   world.state.advanceToNextDay()
+  # Game1.random is recreated every morning from the new-day seed and burns
+  # dayOfMonth draws before any consumer runs (Game1.cs:7854-7868); the port
+  # mirrors that lifecycle on the shared world stream so crafting output
+  # picks (CraftingRecipe.cs:194-200) and cutWeed drops draw from a
+  # day-deterministic sequence like the PC does.
+  world.rng = createDailyRandom(world.state.uniqueIdForThisGame,
+                                uint32(world.state.daysPlayed),
+                                world.state.farmer.stepsTaken,
+                                world.state.date.day)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
                             world.state.daysPlayed,
