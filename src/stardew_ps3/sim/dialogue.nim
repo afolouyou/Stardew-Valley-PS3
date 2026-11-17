@@ -22,7 +22,8 @@
 ##   5. Fallback "$neutral" (Dialogue.cs:11).
 ##
 ## Raw-string grammar handled here (Dialogue.cs:12-110 constants):
-##   ||           multiple candidate lines; pick one by day-seeded RNG
+##   ||           multiple candidate lines; pick one by the weekly index
+##                DaysPlayed / 7 % count (Dialogue.cs:589-593), not by RNG
 ##   $h/$s/$u/$l/$a/$neutral/$e mood/end markers - stripped from display text
 ##   %@ / @       player name substitution
 ##   %farm        farm name substitution
@@ -32,8 +33,9 @@
 ## but not interpreted yet; the renderer shows raw tokens until those systems
 ## land, which matches how vanilla degrades unknown keys.
 
-import std/[options, random, strutils, tables]
+import std/[options, strutils, tables]
 import ./model
+import ./rng
 
 type
   DialogueContext* = object
@@ -129,15 +131,17 @@ proc substituteTokens(raw, playerName, farmName, timeBucketStr: string): string 
   result = result.replace("%farm", farmName)
   result = result.replace("%time", timeBucketStr)
 
-proc pickCandidate(candidates: seq[string], rng: var Rand): string =
-  ## Vanilla splits multi-line values on "||" (Dialogue.cs:28) and chooses
-  ## one via the day-seeded Random. Empty candidates collapse to "" so the
-  ## caller can decide whether to fall through to $neutral.
+proc pickCandidate(candidates: seq[string], daysPlayed: uint32): string =
+  ## Vanilla splits multi-line values on "||" inside parseDialogueString and
+  ## picks deterministically: array[Game1.stats.DaysPlayed / 7 % array.Length]
+  ## (Dialogue.cs:591-593) - a weekly rotation, NOT a random draw. Empty
+  ## candidates collapse to "" so the caller can decide whether to fall
+  ## through to $neutral.
   if candidates.len == 0:
     return ""
   if candidates.len == 1:
     return candidates[0].strip
-  candidates[rng.rand(candidates.len - 1)].strip
+  candidates[int(daysPlayed div 7) mod candidates.len].strip
 
 proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
                   dayOfMonth: int,
@@ -157,14 +161,20 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # them permanently on wet mornings.
   # Day-seeded RNG mirroring Utility.CreateDaySaveRandom(DaysPlayed*77,
   # 2f + defaultPosition.X*77f, defaultPosition.Y*777f) from
-  # loadCurrentDialogue (NPC.cs:3613). The port approximates the float seeds
-  # with integer mixes because CompatRandom takes int32; determinism across
-  # reloads still holds given identical inputs.
-  var rng = initRand(
-    int(ctx.daysPlayed * 77'u32) xor
-    (ctx.tileX * 77) xor
-    (ctx.tileY * 777) xor
-    int(ctx.uniqueIDForThisGame and 0xFFFF_FFFF'u64))
+  # loadCurrentDialogue (NPC.cs:3616); CreateDaySaveRandom wraps
+  # CreateRandom(DaysPlayed, uniqueIDForThisGame/2, seedA, seedB, seedC)
+  # (Utility.cs:1161-1164), which createDaySaveRandom reproduces. The float
+  # seeds pass through CompatRandom's float64 inputs unchanged.
+  var rng = createDaySaveRandom(ctx.daysPlayed, ctx.uniqueIDForThisGame,
+                                float64(ctx.daysPlayed) * 77.0,
+                                2.0 + float64(ctx.tileX) * 77.0,
+                                float64(ctx.tileY) * 777.0)
+  # First draw of the stream: the friends-and-family gate NextDouble() < 0.025
+  # (NPC.cs:3635-3636). The branch itself needs CharacterData.FriendsAndFamily,
+  # which the port does not dump yet, so it can never fire - but vanilla always
+  # burns this NextDouble before the rainy roll, and keeping it preserves the
+  # draw order (and therefore the rainy roll's outcome) against the PC.
+  discard rng.nextDouble()
 
   # Post-processing shared by every branch that returns early (the rainy
   # override below) or falls out of the ladder at the bottom: gender block
@@ -184,7 +194,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
       return none(string)
     let raw = dialogues[key]
     let parts = raw.split("||")
-    let picked = pickCandidate(parts, rng)
+    let picked = pickCandidate(parts, ctx.daysPlayed)
     if picked.len == 0:
       return none(string)
     some(picked)
@@ -200,7 +210,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # Dictionary<string,string> keyed by character name); a missing row falls
   # through to the regular ladder exactly like vanilla's null TryGetDialogue
   # return (NPC.cs:3875).
-  if ctx.rainy and rng.rand(1) == 1:
+  if ctx.rainy and rng.nextBool():
     # Krobus-on-Friday exclusion (NPC.cs:3868).
     let fridayExcluded = ctx.npcName == "Krobus" and
                          shortDayName(dayOfMonth) == "Fri"
@@ -210,7 +220,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     if not fridayExcluded and ctx.npcName.len > 0 and
        rainyLines.hasKey(ctx.npcName):
       let parts = rainyLines[ctx.npcName].split("||")
-      let picked = pickCandidate(parts, rng)
+      let picked = pickCandidate(parts, ctx.daysPlayed)
       if picked.len > 0:
         return some(finish(picked))
 
