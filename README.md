@@ -69,7 +69,9 @@ Not implemented yet:
 
 ## Requirements
 
-- Linux host with the PS3DK/PSL1GHT toolchain at `$PS3DEV`.
+- Linux host with PSL1GHT. By default the build uses the sibling
+  `../sources/ps3dev` GCC 13 PPC64 toolchain; set `$PS3DEV` explicitly to use
+  another compatible install.
 - Nim and Nimble.
 - The `ps3_rsx2d` checkout next to this repository, by default
   `../ps3libs/ps3_rsx2d`, built with its `env.sh`.
@@ -82,12 +84,18 @@ Not implemented yet:
 
 ## Build
 
-Build `ps3_rsx2d` once if its sources changed:
+Build `ps3_rsx2d` once for the default PPC64 toolchain (or whenever its
+sources change):
 
 ```sh
 cd ../ps3libs/ps3_rsx2d
-source ./env.sh
-cmake --build build
+export PS3DEV="../../sources/ps3dev"
+export PS3DK="$PS3DEV"
+export PSL1GHT="$PS3DEV"
+cmake -S . -B build-ppc64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/ps3-rsx2d-toolchain.cmake \
+  -DPS3DEV="$PS3DEV"
+cmake --build build-ppc64 --target rsx2d
 ```
 
 Extract the runtime data from your own game installation:

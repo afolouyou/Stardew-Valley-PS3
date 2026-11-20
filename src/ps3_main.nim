@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/shop_helpers
 
@@ -1118,7 +1118,7 @@ proc npcTilePassable(tx, ty: int): bool =
           ty < gWorld.map.height and
           gWorld.map.tilePassableForNpcSchedule(tx, ty)):
     return false
-  let warps = gWarps.getOrDefault(gLocation)
+  let warps = gWarps[gLocation]
   for warp in warps:
     if warp.sourceX == tx and warp.sourceY == ty:
       return false

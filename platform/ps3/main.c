@@ -13,7 +13,7 @@
 
 #include <io/pad.h>
 #include <sysutil/sysutil.h>
-#include <sys/sys_time.h>
+#include <sys/systime.h>
 #include <sys/process.h>
 
 #include "ps3_rsx2d.h"
@@ -23,10 +23,13 @@
 #define MAX_COMMANDS 8192
 #define HOST_SIZE (16 * 1024 * 1024)
 
-/* The save DOM, JSON maps and texture banks are heap-heavy. The SDK default
- * 64 MiB is shared with the 16 MiB rsx2d host arena and is too tight for all
- * of them at once. */
+/* The staged toolchain exposes a fixed-size newlib arena through
+ * PS3TC_HEAP_SIZE; stock PSL1GHT grows the heap through sysMMapper on demand
+ * and has no such macro. Keep the explicit 128 MiB cap only where the
+ * toolchain supports it. */
+#ifdef PS3TC_HEAP_SIZE
 PS3TC_HEAP_SIZE(UINT64_C(128) * 1024 * 1024);
+#endif
 #define TICK_SECONDS (1.0 / 60.0)
 /* RPCS3 can fall to a few frames per second while compiling shaders. Keep
  * the simulation on wall-clock time instead of slowing down: 30 ticks cover
@@ -244,7 +247,7 @@ int main(void)
     fprintf(stderr, "sdv: presentation rate rejected\n");
   fprintf(stderr, "sdv: ready %ux%u, %d Hz\n", width, height, presentation_hz);
 
-  last_time = sys_time_get_system_time();
+  last_time = sysGetSystemTime();
 
   while (!quit) {
     int steps = 0;
@@ -339,7 +342,7 @@ int main(void)
     }
 
     {
-      u64 now = sys_time_get_system_time();
+      u64 now = sysGetSystemTime();
       elapsed = (double)(now - last_time) / 1000000.0;
       last_time = now;
     }

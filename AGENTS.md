@@ -18,16 +18,20 @@ nim c --path:src -o:build/farm_preview src/farm_preview.nim    # renders a map t
 
 To run one focused check, add `-r` and temporarily narrow the `suite`/`test` blocks in `tests/all.nim`; there is no per-test selector flag.
 
-Full PS3 build (needs `$PS3DEV`, sibling checkouts):
+Full PS3 build (defaults to sibling `../sources/ps3dev`, GCC 13 PPC64; set
+`PS3DEV` explicitly to select another compatible toolchain):
 
 ```sh
-cd ../ps3libs/ps3_rsx2d && source ./env.sh && cmake --build build   # once, if rsx2d changed
+cd ../ps3libs/ps3_rsx2d
+export PS3DEV="../../sources/ps3dev" PS3DK="$PS3DEV" PSL1GHT="$PS3DEV"
+cmake -S . -B build-ppc64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/ps3-rsx2d-toolchain.cmake -DPS3DEV="$PS3DEV"
+cmake --build build-ppc64 --target rsx2d  # once, if rsx2d changed
 dotnet run --project tools/assetdump -- --game-dir "/path/to/Stardew Valley" --out /tmp/sdv-assets
 STARDEW_GAME_DIR="/path/to/Stardew Valley" tools/extract_audio.py --out build/audio   # optional audio
 SDV_AUDIO_DIR="$PWD/build/audio" tools/build_ps3.sh --stage /tmp/sdv-assets           # -> build/ps3/run/sdv.fake.self
 ```
 
-Overridable env: `RSX2D_ROOT`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. Defaults assume `../ps3libs/*` and `../sources/miniaudio` siblings.
+Overridable env: `PS3DEV`, `RSX2D_ROOT`, `RSX2D_BUILD`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. The script derives `--cpu:powerpc` or `--cpu:powerpc64` from the target compiler's pointer width; the default PPC64 renderer directory is `build-ppc64`.
 
 Host tests do **not** need the PS3 toolchain or game assets. Use them for fast iteration; reserve `build_ps3.sh` + RPCS3 for final validation.
 
@@ -52,12 +56,12 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 
 ## PS3 constraints that shape design decisions
 
-- **Heap 128 MiB** (`main.c` `PS3TC_HEAP_SIZE`); shared with a 16 MiB rsx2d host arena. Watch peak during texture upload (RGBA staging copies ~2× resident size).
+- **Heap and renderer host arena.** The legacy staged toolchain is capped at 128 MiB through `PS3TC_HEAP_SIZE`; stock PSL1GHT grows `sbrk` dynamically (up to its SDK limit). The rsx2d host arena remains 16 MiB. Watch peak during texture upload (RGBA staging copies ~2× resident size).
 - **8 texture slots** total (`Rsx2dTextureSlotShift`). Farm already fills all 8 (farmer atlas, crop, 4 map sheets, dirt, buildings). Adding NPC/portrait/font/UI needs atlas repacking in `assetdump` or more slots — plan before touching `render/texture.nim`.
 - **8192 commands/frame** (`MaxCommands`); overflow truncates silently. Town + NPCs + particles can blow this; cull/batch.
 - **Big-endian PPU.** Audio reads little-endian WAV explicitly (`audio_bridge.c` `read_u16/read_u32/read_s16`). Any new binary format (compressed textures, zlib saves) must handle endianness deliberately.
 - **No SPU use**; MP3 decode currently runs on the game thread — a stutter risk if extended.
-- Build flags: `--os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on --checks:off`. `--checks:off` means bounds/index errors are silent on device; rely on host tests (`nimble test`) where checks stay on.
+- Build flags: `--os:linux --cpu:powerpc64 --mm:arc -d:useMalloc --noMain:on --checks:off` for the default toolchain (`powerpc` for its 32-bit lane). `--checks:off` means bounds/index errors are silent on device; rely on host tests (`nimble test`) where checks stay on.
 
 ## Testing quirks
 

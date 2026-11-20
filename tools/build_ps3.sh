@@ -13,6 +13,9 @@
 # skip the day or teleport between maps. Start always quits in both profiles.
 #
 # RSX2D_ROOT can override the default ../ps3libs/ps3_rsx2d checkout.
+# RSX2D_BUILD selects the CMake build directory holding libps3_rsx2d.a
+# (default: $RSX2D_ROOT/build). Use a separate directory when testing a
+# different toolchain so the working library is not overwritten.
 # MINIAUDIO_PS3_ROOT and MINIAUDIO_DIR select the audio backend and upstream
 # miniaudio checkout.  SDV_AUDIO_DIR (or DIR/audio) stages local-only WAVs.
 
@@ -47,6 +50,7 @@ done
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 RSX2D_ROOT=${RSX2D_ROOT:-"$ROOT/../ps3libs/ps3_rsx2d"}
+RSX2D_BUILD=${RSX2D_BUILD:-}
 MINIAUDIO_PS3_ROOT=${MINIAUDIO_PS3_ROOT:-"$ROOT/../ps3libs/miniaudio-ps3"}
 MINIAUDIO_DIR=${MINIAUDIO_DIR:-"$ROOT/../sources/miniaudio"}
 NIM=${NIM:-nim}
@@ -56,6 +60,16 @@ NIMCACHE="$BUILD/nimcache"
 OBJ="$BUILD/obj"
 AUDIO_OBJ="$BUILD/audio-obj"
 RUN="$BUILD/run"
+
+# Prefer the stock PSL1GHT tree kept beside this checkout when the caller has
+# not pinned PS3DEV. It builds 8-byte pointers; the older staged PS3DK lane
+# still works when PS3DEV is exported explicitly.
+if [[ -z "${PS3DEV:-}" &&
+      -x "$ROOT/../sources/ps3dev/ppu/bin/powerpc64-ps3-elf-gcc" ]]; then
+  PS3DEV="$ROOT/../sources/ps3dev"
+  unset PS3DK PSL1GHT
+  export PS3DEV
+fi
 
 if [[ ! -f "$RSX2D_ROOT/env.sh" ]]; then
   echo "build_ps3: ps3_rsx2d not found at $RSX2D_ROOT" >&2
@@ -87,12 +101,49 @@ for tool in "$CC" "$STRIP" "$PS3DEV/bin/sprxlinker" "$PS3DEV/bin/fself"; do
   fi
 done
 
+# Nim's int/pointer width must match the C ABI emitted by the PPU compiler.
+# GCC 12.4 staged in PS3DK defaults to 4-byte pointers, while a stock PPC64
+# toolchain (GCC 13) uses 8. Derive the Nim CPU from the compiler instead of
+# hard-coding one, so the same script serves both installs.
+POINTER_SIZE=$("$CC" -mcpu=cell -dM -E -x c /dev/null | awk '/__SIZEOF_POINTER__/ { print $3 }')
+case "$POINTER_SIZE" in
+  4)
+    NIM_CPU=powerpc
+    ;;
+  8)
+    NIM_CPU=powerpc64
+    ;;
+  *)
+    echo "build_ps3: could not determine pointer size from $CC" >&2
+    exit 1
+    ;;
+esac
+
+if [[ -z "$RSX2D_BUILD" ]]; then
+  if [[ "$POINTER_SIZE" == 8 ]]; then
+    RSX2D_BUILD="$RSX2D_ROOT/build-ppc64"
+  else
+    RSX2D_BUILD="$RSX2D_ROOT/build"
+  fi
+fi
+
+RSX2D_LIB="$RSX2D_BUILD/lib/libps3_rsx2d.a"
+if [[ ! -f "$RSX2D_LIB" ]]; then
+  echo "build_ps3: ps3_rsx2d library not found at $RSX2D_LIB" >&2
+  echo "build_ps3: configure and build it for this toolchain:" >&2
+  echo "  cmake -S \"$RSX2D_ROOT\" -B \"$RSX2D_BUILD\" -G Ninja \\" >&2
+  echo "    -DCMAKE_TOOLCHAIN_FILE=\"$RSX2D_ROOT/cmake/ps3-rsx2d-toolchain.cmake\" \\" >&2
+  echo "    -DPS3DEV=\"$PS3DEV\"" >&2
+  echo "  cmake --build \"$RSX2D_BUILD\" --target rsx2d" >&2
+  exit 1
+fi
+
 rm -rf "$NIMCACHE" "$OBJ"
 mkdir -p "$NIMCACHE" "$OBJ" "$RUN"
 
-echo "build_ps3: generating C (debug=$DEBUG)"
+echo "build_ps3: generating C (debug=$DEBUG, cpu=$NIM_CPU)"
 NIM_FLAGS=(
-  --os:linux --cpu:powerpc --mm:arc -d:useMalloc --noMain:on
+  --os:linux --cpu:"$NIM_CPU" --mm:arc -d:useMalloc --noMain:on
   --compileOnly:on --checks:off --hints:off --path:"$ROOT/src"
   --nimcache:"$NIMCACHE"
 )
@@ -122,11 +173,24 @@ done
 "$CC" "${CFLAGS[@]}" -c "$ROOT/platform/ps3/main.c" -o "$OBJ/main.o"
 
 # miniaudio's single implementation TU is large and slow to compile, so keep
-# its objects across rebuilds.  Changing any audio source (or miniaudio.h)
-# invalidates the cache.
+# its objects across rebuilds. Changing any audio source (or miniaudio.h)
+# invalidates the cache, and so does a toolchain/flag change: objects built
+# for 4-byte pointers cannot be linked into a 64-bit build.
+MA_CFLAGS=(
+  "${CFLAGS[@]}"
+  -I"$MINIAUDIO_PS3_ROOT/include"
+  -I"$MINIAUDIO_DIR"
+  -DMA_USE_STDINT
+  -DMA_NO_RUNTIME_LINKING
+  -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS
+  -DMA_ENABLE_CUSTOM
+  -DMA_ENABLE_NULL
+)
 AUDIO_STAMP="$AUDIO_OBJ/.stamp"
+AUDIO_FINGERPRINT="$("$CC" --version | head -1)|${MA_CFLAGS[*]}"
 AUDIO_NEEDS_BUILD=0
-if [[ ! -f "$AUDIO_STAMP" ]]; then
+if [[ ! -f "$AUDIO_STAMP" ]] || \
+   [[ "$(cat "$AUDIO_STAMP" 2>/dev/null)" != "$AUDIO_FINGERPRINT" ]]; then
   AUDIO_NEEDS_BUILD=1
 else
   for source in \
@@ -144,17 +208,6 @@ else
   done
 fi
 
-MA_CFLAGS=(
-  "${CFLAGS[@]}"
-  -I"$MINIAUDIO_PS3_ROOT/include"
-  -I"$MINIAUDIO_DIR"
-  -DMA_USE_STDINT
-  -DMA_NO_RUNTIME_LINKING
-  -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS
-  -DMA_ENABLE_CUSTOM
-  -DMA_ENABLE_NULL
-)
-
 if [[ "$AUDIO_NEEDS_BUILD" == 1 ]]; then
   echo "build_ps3: compiling audio backend"
   rm -rf "$AUDIO_OBJ"
@@ -171,7 +224,7 @@ if [[ "$AUDIO_NEEDS_BUILD" == 1 ]]; then
   "$CC" "${MA_CFLAGS[@]}" -O2 -c \
     "$ROOT/platform/ps3/audio_bridge.c" \
     -o "$AUDIO_OBJ/audio_bridge.o"
-  touch "$AUDIO_STAMP"
+  printf '%s\n' "$AUDIO_FINGERPRINT" > "$AUDIO_STAMP"
 else
   echo "build_ps3: audio backend unchanged"
 fi
@@ -179,8 +232,8 @@ fi
 echo "build_ps3: linking"
 "$CC" -mcpu=cell -mhard-float -Wl,--gc-sections -o "$BUILD/sdv.elf" \
   "$OBJ"/*.o "$AUDIO_OBJ"/*.o -L"$PS3DK/ppu/lib" \
-  "$RSX2D_ROOT/build/lib/libps3_rsx2d.a" \
-  -laudio -lio -lrt -llv2 -lm -lgcm_sys -lrsx -lsysutil
+  "$RSX2D_LIB" \
+  -laudio -lio -lrt -llv2 -lm -lgcm_sys -lrsx -lsysutil -lpthread
 
 echo "build_ps3: packaging"
 "$STRIP" "$BUILD/sdv.elf" -o "$BUILD/sdv.stripped.elf"
