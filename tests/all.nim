@@ -2,6 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, resources, rng, shop, weather, world]
+import stardew_ps3/ui/[hud, layout, nav]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -2926,6 +2927,84 @@ suite "atomic save writes":
     check writeAtomic(path, "second")
     check readFile(path) == "second"
     check not fileExists(path & ".tmp")
+
+suite "vanilla menu layout":
+  test "GameMenu shell is the vanilla 880x680 chrome":
+    let menu = gameMenuRect(1280, 720)
+    check menu.w == layout.GameMenuWidth
+    check menu.h == layout.GameMenuHeight
+    check menu.x == (1280 - layout.GameMenuWidth) div 2
+    check menu.y == (720 - layout.GameMenuHeight) div 2
+
+  test "tab strip matches GameMenu.cs:91-188 pitch":
+    let menu = gameMenuRect(1280, 720)
+    check tabRect(menu, 0).x == menu.x + 64
+    check tabRect(menu, 1).x == menu.x + 128
+    check tabRect(menu, 8).x == menu.x + 64 + 64 * 8
+    check tabRect(menu, 0).y == menu.y - 48 + 64
+    check tabRect(menu, 0).w == 64
+
+  test "inventory grid is 12 columns by 3 rows at 64px":
+    let menu = gameMenuRect(1280, 720)
+    let origin = inventoryOrigin(menu)
+    check origin.x == menu.x + 16 + 40
+    check origin.y == menu.y + 96 + 40
+    check origin.w == 12 * 64
+    check origin.h == 3 * 64
+    check inventoryCellRect(origin, 0).x == origin.x
+    check inventoryCellRect(origin, 11).x == origin.x + 11 * 64
+    check inventoryCellRect(origin, 12).x == origin.x
+    check inventoryCellRect(origin, 12).y == origin.y + 64
+
+suite "menu focus navigation":
+  test "clamp and wrap stay in range":
+    check clampLinear(-1, 5) == 0
+    check clampLinear(99, 5) == 4
+    check clampLinear(3, 0) == 0
+    check wrapLinear(-1, 5) == 4
+    check wrapLinear(5, 5) == 0
+
+  test "grid cursor wraps per row and per column":
+    check moveGrid(0, 12, 3, -1, 0, wrap = true) == 11
+    check moveGrid(11, 12, 3, 1, 0, wrap = true) == 0
+    check moveGrid(24, 12, 3, 0, 1, wrap = true) == 0
+    check moveGrid(0, 12, 3, 0, -1, wrap = true) == 24
+
+  test "tab cycling wraps at both ends":
+    check cycleTab(8, 9, 1) == 0
+    check cycleTab(0, 9, -1) == 8
+
+suite "vanilla clock and money formatting":
+  test "clock text mirrors DayTimeMoneyBox.cs default branch":
+    check formatClock(600) == "6:00 am"
+    check formatClock(1210) == "12:10 pm"
+    check formatClock(2400) == "12:00 am"
+    check formatClock(1300) == "1:00 pm"
+
+  test "date text uses the short day name table":
+    check formatDate(1) == "Mon. 1"    # Spring 1 is Monday
+    check formatDate(7) == "Sun. 7"
+    check formatDate(8) == "Mon. 8"
+
+  test "money digits skip leading zeros but keep the final digit":
+    check moneyDigits(0) == @[(digit: 0, xOffset: 0)]
+    check moneyDigits(500) == @[(digit: 5, xOffset: 0),
+                                (digit: 0, xOffset: 24),
+                                (digit: 0, xOffset: 48)]
+    check moneyDigits(12345) == @[(digit: 1, xOffset: 0),
+                                  (digit: 2, xOffset: 24),
+                                  (digit: 3, xOffset: 48),
+                                  (digit: 4, xOffset: 72),
+                                  (digit: 5, xOffset: 96)]
+
+  test "season and weather icon source rects":
+    check seasonIconSrc(0) == (406, 441, 12, 8)
+    check seasonIconSrc(3) == (406, 465, 12, 8)
+    check weatherIconSrc(2) == (341, 421, 12, 8)
+    check weatherIconSrc(4) == (365, 421, 12, 8)
+    check weatherIcon(true, false) == 4
+    check weatherIcon(false, true) == 5
+    check weatherIcon(false, false) == 2
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":

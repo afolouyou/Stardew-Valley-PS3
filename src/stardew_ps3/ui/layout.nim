@@ -1,0 +1,78 @@
+## Vanilla menu geometry, pulled from the decompilation so every coordinate
+## here is traceable to a `file.cs:line` anchor instead of an invented number.
+## This module is presentation-free: it describes rectangles and layout rules
+## only, so the host test suite can assert them without any RSX or texture.
+
+type
+  Rect* = object
+    x*, y*, w*, h*: int
+
+const
+  ## IClickableMenu statics (IClickableMenu.cs:45-51).
+  BorderWidth* = 40
+  TabYPositionRelativeToMenuY* = -48
+  SpaceToClearTopBorder* = 96
+  SpaceToClearSideBorder* = 16
+
+  ## GameMenu is constructed as 800x600 content plus two borders
+  ## (GameMenu.cs:88-90: `800 + borderWidth * 2` by `600 + borderWidth * 2`),
+  ## which makes the full chrome 880x680.
+  GameMenuContentWidth* = 800
+  GameMenuContentHeight* = 600
+  GameMenuWidth* = GameMenuContentWidth + BorderWidth * 2
+  GameMenuHeight* = GameMenuContentHeight + BorderWidth * 2
+
+  ## Tabs are 64x64 buttons laid out along the top at 64px pitch, one row
+  ## (GameMenu.cs:91-188; `new Rectangle(xPositionOnScreen + 64 + 64 * i, ...)`).
+  TabSize* = 64
+  TabPitch* = 64
+  TabCount* = 9              ## GameMenu.numberOfTabs (GameMenu.cs:79).
+
+  ## Inventory is a 12-column x 3-row grid of 64px cells
+  ## (InventoryMenu.cs:78-85; `64 * (capacity / rows)` wide, `64 * rows + 16`).
+  InventoryColumns* = 12
+  InventoryRows* = 3
+  InventoryCapacity* = InventoryColumns * InventoryRows
+  InventoryCell* = 64
+
+proc contains*(r: Rect, x, y: int): bool =
+  x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
+
+proc centerRect*(screenWidth, screenHeight, w, h: int): Rect =
+  Rect(x: (screenWidth - w) div 2, y: (screenHeight - h) div 2, w: w, h: h)
+
+proc inset*(r: Rect, dx, dy: int): Rect =
+  Rect(x: r.x + dx, y: r.y + dy, w: r.w - 2 * dx, h: r.h - 2 * dy)
+
+proc gameMenuRect*(screenWidth, screenHeight: int): Rect =
+  ## Centered 880x680 shell, exactly as Game1 constructs the GameMenu
+  ## (GameMenu.cs:88-90).
+  centerRect(screenWidth, screenHeight, GameMenuWidth, GameMenuHeight)
+
+proc tabRect*(menu: Rect, index: int): Rect =
+  ## Tab i sits at x = menu.x + 64 + 64*i, y = menu.y - 48 + 64
+  ## (GameMenu.cs:91: `xPositionOnScreen + 64` for i=0, `+ 128` for i=1, ...;
+  ## the `+ 64` in the y term lifts the strip above the content edge).
+  Rect(x: menu.x + TabPitch + TabPitch * index,
+       y: menu.y + TabYPositionRelativeToMenuY + TabSize,
+       w: TabSize, h: TabSize)
+
+proc inventoryOrigin*(page: Rect): Rect =
+  ## The InventoryPage places its grid at the content origin plus the cleared
+  ## top border and side border (InventoryPage.cs:70: `xPositionOnScreen +
+  ## spaceToClearSideBorder + borderWidth`, `yPositionOnScreen +
+  ## spaceToClearTopBorder + borderWidth`).
+  Rect(x: page.x + SpaceToClearSideBorder + BorderWidth,
+       y: page.y + SpaceToClearTopBorder + BorderWidth,
+       w: InventoryColumns * InventoryCell,
+       h: InventoryRows * InventoryCell)
+
+proc inventoryCellRect*(origin: Rect, index: int): Rect =
+  ## InventoryMenu.cs:103: cell j lives at
+  ## `xPosition + j % (capacity / rows) * 64` (horizontalGap 0),
+  ## `yPositionOnScreen + j / (capacity / rows) * (64 + verticalGap)` (gap 0).
+  let col = index mod InventoryColumns
+  let row = index div InventoryColumns
+  Rect(x: origin.x + col * InventoryCell,
+       y: origin.y + row * InventoryCell,
+       w: InventoryCell, h: InventoryCell)

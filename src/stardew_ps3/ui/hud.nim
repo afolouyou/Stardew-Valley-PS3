@@ -1,0 +1,113 @@
+## Vanilla DayTimeMoneyBox geometry and text formatting (DayTimeMoneyBox.cs).
+## Pure presentation math: source rectangles, draw offsets and string builders
+## only, so the host suite can assert clock/dollars formatting and the icon
+## rectangles without any texture or RSX. The actual quad emission lives in
+## ps3_main, which owns slot indices and the command buffer.
+
+import std/[strformat, strutils]
+import ../sim/model
+
+type
+  SrcRect* = tuple[x, y, w, h: int]
+
+const
+  ## Clock face cell and scale (DayTimeMoneyBox.cs:83, drawn 4x at :360).
+  ClockFaceSrc*: SrcRect = (333, 431, 71, 43)
+  ClockScale* = 4
+
+  ## Icons pulled off the same Cursors atlas (DayTimeMoneyBox.cs:389-397).
+  SeasonIconSrc*: SrcRect = (406, 441, 12, 8)   ## + seasonIndex * 8 in y
+  WeatherIconSrc*: SrcRect = (317, 421, 12, 8)  ## + 12 * weatherIcon in x
+
+  ## Money chrome (DayTimeMoneyBox.cs:276) and its dial digits
+  ## (MoneyDial.cs:128-140, numDigits 8, digit pitch 24px, Color.Maroon).
+  MoneyBoxSrc*: SrcRect = (340, 472, 65, 17)
+  MoneyDigitSrc*: SrcRect = (286, 502, 5, 8)
+  MoneyDigitHeight* = 8
+  MoneyDigitPitch* = 24
+  MoneyNumDigits* = 8
+
+  ## Anchors inside the face, in unscaled source pixels, used to centre the
+  ## date and time text (DayTimeMoneyBox.cs:389-390 and :494-497).
+  DateAnchorX* = 333 * 0.5625
+  DateAnchorY* = 431 * 0.1
+  TimeAnchorX* = 333 * 0.55
+  TimeAnchorY* = 431 * 0.31
+
+  ## Text colours (Game1.cs:2256-2257).
+  TextColor* = 0x221122'u32    ## Color(34, 17, 34)
+  TextShadowColor* = 0xCE9C5F'u32  ## Color(206, 156, 95)
+
+  ## Day-name table `_shortDayDisplayName` indexed by `dayOfMonth % 7`
+  ## (Game1.cs:740, :10416-10423; filled from StringsFromCSFiles keys
+  ## Game1.cs.3042..3048). Spring 1 = Monday => index 1, so index 0 is Sunday.
+  ShortDayNames* = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+proc clockOrigin*(screenWidth: int): tuple[x, y: int] =
+  ## updatePosition pins the box to the top-right (DayTimeMoneyBox.cs:543-545:
+  ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`).
+  (screenWidth - 300, 8)
+
+proc shortDayName*(day: int): string =
+  ## shortDayDisplayNameFromDayOfSeason (Game1.cs:10416-10423).
+  if day < 0: "" else: ShortDayNames[day mod 7]
+
+proc formatDate*(day: int): string =
+  ## Default (Latin) branch of the date text (DayTimeMoneyBox.cs:376-383):
+  ## `_lastDayOfMonthString + ". " + dayOfMonth`.
+  shortDayName(day) & ". " & $day
+
+proc formatClock*(timeOfDay: int): string =
+  ## English 12-hour clock text (DayTimeMoneyBox.cs:407-485 default branch).
+  ## `timeOfDay` is HHMM advancing in 10-minute steps, so minutes are always a
+  ## multiple of 10 and the vanilla `_padZeros` quirk (append "0" when
+  ## `timeOfDay % 100 == 0`) yields a two-digit minute field.
+  let hundreds = timeOfDay div 100
+  let minutes = timeOfDay mod 100
+  let hours =
+    if hundreds mod 12 == 0: "12"
+    else: $ (hundreds mod 12)
+  let minuteText = $minutes
+  let pad = if minutes == 0: "0" else: ""
+  let suffix = if timeOfDay < 1200 or timeOfDay >= 2400: "am" else: "pm"
+  hours & ":" & minuteText & pad & " " & suffix
+
+proc seasonIconSrc*(season: int): SrcRect =
+  ## (406, 441 + seasonIndex * 8, 12, 8) (DayTimeMoneyBox.cs:389).
+  (SeasonIconSrc.x, SeasonIconSrc.y + season * 8,
+   SeasonIconSrc.w, SeasonIconSrc.h)
+
+proc weatherIconSrc*(icon: int): SrcRect =
+  ## (317 + 12 * weatherIcon, 421, 12, 8) (DayTimeMoneyBox.cs:397).
+  (WeatherIconSrc.x + 12 * icon, WeatherIconSrc.y,
+   WeatherIconSrc.w, WeatherIconSrc.h)
+
+proc weatherIcon*(isRaining, isStorm: bool): int =
+  ## updateWeatherIcon collapses today's sky to an index (Game1.cs:9059-9099):
+  ## 4 rain, 5 lightning storm, 2 sun. The port tracks `isRaining` and
+  ## `weatherForTomorrow` ("Storm" -> lightning); snow/debris/wedding variants
+  ## need per-day weather state the save does not carry yet.
+  if isStorm: 5
+  elif isRaining: 4
+  else: 2
+
+proc moneyDigitSrc*(digit: int): SrcRect =
+  ## Digit glyph for value d (MoneyDial.cs:128-130): `(286, 502 - d * 8, 5, 8)`.
+  (MoneyDigitSrc.x, MoneyDigitSrc.y - digit * MoneyDigitHeight,
+   MoneyDigitSrc.w, MoneyDigitSrc.h)
+
+proc moneyDigits*(value: int): seq[tuple[digit, xOffset: int]] =
+  ## The decimal digits MoneyDial lays out left-to-right from the dial origin,
+  ## skipping leading zeros but always emitting the final digit
+  ## (MoneyDial.cs:118-134). xOffset is the 24px-per-digit advance.
+  let clamped = max(0, value)
+  var digits: seq[int] = @[]
+  var remaining = clamped
+  while remaining > 0:
+    digits.insert(remaining mod 10, 0)
+    remaining = remaining div 10
+  if digits.len == 0:
+    digits.add 0
+  result = @[]
+  for i in 0 ..< digits.len:
+    result.add (digit: digits[i], xOffset: i * MoneyDigitPitch)
