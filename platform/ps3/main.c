@@ -366,6 +366,7 @@ int main(void)
 
     sdv_audio_update();
 
+    ps3_rsx2d_begin_frame();
     ps3_rsx2d_bind_framebuffer(&framebuffers[current]);
     count = sdv_frame(commands, MAX_COMMANDS);
     if (count < 0)
