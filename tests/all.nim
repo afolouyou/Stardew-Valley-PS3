@@ -3006,6 +3006,17 @@ suite "vanilla clock and money formatting":
     check weatherIcon(false, true) == 5
     check weatherIcon(false, false) == 2
 
+  test "HUD text colours carry an opaque alpha byte":
+    ## Regression guard: the rsx2d BLEND pass drops any command whose alpha
+    ## byte is zero, so an alpha-less TextColor rendered the clock text
+    ## invisible on device. These must stay 0xFF in the high byte.
+    check (TextColor shr 24) == 0xFF
+    check (TextShadowColor shr 24) == 0xFF
+
+  test "dimmed text colour halves RGB but keeps alpha opaque":
+    check dimmedTextColor(0xFF221122'u32) == 0xFF110811'u32
+    check (dimmedTextColor(TextColor) shr 24) == 0xFF
+
 suite "inventory cursor interactions":
   test "primary click picks up and drops a whole stack":
     var inv = initInventory(4)

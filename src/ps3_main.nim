@@ -1726,7 +1726,7 @@ proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint): cint =
   let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
   let timeColor =
     if shouldTimePass(): TextColor
-    else: (TextColor and 0xFEFEFE'u32) shr 1
+    else: dimmedTextColor(TextColor)
   result = uiText(commands, result, maxCommands,
                   cint(timeX + 3), cint(timeY + 3), timeText.cstring,
                   cint(2), TextShadowColor)

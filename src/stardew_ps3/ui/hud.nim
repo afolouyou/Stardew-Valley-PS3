@@ -31,9 +31,12 @@ const
   TimeAnchorX* = 333 * 0.55
   TimeAnchorY* = 431 * 0.31
 
-  ## Text colours (Game1.cs:2256-2257).
-  TextColor* = 0x221122'u32    ## Color(34, 17, 34)
-  TextShadowColor* = 0xCE9C5F'u32  ## Color(206, 156, 95)
+  ## Text colours (Game1.cs:2256-2257). XNA's `new Color(r, g, b)` sets the
+  ## alpha to 255, so these carry an opaque 0xFF alpha byte; the rsx2d BLEND
+  ## pass skips any command whose alpha byte is zero (ps3_rsx2d.c draw loop),
+  ## which made an alpha-less value render the text invisible.
+  TextColor* = 0xFF221122'u32       ## Color(34, 17, 34), A=255
+  TextShadowColor* = 0xFFCE9C5F'u32 ## Color(206, 156, 95), A=255
 
   ## Day-name table `_shortDayDisplayName` indexed by `dayOfMonth % 7`
   ## (Game1.cs:740, :10416-10423; filled from StringsFromCSFiles keys
@@ -108,3 +111,11 @@ proc moneyDigits*(value: int): seq[tuple[digit, xOffset: int]] =
   result = @[]
   for i in 0 ..< digits.len:
     result.add (digit: digits[i], xOffset: i * MoneyDigitPitch)
+
+proc dimmedTextColor*(color: uint32): uint32 =
+  ## Half each RGB channel but keep the alpha opaque, mirroring vanilla's
+  ## `textColor * 0.5f` for the paused clock time (DayTimeMoneyBox.cs:497).
+  ## The per-channel mask (0x00FEFEFE) prevents a raw `shr 1` from bleeding the
+  ## low bit of one channel into the next, and the alpha must be re-asserted
+  ## because the mask clears it (an alpha-0 blend rect is skipped entirely).
+  ((color and 0x00FEFEFE'u32) shr 1) or 0xFF000000'u32
