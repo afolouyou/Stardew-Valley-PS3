@@ -9,7 +9,7 @@ import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/shop_helpers
+import stardew_ps3/ui/[hud, shop_helpers]
 
 type
   LocationKind = enum
@@ -1129,6 +1129,13 @@ proc npcTerrainBonus(tx, ty: int): int =
   ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
   gWorld.map.scheduleTerrainBonus(tx, ty)
 
+proc shouldTimePass(): bool =
+  ## Port of Game1.shouldTimePass (Game1.cs:9277-9310), reduced to the modal
+  ## menus the port actually opens. Any open clickable menu freezes the clock;
+  ## a DialogueBox is an activeClickableMenu in vanilla (Game1.cs:9539), so the
+  ## conversation, shop and crafting page all pause time and NPCs.
+  not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0
+
 proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
   ## runs Character.MovePosition every frame and pulls schedule entries on
@@ -1138,6 +1145,11 @@ proc advanceClockAndTickNpcs() =
   ## owns the pad only if the caller decides so; today every site ticks.
   ## NpcHandle is a distinct int, so equality goes through its underlying value
   ## rather than lifting == onto the nominal type.
+  if not shouldTimePass():
+    # An open menu freezes the clock and the villagers exactly like vanilla:
+    # Game1.cs:6052 gates the time step on shouldTimePass, and
+    # GameLocation.cs:4350-4354 skips NPC update when it returns false.
+    return
   let steps = gClock.advance(FixedStepSeconds)
   if int(gNpcHandle) != -1:
     # Per-frame pixel walk (PathFindController.cs:163 -> Character.cs:822+):
@@ -1634,17 +1646,85 @@ proc seasonTitle(date: GameDate): string =
     of Winter: "Winter"
   season & " " & $date.day & ", Year " & $date.year
 
+proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
+                       maxCommands: cint, slot, texW, texH: int,
+                       dstX, dstY: int, src: SrcRect,
+                       color: uint32, alpha: uint8) =
+  ## Emit one Cursors-atlas sprite at 4x (the DayTimeMoneyBox scale) into the
+  ## command buffer. Reuses emitQuad's UV inset so the point sampler cannot
+  ## bleed into the neighbouring cell.
+  if index >= maxCommands:
+    return
+  emitQuad(commands, int(index), SceneQuad(
+    kind: quadSprite, slot: slot,
+    dstX: dstX, dstY: dstY,
+    dstW: src.w * ClockScale, dstH: src.h * ClockScale,
+    srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
+    texW: texW, texH: texH, color: color, alpha: alpha))
+  inc index
+
 proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   result = count
-  result = uiBlend(commands, result, maxCommands, 12, 12, 400, 70,
-                   0xA0181818'u32)
-  var line = seasonTitle(gWorld.state.date) & "   " & gClock.timeString
-  result = uiText(commands, result, maxCommands, 24, 22, line.cstring, 2,
-                  0xFFFFFFFF'u32)
-  line = "$" & $gWorld.state.farmer.money & "   " &
-    locationName(gLocation)
-  result = uiText(commands, result, maxCommands, 24, 48, line.cstring, 2,
-                  0xFFFFE0A0'u32)
+  # Vanilla DayTimeMoneyBox (DayTimeMoneyBox.cs:337-518): clock face, date,
+  # season/weather icons, time and the money dial, all off the Cursors atlas.
+  # The rotating clock hand needs quad rotation the renderer does not support
+  # yet, so it is omitted for now; the face, date and money are faithful.
+  let cursors = gView.bank[CursorsSlot]
+  let texW = cursors.width
+  let texH = cursors.height
+  if texW > 0 and texH > 0:
+    let (clockX, clockY) = clockOrigin(gScreenWidth)
+    # Clock face (DayTimeMoneyBox.cs:360, 4x).
+    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                     clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
+
+    # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
+    let dateText = formatDate(gWorld.state.date.day)
+    let dateW = uiTextWidth(dateText.cstring, cint(2))
+    let dateH = uiTextHeight(cint(2))
+    let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
+    let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
+    result = uiText(commands, result, maxCommands,
+                    cint(dateX + 3), cint(dateY + 3), dateText.cstring,
+                    cint(2), TextShadowColor)
+    result = uiText(commands, result, maxCommands, cint(dateX), cint(dateY),
+                    dateText.cstring, cint(2), TextColor)
+
+    # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397).
+    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                     clockX + 212, clockY + 68,
+                     seasonIconSrc(ord(gWorld.state.date.season)),
+                     0xFFFFFF'u32, 255)
+    # The save retains today's sky only as isRaining (applyWeatherForNewDay,
+    # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
+    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                     clockX + 116, clockY + 68,
+                     weatherIconSrc(weatherIcon(gWorld.state.isRaining, false)),
+                     0xFFFFFF'u32, 255)
+
+    # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
+    let timeText = formatClock(gClock.timeOfDay)
+    let timeW = uiTextWidth(timeText.cstring, cint(2))
+    let timeH = uiTextHeight(cint(2))
+    let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
+    let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
+    let timeColor =
+      if shouldTimePass(): TextColor
+      else: (TextColor and 0xFEFEFE'u32) shr 1
+    result = uiText(commands, result, maxCommands,
+                    cint(timeX + 3), cint(timeY + 3), timeText.cstring,
+                    cint(2), TextShadowColor)
+    result = uiText(commands, result, maxCommands, cint(timeX), cint(timeY),
+                    timeText.cstring, cint(2), timeColor)
+
+    # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
+    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                     clockX + 28, clockY + 172, MoneyBoxSrc,
+                     0xFFFFFF'u32, 255)
+    for digit in moneyDigits(gWorld.state.farmer.money):
+      emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                       clockX + 68 + digit.xOffset, clockY + 196,
+                       moneyDigitSrc(digit.digit), 0x800000'u32, 255)
 
   if gVolumeHudTicks > 0:
     let master = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)

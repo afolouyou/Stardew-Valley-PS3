@@ -10,12 +10,13 @@ type
     height*: int
     rgba*: seq[uint8]
 
-  TextureBank* = array[9, Texture]
-  ## Nine slots: the original eight (player, crops, four map sheets, dirt,
-  ## buildings/furniture) plus one dedicated to Maps/springobjects so the
-  ## hotbar can draw real item icons instead of colored squares. The RSX
-  ## supports far more textures; nine keeps the Farm scene inside the
-  ## 128 MiB heap with room for NPC portraits and fonts in later waves.
+  TextureBank* = array[15, Texture]
+  ## Fifteen slots (0..14), matching PS3_RSX2D_TEXTURE_SLOTS in the rsx2d
+  ## header. The first nine are the Farm scene (player, crops, four map
+  ## sheets, dirt, buildings/furniture, springobjects); slots 9+ hold UI
+  ## atlases (Cursors, MenuTiles) and later NPC portraits/fonts. Each bound
+  ## texture lives in RSX memory (not the 128 MiB game heap), so the ceiling
+  ## is the 4-bit slot encoding, not resident host memory.
 
 const
   Magic = "SDVTEX1"

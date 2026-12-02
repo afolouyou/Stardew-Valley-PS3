@@ -76,6 +76,11 @@ const
                        ## the bar shows real sprites instead of colored
                        ## squares. Slot 9 keeps the Farm inside the 128 MiB
                        ## heap with room for later NPC portraits/fonts.
+  CursorsSlot* = 9     ## LooseSprites/Cursors.rgba: clock face, icons, menu
+                       ## chrome and money digits (DayTimeMoneyBox.cs:83).
+                       ## Bound on every location so the HUD can draw the
+                       ## vanilla clock regardless of map. Missing art is
+                       ## non-fatal (width 0 skips the quads).
 
 proc bindTexture(bank: var TextureBank, slot: int, path: string): bool =
   if slot < 0 or slot >= bank.len:
@@ -152,6 +157,11 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # it later; failure is non-fatal and falls back to colored squares.
   discard result.bank.bindTexture(ObjectsSlot,
       textureDirectory & "Maps_springobjects.rgba")
+
+  # Fase 0 UI: the Cursors atlas backs the vanilla clock/money HUD. Bound on
+  # every location (not just the farm) so the clock persists across warps.
+  discard result.bank.bindTexture(CursorsSlot,
+      textureDirectory & "LooseSprites_Cursors.rgba")
 
   # Wave 2 NPC draw. Bind the atlas only where npcSlot is usable (non-farm
   # outdoor maps). Missing file leaves width 0; addSprite already skips
