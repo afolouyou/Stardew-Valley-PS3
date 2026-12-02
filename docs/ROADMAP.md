@@ -34,7 +34,8 @@ sobrescritas.
 
 ## Semana 1 — baseline PS3/RPCS3 e integração da UI
 
-**Status:** em andamento desde 2026-12-02 01:20 (quarta-feira).
+**Status:** concluída em 2026-12-02. A baseline PS3/RPCS3 foi aceita; os
+gaps funcionais encontrados no smoke foram transferidos para o próximo ciclo.
 
 **Objetivo:** o estado integrado atual inicia no RPCS3 e permite validar o loop
 já implementado sem depender de artefatos antigos.
@@ -64,6 +65,29 @@ já implementado sem depender de artefatos antigos.
   de save;
 - mudanças de fonte e renderer são commitadas ou explicitamente retiradas do
   escopo, sem artefatos de build usados como prova de validade.
+
+### Resultado
+
+- `nimble test` passou integralmente;
+- release PS3 construiu e linkou com sucesso;
+- o FIFO RSX permaneceu estável no RPCS3: nenhum `Dead FIFO` nem `possible
+  desync` durante FarmHouse, Farm, Town, Bus Stop e SeedShop;
+- a apresentação ficou em aproximadamente 60 FPS após cache da HUD;
+- HUD validada no dispositivo: data/hora visíveis e hora em meia-brilho com
+  crafting aberto;
+- rotas Farm ↔ Bus Stop ↔ Town e Town ↔ SeedShop, crafting e save/reload
+  foram exercitados sem crash.
+
+### Gaps transferidos ao próximo ciclo
+
+- a rota automática para o balcão `Buy General` da SeedShop é bloqueada por
+  colisão runtime inesperada; a loja ainda não foi exercitada no RPCS3;
+- nenhum diálogo foi aberto no smoke dirigido de Town, portanto esse fluxo e
+  sua pausa ainda precisam de validação;
+- o save preserva `FarmHouse` como localização resumida após warps; revisar a
+  derivação/persistência de localização antes de tratá-lo como fiel ao PC;
+- o ciclo de dia, cama/sono, colisão de furniture/árvores, reset de NPCs e
+  persistência completa de clima/RNG continuam no backlog técnico da Catadora.
 
 ### Responsabilidades
 
