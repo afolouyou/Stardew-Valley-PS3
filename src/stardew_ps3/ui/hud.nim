@@ -4,9 +4,6 @@
 ## rectangles without any texture or RSX. The actual quad emission lives in
 ## ps3_main, which owns slot indices and the command buffer.
 
-import std/[strformat, strutils]
-import ../sim/model
-
 type
   SrcRect* = tuple[x, y, w, h: int]
 
