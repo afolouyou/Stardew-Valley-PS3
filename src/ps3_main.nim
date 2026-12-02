@@ -150,6 +150,20 @@ var
   gCraftReady: seq[bool]
   gCraftCursor = 0
   gCraftScroll = 0
+  # Vanilla clock HUD cache (DayTimeMoneyBox). The face, date, time, money dial
+  # and season/weather icons are static between clock ticks / day rollovers /
+  # purchases / season changes, so the command list is rebuilt only when one of
+  # those inputs changes and copied verbatim into the frame buffer otherwise.
+  # The transient overlays (volume, status notice) still draw every frame.
+  gHudCache: seq[Rsx2dCmd]
+  gHudCacheLen = 0
+  gHudCacheValid = false
+  gHudKeyTime = -1
+  gHudKeyDay = -1
+  gHudKeyMoney = -1
+  gHudKeySeason = -1
+  gHudKeyRaining = false
+  gHudKeyPassing = false
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
   gError.cstring
@@ -1663,68 +1677,105 @@ proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
     texW: texW, texH: texH, color: color, alpha: alpha))
   inc index
 
-proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
-  result = count
-  # Vanilla DayTimeMoneyBox (DayTimeMoneyBox.cs:337-518): clock face, date,
-  # season/weather icons, time and the money dial, all off the Cursors atlas.
-  # The rotating clock hand needs quad rotation the renderer does not support
-  # yet, so it is omitted for now; the face, date and money are faithful.
+proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint): cint =
+  ## Build the static clock/money command list starting at index 0. Both the
+  ## per-frame cache and its rebuild feed this. Mirrors DayTimeMoneyBox.cs
+  ## (337-518): face, date, season/weather icons, time and the money dial. The
+  ## rotating clock hand needs quad rotation the renderer does not support yet,
+  ## so it is omitted for now.
+  result = 0
   let cursors = gView.bank[CursorsSlot]
   let texW = cursors.width
   let texH = cursors.height
-  if texW > 0 and texH > 0:
-    let (clockX, clockY) = clockOrigin(gScreenWidth)
-    # Clock face (DayTimeMoneyBox.cs:360, 4x).
-    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                     clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
+  if texW <= 0 or texH <= 0:
+    return
+  let (clockX, clockY) = clockOrigin(gScreenWidth)
+  # Clock face (DayTimeMoneyBox.cs:360, 4x).
+  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                   clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
 
-    # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
-    let dateText = formatDate(gWorld.state.date.day)
-    let dateW = uiTextWidth(dateText.cstring, cint(2))
-    let dateH = uiTextHeight(cint(2))
-    let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
-    let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
-    result = uiText(commands, result, maxCommands,
-                    cint(dateX + 3), cint(dateY + 3), dateText.cstring,
-                    cint(2), TextShadowColor)
-    result = uiText(commands, result, maxCommands, cint(dateX), cint(dateY),
-                    dateText.cstring, cint(2), TextColor)
+  # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
+  let dateText = formatDate(gWorld.state.date.day)
+  let dateW = uiTextWidth(dateText.cstring, cint(2))
+  let dateH = uiTextHeight(cint(2))
+  let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
+  let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
+  result = uiText(commands, result, maxCommands,
+                  cint(dateX + 3), cint(dateY + 3), dateText.cstring,
+                  cint(2), TextShadowColor)
+  result = uiText(commands, result, maxCommands, cint(dateX), cint(dateY),
+                  dateText.cstring, cint(2), TextColor)
 
-    # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397).
-    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                     clockX + 212, clockY + 68,
-                     seasonIconSrc(ord(gWorld.state.date.season)),
-                     0xFFFFFF'u32, 255)
-    # The save retains today's sky only as isRaining (applyWeatherForNewDay,
-    # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
-    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                     clockX + 116, clockY + 68,
-                     weatherIconSrc(weatherIcon(gWorld.state.isRaining, false)),
-                     0xFFFFFF'u32, 255)
+  # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397). The save
+  # retains today's sky only as isRaining (applyWeatherForNewDay,
+  # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
+  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                   clockX + 212, clockY + 68,
+                   seasonIconSrc(ord(gWorld.state.date.season)),
+                   0xFFFFFF'u32, 255)
+  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                   clockX + 116, clockY + 68,
+                   weatherIconSrc(weatherIcon(gWorld.state.isRaining, false)),
+                   0xFFFFFF'u32, 255)
 
-    # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
-    let timeText = formatClock(gClock.timeOfDay)
-    let timeW = uiTextWidth(timeText.cstring, cint(2))
-    let timeH = uiTextHeight(cint(2))
-    let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
-    let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
-    let timeColor =
-      if shouldTimePass(): TextColor
-      else: (TextColor and 0xFEFEFE'u32) shr 1
-    result = uiText(commands, result, maxCommands,
-                    cint(timeX + 3), cint(timeY + 3), timeText.cstring,
-                    cint(2), TextShadowColor)
-    result = uiText(commands, result, maxCommands, cint(timeX), cint(timeY),
-                    timeText.cstring, cint(2), timeColor)
+  # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
+  let timeText = formatClock(gClock.timeOfDay)
+  let timeW = uiTextWidth(timeText.cstring, cint(2))
+  let timeH = uiTextHeight(cint(2))
+  let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
+  let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
+  let timeColor =
+    if shouldTimePass(): TextColor
+    else: (TextColor and 0xFEFEFE'u32) shr 1
+  result = uiText(commands, result, maxCommands,
+                  cint(timeX + 3), cint(timeY + 3), timeText.cstring,
+                  cint(2), TextShadowColor)
+  result = uiText(commands, result, maxCommands, cint(timeX), cint(timeY),
+                  timeText.cstring, cint(2), timeColor)
 
-    # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
+  # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
+  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
+                   clockX + 28, clockY + 172, MoneyBoxSrc,
+                   0xFFFFFF'u32, 255)
+  for digit in moneyDigits(gWorld.state.farmer.money):
     emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                     clockX + 28, clockY + 172, MoneyBoxSrc,
-                     0xFFFFFF'u32, 255)
-    for digit in moneyDigits(gWorld.state.farmer.money):
-      emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                       clockX + 68 + digit.xOffset, clockY + 196,
-                       moneyDigitSrc(digit.digit), 0x800000'u32, 255)
+                     clockX + 68 + digit.xOffset, clockY + 196,
+                     moneyDigitSrc(digit.digit), 0x800000'u32, 255)
+
+proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  result = count
+  # Rebuild the cached clock only when one of its inputs changes, then replay
+  # the cached commands. This removes the per-frame string building and
+  # per-glyph blend emission from the hot path (the clock only visibly changes
+  # on ten-minute ticks, day rollovers, purchases and season changes).
+  let passing = shouldTimePass()
+  let raining = gWorld.state.isRaining
+  let season = ord(gWorld.state.date.season)
+  if not gHudCacheValid or
+     gHudKeyTime != gClock.timeOfDay or
+     gHudKeyDay != gWorld.state.date.day or
+     gHudKeyMoney != gWorld.state.farmer.money or
+     gHudKeySeason != season or
+     gHudKeyRaining != raining or
+     gHudKeyPassing != passing:
+    if gHudCache.len < MaxCommands:
+      gHudCache.setLen(MaxCommands)
+    if gHudCache.len > 0:
+      gHudCacheLen = int(emitClockHud(
+        cast[ptr Rsx2dCmd](addr gHudCache[0]), cint(gHudCache.len)))
+    gHudKeyTime = gClock.timeOfDay
+    gHudKeyDay = gWorld.state.date.day
+    gHudKeyMoney = gWorld.state.farmer.money
+    gHudKeySeason = season
+    gHudKeyRaining = raining
+    gHudKeyPassing = passing
+    gHudCacheValid = true
+  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  for i in 0 ..< gHudCacheLen:
+    if result >= maxCommands:
+      break
+    table[int(result)] = gHudCache[i]
+    inc result
 
   if gVolumeHudTicks > 0:
     let master = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)
