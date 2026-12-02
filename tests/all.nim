@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, resources, rng, shop, weather, world]
-import stardew_ps3/ui/[hud, layout, nav]
+import stardew_ps3/ui/[hud, inventory, layout, nav]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -3005,6 +3005,70 @@ suite "vanilla clock and money formatting":
     check weatherIcon(true, false) == 4
     check weatherIcon(false, true) == 5
     check weatherIcon(false, false) == 2
+
+suite "inventory cursor interactions":
+  test "primary click picks up and drops a whole stack":
+    var inv = initInventory(4)
+    inv.slots[0] = some(initItemStack("Object", "24", stack = 3))
+    var cursor = none(ItemStack)
+    check primaryClick(inv, cursor, 0)
+    check cursor.isSome
+    check cursor.get.stack == 3
+    check inv.slots[0].isNone
+    check primaryClick(inv, cursor, 1)
+    check cursor.isNone
+    check inv.slots[1].isSome
+    check inv.slots[1].get.stack == 3
+
+  test "primary click merges into a matching stack":
+    var inv = initInventory(4)
+    inv.slots[0] = some(initItemStack("Object", "24", stack = 5))
+    var cursor = some(initItemStack("Object", "24", stack = 3))
+    check primaryClick(inv, cursor, 0)
+    check inv.slots[0].get.stack == 8
+    check cursor.isNone
+
+  test "primary click keeps overflow on the cursor":
+    var inv = initInventory(4)
+    inv.slots[0] = some(initItemStack("Object", "24", stack = MaxItemStack - 2))
+    var cursor = some(initItemStack("Object", "24", stack = 5))
+    check primaryClick(inv, cursor, 0)
+    check inv.slots[0].get.stack == MaxItemStack
+    check cursor.isSome
+    check cursor.get.stack == 3
+
+  test "primary click swaps different items":
+    var inv = initInventory(4)
+    inv.slots[0] = some(initItemStack("Object", "24", stack = 2))
+    var cursor = some(initItemStack("Object", "16", stack = 7))
+    check primaryClick(inv, cursor, 0)
+    check inv.slots[0].get.itemId == "16"
+    check inv.slots[0].get.stack == 7
+    check cursor.get.itemId == "24"
+    check cursor.get.stack == 2
+
+  test "secondary click moves one item at a time":
+    var inv = initInventory(4)
+    inv.slots[0] = some(initItemStack("Object", "24", stack = 3))
+    var cursor = none(ItemStack)
+    check secondaryClick(inv, cursor, 0)
+    check inv.slots[0].get.stack == 2
+    check cursor.get.stack == 1
+    check secondaryClick(inv, cursor, 0)
+    check inv.slots[0].get.stack == 3
+    check cursor.isNone
+
+  test "secondary click drops one item into an empty slot":
+    var inv = initInventory(4)
+    var cursor = some(initItemStack("Object", "24", stack = 4))
+    check secondaryClick(inv, cursor, 2)
+    check inv.slots[2].get.stack == 1
+    check cursor.get.stack == 3
+
+  test "clampIndex pins the cursor inside the inventory":
+    var inv = initInventory(4)
+    check clampIndex(inv, -1) == 0
+    check clampIndex(inv, 99) == 3
 
 suite "console entry point compiles":
   test "ps3_main.nim type-checks with the host toolchain":
