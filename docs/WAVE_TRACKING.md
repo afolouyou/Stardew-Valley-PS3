@@ -1,4 +1,9 @@
-# Wave Tracking
+# Wave Tracking (histórico)
+
+> Este documento registra a fase inicial de implementação e não é o plano
+> ativo. O planejamento semanal e os gates atuais estão em
+> [`ROADMAP.md`](ROADMAP.md). O código avançou pelas Waves 1–4 após este
+> registro; consulte o histórico Git para os commits correspondentes.
 
 ## Status Overview
 
@@ -6,9 +11,14 @@
 |------|------|-------|----------|--------|
 | **Foundation** | Git init, baseline, AGENTS.md | — | `main` @ `13e8e0a` | ✅ Done |
 | **Wave 0** | Save compat, RNG, debug gates, QA harness | S, B, Q | merged → `main` @ `e4beea6`, tag `wave0-done` | ✅ Done |
-| **Wave 0.5** | Module splits to unlock parallelism | C ✅, S6 ✅ (3 cuts), U ⏳ | merged → `main` @ `24e290a` | 🔄 In progress |
+| **Wave 0.5** | Module splits to unlock parallelism | C ✅, S6 ✅ (3 cuts), U ✅ | merged → `main` @ `24e290a` | ✅ Done |
+| **Wave 1** | Feel do loop (movement, tools, render, UI foundations) | historical lanes | commits `dea5551`–`1f3588c` | ✅ Implemented |
+| **Wave 2** | NPCs, dialogue, friendship, Town runtime | historical lanes | commits `3865684`–`94afce9` | ✅ Implemented |
+| **Wave 3** | Weather and festival calendar subset | historical lanes | commits `bfe83b5`–`3273965` | ✅ Implemented |
+| **Wave 4** | Crafting, litter/resources, harvest quality | historical lanes | commits `cc60575`–`210bd43` | ✅ Implemented |
+| **UI Phase 0** | HUD, menu layout/navigation, menu pause | UI | commits `ec6a4b7`–`5049144` | ✅ Implemented; PS3 validation pending |
 
-## Wave 0.5 Results
+## Wave 0.5 Results (historical detail)
 
 ### Lane C — world.nim split ✅
 - Commit: `ffba3ef`
@@ -24,7 +34,7 @@
 - Remaining procs that need SaveDocument private state stay in the facade: parseInventory, syncInventory, ensureItemUids, loadFarm, syncCrop, ensureTerrainNodes, loadBuildings, loadFurniture, parseShippingBin, syncShippingBin, syncState orchestration
 - Deferred cut 4 (save_world): shipping-bin and root-scalar sync are tightly coupled to SaveDocument fields; revisit when NPCs/weather/machines add real demand
 - Gates per cut: nimble test green, roundtrip 5/5, soak hash preserved, characterization 14/14
-| **Wave 1** | Feel do loop (movimento, ferramentas, HUD) | M, T, R, U, A, Q | `wave1-lane-*` | ⏳ Pending W0.5 |
+| **Wave 1** | Feel do loop (movimento, ferramentas, HUD) | M, T, R, U, A, Q | historical | ✅ Implemented; see status overview |
 
 ## Wave 0 Details
 

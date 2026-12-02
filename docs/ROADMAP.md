@@ -1,0 +1,129 @@
+# Roadmap operacional
+
+Este é o plano ativo do projeto. O ciclo de trabalho é semanal: uma semana
+termina com um resultado verificável, não apenas com módulos parcialmente
+implementados. O histórico de implementação por Waves está preservado em
+[`WAVE_TRACKING.md`](WAVE_TRACKING.md).
+
+## Regras de planejamento
+
+- Cada objetivo tem escopo fechado, dono e critério de aceite.
+- Toda regra nova de gameplay deve citar a decompilação 1.6.15 (`arquivo.cs:linha`).
+- Mudanças em `sim/` precisam de testes host determinísticos.
+- Uma entrega que toque PS3/RSX só está concluída após build e smoke test no
+  RPCS3; `nimble test` sozinho não substitui esse gate.
+- Há apenas uma device lane: nunca executar builds PS3 concorrentes.
+- O backlog é reavaliado ao fim de cada semana. O próximo objetivo só é
+  comprometido após o gate da semana atual.
+
+## Estado de partida — 2026-12-02
+
+O port já excede o MVP histórico Farm/FarmHouse. O `main` contém, entre outros:
+
+- Farm, FarmHouse, Bus Stop, Town e SeedShop; warps e colisão oriundos do mapa;
+- agricultura, ferramentas, recursos/litter, crafting e comércio;
+- NPCs, schedules, pathfinding, diálogo e amizade;
+- clima data-driven, festivais passivos e diálogo de festival;
+- save XML conservador, RNG compatível e testes host;
+- HUD/UI Fase 0 em commits locais após `origin/main`.
+
+O risco imediato é técnico: a validação PS3 não é uma baseline confiável. O
+trabalho de rewind do FIFO RSX está pendente e há alterações não commitadas de
+investigação de furniture/texture padding. Elas precisam ser revisadas, não
+sobrescritas.
+
+## Semana 1 — baseline PS3/RPCS3 e integração da UI
+
+**Status:** em andamento desde 2026-12-02 01:20 (quarta-feira).
+
+**Objetivo:** o estado integrado atual inicia no RPCS3 e permite validar o loop
+já implementado sem depender de artefatos antigos.
+
+### Entregas
+
+1. Concluir ou descartar justificadamente a correção de FIFO/RSX e eliminar o
+   erro de link `undefined reference to '__sync'`.
+2. Revisar as alterações locais de furniture e padding de textura; manter só
+   mudanças com causa, reprodução e teste definidos.
+3. Criar uma build PS3 serializada a partir do código revisado.
+4. Executar smoke test no RPCS3:
+   - boot e carregamento de save;
+   - Farm, FarmHouse, Bus Stop, Town e SeedShop;
+   - HUD de hora/data/dinheiro;
+   - diálogo, loja e crafting congelam o relógio;
+   - NPCs renderizam, bloqueiam e caminham;
+   - save cria e substitui o arquivo corretamente.
+5. Executar `nimble test` e registrar o resultado, a revisão e o ambiente de
+   validação.
+
+### Critério de aceite
+
+- `nimble test` verde;
+- build PS3 compila e linka;
+- o smoke test acima termina sem crash, corrupção visual crítica ou regressão
+  de save;
+- mudanças de fonte e renderer são commitadas ou explicitamente retiradas do
+  escopo, sem artefatos de build usados como prova de validade.
+
+### Responsabilidades
+
+| Frente | Responsabilidade nesta semana |
+|---|---|
+| Arquitetura | FIFO/RSX, revisão de renderer e suporte à build |
+| UI | apoiar a verificação da UI Fase 0 e corrigir somente regressões encontradas |
+| Catadora | fornecer referências C# para lacunas que bloqueiem o smoke test |
+| UX | definir checklist observável do fluxo de jogador no smoke test |
+| Coordenação | serializar a device lane, integrar e decidir o escopo |
+
+## Semana 2 — loop inicial e UX de controle
+
+**Só inicia se a Semana 1 for aceita.**
+
+**Objetivo:** os primeiros dias são entendíveis e controláveis sem depender de
+teclas de debug.
+
+Escopo a fechar na revisão semanal:
+
+- hotbar/inventário e foco por controle;
+- feedback de item selecionado, stamina e interação inválida;
+- fluxos de dormir, vender, comprar e crafting;
+- consistência de pausa, cancelamento e navegação entre menus.
+
+**Aceite:** um jogador consegue plantar, regar, colher, vender/comprar e dormir
+usando somente o fluxo normal; regras novas têm testes host e smoke test PS3.
+
+## Semana 3 — ciclo de dia e persistência
+
+**Objetivo:** vários dias consecutivos preservam progressão e aplicam as regras
+que o port já modela.
+
+- day-end/day-start, sono e stamina;
+- clima, crescimento de crops, recursos e amizade;
+- save, reload e continuação do estado produzido;
+- cenário determinístico de múltiplos dias nos testes host.
+
+**Aceite:** save/reload após vários dias conserva os campos que o port possui e
+o cenário determinístico reproduz o mesmo resultado.
+
+## Semana 4 — vertical slice seguinte
+
+Escolher **um** recorte após as evidências das semanas 1–3:
+
+1. pesca;
+2. animais e buildings;
+3. festivais ativos/eventos;
+4. novos interiores e localidades.
+
+A escolha deve considerar valor ao jogador, suporte atual de save/renderização,
+pressão de textura/comandos RSX e especificação da Catadora. Não se inicia mais
+de um desses sistemas na mesma semana.
+
+## Backlog conhecido, sem compromisso
+
+- inventories e menus completos;
+- animais, máquinas, baús, furniture interativa;
+- pesca, minas e combate;
+- festivais ativos, cutscenes e eventos;
+- mais locais, interiores e rotas de NPC entre mapas;
+- validação em hardware PS3 real;
+- otimização de memória, slots de textura e orçamento de comandos.
