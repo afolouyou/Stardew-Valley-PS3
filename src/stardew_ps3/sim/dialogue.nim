@@ -29,9 +29,13 @@
 ##   %farm        farm name substitution
 ##   %time        morning (<1200) / afternoon (1200..1700) / evening (>1700)
 ##   ${...}$      gender-switch block: male^female split on ^ or ¦
-## Anything else ($b/$c/$d/$v/$y/$p/$1/$q/$r/$query/${action}) is left intact
-## but not interpreted yet; the renderer shows raw tokens until those systems
-## land, which matches how vanilla degrades unknown keys.
+##   $b           dialogue-continuation marker (Dialogue.cs:34-37); '#', not
+##                '$b', is the page separator, so $b is removed from display
+##   $0..$12      portrait-index mood codes, removed like $h/$s (Dialogue.cs:
+##                1510-1562)
+## Other commands ($c/$d/$v/$y/$p/$1/$q/$r/$query/${action}) still need their
+## engines and stay in the text until those systems land; splitPages omits
+## pages that begin with one so raw command text never reaches the box.
 
 import std/[options, strutils, tables]
 import ./model
@@ -69,6 +73,11 @@ const
   NeutralKey* = "$neutral"
   MorningThreshold = 1200
   AfternoonThreshold = 1700
+  ## grantConversationFriendship (NPC.cs:2923) awards 20 points on the first
+  ## conversation of the day; changeFriendship clamps the total to
+  ## (maxHearts + 1) * 250 - 1 = 2749 for ordinary villagers (Farmer.cs:5589).
+  FirstTalkPoints* = 20
+  MaxFriendshipPoints* = 2749
 
 proc timeBucket(timeOfDay: int): string =
   ## Mirrors Game1.getTimeOfDayName's three-way split used by %time
@@ -91,15 +100,30 @@ proc shortDayName(dayOfMonth: int): string =
     return ""
   names[idx]
 
-proc stripCodes(text: string): string =
-  ## Remove the mood/end markers that vanilla consumes internally before
-  ## rendering (Dialogue.cs:5-17: $h $s $u $l $a $neutral $e). We leave other
-  ## $-prefixed commands untouched because the renderer does not interpret
-  ## them yet; stripping them would hide data from later waves.
+proc stripDisplayCodes*(text: string): string =
+  ## Remove the control codes vanilla consumes before rendering: the mood/end
+  ## markers (Dialogue.cs:5-28: $h $s $u $l $a $neutral $e), the numeric
+  ## portrait indices ($0..$12, Dialogue.cs:1555-1562), the continuation marker
+  ## $b (Dialogue.cs:34-37) and the %noturn display directive
+  ## (Dialogue.cs:1497-1502). The page separator '#' stays intact for
+  ## splitPages; '$b' never splits a page by itself, it only flags the last
+  ## page as continued on the next screen. Other $-commands remain deferred.
   result = text
-  for code in ["$h", "$s", "$u", "$l", "$a", "$neutral", "$e"]:
+  for code in ["$neutral", "$h", "$s", "$u", "$l", "$a", "$e", "$b",
+               "%noturn"]:
     result = result.replace(code, "")
-  result = result.strip
+  # Drop any remaining '$' + digits run (portrait index).
+  var cleaned = ""
+  var i = 0
+  while i < result.len:
+    if result[i] == '$' and i + 1 < result.len and result[i + 1] in {'0'..'9'}:
+      inc i
+      while i < result.len and result[i] in {'0'..'9'}:
+        inc i
+    else:
+      cleaned.add result[i]
+      inc i
+  result = cleaned.strip
 
 proc applyGenderBlock(raw: string, female: bool): string =
   ## Dialogue.cs:48-51 marks a gendered block as ${male^female}$. Split on ^
@@ -143,6 +167,17 @@ proc pickCandidate(candidates: seq[string], daysPlayed: uint32): string =
     return candidates[0].strip
   candidates[int(daysPlayed div 7) mod candidates.len].strip
 
+proc decorateLine*(raw: string, ctx: DialogueContext): string =
+  ## Turn one raw dialogue page/line into display text: choose the gendered
+  ## half first so the chosen words participate in token substitution
+  ## (Dialogue.cs:1197-1210), then expand %/@ tokens, then strip the control
+  ## codes last so $neutral inside a candidate survives selection. Shared by
+  ## the daily resolver and the festival rows so both render alike.
+  let gendered = applyGenderBlock(raw, ctx.female)
+  let substituted = substituteTokens(gendered, ctx.playerName, ctx.farmName,
+                                     timeBucket(ctx.timeOfDay))
+  stripDisplayCodes(substituted)
+
 proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
                   dayOfMonth: int,
                   rainyLines: Table[string, string] = initTable[string, string]()
@@ -175,18 +210,6 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # burns this NextDouble before the rainy roll, and keeping it preserves the
   # draw order (and therefore the rainy roll's outcome) against the PC.
   discard rng.nextDouble()
-
-  # Post-processing shared by every branch that returns early (the rainy
-  # override below) or falls out of the ladder at the bottom: gender block
-  # first so the chosen half participates in token substitution, then %tokens,
-  # then strip mood codes last so $neutral inside a candidate survives
-  # selection.
-  proc finish(raw: string): string =
-    let gendered = applyGenderBlock(raw, ctx.female)
-    let substituted = substituteTokens(gendered, ctx.playerName,
-                                       ctx.farmName,
-                                       timeBucket(ctx.timeOfDay))
-    stripCodes(substituted)
 
   # Each lookup may hold a "||" candidate list chosen by the day-seeded RNG.
   proc tryKey(key: string): Option[string] =
@@ -222,7 +245,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
       let parts = rainyLines[ctx.npcName].split("||")
       let picked = pickCandidate(parts, ctx.daysPlayed)
       if picked.len > 0:
-        return some(finish(picked))
+        return some(decorateLine(picked, ctx))
 
   # Empty-dictionary guard, positioned after the rainy override on purpose:
   # with no regular rows AND no rain line there is nothing to say, so callers
@@ -302,4 +325,31 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # Shared post-processing: gender block first so the chosen half participates
   # in token substitution, then %tokens, then strip mood codes last so $neutral
   # inside a candidate survives selection.
-  some(finish(found.get))
+  some(decorateLine(found.get, ctx))
+
+proc splitPages*(text: string): seq[string] =
+  ## Split a resolved display line on '#' into the pages the DialogueBox shows
+  ## one at a time (Dialogue.parseDialogueString, Dialogue.cs:597 Split('#')). A
+  ## page of fewer than two characters is dropped (Dialogue.cs:601-603), which
+  ## also discards the empty segment "#$b#" leaves between its separators once
+  ## stripDisplayCodes has removed the continuation marker. Pages that begin
+  ## with '$' are command pages ($c/$d/$k/$p/$q/$r/$query/$y), never text;
+  ## vanilla executes their side effects instead of displaying them. Their
+  ## engines are deferred here, so the command page is omitted rather than
+  ## leaked as raw text; following text pages still render.
+  result = @[]
+  for page in text.split('#'):
+    let trimmed = page.strip
+    if trimmed.len >= 2 and trimmed[0] != '$':
+      result.add trimmed
+
+proc conversationFriendship*(current: FriendshipState): FriendshipState =
+  ## grantConversationFriendship (NPC.cs:2923-2937): award FirstTalkPoints and
+  ## set TalkedToToday on the first conversation of the day, clamped to
+  ## MaxFriendshipPoints (Farmer.cs:5589). A later conversation the same day
+  ## returns the state unchanged, so the greeting repeats without extra points.
+  if current.talkedToToday:
+    return current
+  result = current
+  result.points = min(current.points + FirstTalkPoints, MaxFriendshipPoints)
+  result.talkedToToday = true
