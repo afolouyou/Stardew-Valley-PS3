@@ -1320,7 +1320,8 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     let dialogueTarget = frontTile(int(gWorld.state.farmer.positionX),
                                    int(gWorld.state.farmer.positionY),
                                    gWorld.facing)
-    let npcIndex = npcAtTile(gNpcHandle, dialogueTarget.x, dialogueTarget.y)
+    let npcIndex = npcAtTile(gNpcHandle, gWorld.map.name,
+                             dialogueTarget.x, dialogueTarget.y)
     if npcIndex >= 0:
       talkToNpc(npcIndex)
       return
@@ -1599,7 +1600,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # content/npc); an empty registry returns false for every tile, matching
     # pre-Wave-2 behavior exactly.
     gWorld.npcBlocker = proc(tx, ty: int): bool =
-      npcBlocksTile(gNpcHandle, tx, ty)
+      npcBlocksTile(gNpcHandle, gWorld.map.name, tx, ty)
     gWorld.state.farmer.positionX = float32(spawn.x)
     gWorld.state.farmer.positionY = float32(spawn.y)
     if debugShipping or debugDoor or debugTownPierre:

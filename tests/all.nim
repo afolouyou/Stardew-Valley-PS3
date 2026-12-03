@@ -542,6 +542,14 @@ suite "npc location blockers and day reset":
     # player's location to avoid cross-map aliasing.
     check runtime.npcBlocksTile(6, 22)
 
+  test "tile lookup is scoped to the NPC's location":
+    let chars = loadCharactersJson(parseJson(npcLocationFixture))
+    var runtime = newNpcRuntime()
+    runtime.spawnCharacters(chars, Summer)
+    check runtime.npcAtTile("Town", 6, 22) == 0
+    check runtime.npcAtTile("SeedShop", 6, 22) == 1
+    check runtime.npcAtTile("Farm", 6, 22) == -1
+
   test "day rollover rewinds schedules instead of freezing":
     let chars = loadCharactersJson(parseJson(npcLocationFixture))
     var runtime = newNpcRuntime()

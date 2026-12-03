@@ -200,6 +200,13 @@ proc npcAtTile*(handle: NpcHandle, tx, ty: int): int =
       return i
   -1
 
+proc npcAtTile*(handle: NpcHandle, location: string, tx, ty: int): int =
+  ## Location-aware variant used by the dialogue trigger. The flat overload
+  ## above scans every entity, so a Town NPC at (x,y) would answer a lookup
+  ## on the SeedShop floor at the same tile.
+  let runtime = resolve(handle)
+  if runtime.isNil: -1 else: runtime.npcAtTile(location, tx, ty)
+
 proc npcDepthBias*(): float64 =
   ## Fractional y-sort offset applied to NPC quads so they interleave with
   ## crops/furniture correctly (between CropBias 0.0032 and FurnitureBias

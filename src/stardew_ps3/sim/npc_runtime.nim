@@ -124,6 +124,15 @@ proc npcBlocksTile*(runtime: NpcRuntime, location: string,
                     tx, ty: int): bool =
   runtime.npcBlocking(location, tx, ty).isSome
 
+proc npcAtTile*(runtime: NpcRuntime, location: string,
+                tx, ty: int): int =
+  ## Spawn-order index of the NPC standing on (tx, ty) in `location`, or -1.
+  ## Same location scoping as npcBlocking(location): tile coordinates alias
+  ## across maps, so a Town NPC at (6,22) must not answer for SeedShop's
+  ## (6,22). The dialogue trigger reads this index.
+  runtime.locationTileIndex.getOrDefault(
+    locationTileKey(location, tx, ty), -1)
+
 proc updateAll*(runtime: NpcRuntime,
                 mapIsPassable: proc(tx, ty: int): bool,
                 currentTime: int,
