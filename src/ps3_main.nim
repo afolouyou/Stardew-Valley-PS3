@@ -9,7 +9,7 @@ import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[hud, shop_helpers]
+import stardew_ps3/ui/[dialogue, hud, shop_helpers]
 
 type
   LocationKind = enum
@@ -136,9 +136,17 @@ var
   # frame-counted reveal driven off the same 60 Hz fixed step so typing speed
   # is framerate-independent. The resolved line lives here until the box closes,
   # at which point it resets to "" and gDialogueNpcIndex returns to -1.
-  gDialogueText = ""
   gDialogueCharsShown = 0
   gDialogueTypingTicks = 0
+  # The decorated line split into '#' pages (Dialogue.cs:597), then wrapped and
+  # subdivided so no page overflows the box. Each page is a list of pre-wrapped
+  # lines; gDialoguePageLines is the page being revealed and gDialoguePageChars
+  # its flat length (each newline counts as one character). tickDialogueInput
+  # advances gDialoguePageIndex on Cross until the last page dismisses the box.
+  gDialoguePages: seq[seq[string]] = @[]
+  gDialoguePageIndex = 0
+  gDialoguePageLines: seq[string] = @[]
+  gDialoguePageChars = 0
   gShopQuantity = 1
   # Wave 4 crafting menu. gCraftRecipes mirrors CraftingPage.GetRecipesToDisplay
   # (known recipes in Data/CraftingRecipes order); gCraftReady caches the
@@ -415,76 +423,35 @@ proc showActionNotice(message: string) =
 
 # --- social core ---------------------------------------------------------------
 #
-# NPC.checkAction's first-conversation-of-the-day grant: grantConversationFriendship
-# awards 20 points when talkedToToday is false and then sets it true
-# (NPC.cs:2923-2937; call-sites in checkAction at :2766/:2807;
-# Farmer.talkToFriend is the second path, Farmer.cs:5639).
-# Farmer.changeFriendship clamps the total to (maxHearts + 1) * 250 - 1
-# (Farmer.cs:5589), with maxHearts = 10 for ordinary villagers so the ceiling is
-# 2749. The port has no DialogueBox render yet, so talking is a one-shot
-# interaction that persists friendship and shows a notice instead of opening a
-# modal; the input-routing seam (gDialogueNpcIndex) exists for when the text box
-# lands.
-const
-  FirstTalkPoints* = 20          # NPC.cs:2923 grantConversationFriendship default
-  MaxFriendshipPoints* = 2749    # (10 hearts + 1) * 250 - 1, Farmer.cs:5589
+# NPC.checkAction's first-conversation-of-the-day grant lives in
+# sim/dialogue.conversationFriendship (grantConversationFriendship,
+# NPC.cs:2923-2937; Farmer.changeFriendship clamps the total, Farmer.cs:5589).
+# talkToNpc below applies it and then opens the modal, so a repeat conversation
+# the same day still shows the line but awards no extra points.
+
+proc openDialogueLine(line: string): bool
 
 proc talkToNpc(index: int) =
-  ## Apply the daily first-talk friendship grant for the villager at spawn index
-  ## `index`, mark TalkedToToday, and surface a HUD notice naming them. Repeats
-  ## on the same day are no-ops beyond the greeting, matching vanilla gating on
-  ## talkedToToday rather than awarding points every press.
+  ## Grant the daily first-talk friendship bonus and open the speech modal for
+  ## the villager at spawn index `index`. The grant fires only once per day
+  ## (sim/dialogue.conversationFriendship); a later conversation the same day
+  ## reopens the dialogue and repeats the line without extra points.
   if int(gNpcHandle) == -1:
     return
   let name = npcName(gNpcHandle, index)
   if name.len == 0:
     return
   playSfx(sfxSelect)
-  # Read the existing entry (or defaults) without mutating a copy in place:
-  # Table[string, T] stores values, so getOrDefault returns an immutable snapshot.
-  # Build a fresh FriendshipState and assign it once to satisfy both the lazy-
-  # create path (Game1.cs:7349-7351) and the point-grant update.
-  let hadEntry = gWorld.state.friendships.hasKey(name)
+  # Table[string, T] stores values, so getOrDefault returns an immutable
+  # snapshot. conversationFriendship returns a fresh state (granted or not) and
+  # we assign it back once, covering both the lazy-create path (Game1.cs:7349-7351)
+  # and the point-grant update.
   let old = gWorld.state.friendships.getOrDefault(name)
-  if hadEntry and old.talkedToToday:
-    showActionNotice(name & " already spoke today")
-    return
-  let newPoints = min(old.points + FirstTalkPoints, MaxFriendshipPoints)
-  let updated = FriendshipState(
-    points: newPoints,
-    giftsThisWeek: old.giftsThisWeek,
-    giftsToday: old.giftsToday,
-    talkedToToday: true,
-    status: old.status
-  )
+  let updated = conversationFriendship(old)
   gWorld.state.friendships[name] = updated
-  # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
-  # dumped payload carries a row for this villager, serve it through the same
-  # modal instead of the ordinary daily line. This closes step 1 of
-  # loadCurrentDialogue's deferred special-context branch without pretending
-  # the event engine exists -- vanilla pulls these rows from Data/Festivals/<id>
-  # via TryGetFestivalDialogueForYear(actor.Name [+ _roommate|_spouse]) with a
-  # modular year-suffix walk (Event.cs:4401-4443); festivalLineFor reproduces
-  # both. Unlike the weather gate, which forecasts TOMORROW (LocationWeather.cs:
-  # 158-160), conversation happens during the live festival, so we look up
-  # today's date. The friendship grant above still fires exactly like vanilla,
-  # which awards points normally on festival days; only the text changes.
-  # None-result falls straight through to the daily resolver untouched.
-  var festivalLine = none(string)
-  let todayFest = festivalOn(gFestivals, gWorld.state.date)
-  if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
-    festivalLine = festivalLineFor(todayFest.get, name,
-                                   gWorld.state.date.year, false)
-  if festivalLine.isSome:
-    gDialogueText = festivalLine.get
-    gDialogueCharsShown = 0
-    gDialogueTypingTicks = 0
-    gDialogueNpcIndex = index
-    return
-  # Resolve today's line through sim/dialogue so the modal shows real text
-  # instead of a bare greeting notice. Falls back to the notice when the table
-  # has no entry for this NPC or resolveLine returns none, preserving the
-  # pre-modal behavior for NPCs whose dialogue has not been authored yet.
+  # Build the display context before choosing the source row: festival rows
+  # bypass resolveLine, but still need the same gender/token/code pass
+  # (decorateLine) so neither path leaks a raw %token or mood code.
   let ctx = DialogueContext(
     playerName: gWorld.state.farmer.name,
     farmName: gWorld.state.farmer.farmName,
@@ -511,15 +478,39 @@ proc talkToNpc(index: int) =
     npcName: name,
     rainy: gWorld.state.isRaining,
     uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
+  # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
+  # dumped payload carries a row for this villager, serve it through the same
+  # modal instead of the ordinary daily line. This closes step 1 of
+  # loadCurrentDialogue's deferred special-context branch without pretending
+  # the event engine exists -- vanilla pulls these rows from Data/Festivals/<id>
+  # via TryGetFestivalDialogueForYear(actor.Name [+ _roommate|_spouse]) with a
+  # modular year-suffix walk (Event.cs:4401-4443); festivalLineFor reproduces
+  # both. Unlike the weather gate, which forecasts TOMORROW (LocationWeather.cs:
+  # 158-160), conversation happens during the live festival, so we look up
+  # today's date. The friendship grant above still fires exactly like vanilla,
+  # which awards points normally on festival days; only the text changes.
+  # None-result falls straight through to the daily resolver untouched.
+  var festivalLine = none(string)
+  let todayFest = festivalOn(gFestivals, gWorld.state.date)
+  if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
+    festivalLine = festivalLineFor(todayFest.get, name,
+                                   gWorld.state.date.year, false)
+  if festivalLine.isSome:
+    if openDialogueLine(decorateLine(festivalLine.get, ctx)):
+      gDialogueNpcIndex = index
+    else:
+      showActionNotice("Spoke with " & name)
+    return
+  # Resolve today's line through sim/dialogue so the modal shows real text
+  # instead of a bare greeting notice. Falls back to the notice when the table
+  # has no entry for this NPC or resolveLine returns none, preserving the
+  # pre-modal behavior for NPCs whose dialogue has not been authored yet.
   let resolved = resolveLine(gDialogues.getOrDefault(name), ctx,
                              gWorld.state.date.day, gRainyLines)
-  if resolved.isSome:
-    gDialogueText = resolved.get
-    gDialogueCharsShown = 0
-    gDialogueTypingTicks = 0
+  if resolved.isSome and openDialogueLine(resolved.get):
+    gDialogueNpcIndex = index
   else:
     showActionNotice("Spoke with " & name)
-  gDialogueNpcIndex = index
 
 proc makeWeatherContext(): WeatherContext =
   ## Everything sim/weather's evaluator needs from the live world. daysPlayed
@@ -937,25 +928,64 @@ const
   DialogueTypingFramesPerChar = 2 ## ~33 ms per glyph at 60 Hz, close to
                                   ## Menus/DialogueBox.cs characterDelay.
   DialoguePanelW = 760
-  DialoguePanelH = 180
+  DialoguePanelMinH = 180
+  DialoguePanelMaxH = 360
+  DialoguePanelBottom = 40
   DialoguePadX = 28
   DialogueLineH = 34
   DialogueHeaderH = 40
+  DialogueHintH = 44
+  DialogueInnerW = DialoguePanelW - DialoguePadX * 2
+  ## A paginated page may use at most the lines that fit in the tallest box.
+  ## (360 - 40 header - 44 hint) / 34 = 8 lines.
+  DialogueMaxLines =
+    (DialoguePanelMaxH - DialogueHeaderH - DialogueHintH) div DialogueLineH
+
+proc dialogueMeasure(s: string): int =
+  ## Font width for dialogue text at scale 2, injected into ui/dialogue.wrapText
+  ## so the pure wrapper stays free of the ps3_rsx2d_ui ABI. A plain proc (no
+  ## captures) so passing it does not allocate a closure per frame.
+  int(uiTextWidth(s.cstring, cint(2)))
+
+proc openDialogueLine(line: string): bool =
+  ## Populate the modal from a decorated display line. The line is split into
+  ## '#' pages (Dialogue.cs:597), then each page is wrapped and subdivided so
+  ## it fits the box; a long page becomes several Cross-advanced pages instead
+  ## of overflowing. Returns false when there is nothing to show, letting the
+  ## caller fall back to the HUD notice rather than opening an empty box.
+  gDialoguePages = paginatePages(splitPages(line), DialogueInnerW,
+                                 DialogueMaxLines, dialogueMeasure)
+  gDialoguePageIndex = 0
+  gDialogueCharsShown = 0
+  gDialogueTypingTicks = 0
+  if gDialoguePages.len == 0:
+    gDialoguePageLines = @[]
+    gDialoguePageChars = 0
+    return false
+  gDialoguePageLines = gDialoguePages[0]
+  gDialoguePageChars = pageLength(gDialoguePageLines)
+  true
 
 proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   ## Modal NPC speech box. No portrait atlas yet (Wave 2 social core ships text
   ## only), so the header carries the speaker name where vanilla draws a face.
   ## Text is revealed one character per DialogueTypingFramesPerChar ticks via
   ## tickDialogueInput; until fully shown Cross fast-forwards, afterwards it
-  ## dismisses. Geometry follows the same explicit-cint discipline as
-  ## drawShopMenu so std/tables' selective import cannot bite us here.
+  ## advances to the next page or dismisses the box. Geometry follows the same
+  ## explicit-cint discipline as drawShopMenu so std/tables' selective import
+  ## cannot bite us here.
   result = count
-  if gDialogueText.len == 0:
+  if gDialoguePageLines.len == 0:
     return
   let panelW = cint(DialoguePanelW)
-  let panelH = cint(DialoguePanelH)
+  # Size the box to the full page, not the revealed prefix, so it does not
+  # jump while typing. paginatePages already capped the page to DialogueMaxLines,
+  # so the computed height always fits between the min and max.
+  let neededH = DialogueHeaderH +
+                gDialoguePageLines.len * DialogueLineH + DialogueHintH
+  let panelH = cint(clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH))
   let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint(gScreenHeight - int(panelH) - 40)
+  let py = cint(max(8, gScreenHeight - int(panelH) - DialoguePanelBottom))
   # Panel body + gold border strips, matching the shop chrome palette.
   result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
                    0xE0201810'u32)
@@ -971,54 +1001,64 @@ proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   if speaker.len > 0:
     result = uiText(commands, result, maxCommands, px + cint(DialoguePadX),
                     py + cint(10), speaker.cstring, cint(2), 0xFFFFE0A0'u32)
-  # Body text, wrapped by simple word-splitting into lines that fit the panel.
-  # We reveal up to gDialogueCharsShown glyphs across those lines; anything past
-  # the visible window scrolls off (vanilla paginates similarly).
-  let shown = min(gDialogueCharsShown, gDialogueText.len)
-  let body = gDialogueText[0 ..< shown]
-  var line = ""
+  # Body text: paginatePages pre-wrapped the page, so the typewriter only
+  # reveals whole lines plus a prefix of the line it is currently typing. That
+  # keeps the line breaks stable and avoids re-wrapping every frame; only the
+  # partially revealed line allocates a substring.
+  var remaining = min(gDialogueCharsShown, gDialoguePageChars)
   var y = py + cint(DialogueHeaderH)
-  let innerW = int(panelW) - DialoguePadX * 2
-  for wordTok in body.splitWhitespace:
-    let candidate = if line.len == 0: wordTok else: line & " " & wordTok
-    if uiTextWidth(candidate.cstring, cint(2)) <= cint(innerW):
-      line = candidate
-    else:
-      if line.len > 0:
-        result = uiText(commands, result, maxCommands,
-                        px + cint(DialoguePadX), y, line.cstring, cint(2),
-                        0xFFFFFFFF'u32)
-        y += cint(DialogueLineH)
-      line = wordTok
-  if line.len > 0:
+  for line in gDialoguePageLines:
+    if remaining <= 0:
+      break
+    let visible = min(line.len, remaining)
+    let text = if visible >= line.len: line else: line[0 ..< visible]
     result = uiText(commands, result, maxCommands,
-                    px + cint(DialoguePadX), y, line.cstring, cint(2),
+                    px + cint(DialoguePadX), y, text.cstring, cint(2),
                     0xFFFFFFFF'u32)
-  # Advance hint appears once every glyph is on screen.
-  if shown >= gDialogueText.len:
+    remaining -= line.len + 1
+    y += cint(DialogueLineH)
+  # Advance hint appears once every glyph is on screen; show the page counter
+  # when the line split into more than one page.
+  if gDialogueCharsShown >= gDialoguePageChars:
+    let hint =
+      if gDialoguePages.len > 1:
+        $(gDialoguePageIndex + 1) & "/" & $gDialoguePages.len & "  Cross >>"
+      else:
+        "Cross >>"
     result = uiText(commands, result, maxCommands,
-                    px + panelW - cint(120), py + panelH - cint(32),
-                    "Cross >>".cstring, cint(1), 0xFFB0A898'u32)
+                    px + panelW - cint(160), py + panelH - cint(32),
+                    hint.cstring, cint(1), 0xFFB0A898'u32)
 
 proc tickDialogueInput(use: bool) =
-  ## Drives the typewriter reveal and dismissal. Called from tick() whenever
-  ## gDialogueNpcIndex >= 0; owns the pad exclusively while a conversation is
-  ## open so movement/tool-use never leak through underneath.
+  ## Drives the typewriter reveal, page advance and dismissal. Called from
+  ## tick() whenever gDialogueNpcIndex >= 0; owns the pad exclusively while a
+  ## conversation is open so movement/tool-use never leak through underneath.
   inc gDialogueTypingTicks
   if gDialogueTypingTicks >= DialogueTypingFramesPerChar:
     gDialogueTypingTicks = 0
-    if gDialogueCharsShown < gDialogueText.len:
+    if gDialogueCharsShown < gDialoguePageChars:
       inc gDialogueCharsShown
   if use:
-    if gDialogueCharsShown < gDialogueText.len:
+    if gDialogueCharsShown < gDialoguePageChars:
       # Fast-forward: dump the rest immediately, mirroring vanilla's behaviour
       # where pressing the action button during typing reveals the full page.
-      gDialogueCharsShown = gDialogueText.len
-    else:
-      # Dismiss: reset modal state so the next talk re-resolves a fresh line.
-      gDialogueText = ""
+      gDialogueCharsShown = gDialoguePageChars
+    elif gDialoguePageIndex + 1 < gDialoguePages.len:
+      # Advance to the next page, retyping it from the top.
+      inc gDialoguePageIndex
+      gDialoguePageLines = gDialoguePages[gDialoguePageIndex]
+      gDialoguePageChars = pageLength(gDialoguePageLines)
       gDialogueCharsShown = 0
       gDialogueTypingTicks = 0
+      playSfx(sfxSelect)
+    else:
+      # Last page: dismiss and reset so the next talk re-resolves a fresh line.
+      gDialoguePageLines = @[]
+      gDialoguePageChars = 0
+      gDialogueCharsShown = 0
+      gDialogueTypingTicks = 0
+      gDialoguePages = @[]
+      gDialoguePageIndex = 0
       gDialogueNpcIndex = -1
       playSfx(sfxSelect)
 
@@ -1194,9 +1234,12 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # Start still quits at the C shim, so Triangle (advanceDay) doubles as a
     # hard close for debugging without waiting for the typewriter to finish.
     if advanceDay:
-      gDialogueText = ""
+      gDialoguePageLines = @[]
+      gDialoguePageChars = 0
       gDialogueCharsShown = 0
       gDialogueTypingTicks = 0
+      gDialoguePages = @[]
+      gDialoguePageIndex = 0
       gDialogueNpcIndex = -1
       return
     tickDialogueInput(use)
