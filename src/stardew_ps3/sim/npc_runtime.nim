@@ -28,6 +28,16 @@ type
     ## after every schedule tick so lookups stay O(1) without scanning the
     ## whole list per frame. Keys are packed (ty shl 16) or tx like pathfind.
     tileIndex*: Table[int, int]
+    ## Same mapping, additionally keyed by the entity's current location.
+    ## Tile coordinates alias across maps (a Town NPC at 6,22 must not block
+    ## the SeedShop floor), so location-aware collision queries go through
+    ## this index instead of the flat one.
+    locationTileIndex*: Table[string, int]
+    ## Schedule inputs kept so a new day can reset every NPC to its first
+    ## entry without asking the caller to reload characters.json.
+    characters*: seq[npcdoc.CharacterData]
+    season*: Season
+    lastUpdateTime*: int
 
 const
   NpcDepthBias* = 0.0024   ## ~24 px / 10000, between CropBias (0.0032) and
@@ -38,17 +48,26 @@ const
 proc packTile(x, y: int): int =
   (y shl 16) or x
 
+proc locationTileKey(location: string, x, y: int): string =
+  location & ":" & $packTile(x, y)
+
 proc rebuildTileIndex(runtime: NpcRuntime) =
   runtime.tileIndex.clear()
+  runtime.locationTileIndex.clear()
   for i, entity in runtime.entities:
     if not entity.finished:
       runtime.tileIndex[packTile(entity.standingTileX,
                                  entity.standingTileY)] = i
+      runtime.locationTileIndex[locationTileKey(entity.locationName,
+                                                entity.standingTileX,
+                                                entity.standingTileY)] = i
 
 proc newNpcRuntime*(): NpcRuntime =
   new(result)
   result.entities = @[]
   result.tileIndex = initTable[int, int]()
+  result.locationTileIndex = initTable[string, int]()
+  result.lastUpdateTime = -1
 
 proc spawnCharacters*(runtime: NpcRuntime,
                       characters: seq[npcdoc.CharacterData],
@@ -58,6 +77,9 @@ proc spawnCharacters*(runtime: NpcRuntime,
   ## are skipped: their sprites are not staged and their schedules reference
   ## unimplemented maps (Mountain, Forest, Beach), so spawning them would put
   ## invisible blockers around the farm.
+  runtime.characters = characters
+  runtime.season = season
+  runtime.lastUpdateTime = -1
   runtime.entities.setLen(0)
   for character in characters:
     if character.homeLocation != "Town":
@@ -85,8 +107,22 @@ proc npcBlocking*(runtime: NpcRuntime, tx, ty: int): Option[NpcEntity] =
     return none(NpcEntity)
   npcAt(runtime, found)
 
+proc npcBlocking*(runtime: NpcRuntime, location: string,
+                  tx, ty: int): Option[NpcEntity] =
+  ## Location-aware variant. Tile coordinates alias across maps, so the flat
+  ## index must never be used while the player is outside the NPC's map.
+  let found = runtime.locationTileIndex.getOrDefault(
+    locationTileKey(location, tx, ty), -1)
+  if found < 0:
+    return none(NpcEntity)
+  npcAt(runtime, found)
+
 proc npcBlocksTile*(runtime: NpcRuntime, tx, ty: int): bool =
   runtime.npcBlocking(tx, ty).isSome
+
+proc npcBlocksTile*(runtime: NpcRuntime, location: string,
+                    tx, ty: int): bool =
+  runtime.npcBlocking(location, tx, ty).isSome
 
 proc updateAll*(runtime: NpcRuntime,
                 mapIsPassable: proc(tx, ty: int): bool,
@@ -98,6 +134,13 @@ proc updateAll*(runtime: NpcRuntime,
   ## `tileBonus` threads the map's terrain preference into each route search
   ## (PathFindController.cs:539-548); nil keeps ties broken by Manhattan
   ## order alone.
+  ##
+  ## A backwards clock step is the new-day reset (the clock jumps from 2600
+  ## back to 600). Without rewinding the schedules here every NPC stays
+  ## finished after the first sleep and the town freezes.
+  if runtime.lastUpdateTime >= 0 and currentTime < runtime.lastUpdateTime:
+    runtime.spawnCharacters(runtime.characters, runtime.season)
+  runtime.lastUpdateTime = currentTime
   for entity in runtime.entities.mitems:
     updateNpc(entity, mapIsPassable, currentTime, tileBonus)
   runtime.rebuildTileIndex()

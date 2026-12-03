@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
-import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, resources, rng, shop, weather, world]
+import stardew_ps3/content/[actions, data, map, npc, warps]
+import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
 import stardew_ps3/ui/[hud, inventory, layout, nav]
 
 suite "fixed simulation clock":
@@ -521,6 +521,37 @@ suite "npc schedule passability":
     check map.layerTileProperty("Back", 5, 2, "Type") == "Stone"
     check map.scheduleTerrainBonus(5, 2) == -7
     check map.scheduleTerrainBonus(-1, -1) == 0
+
+suite "npc location blockers and day reset":
+  const npcLocationFixture = """[
+    {"name":"Townie","displayName":"Townie","homeLocation":"Town",
+     "schedules":{"summer":"600 Town 6 22 0/900 Town 6 23 0"}},
+    {"name":"Shopie","displayName":"Shopie","homeLocation":"Town",
+     "schedules":{"summer":"600 SeedShop 6 22 0/900 SeedShop 6 23 0"}}
+  ]"""
+
+  test "blocker only matches the NPC's own location":
+    let chars = loadCharactersJson(parseJson(npcLocationFixture))
+    var runtime = newNpcRuntime()
+    runtime.spawnCharacters(chars, Summer)
+    check runtime.entities.len == 2
+    check runtime.npcBlocksTile("Town", 6, 22)
+    check runtime.npcBlocksTile("SeedShop", 6, 22)
+    check not runtime.npcBlocksTile("Farm", 6, 22)
+    # The legacy flat query still sees a blocker; new callers must pass the
+    # player's location to avoid cross-map aliasing.
+    check runtime.npcBlocksTile(6, 22)
+
+  test "day rollover rewinds schedules instead of freezing":
+    let chars = loadCharactersJson(parseJson(npcLocationFixture))
+    var runtime = newNpcRuntime()
+    runtime.spawnCharacters(chars, Summer)
+    let pass = proc(tx, ty: int): bool = true
+    runtime.updateAll(pass, 2600)
+    runtime.updateAll(pass, 600)
+    check runtime.entities.len == 2
+    check runtime.npcBlocksTile("SeedShop", 6, 22)
+    check runtime.npcBlocksTile("Town", 6, 22)
 
 suite "map warps":
   test "inside and edge warps match vanilla source rules":

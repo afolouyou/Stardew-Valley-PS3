@@ -178,6 +178,14 @@ proc npcBlocksTile*(handle: NpcHandle, tx, ty: int): bool =
   let runtime = resolve(handle)
   if runtime.isNil: false else: runtime.npcBlocksTile(tx, ty)
 
+proc npcBlocksTile*(handle: NpcHandle, location: string,
+                    tx, ty: int): bool =
+  ## Location-aware collision hook. Tile coordinates alias across maps, so
+  ## callers must pass the player's current map name; an NPC standing at
+  ## (6,22) in Town must not block the SeedShop floor at (6,22).
+  let runtime = resolve(handle)
+  if runtime.isNil: false else: runtime.npcBlocksTile(location, tx, ty)
+
 proc npcAtTile*(handle: NpcHandle, tx, ty: int): int =
   ## Spawn-order index of the NPC whose standing tile equals (tx, ty), or -1
   ## when none is there. The dialogue trigger needs both the identity (for
