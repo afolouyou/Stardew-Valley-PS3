@@ -34,8 +34,12 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
     return false
   # Object.IsWeeds/IsTwig/IsBreakableStone all fall through to the default
   # false of Object.isPassable (Object.cs:2932-3046), so every litter object
-  # blocks its tile.
-  if world.state.farm.objectIndexAt(tx, ty) >= 0:
+  # blocks its tile. The litter lives in the Farm location, so it must only
+  # block while the active map is the Farm; the save keeps the Farm objects
+  # resident when the player warps to Town/SeedShop, and reusing their tile
+  # coordinates there put invisible blockers on unrelated maps.
+  if world.map.name == "Farm" and
+     world.state.farm.objectIndexAt(tx, ty) >= 0:
     return false
   if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
     return false

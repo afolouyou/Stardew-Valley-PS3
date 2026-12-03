@@ -952,7 +952,8 @@ suite "farm paths litter":
     check game.state.farmer.stamina == 268
 
   test "litter blocks movement and hoeing":
-    let testMap = loadMapFromString(testMapJson)
+    var testMap = loadMapFromString(testMapJson)
+    testMap.name = "Farm"
     var state = initGameSave()
     let game = newFarmWorld(testMap, state, testContent(), 5)
     check game.isTilePassable(2, 2)
@@ -962,6 +963,16 @@ suite "farm paths litter":
     check result.kind == actionBlocked
     check result.message == "Something is in the way"
     check game.state.farm.dirtIndexAt(2, 2) < 0
+
+  test "farm litter does not block non-Farm maps":
+    # Regression: the SeedShop entry route was blocked by a Farm weed whose
+    # tile coordinates alias the shop floor. Farm objects only exist on Farm.
+    var shopMap = loadMapFromString(testMapJson)
+    shopMap.name = "SeedShop"
+    var state = initGameSave()
+    state.farm.objects = @[makeLitter("450", 2, 2)]
+    let game = newFarmWorld(shopMap, state, testContent(), 5)
+    check game.isTilePassable(2, 2)
 
   test "objects load typed litter and leave every other object in the DOM":
     let save = loadSaveXml(objectsFixture)
