@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
-import stardew_ps3/ui/[hud, inventory, layout, nav]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -3172,3 +3172,68 @@ suite "console entry point compiles":
       let (_, exitCode) = gorgeEx(cmd)
       check exitCode == 0
 
+suite "dialogue pages, wrapping and friendship":
+  ## DialogueBox splits the resolved line on '#' into pages and advances them
+  ## one at a time (Dialogue.cs:597); '$b' is a continuation marker, not a
+  ## second separator (Dialogue.cs:34-37). These checks pin the display
+  ## pipeline: control codes must never reach the box, long pages must split
+  ## instead of overflowing, and a repeat conversation must not pay out twice.
+  let ctx = DialogueContext(
+    playerName: "Robin",
+    farmName: "Sunny Farm",
+    female: false,
+    timeOfDay: 900,
+    locationName: "Town")
+  let width10 = proc(s: string): int = s.len * 10
+
+  test "display codes are stripped and portrait indices disappear":
+    check stripDisplayCodes("Happy$h!") == "Happy!"
+    check stripDisplayCodes("Hi$0 there$12") == "Hi there"
+    check stripDisplayCodes("Hello$neutral$e") == "Hello"
+    check stripDisplayCodes("Look%noturn$2") == "Look"
+    check decorateLine("Hi @, welcome to %farm!$h", ctx) ==
+      "Hi Robin, welcome to Sunny Farm!"
+
+  test "hash splits pages and the dollar-b marker never leaks":
+    check splitPages("One#Two#Three") == @["One", "Two", "Three"]
+    check splitPages(stripDisplayCodes("One$h#$b#Two$s")) == @["One", "Two"]
+    check splitPages("One##Two") == @["One", "Two"]
+    # Command pages are executed by vanilla, never displayed; their engines are
+    # deferred, so the port omits the page instead of leaking "$c 0.5".
+    check splitPages("$c 0.5#Hello") == @["Hello"]
+    check splitPages("$k#$e#Bye") == @["Bye"]
+
+  test "wrapped text respects width and hard breaks":
+    check wrapText("one two three", 70, width10) == @["one two", "three"]
+    check wrapText("one two\nthree", 70, width10) == @["one two", "three"]
+    check wrapText("abcdef", 20, width10) == @["abcdef"]
+    check wrapText("", 100, width10).len == 0
+
+  test "long pages split into screen-sized chunks":
+    let pages = paginatePages(@["one two three four five six"], 100, 2,
+                              width10)
+    check pages == @[@["one two", "three four"], @["five six"]]
+    for page in pages:
+      check page.len <= 2
+
+  test "paginatePages drops empty pages and rejects a zero cap":
+    check paginatePages(@["", "ok"], 100, 2, width10) == @[@["ok"]]
+    check paginatePages(@["ok"], 100, 0, width10).len == 0
+
+  test "pageLength counts the newline between wrapped lines":
+    check pageLength(@["one two", "three"]) == 13
+    check pageLength(@["only"]) == 4
+    check pageLength(newSeq[string]()) == 0
+
+  test "first conversation pays 20 and a repeat pays nothing":
+    let first = conversationFriendship(FriendshipState())
+    check first.points == 20
+    check first.talkedToToday
+    let second = conversationFriendship(first)
+    check second.points == 20
+    check second.talkedToToday
+
+  test "conversation points clamp at the vanilla ceiling":
+    let nearCap = FriendshipState(points: MaxFriendshipPoints - 5,
+                                  talkedToToday: false)
+    check conversationFriendship(nearCap).points == MaxFriendshipPoints
