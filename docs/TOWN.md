@@ -25,6 +25,17 @@ farmer. The currently supported vanilla forms are `Warp x y Location` and
 `Warp Location x y`; it is edge-triggered after stepping onto a tile, matching
 `GameLocation.lastTouchActionLocation`.
 
+Interior maps list door tiles in the `Doors` property as `x y type` groups
+(`InteriorDoorDictionary.cs:144-157`). An open door removes the opaque
+Buildings tile (`InteriorDoor.cs:146-156`); the port has no door-open state
+yet, so the listed tiles are always walkable. That opens the SeedShop's
+interior room doors at `(13,11)`, `(20,11)` and `(14,16)`.
+
+The SeedShop sales counter is `Buy General` at `(4,18)`/`(5,18)`; the farmer
+stands at `(4,19)` or `(5,19)` facing up. `BuyBackpack` is at `(7,18)`. From
+the entry tile `(6,29)` the counter is ten steps north and one or two steps
+west, and the route does not cross an interior door.
+
 ## Draw groups
 
 Layers are not drawn by their id. The effective group is the layer's `Draw`

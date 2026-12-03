@@ -80,8 +80,9 @@ já implementado sem depender de artefatos antigos.
 
 ### Gaps transferidos ao próximo ciclo
 
-- a rota automática para o balcão `Buy General` da SeedShop é bloqueada por
-  colisão runtime inesperada; a loja ainda não foi exercitada no RPCS3;
+- a rota automática para o balcão `Buy General` da SeedShop era bloqueada
+  pela colisão dos objetos da Farm mantidos em memória durante o warp; a
+  correção foi validada no host, mas a loja ainda não foi exercitada no RPCS3;
 - nenhum diálogo foi aberto no smoke dirigido de Town, portanto esse fluxo e
   sua pausa ainda precisam de validação;
 - o save preserva `FarmHouse` como localização resumida após warps; revisar a
