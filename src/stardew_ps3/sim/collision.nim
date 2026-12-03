@@ -4,7 +4,7 @@
 
 import ../content/map
 import ./model
-import std/tables
+import std/[sets, tables]
 
 type
   Rect* = object
@@ -97,6 +97,12 @@ proc isTilePassable*(map: GameMap, tileX, tileY: int): bool =
      (map.tileProperties(back).hasKey("Passable") or
       map.hasLayerTileProperty("Back", tileX, tileY, "Passable")):
     return false
+  # An open door is walkable even though its Buildings-layer sprite is opaque
+  # and has no Shadow/Passable marker. The map's Doors property is the
+  # authoritative list (x y ...); the port has no per-door open state yet, so
+  # these tiles are treated as open, matching the shop's daytime hours.
+  if map.doors.contains((tileX, tileY)):
+    return true
   let buildings = map.tileAt("Buildings", tileX, tileY)
   if buildings.present:
     let props = map.tileProperties(buildings)

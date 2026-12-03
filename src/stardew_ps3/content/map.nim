@@ -2,7 +2,7 @@
 ## tools/assetdump. Rendering and collision both read this same data, so tile
 ## properties cannot drift between presentation and simulation.
 
-import std/[json, strutils, tables]
+import std/[json, os, sets, strutils, tables]
 
 type
   TileRef* = object
@@ -32,11 +32,20 @@ type
     tileProperties*: Table[int, Table[string, string]]
 
   GameMap* = object
+    ## Source map basename ("Farm", "Town", "SeedShop", ...), filled by
+    ## loadMap(path). Collision code uses it to keep location-local state
+    ## (Farm litter) from blocking other maps; empty for in-memory fixtures.
+    name*: string
     width*: int
     height*: int
     tileWidth*: int
     tileHeight*: int
     properties*: Table[string, string]
+    ## Tiles listed by the map's `Doors` property (x y ...). Vanilla treats an
+    ## open door tile as walkable even though the Buildings layer carries an
+    ## opaque door sprite; without this the SeedShop inner doors read as
+    ## walls and the shop counter is unreachable.
+    doors*: HashSet[(int, int)]
     tileSheets*: seq[TileSheetData]
     layers*: seq[MapLayer]
     layerIndex*: Table[string, int]
@@ -88,11 +97,23 @@ proc parseMap*(root: JsonNode, sourceName = "<memory>"): GameMap =
   if readString(root, "format") != "sdv-map-1":
     raise newException(ValueError, "unsupported map format in " & sourceName)
 
+  result.name = splitFile(sourceName).name
   result.width = readInt(root, "width")
   result.height = readInt(root, "height")
   result.tileWidth = readInt(root, "tileWidth", 64)
   result.tileHeight = readInt(root, "tileHeight", 64)
   result.properties = readStringTable(root{"properties"})
+  result.doors = initHashSet[(int, int)]()
+  let doorSpec = result.properties.getOrDefault("Doors", "")
+  let doorParts = doorSpec.splitWhitespace()
+  var doorIndex = 0
+  while doorIndex + 1 < doorParts.len:
+    try:
+      result.doors.incl((parseInt(doorParts[doorIndex]),
+                         parseInt(doorParts[doorIndex + 1])))
+    except ValueError:
+      discard
+    doorIndex += 4
   result.layerIndex = initTable[string, int]()
 
   if root.hasKey("tileSheets"):

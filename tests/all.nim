@@ -232,6 +232,28 @@ const testMapJson = """{
   ]
 }"""
 
+const testDoorsJson = """{
+  "format": "sdv-map-1",
+  "width": 3,
+  "height": 3,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {"Doors": "1 1 1 120"},
+  "tileSheets": [
+    {
+      "id": "sheet", "image": "test", "sheetWidth": 1, "sheetHeight": 1,
+      "tileWidth": 16, "tileHeight": 16, "tileCount": 2,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {"id": "Back", "width": 3, "height": 3, "properties": {},
+     "tiles": [0,0,0, 0,1,0, 0,0,0]},
+    {"id": "Buildings", "width": 3, "height": 3, "properties": {},
+     "tiles": [0,0,0, 0,1,1, 0,0,0]}
+  ]
+}"""
+
 const testLayerPropsJson = """{
   "format": "sdv-map-1",
   "width": 2,
@@ -345,6 +367,19 @@ suite "map collision":
     check map.isTilePassable(0, 1)
     check map.isTilePassable(1, 0)
     check map.layers[2].drawGroup == "Back"
+
+  test "interior door tiles are walkable while their sprite is closed":
+    # InteriorDoorDictionary parses the map's Doors property in groups of four
+    # (InteriorDoorDictionary.cs:144-157) and an open door removes the opaque
+    # Buildings tile (InteriorDoor.cs:146-156). The port has no door-open
+    # animation yet, so the listed tiles are treated as open; without this,
+    # the SeedShop inner doors read as walls.
+    let map = loadMapFromString(testDoorsJson)
+    check map.doors.len == 1
+    check map.doors.contains((1, 1))
+    check map.isTilePassable(1, 1)
+    check map.isTilePassable(0, 0)
+    check not map.isTilePassable(2, 1)   # opaque Buildings tile, not a door
 
   test "saved buildings block walking except their collision-map cells":
     let buildings = @[
@@ -3094,3 +3129,4 @@ suite "console entry point compiles":
     when defined(host):
       let (_, exitCode) = gorgeEx(cmd)
       check exitCode == 0
+
