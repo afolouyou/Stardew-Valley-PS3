@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -3245,3 +3245,12 @@ suite "dialogue pages, wrapping and friendship":
     let nearCap = FriendshipState(points: MaxFriendshipPoints - 5,
                                   talkedToToday: false)
     check conversationFriendship(nearCap).points == MaxFriendshipPoints
+
+suite "shop menu cancellation":
+  test "Circle and the debug close both request a shop exit":
+    check shop_helpers.shopCloseRequested(false, true)
+    check shop_helpers.shopCloseRequested(true, false)
+    check shop_helpers.shopCloseRequested(true, true)
+
+  test "ordinary menu input leaves the shop open":
+    check not shop_helpers.shopCloseRequested(false, false)

@@ -642,7 +642,7 @@ proc sellSelectedSlot() =
 
 proc tickShopInput(up, down, left, right, use, prevSlot, nextSlot: bool) =
   ## D-pad navigates rows / adjusts quantity, Square toggles buy/sell panes,
-  ## Cross confirms, Start backs out. The clock keeps running underneath, like
+  ## Cross confirms, Circle backs out. The clock keeps running underneath, like
   ## an active vanilla ShopMenu.
   case gShopMode
   of shopBrowse:
@@ -761,7 +761,7 @@ proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                     py + panelH - cint(60), qtyLine.cstring, cint(2),
                     0xFFFFE0A0'u32)
   result = uiText(commands, result, maxCommands, px + cint(24), py + panelH - cint(32),
-                  "Cross confirm   L1/R1 switch pane   Start back".cstring,
+                  "Cross confirm   L1/R1 switch pane   Circle back".cstring,
                   cint(1), 0xFFB0A898'u32)
 
 const
@@ -1247,9 +1247,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     return
 
   if gShopOpen:
-    # An open shop owns the pad. Start still quits the process at the C shim,
-    # so Triangle doubles as back here; every other button feeds the menu.
-    if advanceDay:
+    # An open shop owns the pad. Circle is the normal cancel button and
+    # Triangle remains the debug hard-close; either closes before any menu
+    # action, so the same press cannot buy, open crafting, or reach the world.
+    if shop_helpers.shopCloseRequested(advanceDay, openCraft):
       closeShopMenu()
       return
     tickShopInput(up, down, left, right, use, prevSlot, nextSlot)

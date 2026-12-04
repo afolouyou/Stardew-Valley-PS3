@@ -14,6 +14,15 @@ proc shopIdForLocation*(locationKind: int): string =
   else:
     ""
 
+proc shopCloseRequested*(advanceDay, circlePressed: bool): bool =
+  ## Menu-button cancellation for the shop overlay. On the console pad Circle
+  ## is the menu button, so it backs out exactly like the base clickable-menu
+  ## menuButton path (IClickableMenu.cs:776-778) and the click-outside close in
+  ## ShopMenu.cs:1144-1146. Triangle stays the debug hard-close. The caller
+  ## checks this before processing any menu action, so the same press can never
+  ## buy an item, open the crafting page, or reach the world.
+  advanceDay or circlePressed
+
 proc clampShopCursor*(entriesLen, cursor, scroll, visibleRows: int):
     tuple[cursor, scroll: int] =
   ## Keeps the highlighted row and window inside the stock list. Pure
