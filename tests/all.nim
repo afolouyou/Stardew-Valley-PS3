@@ -3456,7 +3456,7 @@ suite "sprite atlas UV mapping":
   ## Maps_summer_outdoorsTileSheet (400x1264) water cell (4,49) starts at row
   ## 784, and row 783 directly above is solid sand. The legacy mapping fetched
   ## 783; texel-center mapping stays on 784.
-  const Scale = 4096
+  const Scale = 65536
 
   test "water cell keeps its own first row instead of the tile above":
     let mapped = spriteUv(64, 784, 16, 16, 400, 1264, Scale)
@@ -3468,10 +3468,11 @@ suite "sprite atlas UV mapping":
   test "the legacy lower bound reproduces the 783 bleed":
     ## Pins the failure this mapping fixes, so a regression cannot silently
     ## reintroduce the truncated lower bound without this check noticing.
-    let legacyV0 = int32(784 * Scale div 1264)
-    let legacyV1 = int32(800 * Scale div 1264 -
-      (Scale + 2 * 1264 - 1) div (2 * 1264))
-    check uvFirstTexel(legacyV0, legacyV1, 1264, Scale) == 783
+    const LegacyScale = 4096
+    let legacyV0 = int32(784 * LegacyScale div 1264)
+    let legacyV1 = int32(800 * LegacyScale div 1264 -
+      (LegacyScale + 2 * 1264 - 1) div (2 * 1264))
+    check uvFirstTexel(legacyV0, legacyV1, 1264, LegacyScale) == 783
 
   test "first, last and flipped cells stay inside the source rect":
     for pair in [(0, 0), (384, 1248)]:
@@ -3490,11 +3491,18 @@ suite "sprite atlas UV mapping":
     check uvFirstTexel(flipped.u0, flipped.u1, 400, Scale) == 79
     check uvLastTexel(flipped.u0, flipped.u1, 400, Scale) == 64
 
-  test "textures past the UV scale keep the legacy bounds":
-    ## The NPC atlas is 64x9536; the fixed-point range cannot address every
-    ## texel, so this patch deliberately leaves that path unchanged.
-    let mapped = spriteUv(0, 16, 16, 16, 64, 9536, Scale)
-    let insetV = (Scale + 2 * 9536 - 1) div (2 * 9536)
-    check mapped.u0 == 0'i32
-    check mapped.v0 == int32(16 * Scale div 9536)
-    check mapped.v1 == int32(32 * Scale div 9536 - insetV)
+  test "NPC atlas offset addresses its real texel":
+    ## Characters_NPCs_atlas is 64x9536. Alex's block starts at srcY=448
+    ## (cumulative atlasRows of the earlier characters * 32) and is drawn at
+    ## 4x from a 16x32 cell. The old 4096 scale fetched row 447; 65536 lands
+    ## on 448 and keeps the last row at 479.
+    let mapped = spriteUv(0, 448, 16, 32, 64, 9536, Scale)
+    check uvFirstTexel(mapped.v0, mapped.v1, 9536, Scale, dst = 128) == 448
+    check uvLastTexel(mapped.v0, mapped.v1, 9536, Scale, dst = 128) == 479
+    check uvFirstTexel(mapped.u0, mapped.u1, 64, Scale, dst = 64) == 0
+    check uvLastTexel(mapped.u0, mapped.u1, 64, Scale, dst = 64) == 15
+    const LegacyScale = 4096
+    let legacyV0 = int32(448 * LegacyScale div 9536)
+    let legacyV1 = int32(480 * LegacyScale div 9536 -
+      (LegacyScale + 2 * 9536 - 1) div (2 * 9536))
+    check uvFirstTexel(legacyV0, legacyV1, 9536, LegacyScale, dst = 128) == 447

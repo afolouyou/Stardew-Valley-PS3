@@ -11,7 +11,7 @@ type
     color*: uint32
 
 const
-  Rsx2dUvScale* = 4096
+  Rsx2dUvScale* = 65536
   Rsx2dFillRect* = 1'u32
   Rsx2dTexturedQuad* = 2'u32
   Rsx2dBlendRect* = 3'u32

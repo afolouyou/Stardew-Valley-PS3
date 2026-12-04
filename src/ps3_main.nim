@@ -1682,9 +1682,8 @@ proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
     command.color = (uint32(quad.alpha) shl 24) or
       (quad.color and 0x00FFFFFF'u32)
     # Point sampling must not touch the neighbouring atlas cell. render/uv maps
-    # both ends to texel centers (with its documented >4096 fallback), instead
-    # of the old lower bound that truncated below the cell and picked the
-    # previous row/column at the first pixel.
+    # both ends to texel centers, instead of the old lower bound that truncated
+    # below the cell and picked the previous row/column at the first pixel.
     let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
                           quad.texW, quad.texH, Rsx2dUvScale, quad.flipX)
     command.u0 = mapped.u0
