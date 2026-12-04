@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, movement, npc_facade, resources, rng, shop, weather, world]
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/[dialogue, hud, shop_helpers]
 
@@ -1149,7 +1149,8 @@ proc tryMapWarp(input: PlayerInput): bool =
   let found = warps.findWarp(
     gWarps[gLocation], gWorld.map.width, gWorld.map.height,
     int(gWorld.state.farmer.positionX), int(gWorld.state.farmer.positionY),
-    input.up, input.down, input.left, input.right)
+    input.up, input.down, input.left, input.right,
+    movement.warpLookahead(input))
   if found.isSome:
     let target = locationFromName(found.get.targetName)
     if target.isSome:

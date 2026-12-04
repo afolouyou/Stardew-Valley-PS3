@@ -7,6 +7,7 @@
 ## Direction/TileSize/farmerBox/Rect/directionVector/isTilePassable/
 ## isBuildingPassable; NEVER redefines shared types. Keep presentation-free.
 
+import std/math
 import ./[collision, crops, model, types]
 
 proc facing*(world: FarmWorld): Direction =
@@ -89,6 +90,29 @@ proc effectiveSpeed(input: PlayerInput): int =
   ## behave like vanilla without mutating persisted state every tick.
   if input.running: RunSpeed else: WalkSpeed
 
+proc movementDistance(input: PlayerInput, dt: float64): float64 =
+  ## Vanilla formula: max(1, speed * 0.066 * elapsedMs), scaled by 0.707 when
+  ## more than one direction is held (Farmer.cs:8071-8077). Same-axis
+  ## opposites resolve exactly like updateMovement below.
+  let upHeld = input.up
+  let downHeld = input.down and not input.up
+  let rightHeld = input.right
+  let leftHeld = input.left and not input.right
+  var axisCount = 0
+  if upHeld or downHeld: inc axisCount
+  if rightHeld or leftHeld: inc axisCount
+  let elapsedMs = dt * 1000.0
+  result = max(1.0, float64(effectiveSpeed(input)) *
+               MovementMultiplier * elapsedMs)
+  if axisCount > 1:
+    result *= DiagonalFactor
+
+proc warpLookahead*(input: PlayerInput, dt = FixedStepSeconds): int =
+  ## Farmer.nextPosition shifts the bounding box by ceil(getMovementSpeed())
+  ## (Farmer.cs:8148-8166) before MovePositionImpl checks for a warp
+  ## (Farmer.cs:8583-8597). Walk is 3 px, run 6 px, diagonal scales by 0.707.
+  int(ceil(movementDistance(input, dt)))
+
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt: float64) =
   # Vanilla's movementDirections never holds both opposites on one axis
@@ -103,15 +127,10 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
   if rightHeld or leftHeld: inc axisCount
   if axisCount == 0:
     return
-  # Vanilla formula: max(1, speed * 0.066 * elapsedMs), scaled by 0.707 when
-  # more than one direction is held (Farmer.cs:8071-8077). getMovementSpeed
-  # yields a single value that every per-axis step reuses (Farmer.cs:8544-8551
-  # passes the same movementSpeed to each MovePositionImpl).
-  let elapsedMs = dt * 1000.0
-  var distance = max(1.0, float64(effectiveSpeed(input)) *
-                     MovementMultiplier * elapsedMs)
-  if axisCount > 1:
-    distance *= DiagonalFactor
+  # getMovementSpeed yields a single value that every per-axis step reuses
+  # (Farmer.cs:8544-8551 passes the same movementSpeed to each
+  # MovePositionImpl).
+  let distance = movementDistance(input, dt)
   # Farmer.MovePosition (Farmer.cs:8544-8551) calls MovePositionImpl for every
   # held direction in chain order up,down,right,left; its || short-circuit
   # fires only on a warp return, which this port's stepping never produces, so

@@ -2,6 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
+from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers]
 
 suite "fixed simulation clock":
@@ -291,6 +292,26 @@ const testWarpJson = """{
     {"id": "Back", "width": 80, "height": 65, "properties": {}, "tiles": []}
   ]
 }"""
+
+proc seedShopExitFixture(): string =
+  ## Mirrors the SeedShop exit geometry that exposed the host soft-lock: the
+  ## Town warp is (6,30), the corridor is one tile wide, and the side columns
+  ## are blocked. Built in code so the 48x32 tile arrays stay readable.
+  const w = 48
+  const h = 32
+  var buildings = newSeq[int](w * h)
+  for y in 29 .. 31:
+    buildings[y * w + 5] = 1
+    buildings[y * w + 7] = 1
+  for x in 5 .. 7:
+    buildings[31 * w + x] = 1
+  var tiles = "["
+  for i, value in buildings:
+    if i > 0: tiles.add ','
+    tiles.add $value
+  tiles.add ']'
+  result = """{"format":"sdv-map-1","width":48,"height":32,"tileWidth":64,"tileHeight":64,"properties":{"Warp":"6 30 Town 43 57"},"tileSheets":[],"layers":[{"id":"Buildings","width":48,"height":32,"properties":{},"tiles":""" &
+    tiles & "}]}"
 
 const testActionsJson = """{
   "format": "sdv-map-1", "width": 2, "height": 2,
@@ -594,6 +615,48 @@ suite "map warps":
                    5063, 15 * 64, false, false, false, false).isNone
     check findWarp(parsed, map.width, map.height,
                    5063, 16 * 64, false, false, false, true).isNone
+
+  test "SeedShop exit corridor crosses the Town warp on the box edge":
+    let map = loadMapFromString(seedShopExitFixture())
+    let parsed = parseWarps(map)
+    check parsed.len == 1
+    check parsed[0].sourceX == 6 and parsed[0].sourceY == 30
+    check parsed[0].targetName == "Town"
+    check parsed[0].targetX == 43 and parsed[0].targetY == 57
+
+    let input = PlayerInput(down: true)
+    let lookahead = warpLookahead(input)
+    check lookahead == 3
+
+    # At this threshold the box bottom is already on the warp row, but the
+    # box center (the old standing tile) is still one row above. Vanilla's
+    # next-position test fires here; the old check did not.
+    let thresholdY = 29 * TileSize + 30
+    check tileForStanding(6 * TileSize, thresholdY) == (6, 29)
+    check findWarp(parsed, map.width, map.height, 6 * TileSize, thresholdY,
+                   false, true, false, false).isNone
+    check findWarp(parsed, map.width, map.height, 6 * TileSize, thresholdY,
+                   false, true, false, false, lookahead).isSome
+
+    var x = 6 * TileSize
+    var y = 29 * TileSize
+    var found = none(MapWarp)
+    var ticks = 0
+    while ticks < 60 and found.isNone:
+      # Walk step at 60 Hz: int(max(1, 2 * 0.066 * 1000/60)) = 2 px.
+      let nextY = y + 2
+      if isRectPassable(map, farmerBox(x, nextY)):
+        y = nextY
+      found = findWarp(parsed, map.width, map.height, x, y,
+                       false, true, false, false, lookahead)
+      inc ticks
+
+    check found.isSome
+    check found.get.targetName == "Town"
+    # The old standing-tile check fired at y=1904 (24 ticks); the box-edge
+    # lookahead fires at y=1886 (15 ticks), before the corridor bottoms out.
+    check ticks <= 15
+    check y < 29 * TileSize + 48
 
 suite "map actions":
   test "layer actions override sheet actions and preserve TouchAction layer":
