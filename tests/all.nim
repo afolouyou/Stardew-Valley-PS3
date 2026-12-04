@@ -3,6 +3,7 @@ import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
+import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers]
 
 suite "fixed simulation clock":
@@ -3438,3 +3439,62 @@ suite "shop menu cancellation":
 
   test "ordinary menu input leaves the shop open":
     check not shop_helpers.shopCloseRequested(false, false)
+
+proc uvFirstTexel(u0, u1: int32, texSize, scale, dst = 64): int =
+  ## Fixed-point UV at the center of the first destination pixel of a dst-pixel
+  ## quad, converted to the texel index a NEAREST/floor sampler fetches.
+  let u = float(u0) + (float(u1) - float(u0)) * (0.5 / float(dst))
+  int(u * float(texSize) / float(scale))
+
+proc uvLastTexel(u0, u1: int32, texSize, scale, dst = 64): int =
+  let u = float(u0) + (float(u1) - float(u0)) * ((float(dst) - 0.5) / float(dst))
+  int(u * float(texSize) / float(scale))
+
+suite "sprite atlas UV mapping":
+  ## The old lower bound truncated below the atlas cell and sampled the previous
+  ## row/column at the first destination pixel. Town's river proves it: the
+  ## Maps_summer_outdoorsTileSheet (400x1264) water cell (4,49) starts at row
+  ## 784, and row 783 directly above is solid sand. The legacy mapping fetched
+  ## 783; texel-center mapping stays on 784.
+  const Scale = 4096
+
+  test "water cell keeps its own first row instead of the tile above":
+    let mapped = spriteUv(64, 784, 16, 16, 400, 1264, Scale)
+    check uvFirstTexel(mapped.v0, mapped.v1, 1264, Scale) == 784
+    check uvLastTexel(mapped.v0, mapped.v1, 1264, Scale) == 799
+    check uvFirstTexel(mapped.u0, mapped.u1, 400, Scale) == 64
+    check uvLastTexel(mapped.u0, mapped.u1, 400, Scale) == 79
+
+  test "the legacy lower bound reproduces the 783 bleed":
+    ## Pins the failure this mapping fixes, so a regression cannot silently
+    ## reintroduce the truncated lower bound without this check noticing.
+    let legacyV0 = int32(784 * Scale div 1264)
+    let legacyV1 = int32(800 * Scale div 1264 -
+      (Scale + 2 * 1264 - 1) div (2 * 1264))
+    check uvFirstTexel(legacyV0, legacyV1, 1264, Scale) == 783
+
+  test "first, last and flipped cells stay inside the source rect":
+    for pair in [(0, 0), (384, 1248)]:
+      let sx = pair[0]
+      let sy = pair[1]
+      let mapped = spriteUv(sx, sy, 16, 16, 400, 1264, Scale)
+      check uvFirstTexel(mapped.u0, mapped.u1, 400, Scale) == sx
+      check uvLastTexel(mapped.u0, mapped.u1, 400, Scale) == sx + 15
+      check uvFirstTexel(mapped.v0, mapped.v1, 1264, Scale) == sy
+      check uvLastTexel(mapped.v0, mapped.v1, 1264, Scale) == sy + 15
+    let plain = spriteUv(64, 784, 16, 16, 400, 1264, Scale)
+    let flipped = spriteUv(64, 784, 16, 16, 400, 1264, Scale, flipX = true)
+    check flipped.u0 == plain.u1
+    check flipped.u1 == plain.u0
+    check flipped.v0 == plain.v0
+    check uvFirstTexel(flipped.u0, flipped.u1, 400, Scale) == 79
+    check uvLastTexel(flipped.u0, flipped.u1, 400, Scale) == 64
+
+  test "textures past the UV scale keep the legacy bounds":
+    ## The NPC atlas is 64x9536; the fixed-point range cannot address every
+    ## texel, so this patch deliberately leaves that path unchanged.
+    let mapped = spriteUv(0, 16, 16, 16, 64, 9536, Scale)
+    let insetV = (Scale + 2 * 9536 - 1) div (2 * 9536)
+    check mapped.u0 == 0'i32
+    check mapped.v0 == int32(16 * Scale div 9536)
+    check mapped.v1 == int32(32 * Scale div 9536 - insetV)

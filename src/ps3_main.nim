@@ -6,7 +6,7 @@ import std/[options, sets, strformat, strutils, tables]
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
-import stardew_ps3/render/[scene, texture]
+import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
@@ -1681,27 +1681,16 @@ proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
       (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
     command.color = (uint32(quad.alpha) shl 24) or
       (quad.color and 0x00FFFFFF'u32)
-    # Point sampling must not touch the neighbouring atlas cell. The RSX
-    # sampler rounds to the nearest texel centre, so an exact right/bottom
-    # bound picks the next cell at the final pixel; inset only that end by
-    # half a texel. The left/top bound stays exact so the first pixel cannot
-    # pick the previous cell. 4096 units give sub-texel precision.
-    let insetU = (Rsx2dUvScale + 2 * quad.texW - 1) div
-      (2 * quad.texW)
-    let insetV = (Rsx2dUvScale + 2 * quad.texH - 1) div
-      (2 * quad.texH)
-    var u0 = int32(quad.srcX * Rsx2dUvScale div quad.texW)
-    var u1 = int32((quad.srcX + quad.srcW) * Rsx2dUvScale div
-                   quad.texW - insetU)
-    var v0 = int32(quad.srcY * Rsx2dUvScale div quad.texH)
-    var v1 = int32((quad.srcY + quad.srcH) * Rsx2dUvScale div
-                   quad.texH - insetV)
-    if quad.flipX:
-      swap(u0, u1)
-    command.u0 = u0
-    command.v0 = v0
-    command.u1 = u1
-    command.v1 = v1
+    # Point sampling must not touch the neighbouring atlas cell. render/uv maps
+    # both ends to texel centers (with its documented >4096 fallback), instead
+    # of the old lower bound that truncated below the cell and picked the
+    # previous row/column at the first pixel.
+    let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
+                          quad.texW, quad.texH, Rsx2dUvScale, quad.flipX)
+    command.u0 = mapped.u0
+    command.v0 = mapped.v0
+    command.u1 = mapped.u1
+    command.v1 = mapped.v1
   table[index] = command
 
 proc seasonTitle(date: GameDate): string =
@@ -1718,8 +1707,8 @@ proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
                        dstX, dstY: int, src: SrcRect,
                        color: uint32, alpha: uint8) =
   ## Emit one Cursors-atlas sprite at 4x (the DayTimeMoneyBox scale) into the
-  ## command buffer. Reuses emitQuad's UV inset so the point sampler cannot
-  ## bleed into the neighbouring cell.
+  ## command buffer. Reuses emitQuad's texel-center UV mapping so the point
+  ## sampler cannot bleed into the neighbouring cell.
   if index >= maxCommands:
     return
   emitQuad(commands, int(index), SceneQuad(
