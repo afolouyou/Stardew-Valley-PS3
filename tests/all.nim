@@ -1693,6 +1693,79 @@ suite "shop stock resolution":
     check stock[0].entryId == "(O)472"
     check stock[1].entryId == "(O)4721"
 
+  test "parses the assetdump PascalCase shop graph":
+    ## tools/assetdump serializes the typed ShopData graph with System.Text.Json
+    ## defaults, so the real keys are Items/Owners/ItemId/Condition/Price. The
+    ## parser used to read only the snake_case fixture spelling and loaded all
+    ## 77 shops with zero rows, which made Buy General report "Nothing in stock".
+    const assetdumpShop = """{
+      "Currency": 0,
+      "ApplyProfitMargins": null,
+      "PriceModifiers": [
+        {"Id": "DefaultMarkup", "Condition": null, "Modification": 2,
+         "Amount": 2, "RandomAmount": null}
+      ],
+      "Owners": [
+        {"Id": "Pierre", "Name": "Pierre", "Condition": null,
+         "ClosedMessage": null}
+      ],
+      "Items": [
+        {"Id": "(O)472", "ItemId": "(O)472", "Condition": "SEASON spring",
+         "Price": -1, "Quality": -1, "AvailableStock": -1,
+         "AvailableStockLimit": 0, "IgnoreShopPriceModifiers": true,
+         "IsRecipe": false, "PerItemCondition": null},
+        {"Id": "(O)487", "ItemId": "(O)487", "Condition": "SEASON summer",
+         "Price": -1, "Quality": -1, "AvailableStock": -1,
+         "AvailableStockLimit": 0, "IgnoreShopPriceModifiers": true,
+         "IsRecipe": false, "PerItemCondition": null},
+        {"Id": "(O)475", "ItemId": "(O)475", "Condition": null,
+         "Price": 25, "Quality": -1, "AvailableStock": -1,
+         "AvailableStockLimit": 0, "IgnoreShopPriceModifiers": true,
+         "IsRecipe": false, "PerItemCondition": null}
+      ]
+    }"""
+    let shop = parseShop(parseJson(assetdumpShop))
+    check shop.items.len == 3
+    check shop.owners.len == 1
+    check shop.owners[0].id == "Pierre"
+    check shop.items[0].entryId == "(O)472"
+    check shop.items[0].itemId == "(O)472"
+    check shop.items[0].condition == "SEASON spring"
+    check shop.items[0].price == -1
+    check shop.items[0].quality == -1
+    check shop.items[0].availableStock == -1
+    check shop.items[0].ignoreShopPriceModifiers
+    check shop.priceModifiers.len == 1
+    check shop.priceModifiers[0].amount == 2.0
+    let env = defaultConditionEnv(initGameDate(7, Summer, 1))
+    let stock = resolveShopStock("SeedShop", shop, shopContent(), env)
+    check stock.len == 2
+    check stock[0].item.itemId == "487"
+    check stock[1].item.itemId == "475"
+
+  test "still accepts the legacy snake_case shop keys":
+    const legacyShop = """{
+      "currency": 0,
+      "owners": [{"id": "Pierre", "condition": null, "closed_message": null}],
+      "items": [
+        {"entry_id": "(O)487", "item_id": "(O)487",
+         "condition": "SEASON summer", "price": -1, "quality": -1,
+         "available_stock": -1, "ignore_shop_price_modifiers": true,
+         "is_recipe": false}
+      ]
+    }"""
+    let shop = parseShop(parseJson(legacyShop))
+    check shop.items.len == 1
+    check shop.owners.len == 1
+    check shop.owners[0].id == "Pierre"
+    check shop.items[0].entryId == "(O)487"
+    check shop.items[0].itemId == "(O)487"
+    check shop.items[0].condition == "SEASON summer"
+    let env = defaultConditionEnv(initGameDate(7, Summer, 1))
+    let stock = resolveShopStock("SeedShop", shop, shopContent(), env)
+    check stock.len == 1
+    check stock[0].item.itemId == "487"
+
 suite "shop transactions":
   test "purchase charges gold, fills inventory and decrements finite stock":
     let content = shopContent()

@@ -232,6 +232,16 @@ proc jsonStringOrNull(node: JsonNode, key: string): string =
   of JNull: ""
   else: ""
 
+proc shopKey(node: JsonNode, pascal: string, snake: string): string =
+  ## Data/Shops is serialized by tools/assetdump with System.Text.Json's
+  ## default PascalCase property names (Items, ItemId, Condition, Price),
+  ## while the hand-written fixtures and the original parser used snake_case.
+  ## Accept both spellings; the real assetdump key wins when a node carries
+  ## both.
+  if not node.isNil and node.kind == JObject and node.hasKey(pascal):
+    return pascal
+  snake
+
 proc parseQuantityModifiers(node: JsonNode, key: string): seq[QuantityModifier] =
   result = @[]
   if node.isNil or not node.hasKey(key) or node[key].kind != JArray:
@@ -240,49 +250,64 @@ proc parseQuantityModifiers(node: JsonNode, key: string): seq[QuantityModifier] 
     if entry.kind != JObject:
       continue
     result.add QuantityModifier(
-      modification: jsonString(entry, "modification"),
-      amount: jsonFloat(entry, "amount"),
-      condition: jsonStringOrNull(entry, "condition")
+      modification: jsonString(entry, shopKey(entry, "Modification", "modification")),
+      amount: jsonFloat(entry, shopKey(entry, "Amount", "amount")),
+      condition: jsonStringOrNull(entry, shopKey(entry, "Condition", "condition"))
     )
 
 proc parseShopItem(node: JsonNode): ShopItemDef =
-  result.entryId = jsonString(node, "entry_id")
-  result.itemId = jsonString(node, "item_id")
-  result.queryId = jsonStringOrNull(node, "query_id")
-  result.condition = jsonStringOrNull(node, "condition")
-  result.perItemCondition = jsonStringOrNull(node, "per_item_condition")
-  result.price = jsonInt(node, "price", -1)
-  result.tradeItemId = jsonStringOrNull(node, "trade_item_id")
-  result.tradeItemAmount = jsonInt(node, "trade_item_amount", 1)
-  result.availableStock = jsonInt(node, "available_stock", -1)
-  result.availableStockLimit = jsonString(node, "available_stock_limit")
+  result.entryId = jsonString(node, shopKey(node, "Id", "entry_id"))
+  result.itemId = jsonString(node, shopKey(node, "ItemId", "item_id"))
+  result.queryId = jsonStringOrNull(node, shopKey(node, "QueryId", "query_id"))
+  result.condition = jsonStringOrNull(node, shopKey(node, "Condition", "condition"))
+  result.perItemCondition =
+    jsonStringOrNull(node, shopKey(node, "PerItemCondition", "per_item_condition"))
+  result.price = jsonInt(node, shopKey(node, "Price", "price"), -1)
+  result.tradeItemId =
+    jsonStringOrNull(node, shopKey(node, "TradeItemId", "trade_item_id"))
+  result.tradeItemAmount =
+    jsonInt(node, shopKey(node, "TradeItemAmount", "trade_item_amount"), 1)
+  result.availableStock =
+    jsonInt(node, shopKey(node, "AvailableStock", "available_stock"), -1)
+  result.availableStockLimit =
+    jsonString(node, shopKey(node, "AvailableStockLimit", "available_stock_limit"))
   result.ignoreShopPriceModifiers =
-    jsonBool(node, "ignore_shop_price_modifiers")
-  result.useObjectDataPrice = jsonBool(node, "use_object_data_price")
-  result.isRecipe = jsonBool(node, "is_recipe")
-  result.quality = jsonInt(node, "quality", -1)
-  result.minStack = jsonInt(node, "min_stack", -1)
-  result.maxStack = jsonInt(node, "max_stack", -1)
-  result.avoidRepeat = jsonBool(node, "avoid_repeat")
-  result.applyProfitMargins = jsonOptBool(node, "apply_profit_margins")
-  result.priceModifiers = parseQuantityModifiers(node, "price_modifiers")
-  result.actionsOnPurchase = stringArray(node, "actions_on_purchase")
+    jsonBool(node, shopKey(node, "IgnoreShopPriceModifiers",
+                           "ignore_shop_price_modifiers"))
+  result.useObjectDataPrice =
+    jsonBool(node, shopKey(node, "UseObjectDataPrice", "use_object_data_price"))
+  result.isRecipe = jsonBool(node, shopKey(node, "IsRecipe", "is_recipe"))
+  result.quality = jsonInt(node, shopKey(node, "Quality", "quality"), -1)
+  result.minStack = jsonInt(node, shopKey(node, "MinStack", "min_stack"), -1)
+  result.maxStack = jsonInt(node, shopKey(node, "MaxStack", "max_stack"), -1)
+  result.avoidRepeat = jsonBool(node, shopKey(node, "AvoidRepeat", "avoid_repeat"))
+  result.applyProfitMargins =
+    jsonOptBool(node, shopKey(node, "ApplyProfitMargins", "apply_profit_margins"))
+  result.priceModifiers =
+    parseQuantityModifiers(node, shopKey(node, "PriceModifiers", "price_modifiers"))
+  result.actionsOnPurchase =
+    stringArray(node, shopKey(node, "ActionsOnPurchase", "actions_on_purchase"))
 
 proc parseShopOwner(node: JsonNode): ShopOwnerDef =
-  result.id = jsonString(node, "id")
-  result.condition = jsonStringOrNull(node, "condition")
-  result.closedMessage = jsonStringOrNull(node, "closed_message")
+  result.id = jsonString(node, shopKey(node, "Id", "id"))
+  result.condition = jsonStringOrNull(node, shopKey(node, "Condition", "condition"))
+  result.closedMessage =
+    jsonStringOrNull(node, shopKey(node, "ClosedMessage", "closed_message"))
 
-proc parseShop(node: JsonNode): ShopDef =
-  result.currency = jsonInt(node, "currency")
-  result.applyProfitMargins = jsonOptBool(node, "apply_profit_margins")
-  result.priceModifiers = parseQuantityModifiers(node, "price_modifiers")
-  if node.hasKey("owners") and node["owners"].kind == JArray:
-    for entry in node["owners"]:
+proc parseShop*(node: JsonNode): ShopDef =
+  result.currency = jsonInt(node, shopKey(node, "Currency", "currency"))
+  result.applyProfitMargins =
+    jsonOptBool(node, shopKey(node, "ApplyProfitMargins", "apply_profit_margins"))
+  result.priceModifiers =
+    parseQuantityModifiers(node, shopKey(node, "PriceModifiers", "price_modifiers"))
+  let ownersKey = shopKey(node, "Owners", "owners")
+  if node.hasKey(ownersKey) and node[ownersKey].kind == JArray:
+    for entry in node[ownersKey]:
       if entry.kind == JObject:
         result.owners.add parseShopOwner(entry)
-  if node.hasKey("items") and node["items"].kind == JArray:
-    for entry in node["items"]:
+  let itemsKey = shopKey(node, "Items", "items")
+  if node.hasKey(itemsKey) and node[itemsKey].kind == JArray:
+    for entry in node[itemsKey]:
       if entry.kind == JObject:
         result.items.add parseShopItem(entry)
 
