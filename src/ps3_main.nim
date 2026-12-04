@@ -439,17 +439,23 @@ proc talkToNpc(index: int) =
   ## reopens the dialogue and repeats the line without extra points.
   if int(gNpcHandle) == -1:
     return
-  let name = npcName(gNpcHandle, index)
-  if name.len == 0:
+  # Dialogue/friendship/schedule data is keyed by the internal Data/Characters
+  # name ("Penny"). displayName is a localized UI token, so it must never be a
+  # lookup key; resolve it separately only for the visible notice/header.
+  let internalName = npcInternalName(gNpcHandle, index)
+  if internalName.len == 0:
     return
+  var displayName = npcName(gNpcHandle, index)
+  if displayName.len == 0:
+    displayName = internalName
   playSfx(sfxSelect)
   # Table[string, T] stores values, so getOrDefault returns an immutable
   # snapshot. conversationFriendship returns a fresh state (granted or not) and
   # we assign it back once, covering both the lazy-create path (Game1.cs:7349-7351)
   # and the point-grant update.
-  let old = gWorld.state.friendships.getOrDefault(name)
+  let old = gWorld.state.friendships.getOrDefault(internalName)
   let updated = conversationFriendship(old)
-  gWorld.state.friendships[name] = updated
+  gWorld.state.friendships[internalName] = updated
   # Build the display context before choosing the source row: festival rows
   # bypass resolveLine, but still need the same gender/token/code pass
   # (decorateLine) so neither path leaks a raw %token or mood code.
@@ -473,10 +479,10 @@ proc talkToNpc(index: int) =
     season: seasonName(gWorld.state.date.season),
     year: gWorld.state.date.year,
     # Rainy override (NPC.cs:3868-3880): the resolver rolls NextBool with the
-    # same day-seeded RNG, so only isRaining needs threading here; npcName lets
-    # it look up this villager in the flat rainy table and apply the
+    # same day-seeded RNG, so only isRaining needs threading here; internalName
+    # lets it look up this villager in the flat rainy table and apply the
     # Krobus-on-Friday exclusion.
-    npcName: name,
+    npcName: internalName,
     rainy: gWorld.state.isRaining,
     uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
   # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
@@ -494,24 +500,24 @@ proc talkToNpc(index: int) =
   var festivalLine = none(string)
   let todayFest = festivalOn(gFestivals, gWorld.state.date)
   if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
-    festivalLine = festivalLineFor(todayFest.get, name,
+    festivalLine = festivalLineFor(todayFest.get, internalName,
                                    gWorld.state.date.year, false)
   if festivalLine.isSome:
     if openDialogueLine(decorateLine(festivalLine.get, ctx)):
       gDialogueNpcIndex = index
     else:
-      showActionNotice("Spoke with " & name)
+      showActionNotice("Spoke with " & displayName)
     return
   # Resolve today's line through sim/dialogue so the modal shows real text
   # instead of a bare greeting notice. Falls back to the notice when the table
   # has no entry for this NPC or resolveLine returns none, preserving the
   # pre-modal behavior for NPCs whose dialogue has not been authored yet.
-  let resolved = resolveLine(gDialogues.getOrDefault(name), ctx,
+  let resolved = resolveLine(gDialogues.getOrDefault(internalName), ctx,
                              gWorld.state.date.day, gRainyLines)
   if resolved.isSome and openDialogueLine(resolved.get):
     gDialogueNpcIndex = index
   else:
-    showActionNotice("Spoke with " & name)
+    showActionNotice("Spoke with " & displayName)
 
 proc makeWeatherContext(): WeatherContext =
   ## Everything sim/weather's evaluator needs from the live world. daysPlayed

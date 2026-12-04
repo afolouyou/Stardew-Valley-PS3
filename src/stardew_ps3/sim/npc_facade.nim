@@ -112,12 +112,24 @@ proc npcCount*(handle: NpcHandle): int =
   if runtime.isNil: 0 else: runtime.npcCount()
 
 proc npcName*(handle: NpcHandle, index: int): string =
-  ## Display name for HUD/dialogue prompts. Empty when out of range.
+  ## Safe display label for HUD/dialogue prompts. A localized
+  ## [LocalizedText ...] token is resolved to its plain name and an empty
+  ## displayName falls back to the internal name, so the raw token never
+  ## leaks. Empty when out of range.
   let runtime = resolve(handle)
   if runtime.isNil:
     return ""
   let found = runtime.npcAt(index)
-  if found.isNone: "" else: found.get.data.displayName
+  if found.isNone: "" else: npcdoc.displayNameFor(found.get.data)
+
+proc npcInternalName*(handle: NpcHandle, index: int): string =
+  ## Stable internal Data/Characters key ("Penny", "Kent", ...) used for
+  ## dialogue, friendship and schedule lookups. Empty when out of range.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return ""
+  let found = runtime.npcAt(index)
+  if found.isNone: "" else: npcdoc.internalNameFor(found.get.data)
 
 proc npcSpritePath*(handle: NpcHandle, index: int): string =
   ## Texture-relative path such as "Characters/Pierre"; renderer maps it to

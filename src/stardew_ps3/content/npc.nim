@@ -276,6 +276,32 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
       if value.kind == JString:
         result.scheduleRaw[key] = value.getStr
 
+proc internalNameFor*(character: CharacterData): string =
+  ## Stable key for Data/Characters-keyed data: schedules, dialogue sheets,
+  ## friendship entries and festival/rainy rows all use this internal name
+  ## ("Penny"), never the localized display label.
+  character.name
+
+proc displayNameFor*(character: CharacterData): string =
+  ## Safe UI label. Data/Characters carries a localized token such as
+  ## "[LocalizedText Strings\NPCNames:Penny]"; that must never leak into the
+  ## HUD or the dialogue header. Resolve the token's plain suffix (the NPC
+  ## name), else preserve a plain displayName, else fall back to the internal
+  ## name so no caller can display a raw token.
+  if character.displayName.len == 0:
+    return character.name
+  if character.displayName.startsWith("[LocalizedText"):
+    let colon = character.displayName.rfind(':')
+    if colon >= 0:
+      var label = character.displayName[colon + 1 .. ^1]
+      if label.endsWith("]"):
+        label.setLen(label.len - 1)
+      label = label.strip
+      if label.len > 0:
+        return label
+    return character.name
+  character.displayName
+
 proc loadCharactersJson*(root: JsonNode): seq[CharacterData] =
   if root.isNil or root.kind != JArray:
     return

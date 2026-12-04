@@ -3316,6 +3316,54 @@ suite "console entry point compiles":
       let (_, exitCode) = gorgeEx(cmd)
       check exitCode == 0
 
+suite "NPC internal name vs localized display name":
+  ## Data/Characters keys dialogue, friendship and schedule data by the
+  ## internal name ("Penny"), while displayName carries a localized token such
+  ## as "[LocalizedText Strings\NPCNames:Penny]". These checks pin the split:
+  ## the token must never become a lookup key or reach visible text.
+  let pennyTokenJson = """{"name":"Penny","displayName":"[LocalizedText Strings\\NPCNames:Penny]"}"""
+
+  test "localized tokens resolve to a plain UI label":
+    let penny = loadCharacterData(parseJson(pennyTokenJson))
+    check internalNameFor(penny) == "Penny"
+    check displayNameFor(penny) == "Penny"
+    # Missing, plain, and malformed display names all fall back safely.
+    check displayNameFor(loadCharacterData(parseJson("""{"name":"Penny"}"""))) == "Penny"
+    check displayNameFor(CharacterData(name: "Penny",
+                                       displayName: "Penny")) == "Penny"
+    check displayNameFor(CharacterData(name: "Penny",
+                                       displayName: "[LocalizedText broken")) == "Penny"
+
+  test "dialogue and first-talk friendship key off the internal name":
+    let penny = loadCharacterData(parseJson(pennyTokenJson))
+    let key = internalNameFor(penny)
+    let allDialogues = {
+      "Penny": {
+        "summer_Sun": "So... do you like to decorate your farm house?#$e#It must be nice having your own place to decorate."
+      }.toTable
+    }.toTable
+    check allDialogues.hasKey(key)
+    check not allDialogues.hasKey(penny.displayName)
+
+    let ctx = DialogueContext(
+      playerName: "Farmer", farmName: "Farm", female: false,
+      timeOfDay: 900, locationName: "Town", tileX: 96, tileY: 18,
+      hearts: 0, daysPlayed: 31'u32, uniqueIDForThisGame: 413783253'u64,
+      season: "summer", year: 1, npcName: key, rainy: false)
+    let line = resolveLine(allDialogues.getOrDefault(key), ctx, dayOfMonth = 7)
+    check line.isSome
+    check line.get.contains("decorate your farm house")
+
+    # Mirror the device save: Penny starts at 391, the first talk pays +20,
+    # and the repeat conversation the same day pays nothing.
+    var friendship = initTable[string, FriendshipState]()
+    friendship[key] = FriendshipState(points: 391)
+    friendship[key] = conversationFriendship(friendship.getOrDefault(key))
+    check friendship["Penny"].points == 411
+    check friendship["Penny"].talkedToToday
+    friendship[key] = conversationFriendship(friendship.getOrDefault(key))
+    check friendship["Penny"].points == 411
+
 suite "dialogue pages, wrapping and friendship":
   ## DialogueBox splits the resolved line on '#' into pages and advances them
   ## one at a time (Dialogue.cs:597); '$b' is a continuation marker, not a
