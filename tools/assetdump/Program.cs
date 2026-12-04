@@ -482,20 +482,18 @@ internal static class Program
     }
 
     /// <summary>
-    /// Stack every Town NPC's full sprite sheet vertically into the single
-    /// Characters_NPCs_atlas.rgba that PS3 renderer slot 7 binds on outdoor
-    /// maps. All vanilla Town sheets share a uniform 64px width (4 directions
-    /// x 16px cells), so the atlas keeps that width and grows in height by
-    /// each character's real sheet height. The facade accumulates these
-    /// heights into srcYOffset values (npcSrcYOffset in sim/npc_facade.nim),
-    /// so characters with different row counts (Pierre ~7, Lewis ~8,
-    /// Abigail ~14) index correctly without assuming uniform height.
+    /// Pack every Town NPC's full sprite sheet into two 64px columns inside
+    /// Characters_NPCs_atlas.rgba (128px wide), the texture slot 7 binds on
+    /// outdoor maps. Vanilla's ~9536px of sheets exceeds the PS3's 8192px
+    /// texture limit when stacked vertically; splitting into two columns
+    /// keeps the height inside that limit. Each character's exact atlasX/Y
+    /// origin (and atlasRows for the legacy fallback) is written back into
+    /// data/characters.json, so the runtime addresses the real block instead
+    /// of assuming a single cumulative column.
     ///
-    /// Source order must match data/characters.json exactly; both iterate
-    /// allCharacters ordered by pair.Key ordinal, so spawn index i always
-    /// addresses the i-th stacked block. Missing textures are skipped with a
-    /// warning rather than emitting garbage UVs — the runtime degrades to
-    /// zero quads for absent art via the existing width-0 guard.
+    /// Sheets are assigned in roster order to the currently shorter column.
+    /// Missing textures are skipped with a warning and get atlasX/Y = -1;
+    /// the runtime emits no quads for absent art via the width-0 guard.
     /// </summary>
     private static void WriteNpcAtlas(
         Dictionary<string, DecodedTexture> textures, string output)
@@ -517,7 +515,9 @@ internal static class Program
             return;
         }
 
-        const int AtlasWidth = 64;   // 4 directions x 16px cells (CharacterData.Size.X=16).
+        const int SheetWidth = 64;   // 4 directions x 16px cells (CharacterData.Size.X=16).
+        const int AtlasWidth = SheetWidth * 2;
+        const int MaxAtlasHeight = 8192;
         var blocks = new List<(string Name, DecodedTexture Sheet)>();
         foreach (var entry in doc.RootElement.EnumerateArray())
         {
@@ -534,9 +534,9 @@ internal static class Program
                 Console.WriteLine($"npc atlas: missing texture {key}; skipping character");
                 continue;
             }
-            if (sheet.Width != AtlasWidth)
+            if (sheet.Width != SheetWidth)
             {
-                Console.WriteLine($"npc atlas: {key} is {sheet.Width}px wide, expected {AtlasWidth}; skipping");
+                Console.WriteLine($"npc atlas: {key} is {sheet.Width}px wide, expected {SheetWidth}; skipping");
                 continue;
             }
             blocks.Add((key, sheet));
@@ -548,51 +548,77 @@ internal static class Program
             return;
         }
 
-        int totalHeight = 0;
-        foreach (var (_, sheet) in blocks)
-            totalHeight += sheet.Height;
+        // Balance full-height sheets across two 64px columns instead of one
+        // ever-growing column. Vanilla has ~9536 px of Town sheets, which
+        // exceeds the PS3's 8192 px texture limit and makes the whole atlas
+        // fail to bind. Placing each sheet in the currently shorter column
+        // keeps both around half the total and the final height inside 8192.
+        var placements = new List<(string Name, DecodedTexture Sheet, int X, int Y, int Rows)>();
+        int column0Height = 0;
+        int column1Height = 0;
+        foreach (var (name, sheet) in blocks)
+        {
+            int x;
+            int y;
+            if (column1Height <= column0Height)
+            {
+                x = SheetWidth;
+                y = column1Height;
+                column1Height += sheet.Height;
+            }
+            else
+            {
+                x = 0;
+                y = column0Height;
+                column0Height += sheet.Height;
+            }
+            placements.Add((name, sheet, x, y, sheet.Height / 32));
+        }
+
+        int atlasHeight = Math.Max(column0Height, column1Height);
+        if (atlasHeight > MaxAtlasHeight)
+            throw new InvalidOperationException(
+                $"npc atlas height {atlasHeight} exceeds the {MaxAtlasHeight}px texture limit");
 
         var atlas = new DecodedTexture
         {
             Width = AtlasWidth,
-            Height = totalHeight,
-            Rgba = new byte[AtlasWidth * totalHeight * 4]
+            Height = atlasHeight,
+            Rgba = new byte[AtlasWidth * atlasHeight * 4]
         };
 
-        int cursor = 0;
-        // Record each character's true row count as we blit, then rewrite the
-        // JSON so the facade's npcSrcYOffset accumulation matches the pixels.
-        var rowCountByName = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (name, sheet) in blocks)
+        foreach (var placement in placements)
         {
-            Blit(atlas, 0, cursor, AtlasWidth, sheet.Height, sheet, 0, 0);
-            int rows = sheet.Height / 32;
-            rowCountByName[name] = rows;
-            Console.WriteLine($"npc atlas block: {name} rows={rows} y={cursor}..{cursor + sheet.Height}");
-            cursor += sheet.Height;
+            Blit(atlas, placement.X, placement.Y, SheetWidth, placement.Sheet.Height,
+                 placement.Sheet, 0, 0);
+            Console.WriteLine(
+                $"npc atlas block: {placement.Name} rows={placement.Rows} " +
+                $"x={placement.X} y={placement.Y}..{placement.Y + placement.Sheet.Height}");
         }
 
         WriteTexture(atlas, Path.Combine(output, "textures", "Characters_NPCs_atlas"));
-        RewriteCharacterAtlasRows(jsonPath, rowCountByName);
-        Console.WriteLine($"npc atlas: {AtlasWidth}x{totalHeight} ({blocks.Count} characters)");
+        RewriteCharacterAtlasOffsets(jsonPath, placements);
+        Console.WriteLine(
+            $"npc atlas: {AtlasWidth}x{atlasHeight} ({blocks.Count} characters, " +
+            $"columns {column0Height}/{column1Height})");
     }
 
     /// <summary>
-    /// Patch data/characters.json so every listed Town NPC carries its real
-    /// atlasRows value (sheet height / 32). The extraction pass writes a
-    /// placeholder of 1 because sheet dimensions are unknown until textures
-    /// load; leaving it at 1 would make the facade compute srcYOffset with
-    /// uniform single-row spacing while the atlas stacks full-height sheets,
-    /// producing misaligned UVs for any character taller than one row. Characters
-    /// absent from rowCountByName were skipped by WriteNpcAtlas (missing or
-    /// non-64px-wide texture); their atlasRows stays 1 and the runtime emits no
-    /// quads for them anyway via the width-0 guard, so no harm results.
+    /// Patch data/characters.json with the exact atlas origin and row count of
+    /// every packed character. atlasRows stays for the legacy single-column
+    /// fallback and for fixtures that predate explicit offsets; atlasX/atlasY
+    /// are the authoritative two-column origins (-1 when the sheet was
+    /// skipped). System.Text.Json does not mutate parsed elements in place, so
+    /// rebuild each object preserving the existing field set.
     /// </summary>
-    private static void RewriteCharacterAtlasRows(
-        string jsonPath, Dictionary<string, int> rowCountByName)
+    private static void RewriteCharacterAtlasOffsets(
+        string jsonPath,
+        List<(string Name, DecodedTexture Sheet, int X, int Y, int Rows)> placements)
     {
-        if (rowCountByName.Count == 0)
-            return;
+        var offsetByName = placements.ToDictionary(
+            p => p.Name.Replace('\\', '/'),
+            p => (X: p.X, Y: p.Y, Rows: p.Rows),
+            StringComparer.Ordinal);
         using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
         var patched = new List<object>();
         foreach (var entry in doc.RootElement.EnumerateArray())
@@ -600,7 +626,7 @@ internal static class Program
             string name = entry.TryGetProperty("spritePath", out var spProp)
                 ? spProp.GetString() ?? ""
                 : "";
-            int rows = rowCountByName.TryGetValue(name.Replace('\\', '/'), out var r) ? r : 1;
+            bool packed = offsetByName.TryGetValue(name.Replace('\\', '/'), out var offset);
             // Rebuild the object preserving field order; System.Text.Json does
             // not mutate parsed elements in place, so construct fresh anon objs.
             patched.Add(new
@@ -620,11 +646,13 @@ internal static class Program
                 schedules = entry.TryGetProperty("schedules", out var scP) && scP.ValueKind == JsonValueKind.Object
                     ? scP.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
                     : new Dictionary<string, string>(),
-                atlasRows = rows
+                atlasX = packed ? offset.X : -1,
+                atlasY = packed ? offset.Y : -1,
+                atlasRows = packed ? offset.Rows : 1
             });
         }
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(patched, Indented));
-        Console.WriteLine($"npc atlas: rewrote atlasRows for {rowCountByName.Count} characters in {jsonPath}");
+        Console.WriteLine($"npc atlas: rewrote atlasX/atlasY for {offsetByName.Count} characters in {jsonPath}");
     }
 
     /// <summary>
