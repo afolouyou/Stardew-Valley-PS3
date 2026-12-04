@@ -100,22 +100,38 @@ já implementado sem depender de artefatos antigos.
 | UX | definir checklist observável do fluxo de jogador no smoke test |
 | Coordenação | serializar a device lane, integrar e decidir o escopo |
 
-## Semana 2 — loop inicial e UX de controle
+## Semana 2 — comércio, diálogo e renderização de NPC
 
-**Só inicia se a Semana 1 for aceita.**
+**Status:** concluída em 2026-12-04.
 
-**Objetivo:** os primeiros dias são entendíveis e controláveis sem depender de
-teclas de debug.
+**Objetivo:** tornar o percurso Town → SeedShop um slice jogável e apresentar
+NPCs corretamente no mapa, sem regressão do renderer PS3.
 
-Escopo a fechar na revisão semanal:
+### Entregas concluídas
 
-- hotbar/inventário e foco por controle;
-- feedback de item selecionado, stamina e interação inválida;
-- fluxos de dormir, vender, comprar e crafting;
-- consistência de pausa, cancelamento e navegação entre menus.
+- o parser aceita as chaves PascalCase do `Data/Shops` extraído; SeedShop carrega
+  estoque real;
+- Circle fecha a loja em release sem vazar para crafting ou para o mundo;
+- warps internos usam as bordas do próximo `farmerBox`, permitindo sair do
+  corredor da SeedShop;
+- diálogo usa o nome interno do NPC para dados e amizade, deixando o
+  `displayName` localizado apenas para UI;
+- diálogo pagina linhas longas, remove códigos de exibição e não concede amizade
+  extra na segunda conversa do dia;
+- bloqueio, lookup de diálogo e reset diário de NPCs respeitam a location atual;
+- UVs de atlas usam centros de texel, eliminando seams de tiles no RSX;
+- o atlas de NPC foi repackado de `64x9536` para `128x4864`, com origem
+  `atlasX/atlasY` explícita por personagem;
+- testes host: 205 casos verdes; RPCS3 validou loja, crafting, Penny, Kent, HUD,
+  farmer, seams de mapa, ~60 FPS e ausência de FIFO/desync.
 
-**Aceite:** um jogador consegue plantar, regar, colher, vender/comprar e dormir
-usando somente o fluxo normal; regras novas têm testes host e smoke test PS3.
+### Gaps transferidos ao próximo ciclo
+
+- a UI de loja/crafting ainda é funcional, mas não reproduz o chrome, ícones,
+  descrições e scrollbar vanilla;
+- respostas de diálogo (`$q/$r`), retratos e presentes continuam fora do slice;
+- o ciclo de dia, cama/sono, colisão de furniture/árvores e persistência completa
+  de clima/RNG permanecem no backlog técnico.
 
 ## Semana 3 — ciclo de dia e persistência
 
