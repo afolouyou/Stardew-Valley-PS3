@@ -37,12 +37,10 @@ type
     ## sprite smoothly.
     positionX*, positionY*: float32
     facing*: int        ## 0=up 1=right 2=down 3=left, same encoding as Farmer.
-    srcYOffset*: int    ## Top-left Y of this character's block inside
-                        ## Characters_NPCs_atlas.rgba, in pixels. Computed by
-                        ## the facade as the cumulative height of every earlier
-                        ## character's full sheet, so characters with different
-                        ## row counts (Pierre ~7, Lewis ~8, Abigail ~14) stack
-                        ## correctly instead of assuming one row each.
+    srcX*, srcY*: int   ## Atlas origin of this character's 64x(rows*32) sheet.
+                        ## srcX is the 64px column (0 or 64) and srcY the top
+                        ## row from characters.json; the direction cell is
+                        ## srcX + baseX at draw time.
 
   FarmView* = object
     quads*: seq[SceneQuad]
@@ -485,15 +483,15 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
         of 2: 32
         else: 48
       let flip = npc.facing == 3
-      # srcYOffset is the pixel origin of this character's stacked sheet block;
-      # the idle-down frame sits at the top-left of the block (row 0, column 2).
-      # The renderer only ever draws that single pose, so the varying sheet
-      # heights between characters are absorbed entirely by the offset.
-      let srcY = npc.srcYOffset
+      # srcX is the sheet column (0 or 64) and srcY its top row; the direction
+      # cell sits at srcX + baseX. Explicit origins come from the repacked
+      # two-column atlas; legacy fixtures keep x=0 and a cumulative Y.
+      let srcX = npc.srcX + baseX
+      let srcY = npc.srcY
       view.addSprite(view.npcSlot,
                      int(npc.positionX) - camX,
                      int(npc.positionY) - 128 - camY,
-                     64, 128, baseX, srcY, 16, 32, flipX = flip)
+                     64, 128, srcX, srcY, 16, 32, flipX = flip)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]

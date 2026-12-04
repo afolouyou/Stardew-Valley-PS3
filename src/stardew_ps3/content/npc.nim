@@ -47,13 +47,15 @@ type
     portraitPath*: string
     scheduleRaw*: Table[string, string]  ## key -> raw script ("spring","summer","default",...)
     ## Wave 2 NPC atlas geometry. The assetdump packs each character's full
-    ## sheet vertically into Characters_NPCs_atlas.rgba at a uniform 64px width
-    ## (4 directions x 16px cells of 16x32). This field records how many such
-    ## rows the character occupies so the facade can compute cumulative pixel
-    ## offsets without knowing real sheet heights ahead of time. Absent or <=0
-    ## falls back to 1 row, matching the pre-atlas single-row-per-character
-    ## assumption and keeping every existing fixture compiling unchanged.
+    ## sheet into two 64px columns of Characters_NPCs_atlas.rgba (128px wide),
+    ## 4 directions x 16px cells of 16x32. atlasX/atlasY are the explicit
+    ## two-column origin written by the dumper; atlasExplicit is false for
+    ## legacy fixtures that only carry atlasRows, which keep the old cumulative
+    ## single-column fallback. atlasRows remains the sheet height / 32.
     atlasRows*: int
+    atlasExplicit*: bool
+    atlasX*: int
+    atlasY*: int
 
   ParsedSchedule* = object
     entries*: seq[ScheduleEntry]
@@ -269,6 +271,17 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   # Characters_NPCs_atlas.rgba. Defaults to 1 so every existing fixture (and
   # the pre-atlas single-row assumption) keeps working unchanged.
   result.atlasRows = max(1, node{"atlasRows"}.getInt(1))
+  # Two-column atlas origins. Both must be present and non-negative; skipped
+  # sheets are written as -1 by the dumper and fall back to the legacy
+  # cumulative layout, as do fixtures that predate explicit offsets.
+  let hasAtlasX = node.hasKey("atlasX")
+  let hasAtlasY = node.hasKey("atlasY")
+  let explicitX = node{"atlasX"}.getInt(-1)
+  let explicitY = node{"atlasY"}.getInt(-1)
+  result.atlasExplicit = hasAtlasX and hasAtlasY and
+                         explicitX >= 0 and explicitY >= 0
+  result.atlasX = if result.atlasExplicit: explicitX else: -1
+  result.atlasY = if result.atlasExplicit: explicitY else: -1
   result.scheduleRaw = initTable[string, string]()
   let sched = node{"schedules"}
   if not sched.isNil and sched.kind == JObject:
@@ -301,6 +314,27 @@ proc displayNameFor*(character: CharacterData): string =
         return label
     return character.name
   character.displayName
+
+proc hasExplicitAtlas*(character: CharacterData): bool =
+  ## True when the dumper wrote a two-column origin for this character.
+  ## Legacy fixtures/atlases only carry atlasRows and use the cumulative
+  ## single-column fallback.
+  character.atlasExplicit
+
+proc atlasOrigin*(characters: openArray[CharacterData],
+                  index: int): tuple[x, y: int] =
+  ## Atlas origin for spawn index `index`. Explicit atlasX/atlasY from the
+  ## repacked two-column atlas win; a legacy roster with only atlasRows keeps
+  ## the old single-column layout (x=0, y=sum(rows before) * 32).
+  if index < 0 or index >= characters.len:
+    return (0, 0)
+  let character = characters[index]
+  if character.hasExplicitAtlas:
+    return (character.atlasX, character.atlasY)
+  var y = 0
+  for i in 0 ..< index:
+    y += max(1, characters[i].atlasRows) * 32
+  (0, y)
 
 proc loadCharactersJson*(root: JsonNode): seq[CharacterData] =
   if root.isNil or root.kind != JArray:

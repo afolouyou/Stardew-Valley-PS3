@@ -3491,18 +3491,67 @@ suite "sprite atlas UV mapping":
     check uvFirstTexel(flipped.u0, flipped.u1, 400, Scale) == 79
     check uvLastTexel(flipped.u0, flipped.u1, 400, Scale) == 64
 
-  test "NPC atlas offset addresses its real texel":
-    ## Characters_NPCs_atlas is 64x9536. Alex's block starts at srcY=448
-    ## (cumulative atlasRows of the earlier characters * 32) and is drawn at
-    ## 4x from a 16x32 cell. The old 4096 scale fetched row 447; 65536 lands
-    ## on 448 and keeps the last row at 479.
-    let mapped = spriteUv(0, 448, 16, 32, 64, 9536, Scale)
-    check uvFirstTexel(mapped.v0, mapped.v1, 9536, Scale, dst = 128) == 448
-    check uvLastTexel(mapped.v0, mapped.v1, 9536, Scale, dst = 128) == 479
-    check uvFirstTexel(mapped.u0, mapped.u1, 64, Scale, dst = 64) == 0
-    check uvLastTexel(mapped.u0, mapped.u1, 64, Scale, dst = 64) == 15
-    const LegacyScale = 4096
-    let legacyV0 = int32(448 * LegacyScale div 9536)
-    let legacyV1 = int32(480 * LegacyScale div 9536 -
-      (LegacyScale + 2 * 9536 - 1) div (2 * 9536))
-    check uvFirstTexel(legacyV0, legacyV1, 9536, LegacyScale, dst = 128) == 447
+  test "NPC atlas second column addresses its real texel":
+    ## The repacked atlas is 128 wide (two 64px columns) and 4864 tall, below
+    ## the 8192 texture limit. A second-column character has atlasX=64; idle-up
+    ## samples x=64..79 and the first/last rows stay inside 448..479.
+    let mapped = spriteUv(64, 448, 16, 32, 128, 4864, Scale)
+    check uvFirstTexel(mapped.u0, mapped.u1, 128, Scale, dst = 64) == 64
+    check uvLastTexel(mapped.u0, mapped.u1, 128, Scale, dst = 64) == 79
+    check uvFirstTexel(mapped.v0, mapped.v1, 4864, Scale, dst = 128) == 448
+    check uvLastTexel(mapped.v0, mapped.v1, 4864, Scale, dst = 128) == 479
+
+suite "NPC atlas two-column layout":
+  ## The assetdump packs sheets into two 64px columns and writes explicit
+  ## atlasX/atlasY origins. Legacy fixtures only carry atlasRows and must keep
+  ## the cumulative single-column fallback.
+  test "loader keeps explicit origins and legacy fallback":
+    let penny = loadCharacterData(parseJson(
+      """{"name":"Penny","atlasRows":13,"atlasX":64,"atlasY":3232}"""))
+    check penny.atlasRows == 13
+    check penny.atlasX == 64 and penny.atlasY == 3232
+    check penny.hasExplicitAtlas
+    let legacy = loadCharacterData(parseJson(
+      """{"name":"Legacy","atlasRows":3}"""))
+    check legacy.atlasRows == 3
+    check legacy.atlasX == -1 and legacy.atlasY == -1
+    check not legacy.hasExplicitAtlas
+    let roster = @[
+      CharacterData(name: "A", atlasRows: 2),
+      CharacterData(name: "B", atlasRows: 3),
+      CharacterData(name: "C", atlasRows: 1,
+                    atlasExplicit: true, atlasX: 64, atlasY: 0)]
+    check atlasOrigin(roster, 0) == (0, 0)
+    check atlasOrigin(roster, 1) == (0, 64)
+    check atlasOrigin(roster, 2) == (64, 0)
+
+  test "staged 30-NPC atlas fits two columns without overlap":
+    let path = "build/ps3/run/assets/data/characters.json"
+    check fileExists(path)
+    let chars = loadCharactersJson(parseJson(readFile(path)))
+    check chars.len == 30
+    var maxY = 0
+    var secondColumn = false
+    for i, c in chars:
+      check c.hasExplicitAtlas
+      check c.atlasX == 0 or c.atlasX == 64
+      check c.atlasX + 64 <= 128
+      let bottom = c.atlasY + max(1, c.atlasRows) * 32
+      check bottom <= 8192
+      if bottom > maxY:
+        maxY = bottom
+      if c.atlasX == 64:
+        secondColumn = true
+        let (ox, _) = atlasOrigin(chars, i)
+        check ox == 64
+    check secondColumn
+    check maxY <= 8192
+    # Same-column rectangles must not overlap; different columns may share Y.
+    for i in 0 ..< chars.len:
+      for j in 0 ..< i:
+        let a = chars[i]
+        let b = chars[j]
+        if a.atlasX == b.atlasX:
+          let aBottom = a.atlasY + max(1, a.atlasRows) * 32
+          let bBottom = b.atlasY + max(1, b.atlasRows) * 32
+          check aBottom <= b.atlasY or bBottom <= a.atlasY

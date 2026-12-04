@@ -21,9 +21,10 @@ proc spriteUv*(srcX, srcY, srcW, srcH, texW, texH, scale: int,
   ## tiles.
   ##
   ## The shared 65536 scale gives at least 1 UV unit per texel for every shipped
-  ## atlas (the tallest is Characters_NPCs_atlas at 9536px), so the truncation
-  ## of the center stays inside the texel. The command struct still carries the
-  ## four int32 fields; the C renderer normalizes with the same macro.
+  ## atlas (the NPC atlas is 128x4864 after the two-column repack, and map
+  ## sheets stay below 8192), so the center mapping stays exact. The command
+  ## struct still carries the four int32 fields; the C renderer normalizes with
+  ## the same macro.
   result = SpriteUv()
   if texW <= 0 or texH <= 0 or scale <= 0 or srcW <= 0 or srcH <= 0:
     return

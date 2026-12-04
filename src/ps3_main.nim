@@ -1878,7 +1878,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
           positionX: npcPositionX(gNpcHandle, i),
           positionY: npcPositionY(gNpcHandle, i),
           facing: npcFacing(gNpcHandle, i),
-          srcYOffset: npcSrcYOffset(gNpcHandle, i))
+          srcX: npcSrcX(gNpcHandle, i),
+          srcY: npcSrcY(gNpcHandle, i))
   gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,
                        showFarmFeatures = gLocation == locationFarm,
                        showBuildings = gLocation == locationFarm,

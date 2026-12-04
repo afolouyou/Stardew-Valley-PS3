@@ -226,19 +226,40 @@ proc npcDepthBias*(): float64 =
   ## scene.nim so the value has one authoritative home.
   NpcDepthBias.float64
 
-proc npcSrcYOffset*(handle: NpcHandle, index: int): int =
-  ## Pixel Y of this character's block inside Characters_NPCs_atlas.rgba.
-  ## Computed as the cumulative height of every earlier character's sheet in
-  ## spawn order: sum(atlasRows[0..index-1]) * 32. With atlasRows defaulting
-  ## to 1 when absent from the JSON, an existing fixture produces offsets
-  ## identical to the old spriteRow=index behavior, so nothing regresses until
-  ## the assetdump emits real per-character row counts.
+proc npcSrcX*(handle: NpcHandle, index: int): int =
+  ## Left edge of this NPC's 64px sheet in Characters_NPCs_atlas.rgba:
+  ## explicit atlasX (0 or 64) from the two-column packer, or 0 for the
+  ## legacy single-column atlas.
   let runtime = resolve(handle)
   if runtime.isNil:
     return 0
+  let found = runtime.npcAt(index)
+  if found.isNone:
+    return 0
+  if npcdoc.hasExplicitAtlas(found.get.data):
+    found.get.data.atlasX
+  else:
+    0
+
+proc npcSrcY*(handle: NpcHandle, index: int): int =
+  ## Top edge of this NPC's sheet. Explicit atlasY wins; legacy fixtures that
+  ## only carry atlasRows keep the cumulative single-column fallback
+  ## sum(atlasRows[0..index-1]) * 32.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return 0
+  let found = runtime.npcAt(index)
+  if found.isNone:
+    return 0
+  if npcdoc.hasExplicitAtlas(found.get.data):
+    return found.get.data.atlasY
   var offset = 0
   for i in 0 ..< index:
     let prev = runtime.npcAt(i)
     if prev.isSome:
       offset += max(1, prev.get.data.atlasRows) * 32
   offset
+
+proc npcSrcYOffset*(handle: NpcHandle, index: int): int =
+  ## Backwards-compatible alias for the legacy single-column Y accessor.
+  npcSrcY(handle, index)
