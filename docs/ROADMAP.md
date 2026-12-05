@@ -156,7 +156,11 @@ que o port já modela.
   (`379803f`);
 - shipping summary: resumo da venda noturna capturado antes de esvaziar o bin
   (`b5b6b8d`), modal informativo sobre o novo dia (`207fe0e`) e leitura de
-  `<category>` no loader, sem a qual tudo caía em "Other" (`b029edb`).
+  `<category>` no loader, sem a qual tudo caía em "Other" (`b029edb`);
+- pass-out e esgotamento: piso de stamina em `-15`, predicado
+  `passOutDue` (`c64fb41`); desmaio warpa para a cama da FarmHouse antes de
+  rodar o dia, como `performPassoutWarp` (`89b3fa0`); gatilho e troca de mapa
+  no host de console (`b9e6121`).
 
 ### Evidência RPCS3 dos efeitos diários
 
@@ -183,6 +187,25 @@ no `<shippingBin>` de raiz (é lá que a 1.6 serializa o inventário do bin):
 - relógio fica parado em 6:00 por 8 s com o painel aberto e volta a correr
   (6:10) depois de Circle;
 - 60 FPS, sem `Dead FIFO` nem `possible desync`.
+
+### Evidência RPCS3 do pass-out
+
+Build release em `b9e6121`. Fixture de runtime com `stamina = -15` e boot na
+Farm, para exercitar o gatilho, o warp entre mapas e o latch sem esperar o
+relógio chegar a 2:00:
+
+- desmaiou uma única vez e acordou na borda da cama da FarmHouse, não na tile
+  do desmaio; save com `lastSleep` FarmHouse/(10,9) e posição (576,608);
+- o dia avançou exatamente 1 (Summer 8 → 9) e continuou estável 6 s depois;
+- stamina voltou a 270 (máximo) no novo dia;
+- controle negativo com `stamina = -14`: nada acontece, o dia e a posição
+  permanecem os mesmos;
+- 60 FPS, sem `Dead FIFO` nem `possible desync`.
+
+Limites registrados: o gatilho das 2:00 usa o mesmo `passOutDue` (testado no
+host, mas não no device por exigir ~14 min de relógio); a multa de desmaio
+continua zero porque o dump não traz `LocationContexts.MaxPassOutCost`; mail
+de "found by someone" e hospital seguem fora do recorte.
 
 **Aceite:** save/reload após vários dias conserva os campos que o port possui e
 o cenário determinístico reproduz o mesmo resultado.
