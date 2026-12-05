@@ -56,6 +56,27 @@ proc bedsideClear*(world: FarmWorld, tx, ty: int): bool =
       return false
   true
 
+proc wakePositionForLastSleep*(world: FarmWorld):
+    Option[tuple[x, y, facing: int]] =
+  ## BedFurniture.ApplyWakeUpPosition's shifted wake for a persisted single
+  ## bed. The saved lastSleepPoint must name the bed's GetBedSpot; the same
+  ## bedside predicate as sleep decides left/right placement. Returns none
+  ## when the point or bed is missing so the caller keeps its legacy raw spawn
+  ## fallback (no fabricated bed, no save mutation).
+  let spotX = world.state.farmer.lastSleepPointX
+  let spotY = world.state.farmer.lastSleepPointY
+  if spotX <= 0 or spotY <= 0:
+    return none(tuple[x, y, facing: int])
+  for bed in world.state.furniture:
+    if not bed.name.toLowerAscii.contains("bed"):
+      continue
+    let spot = bed.getBedSpot
+    if spot.x != spotX or spot.y != spotY:
+      continue
+    return some(shiftPositionForBed(bed,
+      proc(tx, ty: int): bool = world.bedsideClear(tx, ty)))
+  none(tuple[x, y, facing: int])
+
 proc advanceToNextDay*(world: FarmWorld) =
   ## Game1._newDayAfterFade's day pass for the Farm, in vanilla's consumption
   ## order: date/ bin / crops (model.nim), then the morning `Game1.random`

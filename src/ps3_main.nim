@@ -1669,6 +1669,19 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gWorld.farmMap = gFarmMap
     installWeatherReroll()
     sdvLog("world built")
+    # Vanilla ApplyWakeUpPosition (BedFurniture.cs): a FarmHouse resume places
+    # the farmer on ShiftPositionForBed, not raw lastSleepPoint * 64. Reuse the
+    # persisted bed and the same bedside predicate as sleep; a missing bed or
+    # sleep point keeps the legacy spawn/fallback below.
+    var finalX = spawn.x
+    var finalY = spawn.y
+    var finalFacing = -1
+    if startLocation == locationFarmHouse:
+      let wake = gWorld.wakePositionForLastSleep
+      if wake.isSome:
+        finalX = wake.get.x
+        finalY = wake.get.y
+        finalFacing = wake.get.facing
     # Wave 2: allocate the NPC registry and spawn every Town-home character
     # resolved for today's season. The characters JSON ships with the staged
     # assets (tools/assetdump writes data/characters.json); a missing file is
@@ -1691,13 +1704,15 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # pre-Wave-2 behavior exactly.
     gWorld.npcBlocker = proc(tx, ty: int): bool =
       npcBlocksTile(gNpcHandle, gWorld.map.name, tx, ty)
-    gWorld.state.farmer.positionX = float32(spawn.x)
-    gWorld.state.farmer.positionY = float32(spawn.y)
-    if debugShipping or debugDoor or debugTownPierre:
+    gWorld.state.farmer.positionX = float32(finalX)
+    gWorld.state.farmer.positionY = float32(finalY)
+    if finalFacing >= 0:
+      gWorld.state.farmer.facing = finalFacing
+    elif debugShipping or debugDoor or debugTownPierre:
       gWorld.state.farmer.facing = 0
     if debugTownPierre:
       gClock.timeOfDay = 900
-    useLocation(startLocation, spawn.x, spawn.y, initial = true)
+    useLocation(startLocation, finalX, finalY, initial = true)
     sdvLog("view built")
     if gView.error.len > 0:
       gError = gView.error

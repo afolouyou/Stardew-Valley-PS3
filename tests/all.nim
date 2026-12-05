@@ -1654,6 +1654,14 @@ suite "shipping bin and bed":
     game.advanceToNextDay()
     check not game.hasMoved
 
+proc bedLoadMapJson(): string =
+  ## 12x12 all-passable Back layer: the FarmHouse bed fixture sits at (9,8),
+  ## so the wake check needs the left-of-bed tile (8,9) to be inside the map.
+  var tiles = newSeq[string](144)
+  for i in 0 ..< tiles.len:
+    tiles[i] = "1"
+  """{"format":"sdv-map-1","width":12,"height":12,"tileWidth":64,"tileHeight":64,"properties":{},"tileSheets":[{"id":"sheet","image":"test","sheetWidth":1,"sheetHeight":1,"tileWidth":16,"tileHeight":16,"tileCount":2,"tileProperties":{"1":{"Passable":"T"}}}],"layers":[{"id":"Back","width":12,"height":12,"properties":{},"tiles":[""" & tiles.join(",") & """]}]}"""
+
 suite "vanilla single bed":
   let bed = FurnitureState(
     name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
@@ -1685,6 +1693,40 @@ suite "vanilla single bed":
       true
     discard shiftPositionForBed(bed, probe)
     check asked == (8, 9)
+
+  test "load reapplies the shifted wake for a persisted single bed":
+    var state = initGameSave()
+    state.furniture = @[FurnitureState(
+      name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+      boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
+    state.farmer.lastSleepLocation = "FarmHouse"
+    state.farmer.lastSleepPointX = 10
+    state.farmer.lastSleepPointY = 9
+    let game = newFarmWorld(loadMapFromString(bedLoadMapJson()), state,
+                            testContent(), 13)
+    let wake = game.wakePositionForLastSleep
+    check wake.isSome
+    check wake.get.x == 576
+    check wake.get.y == 608
+    check wake.get.facing == ord(Right)
+
+  test "load falls back without a persisted bed or sleep point":
+    var noBedState = initGameSave()
+    noBedState.farmer.lastSleepPointX = 10
+    noBedState.farmer.lastSleepPointY = 9
+    let noBed = newFarmWorld(loadMapFromString(bedLoadMapJson()), noBedState,
+                             testContent(), 13)
+    check noBed.wakePositionForLastSleep.isNone
+
+    var noPointState = initGameSave()
+    noPointState.furniture = @[FurnitureState(
+      name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+      boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
+    noPointState.farmer.lastSleepPointX = 0
+    noPointState.farmer.lastSleepPointY = 0
+    let noPoint = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                               noPointState, testContent(), 13)
+    check noPoint.wakePositionForLastSleep.isNone
 
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":
