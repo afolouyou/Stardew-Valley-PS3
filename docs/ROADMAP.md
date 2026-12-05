@@ -136,13 +136,38 @@ NPCs corretamente no mapa, sem regressão do renderer PS3.
 
 ## Semana 3 — ciclo de dia e persistência
 
+**Status:** em andamento. Recortes de sono, persistência, RNG diário e efeitos do
+novo dia já têm gate RPCS3; shipping summary e pass-out continuam abertos.
+
 **Objetivo:** vários dias consecutivos preservam progressão e aplicam as regras
 que o port já modela.
 
-- day-end/day-start, sono e stamina;
-- clima, crescimento de crops, recursos e amizade;
-- save, reload e continuação do estado produzido;
-- cenário determinístico de múltiplos dias nos testes host.
+### Recortes concluídos
+
+- confirmação Yes/No de sono em `FarmHouse`, com pausa de relógio e input
+  consumido (`25f6179`);
+- persistência de `stepsTaken`, `dailyLuck`, flags de clima e
+  `weatherForTomorrow`, sem reescrever save intocado (`095120d`);
+- `hasMoved`, tile `Sleep` e `ShiftPositionForBed` da cama single, inclusive no
+  reload de `FarmHouse` (`3702786`, `f0e93b1`, `5a7aa0b`);
+- ordem de draws pré-weather e `dailyLuck`/forecast determinísticos (`dee84ee`);
+- efeitos do novo dia: morte sazonal, remoção de crop não-wild no inverno,
+  retenção de água por fertilizante e chuva aplicada somente após o crescimento
+  (`379803f`).
+
+### Evidência RPCS3 dos efeitos diários
+
+Build release em `379803f` mais uma build `--debug` só para dirigir o avanço de
+dia com Triangle. Fixture de runtime em `build/ps3/run/save.xml` (fora do
+repositório), restaurada ao final:
+
+- Melon seco no verão: ficou na fase 0 e passou a `state=1`, provando que a
+  chuva rega depois do crescimento;
+- Melon já regado: avançou para a fase 1;
+- Parsnip de primavera no verão: `dead=true` e mantido no solo;
+- Parsnip de primavera no inverno: crop removido e solo preservado;
+- forecast `Rain` promovido para o dia, forecast seguinte re-rolado;
+- 60 FPS, sem `Dead FIFO` nem `possible desync`.
 
 **Aceite:** save/reload após vários dias conserva os campos que o port possui e
 o cenário determinístico reproduz o mesmo resultado.
