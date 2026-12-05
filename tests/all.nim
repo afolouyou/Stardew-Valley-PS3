@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers, sleep_prompt]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -3555,3 +3555,25 @@ suite "NPC atlas two-column layout":
           let aBottom = a.atlasY + max(1, a.atlasRows) * 32
           let bBottom = b.atlasY + max(1, b.atlasRows) * 32
           check aBottom <= b.atlasY or bBottom <= a.atlasY
+
+suite "bed sleep confirmation":
+  ## Vanilla asks before sleeping (GameLocation.cs:3786) and only Sleep_Yes
+  ## reaches startSleep (:12380). These checks pin the pure routing the PS3
+  ## prompt uses, so No/cancel can never advance the day.
+  test "the highlighted answer toggles":
+    check toggleSleepChoice(sleepYes) == sleepNo
+    check toggleSleepChoice(sleepNo) == sleepYes
+
+  test "Cross on Yes sleeps, Cross on No cancels":
+    check sleepConfirmAction(sleepYes, confirm = true, cancel = false) ==
+      sleepConfirmSleep
+    check sleepConfirmAction(sleepNo, confirm = true, cancel = false) ==
+      sleepConfirmCancel
+
+  test "cancel wins and idle input leaves the prompt alone":
+    check sleepConfirmAction(sleepYes, confirm = true, cancel = true) ==
+      sleepConfirmCancel
+    check sleepConfirmAction(sleepNo, confirm = false, cancel = true) ==
+      sleepConfirmCancel
+    check sleepConfirmAction(sleepYes, confirm = false, cancel = false) ==
+      sleepConfirmNone

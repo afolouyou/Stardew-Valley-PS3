@@ -10,7 +10,7 @@ import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, shop_helpers]
+import stardew_ps3/ui/[dialogue, hud, shop_helpers, sleep_prompt]
 
 type
   LocationKind = enum
@@ -159,6 +159,12 @@ var
   gCraftReady: seq[bool]
   gCraftCursor = 0
   gCraftScroll = 0
+  # Bed sleep confirmation. Vanilla turns the FarmHouse bed action into a
+  # Yes/No QuestionDialogue (GameLocation.cs:3786) and only Sleep_Yes reaches
+  # startSleep (:12380). The pure choice/routing lives in ui/sleep_prompt; this
+  # pair only tracks whether the prompt owns the pad and which answer is lit.
+  gSleepConfirmOpen = false
+  gSleepChoice = sleepYes
   # Vanilla clock HUD cache (DayTimeMoneyBox). The face, date, time, money dial
   # and season/weather icons are static between clock ticks / day rollovers /
   # purchases / season changes, so the command list is rebuilt only when one of
@@ -1036,6 +1042,41 @@ proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                     px + panelW - cint(160), py + panelH - cint(32),
                     hint.cstring, cint(1), 0xFFB0A898'u32)
 
+proc drawSleepConfirm(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
+  ## QuestionDialogue with Yes/No responses (GameLocation.cs:3786); the port
+  ## draws the same two choices over the map without the event/question engine.
+  result = count
+  let panelW = cint(460)
+  let panelH = cint(190)
+  let px = cint((gScreenWidth - int(panelW)) div 2)
+  let py = cint((gScreenHeight - int(panelH)) div 2)
+  result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
+                   0xE0201810'u32)
+  result = uiFill(commands, result, maxCommands, px, py, panelW, cint(4),
+                  0xFFC8A060'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A060'u32)
+  result = uiText(commands, result, maxCommands, px + cint(24), py + cint(20),
+                  "Go to sleep?".cstring, cint(2), 0xFFFFFFFF'u32)
+  let yesX = px + cint(90)
+  let noX = px + cint(280)
+  let choiceY = py + cint(100)
+  if gSleepChoice == sleepYes:
+    result = uiBlend(commands, result, maxCommands, yesX - cint(14),
+                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32)
+  else:
+    result = uiBlend(commands, result, maxCommands, noX - cint(14),
+                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32)
+  result = uiText(commands, result, maxCommands, yesX, choiceY,
+                  "Yes".cstring, cint(2), 0xFFFFFFFF'u32)
+  result = uiText(commands, result, maxCommands, noX, choiceY,
+                  "No".cstring, cint(2), 0xFFFFFFFF'u32)
+  result = uiText(commands, result, maxCommands, px + cint(24),
+                  py + panelH - cint(34),
+                  "Cross confirm   Circle cancel".cstring, cint(1),
+                  0xFFB0A898'u32)
+
 proc tickDialogueInput(use: bool) =
   ## Drives the typewriter reveal, page advance and dismissal. Called from
   ## tick() whenever gDialogueNpcIndex >= 0; owns the pad exclusively while a
@@ -1195,8 +1236,9 @@ proc shouldTimePass(): bool =
   ## Port of Game1.shouldTimePass (Game1.cs:9277-9310), reduced to the modal
   ## menus the port actually opens. Any open clickable menu freezes the clock;
   ## a DialogueBox is an activeClickableMenu in vanilla (Game1.cs:9539), so the
-  ## conversation, shop and crafting page all pause time and NPCs.
-  not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0
+  ## conversation, shop, crafting page and bed prompt all pause time and NPCs.
+  not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0 and
+    not gSleepConfirmOpen
 
 proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
@@ -1222,6 +1264,25 @@ proc advanceClockAndTickNpcs() =
   if steps > 0 and int(gNpcHandle) != -1:
     discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay,
                          npcTerrainBonus)
+
+proc performSleep() =
+  ## The pre-existing sleep path, extracted so the prompt's Yes answer can call
+  ## it after closing. No behavior change: advance the day, reset the clock,
+  ## save, and rebind seasonal art when the season rolled over.
+  let previousSeason = gWorld.state.date.season
+  if gWorld.sleep():
+    gClock.resetForNewDay()
+    saveNow()
+    setStatus("Slept - " & seasonTitle(gWorld.state.date))
+    # B2: sleeping across a season boundary must recompose the texture bank
+    # for the new season before the player walks outside; otherwise Farm,
+    # Bus Stop and Town keep showing the old season's sheets until the next
+    # warp. Indoors (this is always FarmHouse here) has no seasonal sheet,
+    # so only the outdoor locations need the rebind.
+    if gWorld.state.date.season != previousSeason:
+      rebindSeasonalView(false)
+    else:
+      refreshMusic()
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft: bool) =
@@ -1274,6 +1335,29 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     tickCraftInput(up, down, use, prevSlot, nextSlot)
     advanceClockAndTickNpcs()
     return
+
+  if gSleepConfirmOpen:
+    # The bed prompt owns the pad. D-pad toggles Yes/No, Cross confirms, and
+    # Circle or the debug Triangle cancels. Returning without an internal
+    # clock tick on a closing frame lets sdvTick's single advance run exactly
+    # once, matching the old direct-sleep path; while the prompt stays open
+    # shouldTimePass keeps both advances frozen.
+    case sleepConfirmAction(gSleepChoice, confirm = use,
+                            cancel = advanceDay or openCraft)
+    of sleepConfirmSleep:
+      gSleepConfirmOpen = false
+      performSleep()
+      return
+    of sleepConfirmCancel:
+      gSleepConfirmOpen = false
+      playSfx(sfxCancel)
+      return
+    of sleepConfirmNone:
+      if left or right or up or down:
+        gSleepChoice = toggleSleepChoice(gSleepChoice)
+        playSfx(sfxSelect)
+      advanceClockAndTickNpcs()
+      return
 
   if openCraft:
     # Circle opens the crafting page anywhere, like the console Crafting
@@ -1342,20 +1426,17 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     elif doorAhead():
       beginDoorWarp()
     elif gLocation == locationFarmHouse and gWorld.canSleep():
-      let previousSeason = gWorld.state.date.season
-      if gWorld.sleep():
-        gClock.resetForNewDay()
-        saveNow()
-        setStatus("Slept - " & seasonTitle(gWorld.state.date))
-        # B2: sleeping across a season boundary must recompose the texture bank
-        # for the new season before the player walks outside; otherwise Farm,
-        # Bus Stop and Town keep showing the old season's sheets until the next
-        # warp. Indoors (this is always FarmHouse here) has no seasonal sheet,
-        # so only the outdoor locations need the rebind.
-        if gWorld.state.date.season != previousSeason:
-          rebindSeasonalView(false)
-        else:
-          refreshMusic()
+      # Vanilla turns the bed action into a Yes/No QuestionDialogue
+      # (GameLocation.cs:3786); only Sleep_Yes reaches startSleep (:12380).
+      # The tick is consumed so the same Cross press cannot confirm the prompt.
+      # TODO(hasMoved): vanilla also gates this on Farmer.hasMoved
+      # (GameLocation.cs:3786). The port does not track it yet; adding it means
+      # extending FarmerState/PlayerInput in sim, which this slice deliberately
+      # avoids.
+      gSleepConfirmOpen = true
+      gSleepChoice = sleepYes
+      playSfx(sfxSelect)
+      return
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
       let previousNotice = gWorld.notice
       action = gWorld.step(PlayerInput(up: up, down: down, left: left,
@@ -1899,6 +1980,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     # The dialogue modal sits above the HUD/shop chrome but below the fade so a
     # day-end or warp transition still washes it out cleanly.
     count = int(drawDialogueBox(commands, cint(count), maxCommands))
+  if gSleepConfirmOpen:
+    count = int(drawSleepConfirm(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
