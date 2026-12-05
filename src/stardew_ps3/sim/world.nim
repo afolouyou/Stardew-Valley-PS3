@@ -90,6 +90,9 @@ proc canSleep*(world: FarmWorld): bool =
 proc sleep*(world: FarmWorld): bool =
   interaction.sleep(world)
 
+proc passOut*(world: FarmWorld, locationName: string): bool =
+  interaction.passOut(world, locationName)
+
 proc wakePositionForLastSleep*(world: FarmWorld):
     Option[tuple[x, y, facing: int]] =
   interaction.wakePositionForLastSleep(world)

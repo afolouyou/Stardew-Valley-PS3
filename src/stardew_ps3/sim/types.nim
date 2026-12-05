@@ -23,6 +23,11 @@ type
     ## (GameLocation.cs:3786). Runtime-only; it lives here, not in GameSave, so
     ## save equality and the byte-preserving XML round-trip stay untouched.
     hasMoved*: bool
+    ## Farmer.passedOut (runtime-only, never saved). passOut sets it after the
+    ## forced day advance so the caller can react to the collapse; the next
+    ## advanceToNextDay starts by clearing it, mirroring NewDay's reset
+    ## (Game1.cs:10380).
+    passedOut*: bool
     ## Event-handler registries. Nil until first registration, so the common
     ## case costs nothing per tick. Consumers arrive in Waves 1-2.
     tenMinuteHandlers*: seq[proc(world: FarmWorld)]

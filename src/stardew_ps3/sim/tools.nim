@@ -10,7 +10,7 @@
 
 import std/[options, strutils]
 import ../content/[data, map]
-import ./[collision, crops, interaction, items, model, movement, resources, types]
+import ./[collision, crops, fatigue, interaction, items, model, movement, resources, types]
 
 ## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
 ## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
@@ -57,7 +57,7 @@ proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
     return
   discard world.state.farm.ensureDirt(tx, ty)
   let cost = hoeStaminaCost(world.state.farmer.farmingLevel)
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - cost)
+  spendStamina(world.state.farmer.stamina, cost)
   result.kind = actionHoed
   result.message = "Tilled"
 
@@ -83,7 +83,7 @@ proc useWateringCan*(world: FarmWorld, item: var ItemStack,
   if not item.isBottomless:
     dec item.waterLeft
   let cost = waterCanStaminaCost(world.state.farmer.farmingLevel)
-  world.state.farmer.stamina = max(0, world.state.farmer.stamina - cost)
+  spendStamina(world.state.farmer.stamina, cost)
   result.kind = actionWatered
   result.message = "Watered"
 
@@ -187,8 +187,7 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     result.message = "Nothing to chop"
     return
   # The tool spends stamina on every swing, even if the target survives.
-  world.state.farmer.stamina =
-    max(0, world.state.farmer.stamina - AxeBaseCost)
+  spendStamina(world.state.farmer.stamina, AxeBaseCost)
   # Object.performToolAction: weeds are cut by any heavy hitter after the
   # minutesUntilReady decrement, and twigs are removed immediately by the axe
   # branch (Object.cs:1151-1188). Both die in a single swing for the spawned
@@ -219,8 +218,7 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
   if not (obj.isBreakableStone or obj.isWeeds):
     result.message = "Nothing to break"
     return
-  world.state.farmer.stamina =
-    max(0, world.state.farmer.stamina - PickaxeBaseCost)
+  spendStamina(world.state.farmer.stamina, PickaxeBaseCost)
   if obj.isWeeds:
     # Pickaxe is a heavy hitter (Tool.isHeavyHitter, Tool.cs:427-434), so it
     # cuts weeds through the same branch as the axe (Object.cs:1151-1180).

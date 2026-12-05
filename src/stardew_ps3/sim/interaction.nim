@@ -97,6 +97,9 @@ proc advanceToNextDay*(world: FarmWorld) =
   ## draws continue from after the weather roll.
   ## The Farm map comes from dayUpdateMap because sleeping happens in the
   ## FarmHouse, not on the Farm.
+  # NewDay clears Farmer.passedOut (Game1.cs:10380); a previous collapse must
+  # not leak into an ordinary morning.
+  world.passedOut = false
   world.state.beginNextDay()
   # Game1.random is recreated every morning from the new-day seed and burns
   # dayOfMonth draws before any consumer runs (Game1.cs:7854-7868); the port
@@ -160,4 +163,23 @@ proc sleep*(world: FarmWorld): bool =
   world.state.farmer.positionX = float32(wake.x)
   world.state.farmer.positionY = float32(wake.y)
   world.state.farmer.facing = wake.facing
+  true
+
+proc passOut*(world: FarmWorld, locationName: string): bool =
+  ## PassOutNewDay's save hand-off (Game1.cs:10340-10358): record the current
+  ## location and the farmer's standing tile, then run the same day advance as
+  ## sleep (crops, weather, shipping, litter, friendship). The simplified
+  ## same-tile path keeps the farmer exactly where they collapsed; vanilla
+  ## single-player first warps to the bed/home (or a PassOutLocation such as
+  ## the hospital) and only then records that destination. Hospital, money
+  ## penalty and "found by someone" are deliberately not modelled.
+  let tile = tileForStanding(int(world.state.farmer.positionX),
+                             int(world.state.farmer.positionY))
+  world.state.farmer.lastSleepLocation = locationName
+  world.state.farmer.lastSleepPointX = tile.x
+  world.state.farmer.lastSleepPointY = tile.y
+  world.advanceToNextDay()
+  # advanceToNextDay clears the flag for the new day; mark the transition after
+  # it so the caller can distinguish a collapse from a normal sleep.
+  world.passedOut = true
   true

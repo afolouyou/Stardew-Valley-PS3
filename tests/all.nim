@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shipping_summary, shop_helpers, sleep_prompt]
@@ -2081,6 +2081,75 @@ suite "shipping summary":
     state.clearShippingSummary()
     check state.shippingSummary.lines.len == 0
     check state.shippingSummary.total == 0
+
+suite "pass-out":
+  ## Game1.cs:6452-6461 trigger and Game1.cs:10340-10358 PassOutNewDay
+  ## hand-off. The port models the requested same-tile wake: record the
+  ## current location/tile, run the normal day advance, keep the farmer there.
+  ## Hospital, money penalty and the bed/home warp are out of scope.
+
+  test "passOutDue fires on 2:00 am and stamina <= -15 only":
+    check fatigue.passOutDue(0, 2600)
+    check fatigue.passOutDue(0, 2601)
+    check fatigue.passOutDue(-15, 900)
+    check fatigue.passOutDue(-20, 900)
+    check not fatigue.passOutDue(-14, 2590)
+    check not fatigue.passOutDue(0, 2550)
+    check not fatigue.passOutDue(-14, 600)
+
+  test "stamina costs floor at the -15 exhaustion threshold":
+    var stamina = -10
+    fatigue.spendStamina(stamina, 10)
+    check stamina == fatigue.ExhaustionFloor
+    fatigue.spendStamina(stamina, 1)
+    check stamina == fatigue.ExhaustionFloor
+    var fresh = 5
+    fatigue.spendStamina(fresh, 2)
+    check fresh == 3
+
+  test "passOut advances one day, keeps the tile and runs the sleep effects":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.date = initGameDate(5, Spring, 1)
+    state.weatherForTomorrow = "Rain"
+    state.farmer.money = 1000
+    state.farmer.positionX = 640
+    state.farmer.positionY = 608
+    state.farmer.facing = ord(Left)
+    state.shippingBin = @[ItemStack(
+      itemType: "Object", itemId: "24", name: "Parsnip", stack: 5,
+      price: 35, category: -75, salePriceOverride: -1)]
+    state.farm.terrain = @[HoeDirtState(
+      tileX: 10, tileY: 9, state: DirtWatered,
+      crop: some(CropState(phaseDays: @[1, 99999], currentPhase: 0,
+                           dayOfCurrentPhase: 0, needsWatering: true,
+                           seasons: {Spring}, seedIndex: "472")))]
+    let game = newFarmWorld(testMap, state, testContent(), 7)
+
+    check not game.passedOut
+    check game.passOut("Town")
+    check game.passedOut
+    # Exactly one day, not a season/year skip.
+    check game.state.date.day == 6
+    check game.state.date.season == Spring
+    check game.state.daysPlayed == 1
+    # Same tile/position/facing as the collapse.
+    check game.state.farmer.positionX == 640
+    check game.state.farmer.positionY == 608
+    check game.state.farmer.facing == ord(Left)
+    check game.state.farmer.lastSleepLocation == "Town"
+    check game.state.farmer.lastSleepPointX == 10
+    check game.state.farmer.lastSleepPointY == 9
+    # Same effects as sleep.
+    check game.state.isRaining
+    check game.state.farmer.stamina == game.state.farmer.maxStamina
+    check game.state.farmer.money == 1175        # 5 parsnips * 35
+    check game.state.shippingSummary.total == 175
+    check game.state.shippingBin.len == 0
+    check game.state.farm.terrain[0].crop.get.currentPhase == 1
+    # The next ordinary day advance clears the runtime flag.
+    game.advanceToNextDay()
+    check not game.passedOut
 
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":
