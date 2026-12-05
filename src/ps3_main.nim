@@ -7,7 +7,7 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/render/[scene, texture, uv]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/[dialogue, hud, shipping_summary, shop_helpers, sleep_prompt]
@@ -165,6 +165,11 @@ var
   # pair only tracks whether the prompt owns the pad and which answer is lit.
   gSleepConfirmOpen = false
   gSleepChoice = sleepYes
+  # Re-entrancy guard for the synchronous collapse hand-off. FarmWorld.passedOut
+  # is the once-per-day latch (cleared by the next advanceToNextDay); this bool
+  # only stops the same frame from starting a second pass-out while the first
+  # one is still running.
+  gPassOutHandling = false
   # Overnight shipping report. beginNextDay already sold the bin and credited
   # the money (Game1.cs:8050-8078); this modal is informational only and is
   # cleared when the player closes it (Game1.cs:9112-9122). Pages are cached on
@@ -1301,6 +1306,40 @@ proc shouldTimePass(): bool =
   not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0 and
     not gSleepConfirmOpen and not gShippingOpen.open
 
+proc handlePassOut() =
+  ## One collapse hand-off. The sim owns the day pass, fee and bed-edge spot;
+  ## ps3_main owns the location switch and the view/clock/save follow-up. Only
+  ## called from advanceClockAndTickNpcs, after shouldTimePass and the menu
+  ## gates have already excluded modal frames.
+  let fellLocation = locationName(gLocation)
+  let fellInFarmHouse = gLocation == locationFarmHouse
+  let previousSeason = gWorld.state.date.season
+  if not gWorld.passOut(fellLocation):
+    return
+  let wakeX = int(gWorld.state.farmer.positionX)
+  let wakeY = int(gWorld.state.farmer.positionY)
+  let wakeFacing = gWorld.state.farmer.facing
+  if not fellInFarmHouse:
+    # Reuse the normal entry path so FarmHouse's map and texture bank load
+    # exactly like a warp. useLocation resets spawn/facing, so reapply the
+    # sim's bed-edge result afterwards.
+    useLocation(locationFarmHouse, wakeX, wakeY)
+    gWorld.state.farmer.positionX = float32(wakeX)
+    gWorld.state.farmer.positionY = float32(wakeY)
+    gWorld.state.farmer.facing = wakeFacing
+  gClock.resetForNewDay()
+  saveNow()
+  # Same seasonal rebind treatment as performSleep. When the collapse came
+  # from another map, useLocation already loaded FarmHouse's new-season view.
+  if gWorld.state.date.season != previousSeason:
+    if fellInFarmHouse:
+      rebindSeasonalView(false)
+  else:
+    refreshMusic()
+  # Vanilla's pass-out is not a sleep, so do not open the shipping summary
+  # here even though the day advance produced one.
+  setStatus("You passed out...")
+
 proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
   ## runs Character.MovePosition every frame and pulls schedule entries on
@@ -1316,6 +1355,19 @@ proc advanceClockAndTickNpcs() =
     # GameLocation.cs:4350-4354 skips NPC update when it returns false.
     return
   let steps = gClock.advance(FixedStepSeconds)
+  # Game1.cs:6452's collapse check runs once, after the clock step, and only
+  # while no menu/fade/warp owns the frame. passedOut is the once-per-day
+  # latch (cleared by the next advanceToNextDay); the bool covers re-entry
+  # during the synchronous hand-off.
+  if not gPassOutHandling and not gWorld.passedOut and
+     gFadeDirection == 0 and gPendingWarp.isNone and
+     passOutDue(gWorld.state.farmer.stamina, gClock.timeOfDay):
+    gPassOutHandling = true
+    try:
+      handlePassOut()
+    finally:
+      gPassOutHandling = false
+    return
   if int(gNpcHandle) != -1:
     # Per-frame pixel walk (PathFindController.cs:163 -> Character.cs:822+):
     # speed 2 px per fixed step at 60 Hz reproduces vanilla's 840 px per
