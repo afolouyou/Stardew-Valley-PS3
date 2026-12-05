@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers, sleep_prompt]
@@ -85,6 +85,41 @@ suite "deterministic RNG":
                     329887063, 1810274183]
     for value in expected:
       check daily.nextInt() == value
+
+suite "daily pre-weather draws":
+  ## Game1.cs:7919-7935, in order after the dayOfMonth burn: friendship mail
+  ## (Next(count) + NextBool only when friendshipData is non-empty), the
+  ## unconditional rarecrow NextDouble from Farmer.resetForNewDay, then
+  ## Min(0.1, Next(-100,101)/1000). The integer sequence below is the same
+  ## daily stream pinned by the burn test above, so the exact draw order is
+  ## visible: 1700861887, 2117916099, 582870210, 329887063, 1810274183.
+  test "draw order matches vanilla with and without friendships":
+    # With three entries: pick, NextBool, rarecrow, luck, then the next draw.
+    var rng = createDailyRandom(12345'u64, 31, 6789, 7)
+    check rng.nextInt(3) == 2
+    check abs(rng.nextDouble() - 0.9862315375293752) < 1e-15
+    check abs(rng.nextDouble() - 0.27142009244832216) < 1e-15
+    check rng.nextInt(-100, 101) == -70
+    check rng.nextInt() == 1810274183
+    var withFriends = createDailyRandom(12345'u64, 31, 6789, 7)
+    check abs(applyPreWeatherDraws(withFriends, 3) - (-0.07)) < 1e-15
+    check withFriends.nextInt() == 1810274183
+    # Empty friendshipData skips both friendship draws, but the rarecrow
+    # NextDouble still runs before luck: 0.792... then 98/1000.
+    var empty = createDailyRandom(12345'u64, 31, 6789, 7)
+    check abs(empty.nextDouble() - 0.7920255362019062) < 1e-15
+    check empty.nextInt(-100, 101) == 98
+    var noFriends = createDailyRandom(12345'u64, 31, 6789, 7)
+    check abs(applyPreWeatherDraws(noFriends, 0) - 0.098) < 1e-15
+    check noFriends.nextInt() == 582870210
+
+  test "daily luck stays inside vanilla's clamped range":
+    for step in 0 ..< 40:
+      var rng = createDailyRandom(98765'u64, uint32(step + 1),
+                                  int64(step * 137), step mod 28 + 1)
+      let luck = applyPreWeatherDraws(rng, step mod 4)
+      check luck <= 0.1
+      check luck >= -0.1
 
 suite "save XML preservation":
   const fixture = """<?xml version="1.0" encoding="utf-8"?>
@@ -437,6 +472,65 @@ proc testInventory(): Inventory =
     itemType: "Object", itemId: "472", name: "Parsnip Seeds", stack: 2,
     price: 10, salePriceOverride: -1
   ))
+
+suite "world daily draw order":
+  ## End-to-end: advanceToNextDay must consume the pre-weather draws on the
+  ## shared daily stream before the weather evaluator, using the persisted
+  ## stepsTaken. Exact tail values pin both the order and the number of draws.
+  test "pre-weather draws run before the forecast on the shared stream":
+    template buildWorld(steps: int64, withFriend: bool): FarmWorld =
+      var state = initGameSave()
+      state.uniqueIdForThisGame = 12345'u64
+      state.daysPlayed = 31
+      state.farmer.stepsTaken = steps
+      state.date = initGameDate(6, Summer, 1)
+      if withFriend:
+        state.friendships["Penny"] = FriendshipState(points: 500)
+      let w = newFarmWorld(loadMapFromString(testMapJson), state,
+                           testContent(), 13)
+      w
+
+    var contexts = initTable[string, LocationContext]()
+    contexts["Default"] = LocationContext(copyFrom: "", conditions: @[
+      WeatherCondition(weather: "Rain", condition: "RANDOM 0.5"),
+      WeatherCondition(weather: "Sun", condition: "")])
+    proc install(world: FarmWorld) =
+      world.weatherReroll = proc(rng: var CompatRandom): string =
+        let ctx = WeatherContext(
+          date: world.state.date,
+          daysPlayed: uint32(world.state.daysPlayed),
+          stepsTaken: world.state.farmer.stepsTaken,
+          uniqueIdForThisGame: world.state.uniqueIdForThisGame)
+        rollForecastRng(contexts, "Default", ctx, rng)
+
+    # steps=6789: four pre-weather draws land luck at -0.021, then the RANDOM
+    # 0.5 row consumes one NextDouble and picks Rain.
+    let rain = buildWorld(6789, withFriend = true)
+    install(rain)
+    rain.advanceToNextDay()
+    check rain.state.date.day == 7
+    check rain.state.daysPlayed == 32
+    check abs(rain.state.dailyLuck - (-0.021)) < 1e-15
+    check rain.state.weatherForTomorrow == "Rain"
+    check rain.rng.nextInt() == 1087590349
+
+    # The persisted stepsTaken is part of the seed: a different non-zero value
+    # yields different luck and forecast from the same date and ids.
+    let sun = buildWorld(6800, withFriend = true)
+    install(sun)
+    sun.advanceToNextDay()
+    check abs(sun.state.dailyLuck - (-0.068)) < 1e-15
+    check sun.state.weatherForTomorrow == "Sun"
+    check sun.rng.nextInt() == 732099707
+
+    # No friendships: the two friendship draws are skipped, so the same seed
+    # consumes two fewer values and weather sees a different tail.
+    let noFriends = buildWorld(6789, withFriend = false)
+    install(noFriends)
+    noFriends.advanceToNextDay()
+    check abs(noFriends.state.dailyLuck - (-0.079)) < 1e-15
+    check noFriends.state.weatherForTomorrow == "Sun"
+    check noFriends.rng.nextInt() == 844562420
 
 suite "map collision":
   test "tile and rectangle rules match GameLocation":

@@ -6,8 +6,8 @@
 ## ./collision for TileSize/Rect/farmerBox; ./model for FurnitureState/
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
-import std/[options, strutils]
-import ./[bed, collision, model, resources, rng, types]
+import std/[options, strutils, tables]
+import ./[bed, collision, daily_rng, model, resources, rng, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -85,12 +85,17 @@ proc advanceToNextDay*(world: FarmWorld) =
   ## :8851), then Farm.DayUpdate's litter spawn (Farm.cs:532-539).
   ##
   ## Stream-parity seam: vanilla draws from `random` between its creation and
-  ## the weather roll (shared daily luck, friendship mail) and again inside
+  ## the weather roll — friendship mail, `Farmer.resetForNewDay`'s rarecrow
+  ## NextDouble, and shared daily luck (Game1.cs:7919-7935) — and again inside
   ## Farm.DayUpdate before spawnWeedsAndStones (forage, farm-type variants,
-  ## trees, crows). None of those systems exist in the port yet, so the stream
-  ## position matches vanilla only through the weather roll; litter and
-  ## gameplay draws continue from there without the omitted consumers. The
-  ## Farm map comes from dayUpdateMap because sleeping happens in the
+  ## trees, crows). applyPreWeatherDraws reproduces the first group so the
+  ## weather evaluator starts at the same stream position as vanilla when the
+  ## stochastic hook is installed; the anchor-only host path keeps the legacy
+  ## stream position (daily luck still rolls from a same-seed copy). Machine
+  ## draws from GameLocation.passTimeForObjects and the later Farm.DayUpdate
+  ## consumers remain deferred (see sim/daily_rng.nim); litter and gameplay
+  ## draws continue from after the weather roll.
+  ## The Farm map comes from dayUpdateMap because sleeping happens in the
   ## FarmHouse, not on the Farm.
   world.state.advanceToNextDay()
   # Game1.random is recreated every morning from the new-day seed and burns
@@ -102,9 +107,21 @@ proc advanceToNextDay*(world: FarmWorld) =
                                 uint32(world.state.daysPlayed),
                                 world.state.farmer.stepsTaken,
                                 world.state.date.day)
+  # Vanilla consumers between the burn and the weather roll. Daily luck must
+  # be rolled for every install, so derive it from a copy of the stream. The
+  # world stream itself only advances through these draws when the stochastic
+  # weather hook is installed: without Data/LocationContexts the anchor-only
+  # roll consumes no shared draws, and keeping world.rng at the post-burn
+  # position preserves the legacy litter/crafting sequence host fixtures pin.
+  # With the hook installed the evaluator starts at vanilla's stream position.
+  var luckRng = world.rng
+  world.state.dailyLuck = applyPreWeatherDraws(luckRng,
+                                               world.state.friendships.len)
   if world.weatherReroll != nil:
     # One shared stream, exactly like vanilla's UpdateDailyWeather(..., random)
-    # call: tomorrow's forecast replaces the anchor-only result model.nim wrote.
+    # call: the evaluator continues from the pre-weather position and replaces
+    # the anchor-only result model.nim wrote.
+    world.rng = luckRng
     world.state.weatherForTomorrow = world.weatherReroll(world.rng)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,

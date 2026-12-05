@@ -37,9 +37,11 @@
 ##                          via CreateRandom(year*777, uniqueID)
 ##
 ## Deferred contexts (documented seams, not silent gaps):
-##   - @addDailyLuck modifier: DailyLuck does not exist in the port yet, so a
-##     RANDOM carrying it evaluates at base chance. No dumped Default condition
-##     uses it today, so this seam is inert until luck lands.
+##   - @addDailyLuck modifier: the modifier adds Game1.dailyLuck, which the port
+##     now rolls (sim/daily_rng) and persists in GameSave, but WeatherContext
+##     does not carry it. No dumped Default condition uses it today, so a
+##     RANDOM carrying it evaluates at base chance; the seam stays inert until
+##     the evaluator receives the luck value.
 ##   - Festival / passive-festival short-circuits (LocationWeather.cs:161-170)
 ##     run BEFORE the condition loop in vanilla; they belong to the festival
 ##     slice and are not part of this evaluator's contract.
@@ -241,9 +243,11 @@ proc evalOneTerm(args: seq[string], ctx: WeatherContext,
     hit
   of "RANDOM":
     # Helpers.RandomImpl(context.Random, query, 1): one NextDouble() from the
-    # SHARED daily stream. @addDailyLuck is deferred (no DailyLuck in the
-    # port); scanned-but-ignored so a future dump using it degrades to base
-    # chance instead of shifting the stream differently.
+    # SHARED daily stream. @addDailyLuck would add Game1.dailyLuck to the base
+    # chance; WeatherContext does not carry it (the port rolls and persists it
+    # in GameSave via sim/daily_rng) and no dumped Default condition uses the
+    # modifier today, so it is scanned-but-ignored to keep the stream aligned
+    # and degrade to base chance rather than silently shifting draws.
     var chance = 0.0
     try:
       chance = parseFloat(args[1])
