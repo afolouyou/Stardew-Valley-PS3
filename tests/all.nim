@@ -2107,49 +2107,121 @@ suite "pass-out":
     fatigue.spendStamina(fresh, 2)
     check fresh == 3
 
-  test "passOut advances one day, keeps the tile and runs the sleep effects":
-    let testMap = loadMapFromString(testMapJson)
-    var state = initGameSave()
-    state.date = initGameDate(5, Spring, 1)
-    state.weatherForTomorrow = "Rain"
-    state.farmer.money = 1000
-    state.farmer.positionX = 640
-    state.farmer.positionY = 608
-    state.farmer.facing = ord(Left)
-    state.shippingBin = @[ItemStack(
-      itemType: "Object", itemId: "24", name: "Parsnip", stack: 5,
-      price: 35, category: -75, salePriceOverride: -1)]
-    state.farm.terrain = @[HoeDirtState(
+  proc passOutState(positionX, positionY: int, money: int64 = 1000,
+                    withBed = true, withShipping = false): GameSave =
+    result = initGameSave()
+    result.date = initGameDate(5, Spring, 1)
+    result.weatherForTomorrow = "Rain"
+    result.farmer.money = money
+    result.farmer.positionX = float32(positionX)
+    result.farmer.positionY = float32(positionY)
+    result.farmer.facing = ord(Left)
+    if withBed:
+      result.furniture = @[FurnitureState(
+        name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+        boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
+    if withShipping:
+      result.shippingBin = @[ItemStack(
+        itemType: "Object", itemId: "24", name: "Parsnip", stack: 5,
+        price: 35, category: -75, salePriceOverride: -1)]
+    result.farm.terrain = @[HoeDirtState(
       tileX: 10, tileY: 9, state: DirtWatered,
       crop: some(CropState(phaseDays: @[1, 99999], currentPhase: 0,
                            dayOfCurrentPhase: 0, needsWatering: true,
                            seasons: {Spring}, seedIndex: "472")))]
-    let game = newFarmWorld(testMap, state, testContent(), 7)
 
+  test "collapse elsewhere warps to the FarmHouse bed and wakes shifted":
+    let game = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                            passOutState(640, 608, withShipping = true),
+                            testContent(), 7)
     check not game.passedOut
     check game.passOut("Town")
     check game.passedOut
-    # Exactly one day, not a season/year skip.
+    # The farmer was moved to the bed spot, then to the shifted bed edge.
+    check game.state.farmer.positionX == 576
+    check game.state.farmer.positionY == 608
+    check game.state.farmer.facing == ord(Right)
+    check tileForStanding(int(game.state.farmer.positionX),
+                          int(game.state.farmer.positionY)) == (9, 9)
+    check game.state.farmer.lastSleepLocation == "FarmHouse"
+    check game.state.farmer.lastSleepPointX == 10
+    check game.state.farmer.lastSleepPointY == 9
+    # Exactly one day, with the normal sleep effects.
     check game.state.date.day == 6
     check game.state.date.season == Spring
     check game.state.daysPlayed == 1
-    # Same tile/position/facing as the collapse.
-    check game.state.farmer.positionX == 640
-    check game.state.farmer.positionY == 608
-    check game.state.farmer.facing == ord(Left)
-    check game.state.farmer.lastSleepLocation == "Town"
-    check game.state.farmer.lastSleepPointX == 10
-    check game.state.farmer.lastSleepPointY == 9
-    # Same effects as sleep.
     check game.state.isRaining
     check game.state.farmer.stamina == game.state.farmer.maxStamina
-    check game.state.farmer.money == 1175        # 5 parsnips * 35
+    check game.state.farmer.money == 1175        # 5 parsnips * 35, no cap
     check game.state.shippingSummary.total == 175
     check game.state.shippingBin.len == 0
     check game.state.farm.terrain[0].crop.get.currentPhase == 1
-    # The next ordinary day advance clears the runtime flag.
     game.advanceToNextDay()
     check not game.passedOut
+
+  test "collapse inside FarmHouse uses the bed spot without a fee":
+    var state = passOutState(640, 608)
+    state.weatherForTomorrow = "Sun"
+    let game = newFarmWorld(loadMapFromString(bedLoadMapJson()), state,
+                            testContent(), 7)
+    game.maxPassOutCost = some(50)
+    check game.passOut("FarmHouse")
+    check game.state.farmer.positionX == 576
+    check game.state.farmer.positionY == 608
+    check game.state.farmer.lastSleepLocation == "FarmHouse"
+    check game.state.farmer.money == 1000
+
+  test "no bed falls back to the same tile":
+    var state = passOutState(640, 608, withBed = false)
+    state.weatherForTomorrow = "Sun"
+    let game = newFarmWorld(loadMapFromString(bedLoadMapJson()), state,
+                            testContent(), 7)
+    check game.passOut("Town")
+    check game.state.farmer.positionX == 640
+    check game.state.farmer.positionY == 608
+    check tileForStanding(640, 608) == (10, 9)
+    check game.state.farmer.lastSleepLocation == "Town"
+    check game.state.farmer.lastSleepPointX == 10
+    check game.state.farmer.lastSleepPointY == 9
+    check game.state.date.day == 6
+    check game.passedOut
+
+  test "location context loader carries an optional maxPassOutCost":
+    let path = getTempDir() / "sdv-passout-cost-test.json"
+    writeFile(path, """{"Default":{"copyFrom":null,"conditions":[],"maxPassOutCost":123}}""")
+    defer: removeFile(path)
+    let withCap = loadLocationContexts(path)
+    check withCap["Default"].maxPassOutCost == some(123)
+    writeFile(path, """{"Default":{"copyFrom":null,"conditions":[],"maxPassOutCost":-1}}""")
+    let inherited = loadLocationContexts(path)
+    check inherited["Default"].maxPassOutCost.isNone
+    writeFile(path, """{"Default":{"copyFrom":null,"conditions":[]}}""")
+    let missing = loadLocationContexts(path)
+    check missing["Default"].maxPassOutCost.isNone
+
+  test "fee is Min(cap, money/10), only when a cap exists and the site is unsafe":
+    proc feeFor(cap: Option[int], location: string, money: int64,
+                passOutSafe = false): int64 =
+      var state = passOutState(640, 608, money = money)
+      state.weatherForTomorrow = "Sun"
+      state.farm.terrain.setLen(0)
+      var map = loadMapFromString(bedLoadMapJson())
+      if passOutSafe:
+        map.properties["PassOutSafe"] = "T"
+      let game = newFarmWorld(map, state, testContent(), 7)
+      game.maxPassOutCost = cap
+      let before = game.state.farmer.money
+      check game.passOut(location)
+      before - game.state.farmer.money
+    # Missing cap in the dump: no invented fee.
+    check feeFor(none(int), "Town", 1000) == 0
+    # Cap present: Min(cap, Money / 10), integer division.
+    check feeFor(some(5000), "Town", 1000) == 100
+    check feeFor(some(50), "Town", 1000) == 50
+    check feeFor(some(5000), "Town", 0) == 0
+    # Safe locations / PassOutSafe skip the fee.
+    check feeFor(some(50), "FarmHouse", 1000) == 0
+    check feeFor(some(5000), "Town", 1000, passOutSafe = true) == 0
 
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":

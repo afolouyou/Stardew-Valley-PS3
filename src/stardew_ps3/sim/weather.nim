@@ -75,6 +75,11 @@ type
     ## it today, so it is carried for fidelity rather than behavior.
     copyFrom*: string
     conditions*: seq[WeatherCondition]
+    ## LocationContextData.MaxPassOutCost. The current assetdump does not emit
+    ## it, so this stays none and pass-out fees are skipped. TODO(passout-cost):
+    ## teach tools/assetdump to write it, then feed it into FarmWorld so
+    ## performPassoutWarp's Min(cap, Money/10) fee runs.
+    maxPassOutCost*: Option[int]
 
   WeatherContext* = object
     ## Everything the evaluator needs, kept value-typed and small so callers
@@ -409,6 +414,12 @@ proc loadLocationContexts*(path: string): Table[string, LocationContext] =
       copyFrom: (if node.hasKey("copyFrom") and node["copyFrom"].kind == JString:
                    node["copyFrom"].getStr else: ""),
       conditions: @[])
+    # Optional until the assetdump starts emitting the member. A negative value
+    # means "inherit from Default" in vanilla, so it is not a usable cap here.
+    if node.hasKey("maxPassOutCost") and node["maxPassOutCost"].kind == JInt:
+      let cap = node["maxPassOutCost"].getInt
+      if cap >= 0:
+        lc.maxPassOutCost = some(cap)
     if node.hasKey("conditions") and node["conditions"].kind == JArray:
       for item in node["conditions"]:
         if item.kind != JObject:

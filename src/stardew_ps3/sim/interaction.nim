@@ -165,20 +165,68 @@ proc sleep*(world: FarmWorld): bool =
   world.state.farmer.facing = wake.facing
   true
 
+proc passOutFee(world: FarmWorld, locationName: string): int64 =
+  ## performPassoutWarp's fee (Farmer.cs:5868-5876). Safe locations and maps
+  ## carrying a non-empty PassOutSafe property are exempt; otherwise the fee is
+  ## Min(LocationContexts.Default.MaxPassOutCost, Money / 10).
+  ## TODO(passout-cost): the current assetdump does not emit MaxPassOutCost, so
+  ## world.maxPassOutCost is none and no fee is charged. Once the extractor
+  ## writes the field, ps3_main must copy it into FarmWorld.
+  let safe = locationName == "FarmHouse" or
+             locationName == "IslandFarmHouse" or
+             locationName == "Cellar" or
+             world.map.properties.getOrDefault("PassOutSafe", "").len > 0
+  if safe or world.maxPassOutCost.isNone:
+    return 0
+  let cap = world.maxPassOutCost.get
+  if cap < 0:
+    return 0
+  min(int64(cap), world.state.farmer.money div 10)
+
 proc passOut*(world: FarmWorld, locationName: string): bool =
-  ## PassOutNewDay's save hand-off (Game1.cs:10340-10358): record the current
-  ## location and the farmer's standing tile, then run the same day advance as
-  ## sleep (crops, weather, shipping, litter, friendship). The simplified
-  ## same-tile path keeps the farmer exactly where they collapsed; vanilla
-  ## single-player first warps to the bed/home (or a PassOutLocation such as
-  ## the hospital) and only then records that destination. Hospital, money
-  ## penalty and "found by someone" are deliberately not modelled.
-  let tile = tileForStanding(int(world.state.farmer.positionX),
-                             int(world.state.farmer.positionY))
-  world.state.farmer.lastSleepLocation = locationName
-  world.state.farmer.lastSleepPointX = tile.x
-  world.state.farmer.lastSleepPointY = tile.y
-  world.advanceToNextDay()
+  ## Faithful single-player pass-out hand-off: performPassoutWarp moves the
+  ## farmer to the FarmHouse bed before PassOutNewDay records lastSleep* and
+  ## runs the same day advance as sleep. The visible wake then applies the
+  ## ordinary ShiftPositionForBed rule (bed edge, Y+32/facing), just like the
+  ## sleep path. With no persisted bed the old same-tile hand-off is the
+  ## explicit fallback.
+  ##
+  ## The map/location switch itself belongs to the caller (ps3_main owns the
+  ## loaded location); this proc only warps the coordinates and records
+  ## FarmHouse. Hospital/bed-choice, mail and "found by someone" stay seams.
+  let bed = world.bedFurniture
+  if bed.isSome:
+    let b = bed.get
+    let spot = b.getBedSpot
+    # performPassoutWarp: Position = bed spot before the new day.
+    world.state.farmer.positionX = float32(spot.x * TileSize)
+    world.state.farmer.positionY = float32(spot.y * TileSize)
+    # PassOutNewDay reads the already-warped location/tile.
+    world.state.farmer.lastSleepLocation = "FarmHouse"
+    world.state.farmer.lastSleepPointX = spot.x
+    world.state.farmer.lastSleepPointY = spot.y
+    world.advanceToNextDay()
+    let fee = passOutFee(world, locationName)
+    if fee > 0:
+      world.state.farmer.money -= fee
+    # ApplyWakeUpPosition: the same shifted bed-edge placement as sleep.
+    let wake = shiftPositionForBed(b,
+      proc(tx, ty: int): bool = world.bedsideClear(tx, ty))
+    world.state.farmer.positionX = float32(wake.x)
+    world.state.farmer.positionY = float32(wake.y)
+    world.state.farmer.facing = wake.facing
+  else:
+    # No persisted bed to warp to: keep the previous same-tile behavior and
+    # record where the farmer fell, so a save still resumes somewhere valid.
+    let tile = tileForStanding(int(world.state.farmer.positionX),
+                               int(world.state.farmer.positionY))
+    world.state.farmer.lastSleepLocation = locationName
+    world.state.farmer.lastSleepPointX = tile.x
+    world.state.farmer.lastSleepPointY = tile.y
+    world.advanceToNextDay()
+    let fee = passOutFee(world, locationName)
+    if fee > 0:
+      world.state.farmer.money -= fee
   # advanceToNextDay clears the flag for the new day; mark the transition after
   # it so the caller can distinguish a collapse from a normal sleep.
   world.passedOut = true
