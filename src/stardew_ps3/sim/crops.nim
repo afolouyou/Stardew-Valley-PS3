@@ -24,6 +24,10 @@ type
     replaceWithObjectOnFullGrown*: string
     regrowDays*: int
     needsWatering*: bool
+    ## CropData.Seasons resolved from the seed id (Data/Crops, via
+    ## hydrateCrops/plantCrop). Empty means "unknown/unhydrated" and the
+    ## season-death path skips it so hand-built fixtures keep their crop.
+    seasons*: set[Season]
     flip*: bool
     tintColor*: string
 
@@ -96,10 +100,24 @@ proc canHarvest*(crop: CropState): bool =
     crop.currentPhase >= crop.finalPhase and
     (not crop.fullyGrown or crop.dayOfCurrentPhase <= 0)
 
-proc advanceDay*(crop: var CropState, watered: bool) =
-  ## Crop.newDay(), minus giant crops and seasonal death, which need location
-  ## and Data/Crops context not present in this pure state yet.
+proc isWildSeedCrop*(crop: CropState): bool =
+  ## Crop.isWildSeedCrop (Crop.cs:995-1002): row 23 of the default crop sheet
+  ## with no override texture (wild seeds). These survive seasonal death in
+  ## the winter removal pass.
+  crop.overrideTexturePath.len == 0 and crop.rowInSpriteSheet == 23
+
+proc advanceDay*(crop: var CropState, watered: bool, season: Season,
+                 outdoors = true) =
+  ## Crop.newDay(), minus giant crops, wild-seed drops and the harvestable
+  ## notice, which need location/object context. `season` and `outdoors` drive
+  ## the leading seasonal-death gate (Crop.cs:835-839): an outdoor crop that is
+  ## already dead or out of season is killed and stops growing that day.
   if crop.dead or crop.phaseDays.len == 0:
+    return
+  if outdoors and crop.seasons.len > 0 and season notin crop.seasons:
+    # Crop.Kill (Crop.cs:824-828).
+    crop.dead = true
+    crop.raisedSeeds = false
     return
   if crop.needsWatering and not watered:
     return
@@ -119,18 +137,55 @@ proc advanceDay*(crop: var CropState, watered: bool) =
         crop.phaseDays[crop.currentPhase] <= 0:
     inc crop.currentPhase
 
-proc dayUpdate*(dirt: var HoeDirtState) =
-  ## HoeDirt.dayUpdate for ordinary soil. Paddy water and fertilizer retention
-  ## are intentionally deferred until those data-driven systems are ported.
+proc fertilizerWaterRetentionChance*(fertilizer: string): float64 =
+  ## HoeDirt.GetFertilizerWaterRetentionChance (HoeDirt.cs:1103-1121). The
+  ## deluxe retaining soil's 1.0 is important: RandomExtensions.NextBool
+  ## short-circuits and consumes NO draw when chance >= 1 (RandomExtensions.cs
+  ## NextBool), unlike the port's generic nextBool.
+  case fertilizer
+  of "370", "(O)370": 0.33
+  of "371", "(O)371": 0.66
+  of "920", "(O)920": 1.0
+  else: 0.0
+
+proc vanillaNextBool(rng: var CompatRandom, chance: float64): bool =
+  ## RandomExtensions.NextBool(double chance): chance >= 1 returns true without
+  ## touching the stream. Every smaller chance consumes exactly one NextDouble.
+  if chance >= 1.0:
+    return true
+  rng.nextDouble() < chance
+
+proc dayUpdate*(dirt: var HoeDirtState, rng: var CompatRandom, season: Season,
+                outdoors = true) =
+  ## HoeDirt.dayUpdate for ordinary soil (HoeDirt.cs dayUpdate):
+  ##   1. crop.newDay(state) — seasonal death, then growth if watered or the
+  ##      crop does not need water;
+  ##   2. winter cleanup: an outdoor, non-wild crop that is out of season is
+  ##      destroyed (dirt stays);
+  ##   3. water retention: one NextBool(fertilizer chance) draw, including for
+  ##      dirt without a crop. Deluxe retaining soil (920) short-circuits and
+  ##      consumes no draw. Paddy water is deferred; the port's Farm is
+  ##      outdoors, so greenhouse exemptions are not modelled.
   if dirt.crop.isSome:
     var crop = dirt.crop.get
-    crop.advanceDay(dirt.state == DirtWatered)
+    crop.advanceDay(dirt.state == DirtWatered, season, outdoors)
     dirt.crop = some(crop)
-  dirt.state = DirtDry
+    if outdoors and season == Winter and dirt.crop.isSome:
+      let grown = dirt.crop.get
+      # Empty seasons means the crop data was never hydrated (hand-built
+      # fixture); keep the crop instead of deleting what we cannot classify.
+      if not grown.isWildSeedCrop and grown.seasons.len > 0 and
+         season notin grown.seasons:
+        dirt.crop = none(CropState)
+  if not vanillaNextBool(rng, fertilizerWaterRetentionChance(dirt.fertilizer)):
+    dirt.state = DirtDry
 
-proc updateDay*(farm: var FarmState) =
+proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
+                outdoors = true) =
+  ## Farm.DayUpdate's terrain pass. Runs before the day's litter respawn and
+  ## before the outdoor rain watering, matching Game1.cs's DayUpdate ordering.
   for dirt in farm.terrain.mitems:
-    dirt.dayUpdate()
+    dirt.dayUpdate(rng, season, outdoors)
 
 proc hydrateCrops*(farm: var FarmState, content: ContentData) =
   ## Save XML carries growth state but not CropData fields like regrow days.
@@ -146,6 +201,7 @@ proc hydrateCrops*(farm: var FarmState, content: ContentData) =
       let data = content.crops[key]
       crop.regrowDays = data.regrowDays
       crop.needsWatering = data.needsWatering
+      crop.seasons = data.seasons
       if crop.harvestItemId.len == 0:
         crop.harvestItemId = data.harvestItemId
       if data.texture.len > 0 and data.texture != "TileSheets\\crops":
@@ -209,6 +265,7 @@ proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
     raisedSeeds: data.isRaised,
     regrowDays: data.regrowDays,
     needsWatering: data.needsWatering,
+    seasons: data.seasons,
     flip: rng.nextBool()
   )
   crop.phaseDays.add FinalPhaseLength

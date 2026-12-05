@@ -1,7 +1,7 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[calendar, crops, items]
+import ./[calendar, crops, items, rng]
 
 type
   FarmerState* = object
@@ -189,9 +189,13 @@ proc applyWeatherForNewDay(state: var GameSave) =
   # the new one into netWorldState (Game1.cs:8834-8851).
   state.weatherForTomorrow = rollWeatherForecast(state.date, "Sun")
 
-proc advanceToNextDay*(state: var GameSave) =
-  ## MVP new-day order: increment date, sell shipped items, clear bin, then
-  ## run location DayUpdate (crops consume water), reset daily social flags.
+proc beginNextDay*(state: var GameSave) =
+  ## Game1._newDayAfterFade up to (but not including) the location DayUpdate
+  ## pass: date, daysPlayed, today's weather promotion + anchor forecast,
+  ## shipping sale, stamina and friendship reset. Farm.updateDay runs
+  ## separately because vanilla runs it after the stochastic weather roll and
+  ## its water-retention draws come from that same shared morning stream
+  ## (Game1.cs:8359 UpdateWeatherForNewDay, :8431 location.DayUpdate).
   state.date.advanceDay()
   # Game1._newDayAfterFade increments the day counter beside dayOfMonth
   # (Game1.cs:7793-7797); every per-day RNG seed sees the new value.
@@ -201,7 +205,6 @@ proc advanceToNextDay*(state: var GameSave) =
   ## inside _newDayAfterFade ahead of location DayUpdate, Game1.cs:7800+).
   state.applyWeatherForNewDay()
   discard state.sellShippingBin()
-  state.farm.updateDay()
   state.farmer.stamina = state.farmer.maxStamina
   # Wave 2 social core, upgraded to the faithful daily cycle of
   # Farmer.resetFriendshipsForNewDay (Farmer.cs:4102-4137). Per registered
@@ -246,3 +249,18 @@ proc advanceToNextDay*(state: var GameSave) =
       talkedToToday: false,
       status: friendship.status
     )
+
+proc advanceToNextDay*(state: var GameSave) =
+  ## Direct host/tool day advance for callers without a FarmWorld: seed the
+  ## same morning Game1.random stream the world would build (new daysPlayed and
+  ## new dayOfMonth, persisted StepsTaken), then run beginNextDay and the Farm
+  ## terrain pass. The stochastic weather evaluator and the post-litter rain
+  ## watering live in FarmWorld.advanceToNextDay, which threads the real shared
+  ## stream through the same Farm.updateDay.
+  var nextDate = state.date
+  nextDate.advanceDay()
+  var rng = createDailyRandom(state.uniqueIdForThisGame,
+                              uint32(state.daysPlayed + 1),
+                              state.farmer.stepsTaken, nextDate.day)
+  state.beginNextDay()
+  state.farm.updateDay(rng, state.date.season)

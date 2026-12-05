@@ -1822,6 +1822,143 @@ suite "vanilla single bed":
                                noPointState, testContent(), 13)
     check noPoint.wakePositionForLastSleep.isNone
 
+suite "farm day effects":
+  ## New-day order per Game1._newDayAfterFade and HoeDirt.dayUpdate:
+  ## promote today's weather, Farm terrain update (season death + growth +
+  ## retention draws), Farm litter, then outdoor rain watering. Giant crops,
+  ## crows, machines, paddy and pass-out stay deferred.
+
+  proc cropFor(seasons: set[Season], row = 0, phaseDays = @[1, 99999],
+               needsWater = true): CropState =
+    CropState(phaseDays: phaseDays, rowInSpriteSheet: row,
+              currentPhase: 0, dayOfCurrentPhase: 0,
+              needsWatering: needsWater, seasons: seasons,
+              seedIndex: "472")
+
+  test "plant and reload resolve seasons from seed data":
+    let content = testContent()
+    var dirt = HoeDirtState(tileX: 0, tileY: 0, state: DirtDry)
+    var plantRng = initCompatRandom(1)
+    check dirt.plantCrop(content.crops["472"], "472", 0, 0, 1, plantRng)
+    check dirt.crop.get.seasons == {Spring}
+    var farm = FarmState(terrain: @[
+      HoeDirtState(tileX: 1, tileY: 1,
+                   crop: some(CropState(seedIndex: "472")))])
+    farm.hydrateCrops(content)
+    check farm.terrain[0].crop.get.seasons == {Spring}
+
+  test "rainy day grows nothing from dry soil, then waters after litter":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.date = initGameDate(5, Spring, 1)
+    state.weatherForTomorrow = "Rain"
+    state.farm.terrain = @[HoeDirtState(
+      tileX: 0, tileY: 2, state: DirtDry,
+      crop: some(cropFor({Spring})))]
+    let game = newFarmWorld(testMap, state, testContent(), 7)
+    game.advanceToNextDay()
+    check game.state.isRaining
+    # The crop saw yesterday's dry state, so it did not advance.
+    check game.state.farm.terrain[0].crop.get.currentPhase == 0
+    # Rain runs after Farm.DayUpdate and waters the outdoor dirt.
+    check game.state.farm.terrain[0].state == DirtWatered
+
+  test "watered soil grows before retention dries it":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.date = initGameDate(5, Spring, 1)
+    state.weatherForTomorrow = "Sun"
+    state.farm.terrain = @[HoeDirtState(
+      tileX: 0, tileY: 2, state: DirtWatered,
+      crop: some(cropFor({Spring})))]
+    let game = newFarmWorld(testMap, state, testContent(), 7)
+    game.advanceToNextDay()
+    check not game.state.isRaining
+    # Growth used the watered state from yesterday...
+    check game.state.farm.terrain[0].crop.get.currentPhase == 1
+    # ...then the default 0 retention chance dried the dirt afterwards.
+    check game.state.farm.terrain[0].state == DirtDry
+
+  test "deluxe retaining soil keeps invisible dirt at state 2 through rain":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.date = initGameDate(5, Spring, 1)
+    state.weatherForTomorrow = "Rain"
+    state.farm.terrain = @[HoeDirtState(
+      tileX: 0, tileY: 2, state: DirtInvisible, fertilizer: "920")]
+    let game = newFarmWorld(testMap, state, testContent(), 7)
+    game.advanceToNextDay()
+    check game.state.isRaining
+    # 920 keeps 2 through retention (no draw) and the rain pass skips state 2.
+    check game.state.farm.terrain[0].state == DirtInvisible
+
+  test "winter removes out-of-season non-wild crops but keeps wild ones":
+    var farm = FarmState(terrain: @[
+      HoeDirtState(tileX: 0, tileY: 0, state: DirtWatered,
+                   crop: some(cropFor({Summer}))),
+      HoeDirtState(tileX: 1, tileY: 0, state: DirtWatered,
+                   crop: some(cropFor({Summer}, row = 23))),
+      HoeDirtState(tileX: 2, tileY: 0, state: DirtWatered,
+                   crop: some(cropFor({Winter})))])
+    var rng = initCompatRandom(3)
+    farm.updateDay(rng, Winter)
+    check farm.terrain[0].crop.isNone
+    check farm.terrain[1].crop.isSome
+    check farm.terrain[1].crop.get.dead
+    check farm.terrain[2].crop.isSome
+    check not farm.terrain[2].crop.get.dead
+    check farm.terrain[2].crop.get.currentPhase == 1
+
+  test "out-of-season death outside winter leaves the dead crop in place":
+    var farm = FarmState(terrain: @[
+      HoeDirtState(tileX: 0, tileY: 0, state: DirtWatered,
+                   crop: some(cropFor({Spring})))])
+    var rng = initCompatRandom(4)
+    farm.updateDay(rng, Fall)
+    check farm.terrain[0].crop.isSome
+    check farm.terrain[0].crop.get.dead
+    check farm.terrain[0].crop.get.currentPhase == 0
+
+  test "retention draw count matches vanilla, including 920's no-draw":
+    proc drain(fertilizer: string): tuple[state: int, next: int32] =
+      var farm = FarmState(terrain: @[
+        HoeDirtState(tileX: 0, tileY: 0, state: DirtWatered,
+                     fertilizer: fertilizer)])
+      var rng = initCompatRandom(123)
+      farm.updateDay(rng, Spring)
+      (farm.terrain[0].state, rng.nextInt())
+    proc referenceNext(draws: int): int32 =
+      var rng = initCompatRandom(123)
+      for _ in 0 ..< draws:
+        discard rng.nextDouble()
+      rng.nextInt()
+    let plain = drain("")
+    let soil = drain("370")
+    let quality = drain("371")
+    let deluxe = drain("920")
+    # Default/370/371 each consume one NextDouble; 920 short-circuits.
+    check plain.next == referenceNext(1)
+    check soil.next == referenceNext(1)
+    check quality.next == referenceNext(1)
+    check deluxe.next == referenceNext(0)
+    check plain.state == DirtDry
+    check deluxe.state == DirtWatered
+
+  test "the same stream reproduces the same day twice":
+    proc runOnce(): tuple[soil: int, phase: int, plainSoil: int,
+                          next: int32] =
+      var farm = FarmState(terrain: @[
+        HoeDirtState(tileX: 0, tileY: 0, state: DirtWatered,
+                     fertilizer: "370", crop: some(cropFor({Spring}))),
+        HoeDirtState(tileX: 1, tileY: 0, state: DirtWatered)])
+      var rng = initCompatRandom(77)
+      farm.updateDay(rng, Spring)
+      (farm.terrain[0].state, farm.terrain[0].crop.get.currentPhase,
+       farm.terrain[1].state, rng.nextInt())
+    let a = runOnce()
+    let b = runOnce()
+    check a == b
+
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":
     let save = loadSaveXml(farmFixture)
@@ -1842,6 +1979,10 @@ suite "world save round-trip":
     let testMap = loadMapFromString(testMapJson)
     let save = loadSaveXml(farmFixture)
     var state = save.state
+    # The fixture's calendar says Summer 5, but this test plants the Spring
+    # parsnip from testContent and expects it to grow. Keep the day in Spring
+    # so the new vanilla seasonal-death pass does not kill it (Crop.cs:835).
+    state.date = initGameDate(5, Spring, 1)
     state.farm.terrain.setLen(0)
     state.farmer.inventory = initInventory(2)
     state.farmer.inventory.slots[0] = some(ItemStack(

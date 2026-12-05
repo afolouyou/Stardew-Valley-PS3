@@ -217,7 +217,7 @@ suite "characterization: hoe / water / plant / harvest":
       doAssert w.state.farm.terrain[idx].plantCrop(
         c.crops["472"], "472", 4, 4, w.state.date.day, w.rng)
       w.state.farm.terrain[idx].state = DirtWatered
-      w.state.farm.terrain[idx].dayUpdate()
+      w.state.farm.terrain[idx].dayUpdate(w.rng, w.state.date.season)
       w.state.farm.terrain[idx].crop.get.currentPhase = 99
       w.state.farm.terrain[idx].crop.get.fullyGrown = true
       w.state.farm.terrain[idx].crop.get.dayOfCurrentPhase = 0

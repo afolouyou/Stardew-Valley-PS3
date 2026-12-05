@@ -7,7 +7,7 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils, tables]
-import ./[bed, collision, daily_rng, model, resources, rng, types]
+import ./[bed, collision, crops, daily_rng, model, resources, rng, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -97,7 +97,7 @@ proc advanceToNextDay*(world: FarmWorld) =
   ## draws continue from after the weather roll.
   ## The Farm map comes from dayUpdateMap because sleeping happens in the
   ## FarmHouse, not on the Farm.
-  world.state.advanceToNextDay()
+  world.state.beginNextDay()
   # Game1.random is recreated every morning from the new-day seed and burns
   # dayOfMonth draws before any consumer runs (Game1.cs:7854-7868); the port
   # mirrors that lifecycle on the shared world stream so crafting output
@@ -123,10 +123,22 @@ proc advanceToNextDay*(world: FarmWorld) =
     # the anchor-only result model.nim wrote.
     world.rng = luckRng
     world.state.weatherForTomorrow = world.weatherReroll(world.rng)
+  # Location DayUpdate runs after the weather roll and uses the same stream.
+  # Farm terrain first: crop newDay (season death/growth), winter cleanup and
+  # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
+  # then does outdoor rain water the soil (Game1.cs:8490-8507).
+  world.state.farm.updateDay(world.rng, world.state.date.season)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
                             world.state.date, world.state.isRaining,
                             world.rng)
+  # Game1 rain pass: after every location's DayUpdate (and therefore after the
+  # Farm litter spawn), outdoor raining locations water each HoeDirt unless it
+  # is invisible (state 2). The port only simulates the outdoor Farm.
+  if world.state.isRaining:
+    for dirt in world.state.farm.terrain.mitems:
+      if dirt.state != DirtInvisible:
+        dirt.state = DirtWatered
   # Farmer.resetForNewDay clears hasMoved (Farmer.cs:3640), so the next sleep
   # prompt requires another real movement.
   world.hasMoved = false
