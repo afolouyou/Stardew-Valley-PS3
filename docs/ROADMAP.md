@@ -153,7 +153,10 @@ que o port já modela.
 - ordem de draws pré-weather e `dailyLuck`/forecast determinísticos (`dee84ee`);
 - efeitos do novo dia: morte sazonal, remoção de crop não-wild no inverno,
   retenção de água por fertilizante e chuva aplicada somente após o crescimento
-  (`379803f`).
+  (`379803f`);
+- shipping summary: resumo da venda noturna capturado antes de esvaziar o bin
+  (`b5b6b8d`), modal informativo sobre o novo dia (`207fe0e`) e leitura de
+  `<category>` no loader, sem a qual tudo caía em "Other" (`b029edb`).
 
 ### Evidência RPCS3 dos efeitos diários
 
@@ -167,6 +170,18 @@ repositório), restaurada ao final:
 - Parsnip de primavera no verão: `dead=true` e mantido no solo;
 - Parsnip de primavera no inverno: crop removido e solo preservado;
 - forecast `Rain` promovido para o dia, forecast seguinte re-rolado;
+- 60 FPS, sem `Dead FIFO` nem `possible desync`.
+
+### Evidência RPCS3 do shipping summary
+
+Build release em `b029edb`. Fixture com Parsnip 5x35, Wood 10x2 e Tuna 3x100
+no `<shippingBin>` de raiz (é lá que a 1.6 serializa o inventário do bin):
+
+- dinheiro 1334 → 1829, exatamente +495 uma vez, e bin esvaziado;
+- painel lista os três itens e as categorias corretas — Farming 175, Fishing
+  300, Other 20 — com Total 495, na ordem da `ShippingMenu`;
+- relógio fica parado em 6:00 por 8 s com o painel aberto e volta a correr
+  (6:10) depois de Circle;
 - 60 FPS, sem `Dead FIFO` nem `possible desync`.
 
 **Aceite:** save/reload após vários dias conserva os campos que o port possui e
