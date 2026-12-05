@@ -99,6 +99,10 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
     item.itemId = nodeText(childNamed(node, "parentSheetIndex"))
   item.stack = parseIntOr(childNamed(node, "stack"), 1)
   item.quality = parseIntOr(childNamed(node, "quality"), 0)
+  # Object.Category is persisted and drives shipping categories. Read-only:
+  # syncItemNode never rewrites this node, so untouched saves and unknown
+  # fields keep their bytes.
+  item.category = parseIntOr(childNamed(node, "category"), 0)
   item.price = parseIntOr(childNamed(node, "price"), 0)
   item.upgradeLevel = parseIntOr(childNamed(node, "upgradeLevel"), 0)
   item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)

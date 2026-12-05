@@ -1997,6 +1997,28 @@ suite "shipping summary":
     check item.preserve == "SmokedFish"
     check shippingCategory(item) == 2
 
+  test "loaded item categories drive the shipping totals":
+    ## Device bug: parseItemNode never read <category>, so every loaded item
+    ## fell through to Other. Categories must survive load and feed the
+    ## Farming/Fishing/Other totals.
+    const categoryXml = """<?xml version="1.0" encoding="utf-8"?><SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><player><name>Lin</name><money>0</money><maxItems>3</maxItems><items><Item xsi:type="Object"><name>Parsnip</name><itemId>24</itemId><stack>5</stack><price>35</price><category>-75</category></Item><Item xsi:type="Object"><name>Wood</name><itemId>388</itemId><stack>10</stack><price>2</price><category>-16</category></Item><Item xsi:type="Object"><name>Tuna</name><itemId>130</itemId><stack>3</stack><price>100</price><category>-4</category></Item></items></player><dayOfMonth>1</dayOfMonth></SaveGame>"""
+    let save = loadSaveXml(categoryXml)
+    let slots = save.state.farmer.inventory.slots
+    check slots[0].get.category == -75
+    check slots[1].get.category == -16
+    check slots[2].get.category == -4
+    let summary = buildShippingSummary(@[slots[0].get, slots[1].get,
+                                          slots[2].get])
+    check summary.lines.len == 3
+    check summary.lines[0].category == 0
+    check summary.lines[1].category == 4
+    check summary.lines[2].category == 2
+    check summary.categoryTotals == [175, 0, 300, 0, 20, 495]
+    check summary.total == 495
+    # Untouched documents still return the exact source bytes; the parsed
+    # category is never written back.
+    check save.toXml() == categoryXml
+
   test "consolidateShipping merges same id and quality only":
     let merged = consolidateShipping([
       objectItem("24", "Parsnip", 3, 35, -75),
