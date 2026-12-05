@@ -3701,3 +3701,35 @@ suite "bed sleep confirmation":
       sleepConfirmCancel
     check sleepConfirmAction(sleepYes, confirm = false, cancel = false) ==
       sleepConfirmNone
+
+  test "prompt gate follows canSleep and Yes uses the sim wake position":
+    ## ps3_main opens the modal only when gWorld.canSleep is true and the Yes
+    ## branch calls gWorld.sleep. This pins that contract against the Week 3
+    ## bed base: no movement -> no prompt; Yes -> the sim's shifted wake spot;
+    ## No -> no call and no day change.
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.furniture = @[FurnitureState(
+      name: "Bed", itemId: "2048", tileX: 2, tileY: 1,
+      boxX: 128, boxY: 64, boxW: 128, boxH: 192)]
+    state.farmer.positionX = 192
+    state.farmer.positionY = 128
+    let game = newFarmWorld(testMap, state, testContent(), 13)
+    let startDay = game.state.date.day
+    check not game.hasMoved
+    check not game.canSleep
+    game.hasMoved = true
+    check game.canSleep
+    check sleepConfirmAction(sleepNo, confirm = true, cancel = false) ==
+      sleepConfirmCancel
+    check game.state.date.day == startDay
+    check sleepConfirmAction(sleepYes, confirm = true, cancel = false) ==
+      sleepConfirmSleep
+    check game.sleep
+    check game.state.date.day == startDay + 1
+    check game.state.farmer.lastSleepPointX == 3
+    check game.state.farmer.lastSleepPointY == 2
+    # Left side clear: wake on the left foot, Y+32, facing right.
+    check game.state.farmer.positionX == 128
+    check game.state.farmer.positionY == 160
+    check game.state.farmer.facing == ord(Right)
