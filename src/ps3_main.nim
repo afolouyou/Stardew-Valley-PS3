@@ -10,7 +10,7 @@ import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, shop_helpers, sleep_prompt]
+import stardew_ps3/ui/[dialogue, hud, shipping_summary, shop_helpers, sleep_prompt]
 
 type
   LocationKind = enum
@@ -165,6 +165,12 @@ var
   # pair only tracks whether the prompt owns the pad and which answer is lit.
   gSleepConfirmOpen = false
   gSleepChoice = sleepYes
+  # Overnight shipping report. beginNextDay already sold the bin and credited
+  # the money (Game1.cs:8050-8078); this modal is informational only and is
+  # cleared when the player closes it (Game1.cs:9112-9122). Pages are cached on
+  # open so the draw path never rebuilds the row list per frame.
+  gShippingOpen: ShippingSummaryState
+  gShippingPages: seq[seq[ShippingRow]] = @[]
   # Vanilla clock HUD cache (DayTimeMoneyBox). The face, date, time, money dial
   # and season/weather icons are static between clock ticks / day rollovers /
   # purchases / season changes, so the command list is rebuilt only when one of
@@ -1077,6 +1083,60 @@ proc drawSleepConfirm(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   "Cross confirm   Circle cancel".cstring, cint(1),
                   0xFFB0A898'u32)
 
+proc drawShippingSummary(commands: ptr Rsx2dCmd, count,
+                         maxCommands: cint): cint =
+  ## Informational overnight shipping panel. The chrome intentionally mirrors
+  ## drawSleepConfirm; the money was already credited, so this only reports the
+  ## shipped lines, non-zero category totals and the grand total.
+  result = count
+  let panelW = cint(640)
+  let panelH = cint(480)
+  let px = cint((gScreenWidth - int(panelW)) div 2)
+  let py = cint((gScreenHeight - int(panelH)) div 2)
+  result = uiBlend(commands, result, maxCommands, px, py, panelW, panelH,
+                   0xE0201810'u32)
+  result = uiFill(commands, result, maxCommands, px, py, panelW, cint(4),
+                  0xFFC8A060'u32)
+  result = uiFill(commands, result, maxCommands, px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A060'u32)
+  result = uiText(commands, result, maxCommands, px + cint(24), py + cint(16),
+                  "Shipping".cstring, cint(2), 0xFFFFE0A0'u32)
+  let pageIndex =
+    if gShippingPages.len == 0: 0
+    else: min(max(0, gShippingOpen.page), gShippingPages.len - 1)
+  var rows: seq[ShippingRow] = @[]
+  if gShippingPages.len > 0:
+    rows = gShippingPages[pageIndex]
+  var y = py + cint(56)
+  for row in rows:
+    let label =
+      if row.kind == shippingItemRow: row.label
+      else: "  " & row.label
+    let color =
+      case row.kind
+      of shippingItemRow: 0xFFFFFFFF'u32
+      of shippingCategoryRow: 0xFFFFE0A0'u32
+      of shippingTotalRow: 0xFF80E080'u32
+    result = uiText(commands, result, maxCommands, px + cint(28), y,
+                    label.cstring, cint(2), color)
+    if row.kind == shippingItemRow:
+      result = uiText(commands, result, maxCommands, px + cint(370), y,
+                      ("x" & $row.count).cstring, cint(2), color)
+    result = uiText(commands, result, maxCommands, px + cint(480), y,
+                    (formatMoney(row.value) & "g").cstring, cint(2), color)
+    y += cint(30)
+  result = uiText(commands, result, maxCommands, px + cint(24),
+                  py + panelH - cint(34),
+                  "L1/R1 page   Cross/Circle close".cstring, cint(1),
+                  0xFFB0A898'u32)
+  if gShippingPages.len > 1:
+    let pageText = $(pageIndex + 1) & "/" & $gShippingPages.len
+    result = uiText(commands, result, maxCommands,
+                    px + panelW - cint(24 + uiTextWidth(pageText.cstring,
+                                                        cint(1))),
+                    py + panelH - cint(34), pageText.cstring, cint(1),
+                    0xFFB0A898'u32)
+
 proc tickDialogueInput(use: bool) =
   ## Drives the typewriter reveal, page advance and dismissal. Called from
   ## tick() whenever gDialogueNpcIndex >= 0; owns the pad exclusively while a
@@ -1236,9 +1296,10 @@ proc shouldTimePass(): bool =
   ## Port of Game1.shouldTimePass (Game1.cs:9277-9310), reduced to the modal
   ## menus the port actually opens. Any open clickable menu freezes the clock;
   ## a DialogueBox is an activeClickableMenu in vanilla (Game1.cs:9539), so the
-  ## conversation, shop, crafting page and bed prompt all pause time and NPCs.
+  ## conversation, shop, crafting page, bed prompt and shipping report all
+  ## pause time and NPCs.
   not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0 and
-    not gSleepConfirmOpen
+    not gSleepConfirmOpen and not gShippingOpen.open
 
 proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
@@ -1265,6 +1326,18 @@ proc advanceClockAndTickNpcs() =
     discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay,
                          npcTerrainBonus)
 
+const ShippingRowsPerPage = 10
+
+proc openShippingModal() =
+  ## Push the overnight report over the new day, but only when the sleep path
+  ## actually produced lines. The money is already in the wallet at this point;
+  ## this only builds the display rows (Game1.cs:9112-9122).
+  if openShippingSummary(gShippingOpen, gWorld.state.shippingSummary):
+    gShippingPages = paginateShipping(
+      shippingRows(gWorld.state.shippingSummary), ShippingRowsPerPage)
+  else:
+    gShippingPages = @[]
+
 proc performSleep() =
   ## The pre-existing sleep path, extracted so the prompt's Yes answer can call
   ## it after closing. No behavior change: advance the day, reset the clock,
@@ -1283,6 +1356,7 @@ proc performSleep() =
       rebindSeasonalView(false)
     else:
       refreshMusic()
+    openShippingModal()
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft: bool) =
@@ -1358,6 +1432,24 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         playSfx(sfxSelect)
       advanceClockAndTickNpcs()
       return
+
+  if gShippingOpen.open:
+    # The overnight report owns the pad. Cross or Circle closes it, L1/R1 pages
+    # when the rows do not fit, and everything else (movement/tools/slots/shop)
+    # stays blocked. Closing only clears the runtime summary: the money was
+    # already credited by beginNextDay (Game1.cs:8050-8078).
+    if shippingCloseRequested(use, advanceDay or openCraft):
+      closeShippingSummary(gShippingOpen)
+      gShippingPages = @[]
+      gWorld.state.clearShippingSummary()
+      playSfx(sfxCancel)
+      return
+    if prevSlot or nextSlot:
+      let delta = if nextSlot: 1 else: -1
+      advanceShippingPage(gShippingOpen, gShippingPages.len, delta)
+      playSfx(sfxSelect)
+    advanceClockAndTickNpcs()
+    return
 
   if openCraft:
     # Circle opens the crafting page anywhere, like the console Crafting
@@ -1997,6 +2089,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     count = int(drawDialogueBox(commands, cint(count), maxCommands))
   if gSleepConfirmOpen:
     count = int(drawSleepConfirm(commands, cint(count), maxCommands))
+  if gShippingOpen.open:
+    count = int(drawShippingSummary(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.

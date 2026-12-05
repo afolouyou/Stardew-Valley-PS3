@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers, sleep_prompt]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shipping_summary, shop_helpers, sleep_prompt]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -4111,3 +4111,75 @@ suite "bed sleep confirmation":
     check game.state.farmer.positionX == 128
     check game.state.farmer.positionY == 160
     check game.state.farmer.facing == ord(Right)
+
+suite "shipping summary modal":
+  ## The overnight sale already credited the money in beginNextDay
+  ## (Game1.cs:8050-8078); this overlay is informational (Game1.cs:9112-9122).
+  let summary = ShippingSummary(
+    lines: @[
+      ShippedLine(name: "Parsnip", count: 5, unitPrice: 35, total: 175,
+                  category: 0),
+      ShippedLine(name: "Wood", count: 10, unitPrice: 2, total: 20,
+                  category: 1),
+      ShippedLine(name: "Tuna", count: 3, unitPrice: 100, total: 300,
+                  category: 2)],
+    categoryTotals: [175, 20, 300, 0, 0, 495],
+    total: 495)
+
+  test "opens only when the shipped list has lines":
+    var state: ShippingSummaryState
+    check not state.open
+    check not openShippingSummary(state, ShippingSummary())
+    check not state.open
+    check openShippingSummary(state, summary)
+    check state.open
+    check state.page == 0
+    closeShippingSummary(state)
+    check not state.open
+
+  test "Cross or Circle closes and idle input does not":
+    check shippingCloseRequested(confirm = true, cancel = false)
+    check shippingCloseRequested(confirm = false, cancel = true)
+    check not shippingCloseRequested(confirm = false, cancel = false)
+
+  test "rows list items, non-zero categories and the total":
+    let rows = shippingRows(summary)
+    check rows.len == 7
+    check rows[0].kind == shippingItemRow
+    check rows[0].label == "Parsnip"
+    check rows[0].count == 5
+    check rows[0].value == 175
+    check rows[3].kind == shippingCategoryRow
+    check rows[3].label == "Farming"
+    check rows[3].value == 175
+    check rows[4].label == "Foraging"
+    check rows[5].label == "Fishing"
+    check rows[6].kind == shippingTotalRow
+    check rows[6].label == "Total"
+    check rows[6].value == 495
+    for row in rows:
+      check row.label != "Mining" and row.label != "Other"
+
+  test "values reuse the HUD money digit policy":
+    check formatMoney(0) == "0"
+    check formatMoney(495) == "495"
+    check formatMoney(1000) == "1000"
+
+  test "pagination splits the report and clamps page movement":
+    let rows = shippingRows(summary)
+    let pages = paginateShipping(rows, 3)
+    check pages.len == 3
+    check pages[0].len == 3
+    check pages[1].len == 3
+    check pages[2].len == 1
+    check pages[2][0].kind == shippingTotalRow
+    check paginateShipping(rows, 0).len == 0
+    var state = ShippingSummaryState(open: true, page: 0)
+    advanceShippingPage(state, pages.len, 1)
+    check state.page == 1
+    advanceShippingPage(state, pages.len, 1)
+    check state.page == 2
+    advanceShippingPage(state, pages.len, 1)
+    check state.page == 2
+    advanceShippingPage(state, pages.len, -1)
+    check state.page == 1
