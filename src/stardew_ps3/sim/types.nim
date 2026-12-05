@@ -18,6 +18,11 @@ type
     content*: ContentData
     rng*: CompatRandom
     notice*: string
+    ## Farmer.hasMoved (Farmer.cs:272, :3640, :8386): the FarmHouse Sleep
+    ## action only opens after real movement since the last day advance
+    ## (GameLocation.cs:3786). Runtime-only; it lives here, not in GameSave, so
+    ## save equality and the byte-preserving XML round-trip stay untouched.
+    hasMoved*: bool
     ## Event-handler registries. Nil until first registration, so the common
     ## case costs nothing per tick. Consumers arrive in Waves 1-2.
     tenMinuteHandlers*: seq[proc(world: FarmWorld)]

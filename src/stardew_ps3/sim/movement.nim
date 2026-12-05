@@ -127,6 +127,8 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
   if rightHeld or leftHeld: inc axisCount
   if axisCount == 0:
     return
+  let oldX = world.state.farmer.positionX
+  let oldY = world.state.farmer.positionY
   # getMovementSpeed yields a single value that every per-axis step reuses
   # (Farmer.cs:8544-8551 passes the same movementSpeed to each
   # MovePositionImpl).
@@ -143,6 +145,12 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
     discard world.movePlayer(Right, distance)
   if leftHeld:
     discard world.movePlayer(Left, distance)
+  # Farmer.behaviorOnMovement (Farmer.cs:8384-8387) sets hasMoved only when a
+  # step actually lands; a blocked tile or facing-only input must not unlock
+  # the bed Sleep action.
+  if world.state.farmer.positionX != oldX or
+     world.state.farmer.positionY != oldY:
+    world.hasMoved = true
   # Facing resolution mirrors Farmer.updateMovementAnimation (Farmer.cs:8703-
   # 8714): left > right > up > down among held directions, evaluated every
   # tick whether or not a step landed.

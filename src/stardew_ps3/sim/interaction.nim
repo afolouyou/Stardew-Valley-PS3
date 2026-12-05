@@ -7,7 +7,8 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils]
-import ./[collision, model, resources, rng, types]
+import ./[bed, collision, model, resources, rng, types]
+import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
   for building in world.state.buildings:
@@ -24,14 +25,36 @@ proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
   none(FurnitureState)
 
 proc canSleep*(world: FarmWorld): bool =
+  ## GameLocation.checkAction's Sleep branch (GameLocation.cs:3786): the action
+  ## only opens after the farmer has moved since the last day advance, and the
+  ## farmer must stand on the single bed's Sleep tile. The old generic
+  ## bounding-box test accepted any overlap with the bed and ignored hasMoved.
+  if not world.hasMoved:
+    return false
   let bed = world.bedFurniture
   if bed.isNone:
     return false
-  let b = bed.get
-  let player = farmerBox(int(world.state.farmer.positionX),
-                         int(world.state.farmer.positionY))
-  player.x < b.boxX + b.boxW and player.x + player.w > b.boxX and
-    player.y < b.boxY + b.boxH and player.y + player.h > b.boxY
+  let standing = tileForStanding(int(world.state.farmer.positionX),
+                                 int(world.state.farmer.positionY))
+  isSleepTile(bed.get, standing.x, standing.y)
+
+proc bedsideClear*(world: FarmWorld, tx, ty: int): bool =
+  ## Vanilla CanItemBePlacedHere for the single bed's left tile: the map/
+  ## buildings must be walkable and no existing furniture box may overlap the
+  ## tile. The bed itself sits to the right of this tile, so it does not block.
+  if not movement.isTilePassable(world, tx, ty):
+    return false
+  let left = tx * TileSize
+  let top = ty * TileSize
+  for furniture in world.state.furniture:
+    if furniture.boxW <= 0 or furniture.boxH <= 0:
+      continue
+    if left < furniture.boxX + furniture.boxW and
+       left + TileSize > furniture.boxX and
+       top < furniture.boxY + furniture.boxH and
+       top + TileSize > furniture.boxY:
+      return false
+  true
 
 proc advanceToNextDay*(world: FarmWorld) =
   ## Game1._newDayAfterFade's day pass for the Farm, in vanilla's consumption
@@ -66,20 +89,25 @@ proc advanceToNextDay*(world: FarmWorld) =
                             world.state.buildings,
                             world.state.date, world.state.isRaining,
                             world.rng)
+  # Farmer.resetForNewDay clears hasMoved (Farmer.cs:3640), so the next sleep
+  # prompt requires another real movement.
+  world.hasMoved = false
 
 proc sleep*(world: FarmWorld): bool =
-  ## Sleep at the parsed bed. The PC loader resumes at lastSleepLocation and
-  ## lastSleepPoint, so update both together with the new day.
+  ## Sleep at the parsed single bed. The PC loader resumes at lastSleepLocation
+  ## and the GetBedSpot lastSleepPoint; the runtime wake position uses the
+  ## vanilla ShiftPositionForBed left-side predicate and Y+32/facing.
   if not world.canSleep:
     return false
   let bed = world.bedFurniture.get
-  let spotX = bed.tileX + 1
-  let spotY = bed.tileY + 1
+  let spot = bed.getBedSpot
+  let wake = shiftPositionForBed(bed,
+    proc(tx, ty: int): bool = world.bedsideClear(tx, ty))
   world.advanceToNextDay()
   world.state.farmer.lastSleepLocation = "FarmHouse"
-  world.state.farmer.lastSleepPointX = spotX
-  world.state.farmer.lastSleepPointY = spotY
-  world.state.farmer.positionX = float32(spotX * TileSize)
-  world.state.farmer.positionY = float32(spotY * TileSize)
-  world.state.farmer.facing = ord(Down)
+  world.state.farmer.lastSleepPointX = spot.x
+  world.state.farmer.lastSleepPointY = spot.y
+  world.state.farmer.positionX = float32(wake.x)
+  world.state.farmer.positionY = float32(wake.y)
+  world.state.farmer.facing = wake.facing
   true

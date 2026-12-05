@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
-import stardew_ps3/sim/[calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers, sleep_prompt]
@@ -1613,26 +1613,78 @@ suite "shipping bin and bed":
     # 35 each, so shipping pays 175 on new day.
     check game.state.farmer.money == moneyBefore + 175
 
-  test "sleeping advances the day and records the bed spot":
+  test "sleeping advances the day and records the shifted bed spot":
     let testMap = loadMapFromString(testMapJson)
     var state = initGameSave()
     state.furniture = @[FurnitureState(
-      name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
-      boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
-    state.farmer.positionX = 640
-    state.farmer.positionY = 576
+      name: "Bed", itemId: "2048", tileX: 2, tileY: 1,
+      boxX: 128, boxY: 64, boxW: 128, boxH: 192)]
+    state.farmer.positionX = 192
+    state.farmer.positionY = 128
     state.farmer.stamina = 10
     let game = newFarmWorld(testMap, state, testContent(), 13)
 
+    # Vanilla GameLocation.cs:3786 gates the Sleep action on Farmer.hasMoved.
+    check not game.hasMoved
+    check not game.canSleep
+    game.hasMoved = true
     check game.canSleep
     check game.sleep
     check game.state.date.day == 2
     check game.state.farmer.stamina == game.state.farmer.maxStamina
     check game.state.farmer.lastSleepLocation == "FarmHouse"
-    check game.state.farmer.lastSleepPointX == 10
-    check game.state.farmer.lastSleepPointY == 9
-    check game.state.farmer.positionX == 640
-    check game.state.farmer.positionY == 576
+    check game.state.farmer.lastSleepPointX == 3
+    check game.state.farmer.lastSleepPointY == 2
+    # Left tile (1,2) is clear: wake on the left foot, Y+32, facing right.
+    check game.state.farmer.positionX == 128
+    check game.state.farmer.positionY == 160
+    check game.state.farmer.facing == ord(Right)
+    check not game.hasMoved
+
+  test "hasMoved marks real movement and resets on day advance":
+    let testMap = loadMapFromString(testMapJson)
+    var state = initGameSave()
+    state.farmer.positionX = 128
+    state.farmer.positionY = 64
+    let game = newFarmWorld(testMap, state, testContent(), 13)
+
+    check not game.hasMoved
+    game.updateMovement(PlayerInput(right: true))
+    check game.hasMoved
+    game.advanceToNextDay()
+    check not game.hasMoved
+
+suite "vanilla single bed":
+  let bed = FurnitureState(
+    name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+    boxX: 576, boxY: 512, boxW: 128, boxH: 192)
+
+  test "bed row and single Sleep spot":
+    check getBedSpot(bed) == (10, 9)
+    check isBedTile(bed, 9, 9)
+    check isBedTile(bed, 10, 9)
+    check not isBedTile(bed, 10, 8)
+    check isSleepTile(bed, 10, 9)
+    check not isSleepTile(bed, 9, 9)
+
+  test "left side free places the farmer left and faces right":
+    let pos = shiftPositionForBed(bed, proc(tx, ty: int): bool = true)
+    check pos.x == 9 * TileSize
+    check pos.y == 9 * TileSize + 32
+    check pos.facing == ord(Right)
+
+  test "left side blocked stays on the bed spot and faces left":
+    let pos = shiftPositionForBed(bed, proc(tx, ty: int): bool = false)
+    check pos.x == 10 * TileSize
+    check pos.y == 9 * TileSize + 32
+    check pos.facing == ord(Left)
+    # The predicate is asked only about the tile left of the bed.
+    var asked = (0, 0)
+    let probe = proc(tx, ty: int): bool =
+      asked = (tx, ty)
+      true
+    discard shiftPositionForBed(bed, probe)
+    check asked == (8, 9)
 
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":
