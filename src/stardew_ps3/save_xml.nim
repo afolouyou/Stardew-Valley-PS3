@@ -391,33 +391,54 @@ proc loadFriendships(save: SaveDocument) =
     save.friendshipNodes[npcName] = friendship
 
 proc loadStats(save: SaveDocument) =
-  ## <stats> preserves Game1.stats. DaysPlayed lives in the Values dictionary
-  ## (<item><key><string>daysPlayed</string></key><value><unsignedInt>N, with
-  ## the pre-1.4 <daysPlayed> element kept as a fallback (Stats.cs:60-61,
-  ## 229-244). Modern saves leave that obsolete element xsi:nil, so it only
-  ## counts when it actually carries text. Vanilla seeds crop-harvest RNG with
-  ## this exact value (Crop.cs:561), so an edited save with a stale date cannot
-  ## re-derive it.
+  ## <stats> preserves Game1.stats. DaysPlayed and StepsTaken live in the
+  ## Values dictionary (<item><key><string>daysPlayed</string></key>
+  ## <value><unsignedInt>N</unsignedInt></value></item>), with the pre-1.4
+  ## <daysPlayed>/<stepsTaken> elements kept as fallbacks (Stats.cs:60-61,
+  ## 229-244). Modern saves leave those obsolete elements xsi:nil, so they
+  ## only count when they actually carry text. Vanilla seeds crop-harvest and
+  ## daily-weather RNGs with these exact values (Crop.cs:561, Game1.cs:7854),
+  ## so an edited save with a stale date cannot re-derive them.
   let statsNode = childNamed(save.playerNode, "stats")
   if statsNode.isNil:
     return
+  var loadedDaysPlayed = false
+  var loadedStepsTaken = false
   let values = childNamed(statsNode, "Values")
   if not values.isNil:
     for item in values:
       if item.kind != xnElement or item.tag != "item":
         continue
       let keyNode = childNamed(item, "key")
-      if keyNode.isNil or
-         nodeText(childNamed(keyNode, "string")).strip != "daysPlayed":
+      if keyNode.isNil:
         continue
+      let key = nodeText(childNamed(keyNode, "string")).strip
       let valueNode = childNamed(item, "value")
-      if not valueNode.isNil:
+      if valueNode.isNil:
+        continue
+      case key
+      of "daysPlayed":
         save.state.daysPlayed = parseIntOr(
           childNamed(valueNode, "unsignedInt"), save.state.daysPlayed)
-      return
-  let obsolete = childNamed(statsNode, "daysPlayed")
-  if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
-    save.state.daysPlayed = parseIntOr(obsolete, save.state.daysPlayed)
+        loadedDaysPlayed = true
+      of "stepsTaken":
+        var counter = childNamed(valueNode, "unsignedInt")
+        if counter.isNil: counter = childNamed(valueNode, "long")
+        if counter.isNil: counter = childNamed(valueNode, "int")
+        save.state.farmer.stepsTaken = parseInt64Or(
+          counter, save.state.farmer.stepsTaken)
+        loadedStepsTaken = true
+      else:
+        discard
+  if not loadedDaysPlayed:
+    let obsolete = childNamed(statsNode, "daysPlayed")
+    if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
+      save.state.daysPlayed = parseIntOr(obsolete, save.state.daysPlayed)
+  if not loadedStepsTaken:
+    let obsolete = childNamed(statsNode, "stepsTaken")
+    if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
+      save.state.farmer.stepsTaken = parseInt64Or(
+        obsolete, save.state.farmer.stepsTaken)
 
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
@@ -524,6 +545,23 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.daysPlayed = statsDaysPlayedFromDate(result.state.date)
   result.state.uniqueIdForThisGame = result.uniqueIDForThisGame
   result.loadStats()
+  # ROOT-level weather state. These are Game1 statics persisted on SaveGame
+  # (dailyLuck, the sky flags, and tomorrow's forecast); loading them keeps a
+  # mid-day reload under the same sky the port rendered before saving. Missing
+  # nodes keep initGameSave's clear-sky defaults and are never fabricated.
+  result.state.dailyLuck = parseFloat64Or(
+    childNamed(result.root, "dailyLuck"), 0)
+  result.state.isRaining = save_dom.parseBool(
+    nodeText(childNamed(result.root, "isRaining")))
+  result.state.isLightning = save_dom.parseBool(
+    nodeText(childNamed(result.root, "isLightning")))
+  result.state.isSnowing = save_dom.parseBool(
+    nodeText(childNamed(result.root, "isSnowing")))
+  result.state.isDebrisWeather = save_dom.parseBool(
+    nodeText(childNamed(result.root, "isDebrisWeather")))
+  let weatherForTomorrow = childNamed(result.root, "weatherForTomorrow")
+  if not weatherForTomorrow.isNil:
+    result.state.weatherForTomorrow = nodeText(weatherForTomorrow).strip
 
   result.parseInventory(result.state.farmer.maxItems)
   result.parseShippingBin()
@@ -922,6 +960,23 @@ proc syncState(save: SaveDocument) =
   discard setChildText(save.root, "dayOfMonth", $save.state.date.day)
   discard setChildText(save.root, "currentSeason", save.state.date.season.seasonName)
   discard setChildText(save.root, "year", $save.state.date.year)
+  # ROOT-level weather state, written only when the typed value actually
+  # changed. setChildText updates an existing node and returns false when the
+  # node is absent, so an untouched save never gains fabricated weather nodes.
+  if save.state.dailyLuck != save.initialState.dailyLuck:
+    discard setChildText(save.root, "dailyLuck", $save.state.dailyLuck)
+  if save.state.isRaining != save.initialState.isRaining:
+    discard setChildText(save.root, "isRaining", $save.state.isRaining)
+  if save.state.isLightning != save.initialState.isLightning:
+    discard setChildText(save.root, "isLightning", $save.state.isLightning)
+  if save.state.isSnowing != save.initialState.isSnowing:
+    discard setChildText(save.root, "isSnowing", $save.state.isSnowing)
+  if save.state.isDebrisWeather != save.initialState.isDebrisWeather:
+    discard setChildText(save.root, "isDebrisWeather",
+                         $save.state.isDebrisWeather)
+  if save.state.weatherForTomorrow != save.initialState.weatherForTomorrow:
+    discard setChildText(save.root, "weatherForTomorrow",
+                         save.state.weatherForTomorrow)
   # S2: ROOT-level ids. setChildText only updates an existing node and returns
   # false otherwise; we never fabricate <uniqueIDForThisGame>/<latestID> into a
   # vanilla save that lacks them (they are always present in real 1.6.15 files,
@@ -958,6 +1013,34 @@ proc syncState(save: SaveDocument) =
       # legacy pre-1.4 shape actually stored a number there.
       if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
         discard setChildText(statsNode, "daysPlayed", $save.state.daysPlayed)
+  # StepsTaken is the other Stats counter the weather seed consumes
+  # (Game1.cs:7854). Mirror the daysPlayed write: update the Values entry in
+  # place, falling back to the legacy element only when it carried a number.
+  if save.state.farmer.stepsTaken != save.initialState.farmer.stepsTaken and
+     not statsNode.isNil:
+    var wroteSteps = false
+    let values = childNamed(statsNode, "Values")
+    if not values.isNil:
+      for item in values:
+        if item.kind != xnElement or item.tag != "item":
+          continue
+        let keyNode = childNamed(item, "key")
+        if keyNode.isNil or
+           nodeText(childNamed(keyNode, "string")).strip != "stepsTaken":
+          continue
+        let valueNode = childNamed(item, "value")
+        if not valueNode.isNil:
+          let text = $save.state.farmer.stepsTaken
+          if not setChildText(valueNode, "unsignedInt", text):
+            if not setChildText(valueNode, "int", text):
+              discard setChildText(valueNode, "long", text)
+        wroteSteps = true
+        break
+    if not wroteSteps:
+      let obsolete = childNamed(statsNode, "stepsTaken")
+      if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
+        discard setChildText(statsNode, "stepsTaken",
+                             $save.state.farmer.stepsTaken)
   if save.state.farmer.inventory != save.initialState.farmer.inventory:
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:

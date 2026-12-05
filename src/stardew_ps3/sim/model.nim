@@ -90,9 +90,14 @@ type
     ## day reopens with the same sky. weatherForTomorrow holds the forecast
     ## string ("Sun"/"Rain"/"Storm"/"Snow"/"Wind"/"GreenRain"/"Festival") that
     ## becomes tomorrow's Weather; isRaining is today's resolved flag consumed
-    ## by the rainy-dialogue override (NPC.cs:3868-3880).
+    ## by the rainy-dialogue override (NPC.cs:3868-3880). Lightning/snow/debris
+    ## are the other persisted sky flags; dailyLuck is Game1.dailyLuck.
     weatherForTomorrow*: string
     isRaining*: bool
+    isLightning*: bool
+    isSnowing*: bool
+    isDebrisWeather*: bool
+    dailyLuck*: float64
     ## Game1.stats.DaysPlayed: 0 on Spring 1 of year 1, incremented exactly
     ## once per sleep (Game1.cs:7796). Seeded from <stats> on load because
     ## vanilla RNGs use the stored value directly, not a date derivation.
@@ -125,6 +130,10 @@ proc initGameSave*(): GameSave =
   # getWeatherModificationsForDate keeps it that way through day 4.
   result.weatherForTomorrow = "Sun"
   result.isRaining = false
+  result.isLightning = false
+  result.isSnowing = false
+  result.isDebrisWeather = false
+  result.dailyLuck = 0
 
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack

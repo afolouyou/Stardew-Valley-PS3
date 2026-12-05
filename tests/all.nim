@@ -113,6 +113,78 @@ suite "save XML preservation":
     check "<unimplemented attr=\"preserve\">" in written
     check "<child />" in written
 
+suite "save weather and stats persistence":
+  const persistenceFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><player><name>Lin</name><money>1000</money><stats><Values><item><key><string>daysPlayed</string></key><value><unsignedInt>31</unsignedInt></value></item><item><key><string>stepsTaken</string></key><value><unsignedInt>19247</unsignedInt></value></item></Values><daysPlayed xsi:nil="true" /><stepsTaken xsi:nil="true" /></stats></player><dailyLuck>-0.087</dailyLuck><isRaining>false</isRaining><isDebrisWeather>true</isDebrisWeather><isLightning>true</isLightning><isSnowing>false</isSnowing><weatherForTomorrow>Storm</weatherForTomorrow><unknownSaveField attr="keep"><child /></unknownSaveField><dayOfMonth>7</dayOfMonth><currentSeason>summer</currentSeason><year>1</year></SaveGame>"""
+
+  test "root weather and Stats counters load without rewriting an untouched save":
+    let save = loadSaveXml(persistenceFixture)
+    check save.state.farmer.stepsTaken == 19247
+    check abs(save.state.dailyLuck - (-0.087)) < 1e-9
+    check not save.state.isRaining
+    check save.state.isDebrisWeather
+    check save.state.isLightning
+    check not save.state.isSnowing
+    check save.state.weatherForTomorrow == "Storm"
+    check save.toXml() == persistenceFixture
+
+  test "mutating weather and steps updates only their existing nodes":
+    let save = loadSaveXml(persistenceFixture)
+    save.state.farmer.stepsTaken = 20000
+    save.state.dailyLuck = 0.125
+    save.state.isRaining = true
+    save.state.isDebrisWeather = false
+    save.state.isLightning = false
+    save.state.isSnowing = true
+    save.state.weatherForTomorrow = "Rain"
+    let written = save.toXml()
+    check "<dailyLuck>0.125</dailyLuck>" in written
+    check "<isRaining>true</isRaining>" in written
+    check "<isDebrisWeather>false</isDebrisWeather>" in written
+    check "<isLightning>false</isLightning>" in written
+    check "<isSnowing>true</isSnowing>" in written
+    check "<weatherForTomorrow>Rain</weatherForTomorrow>" in written
+    check "<unsignedInt>20000</unsignedInt>" in written
+    check "<stepsTaken xsi:nil=\"true\" />" in written
+    check "<daysPlayed xsi:nil=\"true\" />" in written
+    check "<unknownSaveField attr=\"keep\">" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.stepsTaken == 20000
+    check abs(reloaded.state.dailyLuck - 0.125) < 1e-9
+    check reloaded.state.isRaining
+    check not reloaded.state.isDebrisWeather
+    check not reloaded.state.isLightning
+    check reloaded.state.isSnowing
+    check reloaded.state.weatherForTomorrow == "Rain"
+
+  test "missing weather/stats nodes stay absent when untouched":
+    const minimal = """<?xml version="1.0" encoding="utf-8"?><SaveGame><player><name>Lin</name><money>10</money></player><dayOfMonth>1</dayOfMonth></SaveGame>"""
+    let save = loadSaveXml(minimal)
+    check save.state.farmer.stepsTaken == 0
+    check save.state.dailyLuck == 0
+    check not save.state.isRaining
+    check not save.state.isLightning
+    check not save.state.isSnowing
+    check not save.state.isDebrisWeather
+    check save.state.weatherForTomorrow == "Sun"
+    check save.toXml() == minimal
+    check save.setMoney(25)
+    let written = save.toXml()
+    check "<dailyLuck>" notin written
+    check "<isRaining>" notin written
+    check "<isLightning>" notin written
+    check "<isSnowing>" notin written
+    check "<isDebrisWeather>" notin written
+    check "<weatherForTomorrow>" notin written
+    check "<stepsTaken" notin written
+
+  test "legacy stepsTaken element remains a readable fallback":
+    const legacy = """<?xml version="1.0" encoding="utf-8"?><SaveGame><player><name>Lin</name><money>10</money><stats><stepsTaken>1234</stepsTaken></stats></player><dayOfMonth>1</dayOfMonth></SaveGame>"""
+    let save = loadSaveXml(legacy)
+    check save.state.farmer.stepsTaken == 1234
+    save.state.farmer.stepsTaken = 1500
+    check "<stepsTaken>1500</stepsTaken>" in save.toXml()
+
 const farmFixture = """<?xml version="1.0" encoding="utf-8"?>
 <SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>5</stack><price>35</price><customItemField note="keep">preserved</customItemField></Item><Item xsi:nil="true" /></items></player><locations><GameLocation xsi:type="Farm"><name>Farm</name><terrainFeatures><item><key><Vector2><X>10</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>1</state><fertilizer>0</fertilizer><Tile><X>10</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex><customCropField note="keep">preserved</customCropField></crop></TerrainFeature></value></item><item><key><Vector2><X>11</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>0</state><fertilizer>0</fertilizer><Tile><X>11</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex></crop></TerrainFeature></value></item></terrainFeatures></GameLocation></locations><shippingBin><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>2</stack><price>35</price></Item></shippingBin><dayOfMonth>5</dayOfMonth><currentSeason>summer</currentSeason><year>1</year><unknownSaveField attr="keep"><child /></unknownSaveField></SaveGame>"""
 

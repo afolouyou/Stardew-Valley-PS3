@@ -54,12 +54,34 @@ proc parseIntOrZero*(value: string): int64 =
   except ValueError:
     0
 
+proc parseInt64Or*(node: XmlNode, default: int64): int64 =
+  ## Parse a Stats counter (stepsTaken is an unsignedInt in modern saves)
+  ## without narrowing through the platform int.
+  let value = nodeText(node).strip
+  if value.len == 0:
+    return default
+  try:
+    parseBiggestInt(value).int64
+  except ValueError:
+    default
+
 proc parseFloatOr*(node: XmlNode, default: float32): float32 =
   let value = nodeText(node).strip
   if value.len == 0:
     return default
   try:
     float32(parseFloat(value))
+  except ValueError:
+    default
+
+proc parseFloat64Or*(node: XmlNode, default: float64): float64 =
+  ## dailyLuck is a double in SaveGame; keep its full precision instead of
+  ## narrowing to the float32 used by pixel coordinates.
+  let value = nodeText(node).strip
+  if value.len == 0:
+    return default
+  try:
+    parseFloat(value)
   except ValueError:
     default
 
