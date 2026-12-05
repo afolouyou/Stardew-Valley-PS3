@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest]
 import stardew_ps3/[fileio, fixed_step, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, festival, items, model, npc_runtime, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shop_helpers, sleep_prompt]
@@ -1958,6 +1958,107 @@ suite "farm day effects":
     let a = runOnce()
     let b = runOnce()
     check a == b
+
+suite "shipping summary":
+  ## ShippingMenu.parseItems totals and getCategoryIndexForObject mapping,
+  ## captured before beginNextDay clears the bin. Runtime-only; money credit
+  ## must stay byte-identical to the pre-summary path.
+
+  proc objectItem(itemId, name: string, stack, price, category: int,
+                  quality = 0, preserve = ""): ItemStack =
+    ItemStack(itemType: "Object", itemId: itemId, name: name, stack: stack,
+              price: price, category: category, quality: quality,
+              preserve: preserve, salePriceOverride: -1)
+
+  test "category mapping follows ids, preserve and Category":
+    for id in ["396", "402", "406", "418", "414", "296", "410"]:
+      check shippingCategory(objectItem(id, "Forage", 1, 10, -15)) == 1
+    check shippingCategory(objectItem("999", "Smoked", 1, 10, -999,
+                                      preserve = "SmokedFish")) == 2
+    check shippingCategory(objectItem("999", "Aged Roe", 1, 10, -999,
+                                      preserve = "AgedRoe")) == 2
+    check shippingCategory(objectItem("999", "Roe", 1, 10, -999,
+                                      preserve = "Roe")) == 2
+    for category in [-80, -79, -75, -26, -14, -6, -5]:
+      check shippingCategory(objectItem("1", "Crop", 1, 10, category)) == 0
+    for category in [-21, -20, -4]:
+      check shippingCategory(objectItem("1", "Fish", 1, 10, category)) == 2
+    for category in [-81, -27, -23]:
+      check shippingCategory(objectItem("1", "Forage", 1, 10, category)) == 1
+    for category in [-15, -12, -2]:
+      check shippingCategory(objectItem("1", "Ore", 1, 10, category)) == 3
+    check shippingCategory(objectItem("1", "Misc", 1, 10, 0)) == 4
+    check shippingCategory(objectItem("1", "Misc", 1, 10, 999)) == 4
+
+  test "preserve enum is read from the save item node":
+    const preserveXml = """<?xml version="1.0" encoding="utf-8"?><SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><player><name>Lin</name><money>0</money><maxItems>1</maxItems><items><Item xsi:type="Object"><name>Smoked Fish</name><itemId>SmokedFish</itemId><stack>1</stack><price>10</price><category>-999</category><preserve>SmokedFish</preserve></Item></items></player><dayOfMonth>1</dayOfMonth></SaveGame>"""
+    let save = loadSaveXml(preserveXml)
+    let item = save.state.farmer.inventory.slots[0].get
+    check item.preserve == "SmokedFish"
+    check shippingCategory(item) == 2
+
+  test "consolidateShipping merges same id and quality only":
+    let merged = consolidateShipping([
+      objectItem("24", "Parsnip", 3, 35, -75),
+      objectItem("24", "Parsnip", 4, 35, -75),
+      objectItem("24", "Parsnip", 1, 35, -75, quality = 1),
+      objectItem("388", "Wood", 10, 2, -16)])
+    check merged.len == 3
+    check merged[0].itemId == "24"
+    check merged[0].quality == 0
+    check merged[0].stack == 7
+    check merged[1].quality == 1
+    check merged[1].stack == 1
+    check merged[2].itemId == "388"
+    check merged[2].stack == 10
+
+  test "three shipped items produce lines and category totals":
+    let summary = buildShippingSummary([
+      objectItem("24", "Parsnip", 5, 35, -75),
+      objectItem("388", "Wood", 10, 2, -16),
+      objectItem("130", "Tuna", 3, 100, -4)])
+    check summary.lines.len == 3
+    check summary.lines[0] == ShippedLine(name: "Parsnip", count: 5,
+                                          unitPrice: 35, total: 175,
+                                          category: 0)
+    check summary.lines[1] == ShippedLine(name: "Wood", count: 10,
+                                          unitPrice: 2, total: 20,
+                                          category: 4)
+    check summary.lines[2] == ShippedLine(name: "Tuna", count: 3,
+                                          unitPrice: 100, total: 300,
+                                          category: 2)
+    check summary.categoryTotals == [175, 0, 300, 0, 20, 495]
+    check summary.total == 495
+
+  test "empty bin yields an empty summary and clear resets it":
+    let empty = buildShippingSummary(@[])
+    check empty.lines.len == 0
+    check empty.total == 0
+    check empty.categoryTotals == [0, 0, 0, 0, 0, 0]
+    var cleared = buildShippingSummary([
+      objectItem("24", "Parsnip", 1, 35, -75)])
+    check cleared.total == 35
+    clearShippingSummary(cleared)
+    check cleared.lines.len == 0
+    check cleared.total == 0
+    check cleared.categoryTotals == [0, 0, 0, 0, 0, 0]
+
+  test "beginNextDay captures the summary before clearing the bin and keeps money":
+    var state = initGameSave()
+    state.farmer.money = 1000
+    state.shippingBin = @[
+      objectItem("24", "Parsnip", 5, 35, -75),
+      objectItem("388", "Wood", 10, 2, -16),
+      objectItem("130", "Tuna", 3, 100, -4)]
+    state.beginNextDay()
+    check state.shippingBin.len == 0
+    check state.shippingSummary.total == 495
+    check state.shippingSummary.categoryTotals[5] == 495
+    # The credited path is unchanged: 5*35 + 10*2 + 3*100.
+    check state.farmer.money == 1000 + 495
+    state.clearShippingSummary()
+    check state.shippingSummary.lines.len == 0
+    check state.shippingSummary.total == 0
 
 suite "new save items":
   test "harvested items get unique nodes and survive re-open":

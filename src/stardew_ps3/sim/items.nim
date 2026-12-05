@@ -32,6 +32,10 @@ type
     objType*: string       ## the <type> net string: "Basic", "Seeds", ...
     edibility*: int
     spriteIndex*: int
+    ## Object.preserve (<preserve> enum name: "Roe", "AgedRoe", "SmokedFish",
+    ## ...). Read-only metadata used by the shipping category mapping; the
+    ## writer never rewrites it (unknown item nodes stay in the DOM).
+    preserve*: string
 
   Inventory* = object
     slots*: seq[Option[ItemStack]]

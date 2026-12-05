@@ -1,7 +1,10 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[calendar, crops, items, rng]
+import ./[calendar, crops, items, rng, shipping]
+# The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
+# ShippingSummary surface through model (the state module callers already use).
+export shipping
 
 type
   FarmerState* = object
@@ -77,6 +80,10 @@ type
     farmer*: FarmerState
     farm*: FarmState
     shippingBin*: seq[ItemStack]
+    ## Runtime-only overnight shipping breakdown (ShippingMenu.parseItems).
+    ## Populated by beginNextDay before the bin is sold/cleared and consumed
+    ## by the UI, then cleared via clearShippingSummary. Never serialized.
+    shippingSummary*: ShippingSummary
     furniture*: seq[FurnitureState]
     buildings*: seq[BuildingState]
     ## NPC friendships keyed by internal character name ("Lewis", "Pierre").
@@ -204,6 +211,10 @@ proc beginNextDay*(state: var GameSave) =
   ## roll the next one before crops read moisture (vanilla applies weather
   ## inside _newDayAfterFade ahead of location DayUpdate, Game1.cs:7800+).
   state.applyWeatherForNewDay()
+  # ShippingMenu.parseItems runs while the bin still holds the day's items;
+  # capture the display summary BEFORE sellShippingBin clears it. The credited
+  # money path is untouched (same sellToStorePrice * stack).
+  state.shippingSummary = buildShippingSummary(state.shippingBin)
   discard state.sellShippingBin()
   state.farmer.stamina = state.farmer.maxStamina
   # Wave 2 social core, upgraded to the faithful daily cycle of
@@ -264,3 +275,7 @@ proc advanceToNextDay*(state: var GameSave) =
                               state.farmer.stepsTaken, nextDate.day)
   state.beginNextDay()
   state.farm.updateDay(rng, state.date.season)
+
+proc clearShippingSummary*(state: var GameSave) =
+  ## Convenience wrapper for the UI: drop the runtime shipping breakdown.
+  clearShippingSummary(state.shippingSummary)

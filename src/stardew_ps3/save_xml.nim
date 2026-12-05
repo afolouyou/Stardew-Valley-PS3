@@ -103,6 +103,7 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   item.upgradeLevel = parseIntOr(childNamed(node, "upgradeLevel"), 0)
   item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)
   item.isBottomless = save_dom.parseBool(nodeText(childNamed(node, "isBottomless")))
+  item.preserve = nodeText(childNamed(node, "preserve")).strip
   save.itemNodes[item.uid] = node
   some(item)
 
