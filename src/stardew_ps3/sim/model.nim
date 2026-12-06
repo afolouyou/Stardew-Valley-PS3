@@ -1,10 +1,12 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[calendar, crops, items, rng, shipping]
+import ./[calendar, crops, items, machines, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
+# MachineState/MachineKind are part of GameSave's public surface.
+export machines
 
 type
   FarmerState* = object
@@ -79,6 +81,12 @@ type
     date*: GameDate
     farmer*: FarmerState
     farm*: FarmState
+    ## Processing machines placed in the loaded location. The vanilla state is
+    ## the three Object fields heldObject/readyForHarvest/minutesUntilReady
+    ## (Object.cs:391-415); the save layer keeps them on the <Object> node at
+    ## the tile key, so this seq is a typed view of that DOM, not a second
+    ## serialized copy.
+    machines*: seq[MachineState]
     shippingBin*: seq[ItemStack]
     ## Runtime-only overnight shipping breakdown (ShippingMenu.parseItems).
     ## Populated by beginNextDay before the bin is sold/cleared and consumed
@@ -279,3 +287,19 @@ proc advanceToNextDay*(state: var GameSave) =
 proc clearShippingSummary*(state: var GameSave) =
   ## Convenience wrapper for the UI: drop the runtime shipping breakdown.
   clearShippingSummary(state.shippingSummary)
+
+proc advanceMachineMinutes*(state: var GameSave, minutes: int) =
+  ## Feed the machines the elapsed in-game minutes. Vanilla reaches this from
+  ## GameLocation.performTenMinuteUpdate, which ends with passTimeForObjects(10)
+  ## on every ten-minute clock tick (GameLocation.cs:13661-13676); the overnight
+  ## skip uses the same call with the minutes until 6am (Game1.cs:7791, :7906).
+  passTimeForObjects(state.machines, minutes)
+
+proc machineIndexAt*(state: GameSave, tileX, tileY: int): int =
+  ## Index of the machine on a tile, or -1. GameLocation.objects is keyed by
+  ## the tile Vector2 and passTimeForObjects walks those pairs
+  ## (GameLocation.cs:13647-13659), so a location holds one machine per tile.
+  for index, machine in state.machines:
+    if machine.tileX == tileX and machine.tileY == tileY:
+      return index
+  -1

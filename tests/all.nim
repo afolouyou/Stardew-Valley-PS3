@@ -1,7 +1,7 @@
-import std/[json, options, os, sets, strutils, tables, unittest]
-import stardew_ps3/[fileio, fixed_step, save_xml]
+import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
+import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
@@ -308,6 +308,234 @@ suite "farm save and day update":
     check reloaded.state.friendships["Lewis"].points == 98
     check "<Points>98</Points>" in written
     check "<customFriendField note=\"keep\">preserved</customFriendField>" in written
+
+const machineFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items></player><locations><GameLocation xsi:type="Farm"><name>Farm</name><objects><item><key><Vector2><X>3</X><Y>4</Y></Vector2></key><value><Object><isLostItem>false</isLostItem><category>-9</category><hasBeenInInventory>false</hasBeenInInventory><name>Furnace</name><parentSheetIndex>13</parentSheetIndex><itemId>13</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>1</stack><SpecialVariable>0</SpecialVariable><tileLocation><X>3</X><Y>4</Y></tileLocation><owner>0</owner><type>Crafting</type><canBeSetDown>true</canBeSetDown><canBeGrabbed>true</canBeGrabbed><isSpawnedObject>false</isSpawnedObject><questItem>false</questItem><isOn>true</isOn><fragility>0</fragility><price>50</price><edibility>-300</edibility><bigCraftable>true</bigCraftable><setOutdoors>true</setOutdoors><setIndoors>true</setIndoors><readyForHarvest>false</readyForHarvest><showNextIndex>false</showNextIndex><flipped>false</flipped><isLamp>false</isLamp><heldObject><isLostItem>false</isLostItem><category>-15</category><hasBeenInInventory>false</hasBeenInInventory><name>Copper Bar</name><parentSheetIndex>334</parentSheetIndex><itemId>334</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>1</stack><customHeldField note="keep">preserved</customHeldField><price>60</price><edibility>-300</edibility><type>Basic</type></heldObject><lastOutputRuleId>Default_CopperOre</lastOutputRuleId><lastInputItem><isLostItem>false</isLostItem><category>-15</category><hasBeenInInventory>false</hasBeenInInventory><name>Copper Ore</name><parentSheetIndex>378</parentSheetIndex><itemId>378</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>5</stack><price>5</price><edibility>-300</edibility><type>Basic</type></lastInputItem><minutesUntilReady>30</minutesUntilReady><boundingBox><X>192</X><Y>256</Y><Width>64</Width><Height>64</Height><Location><X>192</X><Y>256</Y></Location><Size><X>64</X><Y>64</Y></Size></boundingBox><scale><X>0</X><Y>0</Y></scale><uses>0</uses><customMachineField note="keep">preserved</customMachineField></Object></value></item></objects></GameLocation></locations></SaveGame>"""
+
+suite "processing machines":
+  ## Furnace/Keg/Preserves Jar mechanics: state lives in heldObject /
+  ## readyForHarvest / minutesUntilReady (Object.cs:391-415), the timer runs in
+  ## Object.minutesElapsed (:4936-4981) fed by the location's ten-minute tick
+  ## (GameLocation.cs:13661-13676), loading mirrors
+  ## performObjectDropInAction/PlaceInMachine/OutputMachine (Object.cs:2003,
+  ## :2422, :2544) and collecting mirrors CheckForActionOnMachine (:4593-4667).
+  ## Rule values come from Data/Machines rows (BC)13 and (BC)12.
+
+  test "Furnace rules match the Data/Machines item-id rows":
+    check FurnaceRules.len == 8
+    let copper = findMachineRule(machineFurnace, initItemStack("Object", "378", 5))
+    check copper.isSome
+    check copper.get.id == "Default_CopperOre"
+    check copper.get.outputItemId == "(O)334"
+    check copper.get.outputStack == 1
+    check copper.get.minutesUntilReady == 30
+    # RequiredCount is checked against the dropped stack (:2422-2435 trigger).
+    check findMachineRule(machineFurnace, initItemStack("Object", "378", 4)).isNone
+    # Fire Quartz pins MinStack/MaxStack 3 (Data/Machines Default_FireQuartz).
+    let fire = findMachineRule(machineFurnace, initItemStack("Object", "82", 1)).get
+    check fire.outputItemId == "(O)338"
+    check fire.outputStack == 3
+    check fire.minutesUntilReady == 90
+    check findMachineRule(machineFurnace, initItemStack("Object", "386", 5))
+      .get.minutesUntilReady == 480
+    check findMachineRule(machineFurnace, initItemStack("Object", "909", 5))
+      .get.minutesUntilReady == 560
+    check findMachineRule(machineFurnace, initItemStack("Object", "24", 5)).isNone
+
+  test "Keg rules match the Data/Machines item-id rows":
+    check KegRules.len == 6
+    check findMachineRule(machineKeg, initItemStack("Object", "262", 1))
+      .get.minutesUntilReady == 1750
+    check findMachineRule(machineKeg, initItemStack("Object", "304", 1))
+      .get.outputItemId == "(O)303"
+    check findMachineRule(machineKeg, initItemStack("Object", "815", 1))
+      .get.minutesUntilReady == 180
+    # Coffee needs 5 beans (Data/Machines Default_CoffeeBeans).
+    check findMachineRule(machineKeg, initItemStack("Object", "433", 4)).isNone
+    check findMachineRule(machineKeg, initItemStack("Object", "433", 5))
+      .get.minutesUntilReady == 120
+    # Rice pins 2 Vinegar (MinStack/MaxStack 2).
+    check findMachineRule(machineKeg, initItemStack("Object", "423", 1))
+      .get.outputStack == 2
+
+  test "Preserves Jar stays on the machine contract while recipes stay data-blocked":
+    ## Data/Machines "(BC)15" only has tag/condition triggers and FLAVORED_ITEM
+    ## outputs, which need preservedParentSheetIndex + ColoredObject data the
+    ## port does not model yet. The production rule table is therefore empty;
+    ## the mechanics below are kind-agnostic and are driven by a
+    ## Default_Pickled-shaped rule (4000 minutes, Data/Machines) to pin them.
+    check machineKindForBigCraftable("15").get == machinePreservesJar
+    check machineKindForBigCraftable("(BC)15").get == machinePreservesJar
+    var jarRules = 0
+    for _ in machineRules(machinePreservesJar):
+      inc jarRules
+    check jarRules == 0
+    let jar = initMachine(machinePreservesJar, 6, 7)
+    check jar.name == "Preserves Jar"
+    check jar.kind.machineBigCraftableId == "15"
+    check jar.spriteIndex == 15
+    let pickled = MachineRule(id: "Default_Pickled", inputItemId: "(O)24",
+                              inputCount: 1, outputItemId: "(O)342",
+                              outputStack: 1, minutesUntilReady: 4000)
+    var working = jar
+    check working.beginProcessing(pickled, initItemStack("Object", "24", 1))
+    working.minutesElapsed(3990)
+    check not working.isReady
+    working.minutesElapsed(10)
+    check working.isReady
+    var inventory = initInventory(1)
+    check working.collectMachine(inventory).get.qualifiedId == "(O)342"
+
+  test "loading follows PlaceInMachine and OutputMachine":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+    # RequiredCount larger than the dropped stack is refused (:2422-2435).
+    check not furnace.beginProcessing(copper, initItemStack("Object", "378", 4))
+    check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    check furnace.heldObject.get.qualifiedId == "(O)334"
+    check furnace.heldObject.get.stack == 1
+    check furnace.minutesUntilReady == 30
+    check not furnace.readyForHarvest
+    check furnace.lastOutputRuleId == "Default_CopperOre"
+    check furnace.lastInputItem.get.stack == 5
+    # All three machines have AllowLoadWhenFull = false (:2058-2061).
+    check not furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    # A rule must match the dropped item id.
+    let wheat = findMachineRule(machineKeg, initItemStack("Object", "262", 1)).get
+    var keg = initMachine(machineKeg, 0, 0)
+    check not keg.beginProcessing(wheat, initItemStack("Object", "304", 1))
+    check keg.beginProcessing(wheat, initItemStack("Object", "262", 1))
+    check keg.heldObject.get.qualifiedId == "(O)346"
+
+  test "each ten-minute tick runs Object.minutesElapsed for every machine":
+    var save = initGameSave()
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+    check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    save.machines.add furnace
+    var empty = initMachine(machineKeg, 5, 5)
+    save.machines.add empty
+    check save.machineIndexAt(3, 4) == 0
+    check save.machineIndexAt(5, 5) == 1
+    check save.machineIndexAt(0, 0) == -1
+    save.advanceMachineMinutes(10)
+    check save.machines[0].minutesUntilReady == 20
+    check not save.machines[0].isReady
+    save.advanceMachineMinutes(10)
+    check save.machines[0].minutesUntilReady == 10
+    save.advanceMachineMinutes(10)
+    check save.machines[0].minutesUntilReady == 0
+    check save.machines[0].isReady
+    # An empty machine never ticks (:4943) and further ticks keep the floor.
+    check save.machines[1].minutesUntilReady == 0
+    check not save.machines[1].isReady
+    save.advanceMachineMinutes(10)
+    check save.machines[0].minutesUntilReady == 0
+    check save.machines[0].isReady
+
+  test "collect moves the output to the inventory and clears the machine":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+    check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    furnace.minutesElapsed(30)
+    check furnace.isReady
+    var inventory = initInventory(2)
+    let collected = furnace.collectMachine(inventory)
+    check collected.isSome
+    check collected.get.qualifiedId == "(O)334"
+    check inventory.slots[0].get.qualifiedId == "(O)334"
+    check furnace.heldObject.isNone
+    check not furnace.readyForHarvest
+    check not furnace.isReady
+    check furnace.collectMachine(inventory).isNone
+
+  test "a full inventory refuses collection and keeps the held object":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+    check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    furnace.minutesElapsed(30)
+    var full = initInventory(1)
+    discard full.add(initItemStack("Object", "24", 999))
+    check furnace.collectMachine(full).isNone
+    check furnace.heldObject.get.qualifiedId == "(O)334"
+    check furnace.readyForHarvest
+
+  test "save sync preserves unknown machine and held-item nodes":
+    let save = loadSaveXml(machineFixture)
+    let node = firstDescendant(save.root, "Object")
+    check not node.isNil
+    var machine = parseMachineObject(node, 3, 4).get
+    check machine.kind == machineFurnace
+    check machine.minutesUntilReady == 30
+    check not machine.readyForHarvest
+    check machine.heldObject.get.qualifiedId == "(O)334"
+    check machine.lastInputItem.get.stack == 5
+    # No change in the typed state means no byte change in the node.
+    let before = $node
+    syncMachineObject(node, machine)
+    check $node == before
+    # A tick edits only the owned timer; unknown fields survive.
+    machine.minutesElapsed(20)
+    syncMachineObject(node, machine)
+    check "<minutesUntilReady>10</minutesUntilReady>" in $node
+    check "<customMachineField note=\"keep\">preserved</customMachineField>" in $node
+    check "<customHeldField note=\"keep\">preserved</customHeldField>" in $node
+    # Completion sets readyForHarvest, then collection removes heldObject but
+    # keeps every other DOM node (:4639-4642).
+    machine.minutesElapsed(10)
+    syncMachineObject(node, machine)
+    check "<readyForHarvest>true</readyForHarvest>" in $node
+    var inventory = initInventory(1)
+    check machine.collectMachine(inventory).isSome
+    syncMachineObject(node, machine)
+    check "<heldObject>" notin $node
+    check "<lastInputItem>" in $node
+    check "<customMachineField note=\"keep\">preserved</customMachineField>" in $node
+    let reloaded = parseMachineObject(node, 3, 4).get
+    check reloaded.heldObject.isNone
+    check not reloaded.readyForHarvest
+    check reloaded.minutesUntilReady == 0
+    # The held item round-tripped through the save layer with its id/stack.
+    check reloaded.lastInputItem.get.qualifiedId == "(O)378"
+
+  test "new machine nodes carry the Data/BigCraftables payload":
+    for kind in [machineFurnace, machineKeg, machinePreservesJar]:
+      let machine = initMachine(kind, 3, 4)
+      let item = createMachineObjectNode(machine)
+      let node = firstDescendant(item, "Object")
+      check not node.isNil
+      check "<name>" & machine.name & "</name>" in $node
+      check "<itemId>" & machine.kind.machineBigCraftableId & "</itemId>" in $node
+      check "<parentSheetIndex>" & $machine.spriteIndex & "</parentSheetIndex>" in $node
+      check "<bigCraftable>true</bigCraftable>" in $node
+      check "<type>Crafting</type>" in $node
+      check "<category>-9</category>" in $node
+      check "<price>50</price>" in $node
+      check "<setOutdoors>true</setOutdoors>" in $node
+      check "<setIndoors>true</setIndoors>" in $node
+      let parsed = parseMachineObject(node, 3, 4).get
+      check parsed.kind == kind
+      check parsed.name == machine.name
+      check parsed.spriteIndex == machine.spriteIndex
+      check parsed.price == 50
+
+  test "new machine nodes round-trip through the machine state":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+    check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
+    furnace.minutesElapsed(10)
+    let item = createMachineObjectNode(furnace)
+    let node = firstDescendant(item, "Object")
+    let parsed = parseMachineObject(node, 3, 4).get
+    check parsed.minutesUntilReady == 20
+    check parsed.heldObject.get.qualifiedId == "(O)334"
+    check parsed.lastOutputRuleId == "Default_CopperOre"
+    check parsed.lastInputItem.get.qualifiedId == "(O)378"
 
 const testMapJson = """{
   "format": "sdv-map-1",

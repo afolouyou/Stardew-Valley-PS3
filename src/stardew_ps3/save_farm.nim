@@ -6,9 +6,10 @@
 ## inversion. This split reduces the facade by ~120 lines while preserving the
 ## byte-for-byte round-trip invariant.
 
-import std/[options, strutils, xmltree]
+import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
-import ./sim/[crops, model]
+import ./save_player
+import ./sim/[crops, items, machines, model]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -157,6 +158,213 @@ proc createObjectNode*(obj: MapObjectState): XmlNode =
   let vector = newElement("Vector2")
   vector.add newIntText("X", obj.tileX)
   vector.add newIntText("Y", obj.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
+# --- Processing machines -----------------------------------------------------
+# A machine is a plain Object: `bigCraftable` true, heldObject/readyForHarvest/
+# minutesUntilReady are the vanilla fields (Object.cs:391-415). The Farm
+# <objects> dictionary stores it under the tile key exactly like litter, so the
+# same <item><key><Vector2>/<value><Object> shape is used here.
+
+proc parseMachineItemNode(node: XmlNode): Option[ItemStack] =
+  ## Fields read back from a heldObject/lastInputItem child. Unknown children
+  ## are left in the DOM; only what the sim reads is typed.
+  if node.isNil or node.kind != xnElement:
+    return none(ItemStack)
+  if not node.attrs.isNil and node.attrs.hasKey("xsi:nil") and
+     save_dom.parseBool(node.attrs["xsi:nil"]):
+    return none(ItemStack)
+  var item = initItemStack("Object", nodeText(childNamed(node, "itemId")),
+                           parseIntOr(childNamed(node, "stack"), 1))
+  item.name = nodeText(childNamed(node, "name"))
+  item.category = parseIntOr(childNamed(node, "category"), 0)
+  item.price = parseIntOr(childNamed(node, "price"), 0)
+  item.quality = parseIntOr(childNamed(node, "quality"), 0)
+  item.objType = nodeText(childNamed(node, "type"))
+  item.edibility = parseIntOr(childNamed(node, "edibility"), -300)
+  item.spriteIndex = parseIntOr(childNamed(node, "parentSheetIndex"), -1)
+  item.preserve = nodeText(childNamed(node, "preserve")).strip
+  some(item)
+
+proc parseMachineObject*(node: XmlNode, tileX, tileY: int): Option[MachineState] =
+  ## Typed view of one machine Object from a Farm <objects> entry. Returns none
+  ## for every other object (litter, chests, Cask, unknown ids), which keep
+  ## their original DOM node untouched.
+  if node.isNil or node.kind != xnElement or node.tag != "Object":
+    return none(MachineState)
+  if not save_dom.parseBool(nodeText(childNamed(node, "bigCraftable"))):
+    return none(MachineState)
+  var itemId = nodeText(childNamed(node, "itemId"))
+  if itemId.len == 0:
+    itemId = nodeText(childNamed(node, "parentSheetIndex"))
+  let kind = machineKindForBigCraftable(itemId)
+  if kind.isNone:
+    return none(MachineState)
+  var machine = initMachine(kind.get, tileX, tileY)
+  let name = nodeText(childNamed(node, "name"))
+  if name.len > 0:
+    machine.name = name
+  let sprite = childNamed(node, "parentSheetIndex")
+  if not sprite.isNil:
+    machine.spriteIndex = parseIntOr(sprite, machine.spriteIndex)
+  let price = childNamed(node, "price")
+  if not price.isNil:
+    machine.price = parseIntOr(price, machine.price)
+  machine.minutesUntilReady = parseIntOr(childNamed(node, "minutesUntilReady"), 0)
+  machine.readyForHarvest =
+    save_dom.parseBool(nodeText(childNamed(node, "readyForHarvest")))
+  machine.showNextIndex =
+    save_dom.parseBool(nodeText(childNamed(node, "showNextIndex")))
+  machine.flipped = save_dom.parseBool(nodeText(childNamed(node, "flipped")))
+  machine.heldObject = parseMachineItemNode(childNamed(node, "heldObject"))
+  machine.lastOutputRuleId = nodeText(childNamed(node, "lastOutputRuleId"))
+  machine.lastInputItem = parseMachineItemNode(childNamed(node, "lastInputItem"))
+  some(machine)
+
+proc setOrAddText(parent: XmlNode, tag, value: string) =
+  ## DOM-preserving write: only owned tags change, existing text nodes are
+  ## edited in place and unknown siblings keep their order and bytes.
+  if childNamed(parent, tag).isNil:
+    parent.add newItemText(tag, value)
+  else:
+    discard setChildText(parent, tag, value)
+
+proc removeChildNamed(parent: XmlNode, tag: string) =
+  var index = 0
+  while index < parent.len:
+    if parent[index].kind == xnElement and parent[index].tag == tag:
+      parent.delete(index)
+      return
+    inc index
+
+proc itemNodeWithTag(item: ItemStack, tag: string): XmlNode =
+  ## createItemNode writes <Item>; the machine fields are nested item payloads
+  ## (heldObject/lastInputItem). No xsi:type: vanilla's declared property type
+  ## is Object and an Object held value adds no type attribute.
+  let source = createItemNode(item)
+  var children: seq[XmlNode]
+  for child in source:
+    children.add child
+  newXmlTree(tag, children)
+
+proc syncMachineItemNode(node: XmlNode, item: ItemStack) =
+  setOrAddText(node, "name", item.name)
+  setOrAddText(node, "itemId", item.itemId)
+  if item.spriteIndex >= 0:
+    setOrAddText(node, "parentSheetIndex", $item.spriteIndex)
+  setOrAddText(node, "category", $item.category)
+  setOrAddText(node, "stack", $item.stack)
+  setOrAddText(node, "quality", $item.quality)
+  setOrAddText(node, "price", $item.price)
+  setOrAddText(node, "edibility", $item.edibility)
+  if item.preserve.len > 0:
+    setOrAddText(node, "preserve", item.preserve)
+
+proc syncOptionalItem(parent: XmlNode, tag: string, item: Option[ItemStack]) =
+  let existing = childNamed(parent, tag)
+  if item.isNone:
+    if not existing.isNil:
+      removeChildNamed(parent, tag)
+    return
+  if existing.isNil:
+    parent.add itemNodeWithTag(item.get, tag)
+  else:
+    syncMachineItemNode(existing, item.get)
+
+proc syncMachineObject*(node: XmlNode, machine: MachineState) =
+  ## Write a machine's state back into its original <Object> node. Only the
+  ## fields this cut owns are touched; unknown elements/attributes and the
+  ## unknown sub-fields of the held item survive (the node is never replaced).
+  if node.isNil or node.kind != xnElement:
+    return
+  setOrAddText(node, "name", machine.name)
+  setOrAddText(node, "parentSheetIndex", $machine.spriteIndex)
+  setOrAddText(node, "itemId", machine.kind.machineBigCraftableId)
+  setOrAddText(node, "bigCraftable", "true")
+  setOrAddText(node, "price", $machine.price)
+  setOrAddText(node, "readyForHarvest", $machine.readyForHarvest)
+  setOrAddText(node, "showNextIndex", $machine.showNextIndex)
+  setOrAddText(node, "flipped", $machine.flipped)
+  setOrAddText(node, "minutesUntilReady", $machine.minutesUntilReady)
+  setOrAddText(node, "lastOutputRuleId", machine.lastOutputRuleId)
+  syncOptionalItem(node, "heldObject", machine.heldObject)
+  syncOptionalItem(node, "lastInputItem", machine.lastInputItem)
+
+proc createMachineObjectNode*(machine: MachineState): XmlNode =
+  ## New Farm <objects> entry for a placed machine. Field order mirrors the
+  ## vanilla XmlSerializer order seen in real 1.6 saves (Object.cs:346-423) and
+  ## the Data/BigCraftables payload (type Crafting, category -9, outdoors and
+  ## indoors allowed, fragility 0, IsLamp false).
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", MachineCategory)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", machine.name)
+  children.add newIntText("parentSheetIndex", machine.spriteIndex)
+  children.add newItemText("itemId", machine.kind.machineBigCraftableId)
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", 0)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", machine.tileX)
+  tileLocation.add newIntText("Y", machine.tileY)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "Crafting")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "true")
+  children.add newItemText("isSpawnedObject", "false")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "true")
+  children.add newIntText("fragility", 0)
+  children.add newIntText("price", machine.price)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "true")
+  children.add newItemText("setOutdoors", "true")
+  children.add newItemText("setIndoors", "true")
+  children.add newItemText("readyForHarvest", $machine.readyForHarvest)
+  children.add newItemText("showNextIndex", $machine.showNextIndex)
+  children.add newItemText("flipped", $machine.flipped)
+  children.add newItemText("isLamp", "false")
+  if machine.heldObject.isSome:
+    children.add itemNodeWithTag(machine.heldObject.get, "heldObject")
+  if machine.lastOutputRuleId.len > 0:
+    children.add newItemText("lastOutputRuleId", machine.lastOutputRuleId)
+  if machine.lastInputItem.isSome:
+    children.add itemNodeWithTag(machine.lastInputItem.get, "lastInputItem")
+  children.add newIntText("minutesUntilReady", machine.minutesUntilReady)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", machine.tileX * 64)
+  box.add newIntText("Y", machine.tileY * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let location = newElement("Location")
+  location.add newIntText("X", machine.tileX * 64)
+  location.add newIntText("Y", machine.tileY * 64)
+  box.add location
+  let size = newElement("Size")
+  size.add newIntText("X", 64)
+  size.add newIntText("Y", 64)
+  box.add size
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  let objectNode = newXmlTree("Object", children)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", machine.tileX)
+  vector.add newIntText("Y", machine.tileY)
   key.add vector
   let value = newElement("value")
   value.add objectNode
