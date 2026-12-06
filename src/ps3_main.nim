@@ -6,11 +6,12 @@ import std/[options, sets, strformat, strutils, tables]
 import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
+import stardew_ps3/content/machines as machine_content
 import stardew_ps3/render/[scene, texture, uv]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
+import stardew_ps3/ui/[dialogue, hud, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
 
 type
   LocationKind = enum
@@ -169,6 +170,13 @@ var
   # a held direction flips Yes/No once instead of every 60 Hz frame.
   gSleepNavUpPrev = false
   gSleepNavDownPrev = false
+  # Machine interaction session. The pure ux_machine flow owns the mode,
+  # pending confirmation and notice lifetime; ps3_main only tracks which
+  # placed machine is currently faced and caches the line to draw.
+  gMachineUx: MachineUxState
+  gMachineFocus = -1
+  gMachineRules: MachineRuleSet
+  gMachinePrompt = ""
   # Re-entrancy guard for the synchronous collapse hand-off. FarmWorld.passedOut
   # is the once-per-day latch (cleared by the next advanceToNextDay); this bool
   # only stops the same frame from starting a second pass-out while the first
@@ -1331,7 +1339,8 @@ proc shouldTimePass(): bool =
   ## conversation, shop, crafting page, bed prompt and shipping report all
   ## pause time and NPCs.
   not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0 and
-    not gSleepConfirmOpen and not gShippingOpen.open
+    not gSleepConfirmOpen and not gShippingOpen.open and
+    not machineUxBlocksTime(gMachineUx)
 
 proc handlePassOut() =
   ## One collapse hand-off. The sim owns the day pass, fee and bed-edge spot;
@@ -1441,6 +1450,95 @@ proc performSleep() =
       refreshMusic()
     openShippingModal()
 
+proc hydrateMachineHeld(index: int) =
+  ## The sim's outputItem() intentionally carries only the local item id
+  ## (sim/machines.outputItem); Data/Objects fields such as the name are applied
+  ## by the caller, exactly like crops/shop/crafting do. Without this the
+  ## prompt and the collected stack would show "(O)334" instead of "Copper Bar".
+  if index < 0 or index >= gWorld.state.machines.len:
+    return
+  if gWorld.state.machines[index].heldObject.isNone:
+    return
+  var item = gWorld.state.machines[index].heldObject.get
+  if item.name.len > 0:
+    return
+  if gContent.objects.hasKey(item.itemId):
+    item.applyObjectData(gContent.objects[item.itemId])
+    gWorld.state.machines[index].heldObject = some(item)
+
+proc consumeSelectedItems(count: int) =
+  if count <= 0:
+    return
+  let index = gWorld.selectedSlot
+  if index < 0 or index >= gWorld.state.farmer.inventory.slots.len:
+    return
+  if gWorld.state.farmer.inventory.slots[index].isNone:
+    return
+  var item = gWorld.state.farmer.inventory.slots[index].get
+  item.stack -= count
+  if item.stack <= 0:
+    gWorld.state.farmer.inventory.slots[index] = none(ItemStack)
+  else:
+    gWorld.state.farmer.inventory.slots[index] = some(item)
+
+proc machineUxContext(index: int): MachineUxContext =
+  hydrateMachineHeld(index)
+  MachineUxContext(
+    machine: gWorld.state.machines[index],
+    rules: gMachineRules,
+    inventory: gWorld.state.farmer.inventory,
+    held: gWorld.selectedItem,
+    invalidMessage: "")
+
+proc applyMachineUxEvent(index: int, event: MachineUxEvent) =
+  if index < 0 or index >= gWorld.state.machines.len:
+    return
+  case event.action
+  of machineUxLoad:
+    let held = gWorld.selectedItem
+    if held.isNone:
+      return
+    let load = loadIntoMachine(gWorld.state.machines[index], held.get,
+                               gMachineRules)
+    if load.status == machineUseSuccess:
+      consumeSelectedItems(event.itemCount)
+  of machineUxCollect:
+    # Hydrate before moving the stack: collectMachineOutput copies heldObject
+    # into the inventory verbatim.
+    hydrateMachineHeld(index)
+    discard collectMachineOutput(gWorld.state.machines[index],
+                                 gWorld.state.farmer.inventory)
+  of machineUxDismiss, machineUxNothing:
+    discard
+
+proc tickMachineInteraction(use, cancel: bool): bool =
+  ## One sample of the pure ux_machine flow for the machine in front. Returns
+  ## true when the press/modal was consumed and the caller must not fall
+  ## through to tool use or the world. A passive prompt, processing timer and
+  ## empty/no-held press return false so the tool path still runs.
+  var index = -1
+  if gLocation == locationFarm:
+    let target = frontTile(int(gWorld.state.farmer.positionX),
+                           int(gWorld.state.farmer.positionY), gWorld.facing)
+    index = gWorld.state.machineIndexAt(target.x, target.y)
+  if index != gMachineFocus:
+    gMachineFocus = index
+    machineUxDismiss(gMachineUx)
+    if index >= 0:
+      machineUxBegin(gMachineUx)
+    gMachinePrompt = ""
+  if index < 0:
+    return false
+  let confirmMode = gMachineUx.mode == machineUxConfirm
+  let event = machineUxStep(gMachineUx, machineUxContext(index),
+                            MachineUxInput(confirm: use,
+                                           cancel: cancel and confirmMode))
+  applyMachineUxEvent(index, event)
+  # Rebuild from the post-action machine so a load/collect immediately shows
+  # the new processing/empty state instead of the pre-action prompt.
+  gMachinePrompt = machineUxPrompt(gMachineUx, machineUxContext(index))
+  confirmMode or event.consumed
+
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft: bool) =
   if gStatusTicks > 0:
@@ -1541,6 +1639,11 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       advanceShippingPage(gShippingOpen, gShippingPages.len, delta)
       playSfx(sfxSelect)
     advanceClockAndTickNpcs()
+    return
+
+  if tickMachineInteraction(use, openCraft):
+    # A machine action, refusal, notice or open confirmation owns the press;
+    # processing/empty/no-held returns false and lets the tool path run.
     return
 
   if openCraft:
@@ -1690,6 +1793,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     sdvLog(("farm litter loaded: " &
             $gSaveDocument.state.farm.objects.len).cstring)
     gContent = loadContent(AssetRoot & "/data")
+    gMachineRules = machine_content.loadMachineRuleSet(
+      AssetRoot & "/data/machines.json")
     sdvLog("content parsed")
     sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
     sdvLog(("big craftables loaded: " & $gContent.bigCraftables.len).cstring)
@@ -2122,6 +2227,32 @@ proc emitStaminaBar(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     result = uiText(commands, result, maxCommands, cint(labelX),
                     cint(labelY), label.cstring, cint(1), 0xFFFF6060'u32)
 
+proc emitMachinePrompt(commands: ptr Rsx2dCmd, count,
+                       maxCommands: cint): cint =
+  ## Contextual machine line from the pure ux_machine flow. Drawn above the
+  ## transient notice and the stamina bar; a confirmation/refusal uses the same
+  ## line the flow returned, so the prompt can never disagree with the machine
+  ## state the action will probe.
+  result = count
+  if gMachinePrompt.len == 0:
+    return
+  var scale = 2
+  var width = int(uiTextWidth(gMachinePrompt.cstring, cint(scale)))
+  if width > gScreenWidth - 48:
+    scale = 1
+    width = int(uiTextWidth(gMachinePrompt.cstring, cint(scale)))
+  let x = (gScreenWidth - width) div 2
+  let y = max(8, gScreenHeight - 210)
+  let color =
+    if gMachineUx.noticeTicks > 0: 0xFFFF8080'u32
+    else: 0xFFFFFFC0'u32
+  result = uiBlend(commands, result, maxCommands, cint(x - 12), cint(y - 6),
+                   cint(width + 24), cint(30), 0xB0202010'u32)
+  result = uiText(commands, result, maxCommands, cint(x + 1), cint(y + 1),
+                  gMachinePrompt.cstring, cint(scale), 0xC0000000'u32)
+  result = uiText(commands, result, maxCommands, cint(x), cint(y),
+                  gMachinePrompt.cstring, cint(scale), color)
+
 proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   result = count
   # Rebuild the cached clock only when one of its inputs changes, then replay
@@ -2177,6 +2308,7 @@ proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                     0xFFC0C0C0'u32)
 
   result = emitStaminaBar(commands, result, maxCommands)
+  result = emitMachinePrompt(commands, result, maxCommands)
 
 proc drawNotice(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   ## Transient status/world notice. Drawn by sdvFrame *after* the shop/craft/
