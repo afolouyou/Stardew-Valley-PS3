@@ -125,18 +125,6 @@ proc machineStatusText*(machine: MachineSnapshot): string =
   MachineLabelProcessing & " - " &
     formatMinutesRemaining(machine.minutesUntilReady)
 
-proc minutesUntilMorning*(timeOfDay, daysElapsed = 1): int =
-  ## Utility.CalculateMinutesUntilMorning (Utility.cs:2584-2601), used by the
-  ## `DaysUntilReady` branch when a machine output is timed overnight
-  ## (Object.cs:2576-2578). Kept verbatim, including the +400 padding, because
-  ## the value feeds the same `minutesUntilReady` field the save stores.
-  if daysElapsed < 1:
-    return 0
-  const endTime = 2600
-  (endTime div 100 * 60 + endTime mod 100) -
-    (timeOfDay div 100 * 60 + timeOfDay mod 100) + 400 +
-    (daysElapsed - 1) * 1600
-
 proc machineShowNextIndex*(phase: MachinePhase,
                            data: MachineSpriteData): bool =
   ## Which sprite cell the machine wants, from the Data/Machines flags:
