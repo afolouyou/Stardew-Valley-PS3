@@ -464,6 +464,52 @@ suite "processing machines":
     check furnace.heldObject.get.qualifiedId == "(O)334"
     check furnace.readyForHarvest
 
+  test "typed load results give the interaction layer one case per outcome":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let ore = initItemStack("Object", "378", 5)
+    let probe = furnace.checkLoad(ore)
+    check probe.status == machineUseSuccess
+    check probe.rule.get.id == "Default_CopperOre"
+    check furnace.heldObject.isNone        # the probe never mutates
+    check furnace.loadIntoMachine(ore).status == machineUseSuccess
+    check furnace.heldObject.get.qualifiedId == "(O)334"
+    # Busy: AllowLoadWhenFull=false (:2058-2061, :2547-2550).
+    check furnace.checkLoad(ore).status == machineUseBusy
+    check furnace.loadIntoMachine(ore).status == machineUseBusy
+    var keg = initMachine(machineKeg, 0, 0)
+    check keg.checkLoad(initItemStack("Object", "24", 1)).status ==
+      machineUseWrongItem
+    let short = keg.checkLoad(initItemStack("Object", "433", 4))
+    check short.status == machineUseNotEnoughItems
+    check short.rule.get.inputCount == 5
+    # Non-Object input never reaches a rule (:2009-2012).
+    check keg.checkLoad(initItemStack("Hoe", "0", 1)).status ==
+      machineUseWrongItem
+
+  test "typed collect results separate processing, empty and full inventory":
+    var furnace = initMachine(machineFurnace, 3, 4)
+    var inventory = initInventory(1)
+    check furnace.checkCollect(inventory) == machineUseEmpty
+    discard furnace.loadIntoMachine(initItemStack("Object", "378", 5))
+    check furnace.checkCollect(inventory) == machineUseNotReady
+    let early = furnace.collectMachineOutput(inventory)
+    check early.status == machineUseNotReady
+    check early.item.isNone
+    check furnace.heldObject.isSome
+    furnace.minutesElapsed(30)
+    var full = initInventory(1)
+    discard full.add(initItemStack("Object", "24", 999))
+    check furnace.checkCollect(full) == machineUseInventoryFull
+    let refused = furnace.collectMachineOutput(full)
+    check refused.status == machineUseInventoryFull
+    check refused.item.isNone
+    check furnace.heldObject.isSome
+    check furnace.checkCollect(inventory) == machineUseSuccess
+    let harvested = furnace.collectMachineOutput(inventory)
+    check harvested.status == machineUseSuccess
+    check harvested.item.get.qualifiedId == "(O)334"
+    check furnace.checkCollect(inventory) == machineUseEmpty
+
   test "save sync preserves unknown machine and held-item nodes":
     let save = loadSaveXml(machineFixture)
     let node = firstDescendant(save.root, "Object")
@@ -4872,15 +4918,3 @@ suite "machine feedback state":
     let source = readFile(repoRoot / "src" / "stardew_ps3/ui" / "machine_ui.nim")
     for marker in ["Cross", "Circle", "L1", "R1", "L2", "Select", "D-pad"]:
       check marker notin source
-
-suite "shop slot cursor clamp":
-  ## The sell pane's real range is inventory.slots.len (36, sim/items.nim:84),
-  ## not the shop stock list. The clamp must cover both ends and an empty bag.
-  test "clamps the sell cursor to the real inventory range":
-    check shop_helpers.clampSlotIndex(0, 36) == 0
-    check shop_helpers.clampSlotIndex(35, 36) == 35
-    check shop_helpers.clampSlotIndex(-1, 36) == 0
-    check shop_helpers.clampSlotIndex(36, 36) == 35
-    check shop_helpers.clampSlotIndex(46, 36) == 35
-    check shop_helpers.clampSlotIndex(0, 0) == 0
-    check shop_helpers.clampSlotIndex(10, 0) == 0

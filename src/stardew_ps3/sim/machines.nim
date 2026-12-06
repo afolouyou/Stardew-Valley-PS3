@@ -51,6 +51,29 @@ type
     outputStack*: int      ## MinStack when the rule pins it, else 1
     minutesUntilReady*: int ## MachineOutputRule.MinutesUntilReady
 
+  MachineUseStatus* = enum
+    ## Typed outcome of the two player actions on a machine. The UX layer maps
+    ## one status to one message; it never has to re-derive machine rules.
+    machineUseSuccess
+    machineUseBusy             ## load: a held object blocks the drop
+    machineUseWrongItem        ## load: no rule accepts this item
+    machineUseNotEnoughItems   ## load: rule matched, RequiredCount > stack
+    machineUseNotReady         ## collect: still processing
+    machineUseEmpty            ## collect: nothing held
+    machineUseInventoryFull    ## collect: the output does not fit
+
+  MachineLoadResult* = object
+    ## performObjectDropInAction result (:2003-2075). `rule` is the matched
+    ## output rule on success and on notEnoughItems, so the UX can name the
+    ## required count without scanning Data/Machines again.
+    status*: MachineUseStatus
+    rule*: Option[MachineRule]
+
+  MachineCollectResult* = object
+    ## CheckForActionOnMachine ready branch result (:4596-4640).
+    status*: MachineUseStatus
+    item*: Option[ItemStack]
+
   MachineState* = object
     ## One placed machine at a tile of the current location.
     tileX*, tileY*: int
@@ -212,19 +235,10 @@ proc isReady*(machine: MachineState): bool =
   ## held object disappeared (Object.cs:2634-2637).
   machine.readyForHarvest and machine.heldObject.isSome
 
-proc beginProcessing*(machine: var MachineState, rule: MachineRule,
-                      input: ItemStack): bool =
-  ## Object.performObjectDropInAction (Object.cs:2003-2075) followed by
-  ## PlaceInMachine (Object.cs:2422-2497) and OutputMachine (:2544-2616).
-  ## All three machines ship with AllowLoadWhenFull = false, so a machine that
-  ## still holds anything refuses the drop (:2058-2061, :2547-2550).
-  ## The input is NOT removed here: vanilla consumes
-  ## triggerRule.RequiredCount from the farmer's inventory after OutputMachine
-  ## succeeds (PlaceInMachine :2492-2495), which is the caller's job.
-  if machine.heldObject.isSome:
-    return false
-  if input.qualifiedId != rule.inputItemId or input.stack < rule.inputCount:
-    return false
+proc applyRule(machine: var MachineState, rule: MachineRule, input: ItemStack) =
+  ## State assignment shared by beginProcessing and loadIntoMachine:
+  ## OutputMachine (:2544-2616) writes the held item, the timer and the last
+  ## rule/input bookkeeping.
   machine.heldObject = some(rule.outputItem())
   machine.minutesUntilReady = rule.minutesUntilReady
   # OutputMachine sets readyForHarvest immediately only when the ready time is
@@ -234,7 +248,57 @@ proc beginProcessing*(machine: var MachineState, rule: MachineRule,
   machine.lastOutputRuleId = rule.id
   # lastInputItem is a clone carrying the whole dropped stack (:2587-2590).
   machine.lastInputItem = some(input)
+
+proc beginProcessing*(machine: var MachineState, rule: MachineRule,
+                      input: ItemStack): bool =
+  ## Low-level load with an explicit rule: Object.performObjectDropInAction
+  ## (Object.cs:2003-2075) followed by PlaceInMachine (Object.cs:2422-2497)
+  ## and OutputMachine (:2544-2616). All three machines ship with
+  ## AllowLoadWhenFull = false, so a machine that still holds anything refuses
+  ## the drop (:2058-2061, :2547-2550). The input is NOT removed here: vanilla
+  ## consumes triggerRule.RequiredCount from the farmer's inventory after
+  ## OutputMachine succeeds (PlaceInMachine :2492-2495), which is the caller's
+  ## job. Prefer loadIntoMachine for player actions.
+  if machine.heldObject.isSome:
+    return false
+  if input.qualifiedId != rule.inputItemId or input.stack < rule.inputCount:
+    return false
+  machine.applyRule(rule, input)
   true
+
+proc checkLoad*(machine: MachineState, input: ItemStack): MachineLoadResult =
+  ## Non-mutating probe of the "place item in machine" action, matching
+  ## performObjectDropInAction's probe path (:2003-2075) and
+  ## MachineDataUtility.CanApplyOutput (:195-229):
+  ##   - non-Object input is refused before any rule runs (:2009-2012);
+  ##   - a held object blocks the drop with AllowLoadWhenFull = false;
+  ##   - no rule with this RequiredItemId -> wrong item;
+  ##   - a rule matches but RequiredCount > stack -> not enough items.
+  if machine.heldObject.isSome:
+    return MachineLoadResult(status: machineUseBusy)
+  if input.itemType != "Object":
+    return MachineLoadResult(status: machineUseWrongItem)
+  var matched = none(MachineRule)
+  for rule in machineRules(machine.kind):
+    if rule.inputItemId != input.qualifiedId:
+      continue
+    if matched.isNone:
+      matched = some(rule)
+    if input.stack >= rule.inputCount:
+      return MachineLoadResult(status: machineUseSuccess, rule: some(rule))
+  if matched.isSome:
+    MachineLoadResult(status: machineUseNotEnoughItems, rule: matched)
+  else:
+    MachineLoadResult(status: machineUseWrongItem)
+
+proc loadIntoMachine*(machine: var MachineState,
+                      input: ItemStack): MachineLoadResult =
+  ## Typed "place item in machine" entry point for the interaction layer.
+  ## Only mutates on machineUseSuccess; the caller still owns input
+  ## consumption (PlaceInMachine :2492-2495).
+  result = machine.checkLoad(input)
+  if result.status == machineUseSuccess:
+    machine.applyRule(result.rule.get, input)
 
 proc minutesElapsed*(machine: var MachineState, minutes: int) =
   ## Object.minutesElapsed (Object.cs:4936-4981). Only a machine holding an
@@ -256,21 +320,39 @@ proc passTimeForObjects*(machines: var seq[MachineState], minutes: int) =
   for machine in machines.mitems:
     machine.minutesElapsed(minutes)
 
-proc collectMachine*(machine: var MachineState,
-                     inventory: var Inventory): Option[ItemStack] =
-  ## Object.CheckForActionOnMachine's ready branch (Object.cs:4596-4640). The
-  ## held item moves to the farmer's inventory; if it does not fit, vanilla
-  ## restores the held object and refuses (:4628-4633). On success the held
-  ## object and ready flag clear (:4639-4641); minutesUntilReady is left at 0
-  ## because the harvest path never resets it.
-  if not machine.readyForHarvest or machine.heldObject.isNone:
-    return none(ItemStack)
-  let item = machine.heldObject.get
+proc checkCollect*(machine: MachineState,
+                   inventory: Inventory): MachineUseStatus =
+  ## Non-mutating probe of the "collect output" action, so the interaction
+  ## layer can show the affordance and its refusal message before pressing:
+  ## CheckForActionOnMachine requires readyForHarvest (:4596); the item must
+  ## fit the inventory or vanilla refuses (:4628-4633).
+  if machine.heldObject.isNone:
+    return machineUseEmpty
+  if not machine.readyForHarvest:
+    return machineUseNotReady
   var probe = inventory
-  if probe.add(item) > 0:
-    return none(ItemStack)
+  if probe.add(machine.heldObject.get) > 0:
+    return machineUseInventoryFull
+  machineUseSuccess
+
+proc collectMachineOutput*(machine: var MachineState,
+                           inventory: var Inventory): MachineCollectResult =
+  ## Typed "collect output" entry point. On success the held item moves to the
+  ## inventory, heldObject and readyForHarvest clear (:4639-4641) and the timer
+  ## stays at 0 because the harvest path never resets it. On any refusal the
+  ## machine is left exactly as it was (:4628-4633).
+  result.status = machine.checkCollect(inventory)
+  if result.status != machineUseSuccess:
+    return
+  let item = machine.heldObject.get
   discard inventory.add(item)
   machine.heldObject = none(ItemStack)
   machine.readyForHarvest = false
   machine.showNextIndex = false
-  some(item)
+  result.item = some(item)
+
+proc collectMachine*(machine: var MachineState,
+                     inventory: var Inventory): Option[ItemStack] =
+  ## Bool-style convenience used by callers that only need the item; the
+  ## interaction layer should use collectMachineOutput for the typed status.
+  collectMachineOutput(machine, inventory).item
