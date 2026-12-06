@@ -18,7 +18,9 @@
 ## machine recipes — the same contract as shops without shops.json. Only the
 ## machine kinds this slice implements are parsed by default (Furnace "(BC)13"
 ## and Keg "(BC)12"); the Preserves Jar is deliberately left empty for the next
-## slice, see parseMachineRuleSet.
+## slice, see parseMachineRuleSet. Row-level behaviour flags
+## (ShowNextIndexWhileWorking/ShowNextIndexWhenReady/AllowLoadWhenFull) are
+## parsed into MachineRuleSet.flags with false defaults when absent.
 ##
 ## Placement sprites/flags come from Data/BigCraftables rows "12" and "13"
 ## (name, price 50, SpriteIndex equal to the id, Fragility 0,
@@ -71,10 +73,20 @@ type
     triggers*: seq[MachineTrigger]
     outputs*: seq[MachineOutput]
 
+  MachineFlags* = object
+    ## Per-machine behaviour flags from the Data/Machines row, outside
+    ## outputRules. Missing keys parse as false (MachineData defaults in
+    ## StardewValley.GameData.Machines/MachineData.cs).
+    showNextIndexWhileWorking*: bool  ## MachineData.ShowNextIndexWhileWorking
+    showNextIndexWhenReady*: bool     ## MachineData.ShowNextIndexWhenReady
+    allowLoadWhenFull*: bool          ## MachineData.AllowLoadWhenFull
+
   MachineRuleSet* = object
     ## Rules per machine kind, loaded from Data/Machines. Empty when the dump
     ## is missing or the kind is out of scope for this slice.
     rules*: array[MachineKind, seq[MachineRule]]
+    ## Sprite/loading flags per machine kind, from the same row.
+    flags*: array[MachineKind, MachineFlags]
 
   MachineUseStatus* = enum
     ## Typed outcome of the two player actions on a machine. The UX layer maps
@@ -266,12 +278,25 @@ proc parseMachineRuleSet*(root: JsonNode,
     if not root.hasKey(key):
       continue
     let row = root[key]
-    if row.kind != JObject or not row.hasKey("outputRules") or
+    if row.kind != JObject:
+      continue
+    result.flags[kind] = MachineFlags(
+      showNextIndexWhileWorking: jsonBool(row, "showNextIndexWhileWorking"),
+      showNextIndexWhenReady: jsonBool(row, "showNextIndexWhenReady"),
+      allowLoadWhenFull: jsonBool(row, "allowLoadWhenFull")
+    )
+    if not row.hasKey("outputRules") or
        row["outputRules"].kind != JArray:
       continue
     for entry in row["outputRules"]:
       if entry.kind == JObject:
         result.rules[kind].add parseRule(entry)
+
+proc machineFlags*(rules: MachineRuleSet, kind: MachineKind): MachineFlags =
+  ## Read-only view of the per-machine flags. The UI maps these into
+  ## MachineSpriteData (showNextIndexWhileWorking / showNextIndexWhenReady);
+  ## nothing is inferred when the dump omits them (false).
+  rules.flags[kind]
 
 proc machineRules*(rules: MachineRuleSet, kind: MachineKind): seq[MachineRule] =
   ## Read-only view of the loaded rules for one kind.

@@ -324,7 +324,8 @@ suite "processing machines":
 
   ## Real Data/Machines rows, trimmed to the ones these tests assert on.
   const machineRulesJson = """{
-    "(BC)13": {"outputRules": [
+    "(BC)13": {"showNextIndexWhileWorking":true,"showNextIndexWhenReady":false,
+     "allowLoadWhenFull":false,"outputRules": [
       {"id":"Default_CopperOre","minutesUntilReady":30,"daysUntilReady":-1,
        "useFirstValidOutput":false,
        "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
@@ -375,7 +376,8 @@ suite "processing machines":
   ## One real "(BC)15" row. Production parsing leaves the Jar out; the test
   ## asks for the kind explicitly to prove the data path and the tag/condition
   ## fields survive the parser.
-  const jarRulesJson = """{"(BC)15": {"outputRules": [
+  const jarRulesJson = """{"(BC)15": {"allowLoadWhenFull":true,
+    "showNextIndexWhenReady":true,"outputRules": [
     {"id":"Default_Pickled","minutesUntilReady":4000,"daysUntilReady":-1,
      "useFirstValidOutput":false,
      "triggers":[{"id":"ItemPlacedInMachine_Vegetable",
@@ -430,6 +432,23 @@ suite "processing machines":
     # Data order is preserved: the bouquet stays last.
     check furnace[^1].id == "Default_Bouquet"
     check furnace[^1].minutesUntilReady == 10
+
+  test "parser exposes per-machine sprite/load flags with false default":
+    let rules = fixtureRules()
+    # Furnace row sets the working flag true and the ready flag false.
+    check rules.flags[machineFurnace].showNextIndexWhileWorking
+    check not rules.flags[machineFurnace].showNextIndexWhenReady
+    check not rules.flags[machineFurnace].allowLoadWhenFull
+    # Keg row omits every flag: absent means false, not inherited/guessed.
+    check not rules.flags[machineKeg].showNextIndexWhileWorking
+    check not rules.flags[machineKeg].showNextIndexWhenReady
+    check not rules.flags[machineKeg].allowLoadWhenFull
+    # Jar row (asked for explicitly) flips the other two.
+    let jarOnly = parseMachineRuleSet(parseJson(jarRulesJson),
+                                      {machinePreservesJar})
+    check not jarOnly.flags[machinePreservesJar].showNextIndexWhileWorking
+    check jarOnly.flags[machinePreservesJar].showNextIndexWhenReady
+    check jarOnly.flags[machinePreservesJar].allowLoadWhenFull
 
   test "parser keeps tag/condition and DaysUntilReady rows inert":
     let rules = fixtureRules()
@@ -510,6 +529,11 @@ suite "processing machines":
       let rules = loadMachineRuleSet(path)
       check machineRules(rules, machineFurnace).len == 8
       check machineRules(rules, machineKeg).len == 8
+      # Data/BigCraftables rows carried by assetdump: Furnace animates while
+      # working, Keg does not; neither shows a ready-next cell.
+      check rules.flags[machineFurnace].showNextIndexWhileWorking
+      check not rules.flags[machineFurnace].showNextIndexWhenReady
+      check not rules.flags[machineKeg].showNextIndexWhileWorking
       let jarOnly = loadMachineRuleSet(path, {machinePreservesJar})
       check machineRules(jarOnly, machinePreservesJar).len == 4
 
