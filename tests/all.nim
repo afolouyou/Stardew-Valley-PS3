@@ -319,53 +319,126 @@ suite "processing machines":
   ## (GameLocation.cs:13661-13676), loading mirrors
   ## performObjectDropInAction/PlaceInMachine/OutputMachine (Object.cs:2003,
   ## :2422, :2544) and collecting mirrors CheckForActionOnMachine (:4593-4667).
-  ## Rules are loaded from the assetdump Data/Machines JSON, not transcribed.
-  const machineDataPath = "build/ps3/run/assets/data/machines.json"
+  ## The loader is exercised with inline JsonNode fixtures so the host suite
+  ## never needs game assets; the staged dump is checked only when it exists.
 
-  test "loader reads all eight Furnace rows from machines.json":
-    let rules = loadMachineRuleSet(machineDataPath)
+  ## Real Data/Machines rows, trimmed to the ones these tests assert on.
+  const machineRulesJson = """{
+    "(BC)13": {"outputRules": [
+      {"id":"Default_CopperOre","minutesUntilReady":30,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)378","requiredCount":5}],
+       "outputs":[{"id":"(O)334","itemId":"(O)334","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_IridiumOre","minutesUntilReady":480,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)386","requiredCount":5}],
+       "outputs":[{"id":"(O)337","itemId":"(O)337","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_FireQuartz","minutesUntilReady":90,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)82","requiredCount":1}],
+       "outputs":[{"id":"(O)338","itemId":"(O)338","minStack":3,"maxStack":-1}]},
+      {"id":"Default_Bouquet","minutesUntilReady":10,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)458","requiredCount":1}],
+       "outputs":[{"id":"(O)277","itemId":"(O)277","minStack":-1,"maxStack":-1}]}
+    ]},
+    "(BC)12": {"outputRules": [
+      {"id":"Default_Wheat","minutesUntilReady":1750,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)262","requiredCount":1}],
+       "outputs":[{"id":"(O)346","itemId":"(O)346","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_CoffeeBeans","minutesUntilReady":120,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)433","requiredCount":5}],
+       "outputs":[{"id":"(O)395","itemId":"(O)395","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_Rice","minutesUntilReady":600,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
+                    "requiredItemId":"(O)423","requiredCount":1}],
+       "outputs":[{"id":"(O)419","itemId":"(O)419","minStack":2,"maxStack":2}]},
+      {"id":"Default_Juice","minutesUntilReady":6000,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"id":"ItemPlacedInMachine_Vegetable",
+                    "trigger":"ItemPlacedInMachine","requiredCount":1,
+                    "requiredTags":["category_vegetable"]}],
+       "outputs":[{"id":"Default","itemId":"FLAVORED_ITEM Juice DROP_IN_ID",
+                   "minStack":-1,"maxStack":-1}]}
+    ]}
+  }"""
+
+  ## One real "(BC)15" row. Production parsing leaves the Jar out; the test
+  ## asks for the kind explicitly to prove the data path and the tag/condition
+  ## fields survive the parser.
+  const jarRulesJson = """{"(BC)15": {"outputRules": [
+    {"id":"Default_Pickled","minutesUntilReady":4000,"daysUntilReady":-1,
+     "useFirstValidOutput":false,
+     "triggers":[{"id":"ItemPlacedInMachine_Vegetable",
+                  "trigger":"ItemPlacedInMachine","requiredCount":1,
+                  "requiredTags":["category_vegetable"]},
+                 {"id":"ItemPlacedInMachine_Forage",
+                  "trigger":"ItemPlacedInMachine","requiredCount":1,
+                  "requiredTags":["category_greens"],
+                  "condition":"ITEM_EDIBILITY Input 1"}],
+     "outputs":[{"id":"Default","itemId":"FLAVORED_ITEM Pickle DROP_IN_ID",
+                 "minStack":-1,"maxStack":-1}]}
+  ]}}"""
+
+  ## Synthetic row proving daysUntilReady is stored raw and stays inert until
+  ## the clock owner converts it (Object.cs:2576-2578).
+  const daysRuleJson = """{"(BC)13": {"outputRules": [
+    {"id":"Test_TwoDays","minutesUntilReady":-1,"daysUntilReady":2,
+     "useFirstValidOutput":false,
+     "triggers":[{"trigger":"ItemPlacedInMachine",
+                  "requiredItemId":"(O)378","requiredCount":5}],
+     "outputs":[{"id":"(O)334","itemId":"(O)334","minStack":-1,"maxStack":-1}]}
+  ]}}"""
+
+  proc fixtureRules(): MachineRuleSet =
+    parseMachineRuleSet(parseJson(machineRulesJson))
+
+  test "parser maps Data/Machines rows without filesystem access":
+    let rules = fixtureRules()
     let furnace = machineRules(rules, machineFurnace)
-    check furnace.len == 8
+    check furnace.len == 4
     let copper = findMachineRule(machineFurnace,
                                  initItemStack("Object", "378", 5), rules)
     check copper.isSome
     check copper.get.id == "Default_CopperOre"
     check copper.get.minutesUntilReady == 30
     check copper.get.daysUntilReady == -1
+    check copper.get.triggers[0].requiredCount == 5
     check copper.get.directOutput.get.itemId == "(O)334"
     check copper.get.directOutput.get.outputCount == 1
     # RequiredCount is checked against the dropped stack (:2422-2435 trigger).
     check findMachineRule(machineFurnace,
                           initItemStack("Object", "378", 4), rules).isNone
-    # Fire Quartz pins MinStack/MaxStack 3.
+    # Fire Quartz pins MinStack 3.
     let fire = findMachineRule(machineFurnace,
                                initItemStack("Object", "82", 1), rules).get
     check fire.directOutput.get.itemId == "(O)338"
     check fire.directOutput.get.outputCount == 3
-    check findMachineRule(machineFurnace,
-                          initItemStack("Object", "386", 5), rules)
-      .get.minutesUntilReady == 480
-    check findMachineRule(machineFurnace,
-                          initItemStack("Object", "909", 5), rules)
-      .get.minutesUntilReady == 560
+    check findMachineRule(machineFurnace, initItemStack("Object", "386", 5),
+                          rules).get.minutesUntilReady == 480
     check findMachineRule(machineFurnace,
                           initItemStack("Object", "24", 5), rules).isNone
-    # The eighth row is the bouquet, not a truncated subset.
-    check furnace[^2].id == "Default_Bouquet"
-    check furnace[^2].minutesUntilReady == 10
-    check furnace[^1].id == "Default_RadioactiveOre"
+    # Data order is preserved: the bouquet stays last.
+    check furnace[^1].id == "Default_Bouquet"
+    check furnace[^1].minutesUntilReady == 10
 
-  test "loader reads all eight Keg rows, including the tag-based two":
-    let rules = loadMachineRuleSet(machineDataPath)
+  test "parser keeps tag/condition and DaysUntilReady rows inert":
+    let rules = fixtureRules()
     let keg = machineRules(rules, machineKeg)
-    check keg.len == 8
+    check keg.len == 4
     check findMachineRule(machineKeg, initItemStack("Object", "262", 1), rules)
       .get.minutesUntilReady == 1750
-    check findMachineRule(machineKeg, initItemStack("Object", "304", 1), rules)
-      .get.directOutput.get.itemId == "(O)303"
-    check findMachineRule(machineKeg, initItemStack("Object", "815", 1), rules)
-      .get.minutesUntilReady == 180
-    # Coffee needs 5 beans.
+    check findMachineRule(machineKeg, initItemStack("Object", "304", 1),
+                          rules).isNone
     check findMachineRule(machineKeg, initItemStack("Object", "433", 4),
                           rules).isNone
     check findMachineRule(machineKeg, initItemStack("Object", "433", 5), rules)
@@ -373,30 +446,40 @@ suite "processing machines":
     # Rice pins 2 Vinegar (MinStack/MaxStack 2).
     check findMachineRule(machineKeg, initItemStack("Object", "423", 1), rules)
       .get.directOutput.get.outputCount == 2
-    # Juice/Wine are loaded with their real tag triggers and FLAVORED_ITEM
-    # outputs. They stay inert because the port cannot derive category tags or
-    # resolve preserve items yet, so a vegetable reports wrongItem for now.
-    var tagRules = 0
-    for rule in keg:
-      if rule.id == "Default_Juice" or rule.id == "Default_Wine":
-        inc tagRules
-        check rule.triggers[0].requiredTags.len > 0
-        check rule.outputs[0].itemId.startsWith("FLAVORED_ITEM")
-        check rule.directOutput.isNone
-    check tagRules == 2
+    # The FLAVORED_ITEM row is loaded with its tag trigger but cannot run:
+    # category tags are derived from Object.Category and the output needs the
+    # preserve pipeline, so a vegetable reports wrongItem for now.
+    var juice = keg[^1]
+    check juice.id == "Default_Juice"
+    check juice.triggers[0].requiredTags == @["category_vegetable"]
+    check juice.outputs[0].itemId.startsWith("FLAVORED_ITEM")
+    check juice.directOutput.isNone
     check findMachineRule(machineKeg, initItemStack("Object", "24", 1),
                           rules).isNone
+    # daysUntilReady is stored raw and refused until a clock supplies the time.
+    let daysRules = parseMachineRuleSet(parseJson(daysRuleJson))
+    let daysRule = machineRules(daysRules, machineFurnace)[0]
+    check daysRule.daysUntilReady == 2
+    check not daysRule.canRunNow
+    check findMachineRule(machineFurnace, initItemStack("Object", "378", 5),
+                          daysRules).isNone
 
-  test "Preserves Jar is out of the production loader, mechanics stay ready":
+  test "Preserves Jar is out of the production parser, mechanics stay ready":
     ## Scope decision: "(BC)15" only has tag/condition triggers and
-    ## FLAVORED_ITEM outputs, so the production ruleset leaves it empty. The
-    ## loader can still read its four rows when asked explicitly, which keeps
-    ## the data path honest for the next slice.
-    let rules = loadMachineRuleSet(machineDataPath)
-    check machineRules(rules, machinePreservesJar).len == 0
-    let jarOnly = loadMachineRuleSet(machineDataPath, {machinePreservesJar})
-    check machineRules(jarOnly, machinePreservesJar).len == 4
+    ## FLAVORED_ITEM outputs, so the default ruleset leaves it empty. Asking
+    ## for the kind explicitly proves the parser and the tag/condition fields.
+    let defaultRules = parseMachineRuleSet(parseJson(jarRulesJson))
+    check machineRules(defaultRules, machinePreservesJar).len == 0
+    let jarOnly = parseMachineRuleSet(parseJson(jarRulesJson),
+                                      {machinePreservesJar})
+    check machineRules(jarOnly, machinePreservesJar).len == 1
     check machineRules(jarOnly, machineFurnace).len == 0
+    let pickledData = machineRules(jarOnly, machinePreservesJar)[0]
+    check pickledData.id == "Default_Pickled"
+    check pickledData.minutesUntilReady == 4000
+    check pickledData.triggers[1].requiredTags == @["category_greens"]
+    check pickledData.triggers[1].condition == "ITEM_EDIBILITY Input 1"
+    check pickledData.directOutput.isNone
     # Mechanics fixture shaped like Default_Pickled (4000 minutes); the rule is
     # built locally because the production table is empty by design.
     let pickled = MachineRule(
@@ -418,8 +501,20 @@ suite "processing machines":
     var inventory = initInventory(1)
     check jar.collectMachine(inventory).get.qualifiedId == "(O)342"
 
+  test "staged machines.json agrees with the parser when the dump exists":
+    ## Optional integration check: clean checkouts (no game assets) skip it
+    ## silently; the staged artifact beside the runtime assets is what ships,
+    ## so a shape regression should surface here when it is present.
+    let path = "build/ps3/run/assets/data/machines.json"
+    if fileExists(path):
+      let rules = loadMachineRuleSet(path)
+      check machineRules(rules, machineFurnace).len == 8
+      check machineRules(rules, machineKeg).len == 8
+      let jarOnly = loadMachineRuleSet(path, {machinePreservesJar})
+      check machineRules(jarOnly, machinePreservesJar).len == 4
+
   test "loading follows PlaceInMachine and OutputMachine":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
                                  initItemStack("Object", "378", 5), rules).get
@@ -443,7 +538,7 @@ suite "processing machines":
     check keg.heldObject.get.qualifiedId == "(O)346"
 
   test "each ten-minute tick runs Object.minutesElapsed for every machine":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var save = initGameSave()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
@@ -471,7 +566,7 @@ suite "processing machines":
     check save.machines[0].isReady
 
   test "collect moves the output to the inventory and clears the machine":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
                                  initItemStack("Object", "378", 5), rules).get
@@ -489,7 +584,7 @@ suite "processing machines":
     check furnace.collectMachine(inventory).isNone
 
   test "a full inventory refuses collection and keeps the held object":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
                                  initItemStack("Object", "378", 5), rules).get
@@ -502,7 +597,7 @@ suite "processing machines":
     check furnace.readyForHarvest
 
   test "typed load results give the interaction layer one case per outcome":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     let ore = initItemStack("Object", "378", 5)
     let probe = furnace.checkLoad(ore, rules)
@@ -526,7 +621,7 @@ suite "processing machines":
       machineUseWrongItem
 
   test "typed collect results separate processing, empty and full inventory":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     var inventory = initInventory(1)
     check furnace.checkCollect(inventory) == machineUseEmpty
@@ -610,7 +705,7 @@ suite "processing machines":
       check parsed.price == 50
 
   test "new machine nodes round-trip through the machine state":
-    let rules = loadMachineRuleSet(machineDataPath)
+    let rules = fixtureRules()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
                                  initItemStack("Object", "378", 5), rules).get

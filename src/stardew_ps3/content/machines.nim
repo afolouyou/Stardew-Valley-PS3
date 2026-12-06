@@ -9,19 +9,22 @@
 ## sim/machines to content/data would close the cycle
 ## data -> machines -> items -> data.
 
-import std/json
+import std/[json, os]
+
 import ../sim/machines
 
 proc loadMachineRuleSet*(path: string,
                          kinds: set[MachineKind] = {machineFurnace,
                                                     machineKeg}): MachineRuleSet =
   ## Read the assetdump Data/Machines JSON and parse it. Missing file returns
-  ## an empty ruleset; malformed JSON raises like the other content loaders.
+  ## an empty ruleset (an install without the dump has no machine recipes);
+  ## malformed JSON raises like the other content loaders. fileExists guards
+  ## first because syncio.open raises IOError on an absent path.
   ## `kinds` defaults to the machines this slice implements; the Preserves Jar
   ## stays out until the tag/preserve pipeline lands.
   result = MachineRuleSet()
-  let stream = open(path, fmRead)
-  if stream.isNil:
+  if not fileExists(path):
     return
+  let stream = open(path, fmRead)
   defer: stream.close()
   result = parseMachineRuleSet(parseJson(stream.readAll()), kinds)
