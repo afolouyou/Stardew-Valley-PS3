@@ -123,8 +123,23 @@ proc registerSeasonChangeHandler*(world: FarmWorld,
   world.seasonChangeHandlers.add handler
 
 proc fireTenMinuteTick*(world: FarmWorld) =
+  ## One ten-minute clock update. GameLocation.performTenMinuteUpdate ends with
+  ## passTimeForObjects(10) (GameLocation.cs:13661-13676), so machines advance
+  ## exactly once per step. Callers must invoke this once per GameClock.advance
+  ## step (advanceWorldClock below does that); calling it again for the same
+  ## step would double-tick every machine.
   for h in world.tenMinuteHandlers:
     h(world)
+  world.state.advanceMachineMinutes(10)
+
+proc advanceWorldClock*(world: FarmWorld, clock: var GameClock,
+                        deltaSeconds: float64): int =
+  ## Advance the simulated clock and dispatch exactly one ten-minute update per
+  ## elapsed step. The UI passes simulated seconds (not frame counts), keeping
+  ## machine timers framerate-independent and free of double ticks.
+  result = clock.advance(deltaSeconds)
+  for _ in 0 ..< result:
+    world.fireTenMinuteTick()
 
 proc fireDayStart*(world: FarmWorld) =
   for h in world.dayStartHandlers:
