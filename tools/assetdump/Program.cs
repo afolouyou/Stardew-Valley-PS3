@@ -462,6 +462,40 @@ internal static class Program
             {
                 dynamic m = pair.Value;
                 var machineObj = new JsonObject();
+                // MachineData scalar fields. These are plain fields/booleans
+                // in the XNB; nested lists/records (OutputRules, effects,
+                // modifiers, custom fields) are handled separately below or
+                // intentionally omitted. Empty optional strings are omitted.
+                machineObj["hasInput"] = (bool)m.HasInput;
+                machineObj["hasOutput"] = (bool)m.HasOutput;
+                string? interactMethod = m.InteractMethod;
+                if (!string.IsNullOrEmpty(interactMethod))
+                    machineObj["interactMethod"] = interactMethod;
+                machineObj["workingEffectChance"] = (double)m.WorkingEffectChance;
+                machineObj["allowLoadWhenFull"] = (bool)m.AllowLoadWhenFull;
+                machineObj["wobbleWhileWorking"] = (bool)m.WobbleWhileWorking;
+                machineObj["showNextIndexWhileWorking"] =
+                    (bool)m.ShowNextIndexWhileWorking;
+                machineObj["showNextIndexWhenReady"] =
+                    (bool)m.ShowNextIndexWhenReady;
+                machineObj["allowFairyDust"] = (bool)m.AllowFairyDust;
+                machineObj["isIncubator"] = (bool)m.IsIncubator;
+                machineObj["onlyCompleteOvernight"] = (bool)m.OnlyCompleteOvernight;
+                string? invalidItemMessage = m.InvalidItemMessage;
+                if (!string.IsNullOrEmpty(invalidItemMessage))
+                    machineObj["invalidItemMessage"] = invalidItemMessage;
+                string? invalidItemMessageCondition = m.InvalidItemMessageCondition;
+                if (!string.IsNullOrEmpty(invalidItemMessageCondition))
+                    machineObj["invalidItemMessageCondition"] =
+                        invalidItemMessageCondition;
+                string? invalidCountMessage = m.InvalidCountMessage;
+                if (!string.IsNullOrEmpty(invalidCountMessage))
+                    machineObj["invalidCountMessage"] = invalidCountMessage;
+                string? clearContentsOvernightCondition =
+                    m.ClearContentsOvernightCondition;
+                if (!string.IsNullOrEmpty(clearContentsOvernightCondition))
+                    machineObj["clearContentsOvernightCondition"] =
+                        clearContentsOvernightCondition;
                 var rulesArr = new JsonArray();
                 var rules = (System.Collections.IEnumerable?)m.OutputRules;
                 if (rules != null)

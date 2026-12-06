@@ -1,5 +1,16 @@
 {
   "(BC)10": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": true,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "clearContentsOvernightCondition": "LOCATION_SEASON Target Winter",
     "outputRules": [
       {
         "id": "Default",
@@ -26,6 +37,16 @@
     ]
   },
   "(BC)101": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": false,
+    "isIncubator": true,
+    "onlyCompleteOvernight": true,
     "outputRules": [
       {
         "id": "Default",
@@ -51,9 +72,30 @@
     ]
   },
   "(BC)105": {
+    "hasInput": false,
+    "hasOutput": true,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": []
   },
   "(BC)114": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": true,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidCountMessage": "[LocalizedText Strings\\StringsFromCSFiles:Object.cs.12783]",
     "outputRules": [
       {
         "id": "Default",
@@ -80,6 +122,16 @@
     ]
   },
   "(BC)117": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -105,6 +157,16 @@
     ]
   },
   "(BC)12": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_Wheat",
@@ -314,6 +376,17 @@
     ]
   },
   "(BC)127": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": true,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "clearContentsOvernightCondition": "TRUE",
     "outputRules": [
       {
         "id": "Default",
@@ -339,6 +412,16 @@
     ]
   },
   "(BC)128": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": true,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -388,6 +471,17 @@
     ]
   },
   "(BC)13": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.16500000655651093,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": true,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidCountMessage": "[LocalizedText Strings\\StringsFromCSFiles:Object.cs.12777]",
     "outputRules": [
       {
         "id": "Default_CopperOre",
@@ -568,6 +662,16 @@
     ]
   },
   "(BC)15": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_SturgeonRoe",
@@ -692,6 +796,16 @@
     ]
   },
   "(BC)154": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -717,6 +831,16 @@
     ]
   },
   "(BC)156": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": false,
+    "isIncubator": false,
+    "onlyCompleteOvernight": true,
     "outputRules": [
       {
         "id": "Default",
@@ -745,6 +869,19 @@
     ]
   },
   "(BC)158": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidItemMessage": "[LocalizedText Strings\\StringsFromCSFiles:Object.cs.12787]",
+    "invalidItemMessageCondition": "!ITEM_TYPE Input (BC)",
+    "invalidCountMessage": "[LocalizedText Strings\\StringsFromCSFiles:Object.cs.12787]",
     "outputRules": [
       {
         "id": "Default",
@@ -789,6 +926,16 @@
     ]
   },
   "(BC)16": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_GoatMilk",
@@ -881,6 +1028,16 @@
     ]
   },
   "(BC)160": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -906,6 +1063,16 @@
     ]
   },
   "(BC)163": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Cheese",
@@ -1042,6 +1209,16 @@
     ]
   },
   "(BC)17": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": true,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1068,6 +1245,16 @@
     ]
   },
   "(BC)182": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": true,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1093,6 +1280,16 @@
     ]
   },
   "(BC)19": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_Corn",
@@ -1185,6 +1382,16 @@
     ]
   },
   "(BC)20": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_Trash",
@@ -1323,6 +1530,16 @@
     ]
   },
   "(BC)21": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1366,6 +1583,16 @@
     ]
   },
   "(BC)211": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_Hardwood_Rare",
@@ -1455,6 +1682,16 @@
     ]
   },
   "(BC)231": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": true,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1480,6 +1717,16 @@
     ]
   },
   "(BC)24": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default_OstrichEgg",
@@ -1643,6 +1890,16 @@
     ]
   },
   "(BC)246": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1668,6 +1925,16 @@
     ]
   },
   "(BC)25": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1696,6 +1963,16 @@
     ]
   },
   "(BC)254": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": false,
+    "isIncubator": true,
+    "onlyCompleteOvernight": true,
     "outputRules": [
       {
         "id": "Default",
@@ -1721,9 +1998,30 @@
     ]
   },
   "(BC)264": {
+    "hasInput": false,
+    "hasOutput": true,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": []
   },
   "(BC)265": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidItemMessage": "[LocalizedText Strings\\\\StringsFromCSFiles:Deconstructor_fail]",
     "outputRules": [
       {
         "id": "Default",
@@ -1749,6 +2047,16 @@
     ]
   },
   "(BC)280": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1774,9 +2082,30 @@
     ]
   },
   "(BC)9": {
+    "hasInput": false,
+    "hasOutput": true,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": []
   },
   "(BC)90": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidCountMessage": "[LocalizedText Strings\\StringsFromCSFiles:bonemill_5]",
     "outputRules": [
       {
         "id": "Default",
@@ -1830,6 +2159,17 @@
     ]
   },
   "(BC)Anvil": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidItemMessage": "[LocalizedText Strings\\\\1_6_Strings:Anvil_fail]",
     "outputRules": [
       {
         "id": "Default",
@@ -1855,6 +2195,16 @@
     ]
   },
   "(BC)BaitMaker": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1883,6 +2233,16 @@
     ]
   },
   "(BC)Dehydrator": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Raisins",
@@ -1957,6 +2317,16 @@
     ]
   },
   "(BC)DeluxeWormBin": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
@@ -1982,6 +2352,16 @@
     ]
   },
   "(BC)FishSmoker": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": true,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "SmokedFish",
@@ -2010,6 +2390,17 @@
     ]
   },
   "(BC)HeavyFurnace": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.16500000655651093,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": true,
+    "showNextIndexWhileWorking": true,
+    "showNextIndexWhenReady": false,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
+    "invalidCountMessage": "[LocalizedText Strings\\1_6_Strings:HeavyFurnace_ores]",
     "outputRules": [
       {
         "id": "Default_CopperOre",
@@ -2190,6 +2581,16 @@
     ]
   },
   "(BC)MushroomLog": {
+    "hasInput": false,
+    "hasOutput": false,
+    "workingEffectChance": 0.33000001311302185,
+    "allowLoadWhenFull": false,
+    "wobbleWhileWorking": false,
+    "showNextIndexWhileWorking": false,
+    "showNextIndexWhenReady": true,
+    "allowFairyDust": true,
+    "isIncubator": false,
+    "onlyCompleteOvernight": false,
     "outputRules": [
       {
         "id": "Default",
