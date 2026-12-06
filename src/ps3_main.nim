@@ -1490,7 +1490,12 @@ proc machineUxContext(index: int): MachineUxContext =
     held: gWorld.selectedItem,
     invalidMessage: "")
 
-proc applyMachineUxEvent(index: int, event: MachineUxEvent) =
+proc applyMachineUxEvent(index: int, event: MachineUxEvent): string =
+  ## Apply a flow action to the sim. Returns a refusal notice from the
+  ## canonical ui/ux_machine text mapping when a post-probe mutation fails
+  ## (the flow already re-probed, so this is a stale-snapshot guard). ps3_main
+  ## owns no machine strings; machineStatusNotice is the single source.
+  result = ""
   if index < 0 or index >= gWorld.state.machines.len:
     return
   case event.action
@@ -1502,12 +1507,20 @@ proc applyMachineUxEvent(index: int, event: MachineUxEvent) =
                                gMachineRules)
     if load.status == machineUseSuccess:
       consumeSelectedItems(event.itemCount)
+    else:
+      result = machineStatusNotice(load.status,
+        requiredCount = event.itemCount,
+        itemName = held.get.name,
+        machineName = gWorld.state.machines[index].name)
   of machineUxCollect:
     # Hydrate before moving the stack: collectMachineOutput copies heldObject
     # into the inventory verbatim.
     hydrateMachineHeld(index)
-    discard collectMachineOutput(gWorld.state.machines[index],
-                                 gWorld.state.farmer.inventory)
+    let collected = collectMachineOutput(gWorld.state.machines[index],
+                                         gWorld.state.farmer.inventory)
+    if collected.status != machineUseSuccess:
+      result = machineStatusNotice(collected.status,
+        machineName = gWorld.state.machines[index].name)
   of machineUxDismiss, machineUxNothing:
     discard
 
@@ -1533,10 +1546,14 @@ proc tickMachineInteraction(use, cancel: bool): bool =
   let event = machineUxStep(gMachineUx, machineUxContext(index),
                             MachineUxInput(confirm: use,
                                            cancel: cancel and confirmMode))
-  applyMachineUxEvent(index, event)
-  # Rebuild from the post-action machine so a load/collect immediately shows
-  # the new processing/empty state instead of the pre-action prompt.
-  gMachinePrompt = machineUxPrompt(gMachineUx, machineUxContext(index))
+  let actionNotice = applyMachineUxEvent(index, event)
+  # The flow's notice and the stale-mutation fallback both come from
+  # ui/ux_machine's machineStatusNotice; otherwise rebuild from the post-action
+  # machine so a load/collect immediately shows the new state.
+  gMachinePrompt =
+    if actionNotice.len > 0: actionNotice
+    elif event.notice.len > 0: event.notice
+    else: machineUxPrompt(gMachineUx, machineUxContext(index))
   confirmMode or event.consumed
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
