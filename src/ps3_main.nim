@@ -1812,6 +1812,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
     gWorld.farmMap = gFarmMap
     installWeatherReroll()
+    # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
+    # the assetdump. A dump without it leaves none and passOut charges nothing.
+    gWorld.maxPassOutCost = gLocationContexts.getOrDefault("Default").maxPassOutCost
     sdvLog("world built")
     # Vanilla ApplyWakeUpPosition (BedFurniture.cs): a FarmHouse resume places
     # the farmer on ShiftPositionForBed, not raw lastSleepPoint * 64. Reuse the

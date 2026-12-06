@@ -244,10 +244,14 @@ internal static class Program
         // shape by hand via dynamic dispatch on the two known members and keep
         // only what the runtime evaluator consumes:
         //   { "<contextId>": { "copyFrom": <location|null>,
+        //                      "maxPassOutCost": <int>,
         //                      "conditions": [ {"weather","condition"}, ... ] } }
         // Condition strings stay verbatim GameStateQuery payloads (comma-
         // delimited terms, ! prefixes) so sim/weather.nim parses them exactly
         // like CheckConditionsImpl does (GameStateQuery.cs:2166-2200).
+        // MaxPassOutCost drives the pass-out fee (Farmer.cs:5869-5877); -1
+        // means "inherit Default". PassOutMail/PassOutLocations/ReviveLocations
+        // are nested record lists and are not needed by the port yet.
         {
             var locCtxs = content.Load<Dictionary<string, LocationContextData>>("Data/LocationContexts");
             var sb = new StringBuilder();
@@ -261,8 +265,10 @@ internal static class Program
                 sb.Append(JsonSerializer.Serialize(pair.Key)).Append(":{");
                 dynamic d = pair.Value;
                 string? copyFrom = d.CopyWeatherFromLocation;
+                int maxPassOutCost = (int)d.MaxPassOutCost;
                 sb.Append("\"copyFrom\":")
                   .Append(copyFrom is null ? "null" : JsonSerializer.Serialize(copyFrom));
+                sb.Append(",\"maxPassOutCost\":").Append(maxPassOutCost);
                 sb.Append(",\"conditions\":[");
                 var conds = pair.Value.WeatherConditions;
                 for (int i = 0; i < conds.Count; i++)

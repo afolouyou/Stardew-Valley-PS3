@@ -168,10 +168,9 @@ proc sleep*(world: FarmWorld): bool =
 proc passOutFee(world: FarmWorld, locationName: string): int64 =
   ## performPassoutWarp's fee (Farmer.cs:5868-5876). Safe locations and maps
   ## carrying a non-empty PassOutSafe property are exempt; otherwise the fee is
-  ## Min(LocationContexts.Default.MaxPassOutCost, Money / 10).
-  ## TODO(passout-cost): the current assetdump does not emit MaxPassOutCost, so
-  ## world.maxPassOutCost is none and no fee is charged. Once the extractor
-  ## writes the field, ps3_main must copy it into FarmWorld.
+  ## Min(LocationContexts.Default.MaxPassOutCost, Money / 10). The cap comes
+  ## from world.maxPassOutCost (ps3_main copies the loaded Default value); an
+  ## older dump without it leaves none and no fee is charged.
   let safe = locationName == "FarmHouse" or
              locationName == "IslandFarmHouse" or
              locationName == "Cellar" or

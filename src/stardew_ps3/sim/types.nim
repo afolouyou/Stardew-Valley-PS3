@@ -28,10 +28,9 @@ type
     ## advanceToNextDay starts by clearing it, mirroring NewDay's reset
     ## (Game1.cs:10380).
     passedOut*: bool
-    ## LocationContexts.Default.MaxPassOutCost once the assetdump emits it.
-    ## TODO(passout-cost): the current dump has no such field, so this stays
-    ## none and passOut charges nothing; ps3_main should copy the loaded value
-    ## here when the extractor writes it.
+    ## LocationContexts.Default.MaxPassOutCost from data/location_contexts.json.
+    ## ps3_main copies the loaded Default value here; an older dump without the
+    ## field leaves none and passOut charges nothing.
     maxPassOutCost*: Option[int]
     ## Event-handler registries. Nil until first registration, so the common
     ## case costs nothing per tick. Consumers arrive in Waves 1-2.

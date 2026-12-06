@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shipping_summary, shop_helpers, sleep_prompt]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -2199,6 +2199,33 @@ suite "pass-out":
     let missing = loadLocationContexts(path)
     check missing["Default"].maxPassOutCost.isNone
 
+  test "real location contexts carry the asset Default pass-out cap":
+    let path = "build/ps3/run/assets/data/location_contexts.json"
+    check fileExists(path)
+    let contexts = loadLocationContexts(path)
+    # Extracted from the game's Data/LocationContexts: Default.MaxPassOutCost.
+    check contexts["Default"].maxPassOutCost == some(1000)
+    # Fee uses that real cap: Min(cap, Money / 10).
+    let cap = contexts["Default"].maxPassOutCost.get
+    var richState = passOutState(640, 608, money = 54321)
+    richState.weatherForTomorrow = "Sun"
+    richState.farm.terrain.setLen(0)
+    let rich = newFarmWorld(loadMapFromString(bedLoadMapJson()), richState,
+                            testContent(), 7)
+    rich.maxPassOutCost = contexts["Default"].maxPassOutCost
+    check rich.passOut("Town")
+    check rich.state.farmer.money == 54321 - min(cap, 54321 div 10)
+
+    var poorState = passOutState(640, 608, money = 9000)
+    poorState.weatherForTomorrow = "Sun"
+    poorState.farm.terrain.setLen(0)
+    let poor = newFarmWorld(loadMapFromString(bedLoadMapJson()), poorState,
+                            testContent(), 7)
+    poor.maxPassOutCost = contexts["Default"].maxPassOutCost
+    check poor.passOut("Town")
+    check poor.state.farmer.money == 9000 - min(cap, 9000 div 10)
+    check cap > 0
+
   test "fee is Min(cap, money/10), only when a cap exists and the site is unsafe":
     proc feeFor(cap: Option[int], location: string, money: int64,
                 passOutSafe = false): int64 =
@@ -4346,3 +4373,32 @@ suite "shipping summary modal":
     check state.page == 2
     advanceShippingPage(state, pages.len, -1)
     check state.page == 1
+
+suite "stamina HUD policy":
+  test "full stamina hides the bar":
+    check not staminaVisible(100, 100)
+    check staminaVisible(99, 100)
+    check not staminaVisible(0, 0)
+
+  test "fraction clamps at the exhaustion floor and max":
+    check staminaFraction(50, 100) == 0.5
+    check staminaFraction(10, 100) == 0.1
+    check staminaFraction(0, 100) == 0.0
+    check staminaFraction(-15, 100) == 0.0
+    check staminaFraction(150, 100) == 1.0
+    check staminaFraction(10, 0) == 0.0
+
+  test "vanilla red-to-green bands":
+    let half = staminaColor(0.5)
+    check half.r == 255 and half.g == 255 and half.b == 0
+    let ten = staminaColor(0.1)
+    check ten.r == 255 and ten.g == 51 and ten.b == 0
+    let empty = staminaColor(0.0)
+    check empty.r == 255 and empty.g == 0 and empty.b == 0
+    let floor = staminaColor(staminaFraction(-15, 100))
+    check floor.r == 255 and floor.g == 0 and floor.b == 0
+
+  test "exhaustion starts at zero and includes the floor":
+    check staminaExhausted(0)
+    check staminaExhausted(-15)
+    check not staminaExhausted(1)
