@@ -571,11 +571,29 @@ internal static class Program
         textureNames.Add("Characters/Farmer/hairstyles");
         textureNames.Add("TerrainFeatures/hoeDirt");
         textureNames.Add("TileSheets/furniture");
+        textureNames.Add("TileSheets/craftables");
         textureNames.Add("LooseSprites/Cursors");
         var loadedTextures = new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase);
         foreach (string textureName in textureNames.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
             string source = Path.Combine(contentRoot, textureName.Replace('\\', '/') + ".xnb");
+            if (!File.Exists(source))
+            {
+                // ContentManager is case-insensitive on Windows, but a Linux
+                // install may ship a differently-cased file (Craftables.xnb vs
+                // the logical TileSheets/craftables path). Resolve the actual
+                // file name while keeping textureName for the output/runtime.
+                string? directory = Path.GetDirectoryName(source);
+                string? fileName = Path.GetFileName(source);
+                if (directory != null && fileName != null && Directory.Exists(directory))
+                {
+                    string? match = Directory.EnumerateFiles(directory)
+                        .FirstOrDefault(candidate => string.Equals(
+                            Path.GetFileName(candidate), fileName,
+                            StringComparison.OrdinalIgnoreCase));
+                    if (match != null) source = match;
+                }
+            }
             if (!File.Exists(source))
             {
                 Console.WriteLine($"texture missing: {textureName}");
