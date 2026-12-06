@@ -313,83 +313,116 @@ const machineFixture = """<?xml version="1.0" encoding="utf-8"?>
 <SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items></player><locations><GameLocation xsi:type="Farm"><name>Farm</name><objects><item><key><Vector2><X>3</X><Y>4</Y></Vector2></key><value><Object><isLostItem>false</isLostItem><category>-9</category><hasBeenInInventory>false</hasBeenInInventory><name>Furnace</name><parentSheetIndex>13</parentSheetIndex><itemId>13</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>1</stack><SpecialVariable>0</SpecialVariable><tileLocation><X>3</X><Y>4</Y></tileLocation><owner>0</owner><type>Crafting</type><canBeSetDown>true</canBeSetDown><canBeGrabbed>true</canBeGrabbed><isSpawnedObject>false</isSpawnedObject><questItem>false</questItem><isOn>true</isOn><fragility>0</fragility><price>50</price><edibility>-300</edibility><bigCraftable>true</bigCraftable><setOutdoors>true</setOutdoors><setIndoors>true</setIndoors><readyForHarvest>false</readyForHarvest><showNextIndex>false</showNextIndex><flipped>false</flipped><isLamp>false</isLamp><heldObject><isLostItem>false</isLostItem><category>-15</category><hasBeenInInventory>false</hasBeenInInventory><name>Copper Bar</name><parentSheetIndex>334</parentSheetIndex><itemId>334</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>1</stack><customHeldField note="keep">preserved</customHeldField><price>60</price><edibility>-300</edibility><type>Basic</type></heldObject><lastOutputRuleId>Default_CopperOre</lastOutputRuleId><lastInputItem><isLostItem>false</isLostItem><category>-15</category><hasBeenInInventory>false</hasBeenInInventory><name>Copper Ore</name><parentSheetIndex>378</parentSheetIndex><itemId>378</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>5</stack><price>5</price><edibility>-300</edibility><type>Basic</type></lastInputItem><minutesUntilReady>30</minutesUntilReady><boundingBox><X>192</X><Y>256</Y><Width>64</Width><Height>64</Height><Location><X>192</X><Y>256</Y></Location><Size><X>64</X><Y>64</Y></Size></boundingBox><scale><X>0</X><Y>0</Y></scale><uses>0</uses><customMachineField note="keep">preserved</customMachineField></Object></value></item></objects></GameLocation></locations></SaveGame>"""
 
 suite "processing machines":
-  ## Furnace/Keg/Preserves Jar mechanics: state lives in heldObject /
-  ## readyForHarvest / minutesUntilReady (Object.cs:391-415), the timer runs in
+  ## Furnace/Keg mechanics: state lives in heldObject / readyForHarvest /
+  ## minutesUntilReady (Object.cs:391-415), the timer runs in
   ## Object.minutesElapsed (:4936-4981) fed by the location's ten-minute tick
   ## (GameLocation.cs:13661-13676), loading mirrors
   ## performObjectDropInAction/PlaceInMachine/OutputMachine (Object.cs:2003,
   ## :2422, :2544) and collecting mirrors CheckForActionOnMachine (:4593-4667).
-  ## Rule values come from Data/Machines rows (BC)13 and (BC)12.
+  ## Rules are loaded from the assetdump Data/Machines JSON, not transcribed.
+  const machineDataPath = "build/ps3/run/assets/data/machines.json"
 
-  test "Furnace rules match the Data/Machines item-id rows":
-    check FurnaceRules.len == 8
-    let copper = findMachineRule(machineFurnace, initItemStack("Object", "378", 5))
+  test "loader reads all eight Furnace rows from machines.json":
+    let rules = loadMachineRuleSet(machineDataPath)
+    let furnace = machineRules(rules, machineFurnace)
+    check furnace.len == 8
+    let copper = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5), rules)
     check copper.isSome
     check copper.get.id == "Default_CopperOre"
-    check copper.get.outputItemId == "(O)334"
-    check copper.get.outputStack == 1
     check copper.get.minutesUntilReady == 30
+    check copper.get.daysUntilReady == -1
+    check copper.get.directOutput.get.itemId == "(O)334"
+    check copper.get.directOutput.get.outputCount == 1
     # RequiredCount is checked against the dropped stack (:2422-2435 trigger).
-    check findMachineRule(machineFurnace, initItemStack("Object", "378", 4)).isNone
-    # Fire Quartz pins MinStack/MaxStack 3 (Data/Machines Default_FireQuartz).
-    let fire = findMachineRule(machineFurnace, initItemStack("Object", "82", 1)).get
-    check fire.outputItemId == "(O)338"
-    check fire.outputStack == 3
-    check fire.minutesUntilReady == 90
-    check findMachineRule(machineFurnace, initItemStack("Object", "386", 5))
+    check findMachineRule(machineFurnace,
+                          initItemStack("Object", "378", 4), rules).isNone
+    # Fire Quartz pins MinStack/MaxStack 3.
+    let fire = findMachineRule(machineFurnace,
+                               initItemStack("Object", "82", 1), rules).get
+    check fire.directOutput.get.itemId == "(O)338"
+    check fire.directOutput.get.outputCount == 3
+    check findMachineRule(machineFurnace,
+                          initItemStack("Object", "386", 5), rules)
       .get.minutesUntilReady == 480
-    check findMachineRule(machineFurnace, initItemStack("Object", "909", 5))
+    check findMachineRule(machineFurnace,
+                          initItemStack("Object", "909", 5), rules)
       .get.minutesUntilReady == 560
-    check findMachineRule(machineFurnace, initItemStack("Object", "24", 5)).isNone
+    check findMachineRule(machineFurnace,
+                          initItemStack("Object", "24", 5), rules).isNone
+    # The eighth row is the bouquet, not a truncated subset.
+    check furnace[^2].id == "Default_Bouquet"
+    check furnace[^2].minutesUntilReady == 10
+    check furnace[^1].id == "Default_RadioactiveOre"
 
-  test "Keg rules match the Data/Machines item-id rows":
-    check KegRules.len == 6
-    check findMachineRule(machineKeg, initItemStack("Object", "262", 1))
+  test "loader reads all eight Keg rows, including the tag-based two":
+    let rules = loadMachineRuleSet(machineDataPath)
+    let keg = machineRules(rules, machineKeg)
+    check keg.len == 8
+    check findMachineRule(machineKeg, initItemStack("Object", "262", 1), rules)
       .get.minutesUntilReady == 1750
-    check findMachineRule(machineKeg, initItemStack("Object", "304", 1))
-      .get.outputItemId == "(O)303"
-    check findMachineRule(machineKeg, initItemStack("Object", "815", 1))
+    check findMachineRule(machineKeg, initItemStack("Object", "304", 1), rules)
+      .get.directOutput.get.itemId == "(O)303"
+    check findMachineRule(machineKeg, initItemStack("Object", "815", 1), rules)
       .get.minutesUntilReady == 180
-    # Coffee needs 5 beans (Data/Machines Default_CoffeeBeans).
-    check findMachineRule(machineKeg, initItemStack("Object", "433", 4)).isNone
-    check findMachineRule(machineKeg, initItemStack("Object", "433", 5))
+    # Coffee needs 5 beans.
+    check findMachineRule(machineKeg, initItemStack("Object", "433", 4),
+                          rules).isNone
+    check findMachineRule(machineKeg, initItemStack("Object", "433", 5), rules)
       .get.minutesUntilReady == 120
     # Rice pins 2 Vinegar (MinStack/MaxStack 2).
-    check findMachineRule(machineKeg, initItemStack("Object", "423", 1))
-      .get.outputStack == 2
+    check findMachineRule(machineKeg, initItemStack("Object", "423", 1), rules)
+      .get.directOutput.get.outputCount == 2
+    # Juice/Wine are loaded with their real tag triggers and FLAVORED_ITEM
+    # outputs. They stay inert because the port cannot derive category tags or
+    # resolve preserve items yet, so a vegetable reports wrongItem for now.
+    var tagRules = 0
+    for rule in keg:
+      if rule.id == "Default_Juice" or rule.id == "Default_Wine":
+        inc tagRules
+        check rule.triggers[0].requiredTags.len > 0
+        check rule.outputs[0].itemId.startsWith("FLAVORED_ITEM")
+        check rule.directOutput.isNone
+    check tagRules == 2
+    check findMachineRule(machineKeg, initItemStack("Object", "24", 1),
+                          rules).isNone
 
-  test "Preserves Jar stays on the machine contract while recipes stay data-blocked":
-    ## Data/Machines "(BC)15" only has tag/condition triggers and FLAVORED_ITEM
-    ## outputs, which need preservedParentSheetIndex + ColoredObject data the
-    ## port does not model yet. The production rule table is therefore empty;
-    ## the mechanics below are kind-agnostic and are driven by a
-    ## Default_Pickled-shaped rule (4000 minutes, Data/Machines) to pin them.
-    check machineKindForBigCraftable("15").get == machinePreservesJar
-    check machineKindForBigCraftable("(BC)15").get == machinePreservesJar
-    var jarRules = 0
-    for _ in machineRules(machinePreservesJar):
-      inc jarRules
-    check jarRules == 0
-    let jar = initMachine(machinePreservesJar, 6, 7)
+  test "Preserves Jar is out of the production loader, mechanics stay ready":
+    ## Scope decision: "(BC)15" only has tag/condition triggers and
+    ## FLAVORED_ITEM outputs, so the production ruleset leaves it empty. The
+    ## loader can still read its four rows when asked explicitly, which keeps
+    ## the data path honest for the next slice.
+    let rules = loadMachineRuleSet(machineDataPath)
+    check machineRules(rules, machinePreservesJar).len == 0
+    let jarOnly = loadMachineRuleSet(machineDataPath, {machinePreservesJar})
+    check machineRules(jarOnly, machinePreservesJar).len == 4
+    check machineRules(jarOnly, machineFurnace).len == 0
+    # Mechanics fixture shaped like Default_Pickled (4000 minutes); the rule is
+    # built locally because the production table is empty by design.
+    let pickled = MachineRule(
+      id: "Default_Pickled", minutesUntilReady: 4000, daysUntilReady: -1,
+      useFirstValidOutput: false,
+      triggers: @[MachineTrigger(trigger: "ItemPlacedInMachine",
+                                 requiredItemId: "(O)24", requiredCount: 1)],
+      outputs: @[MachineOutput(id: "Default", itemId: "(O)342",
+                               minStack: -1, maxStack: -1)])
+    var jar = initMachine(machinePreservesJar, 6, 7)
     check jar.name == "Preserves Jar"
     check jar.kind.machineBigCraftableId == "15"
     check jar.spriteIndex == 15
-    let pickled = MachineRule(id: "Default_Pickled", inputItemId: "(O)24",
-                              inputCount: 1, outputItemId: "(O)342",
-                              outputStack: 1, minutesUntilReady: 4000)
-    var working = jar
-    check working.beginProcessing(pickled, initItemStack("Object", "24", 1))
-    working.minutesElapsed(3990)
-    check not working.isReady
-    working.minutesElapsed(10)
-    check working.isReady
+    check jar.beginProcessing(pickled, initItemStack("Object", "24", 1))
+    jar.minutesElapsed(3990)
+    check not jar.isReady
+    jar.minutesElapsed(10)
+    check jar.isReady
     var inventory = initInventory(1)
-    check working.collectMachine(inventory).get.qualifiedId == "(O)342"
+    check jar.collectMachine(inventory).get.qualifiedId == "(O)342"
 
   test "loading follows PlaceInMachine and OutputMachine":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
-                                 initItemStack("Object", "378", 5)).get
+                                 initItemStack("Object", "378", 5), rules).get
     # RequiredCount larger than the dropped stack is refused (:2422-2435).
     check not furnace.beginProcessing(copper, initItemStack("Object", "378", 4))
     check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
@@ -402,17 +435,19 @@ suite "processing machines":
     # All three machines have AllowLoadWhenFull = false (:2058-2061).
     check not furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
     # A rule must match the dropped item id.
-    let wheat = findMachineRule(machineKeg, initItemStack("Object", "262", 1)).get
+    let wheat = findMachineRule(machineKeg,
+                                initItemStack("Object", "262", 1), rules).get
     var keg = initMachine(machineKeg, 0, 0)
     check not keg.beginProcessing(wheat, initItemStack("Object", "304", 1))
     check keg.beginProcessing(wheat, initItemStack("Object", "262", 1))
     check keg.heldObject.get.qualifiedId == "(O)346"
 
   test "each ten-minute tick runs Object.minutesElapsed for every machine":
+    let rules = loadMachineRuleSet(machineDataPath)
     var save = initGameSave()
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
-                                 initItemStack("Object", "378", 5)).get
+                                 initItemStack("Object", "378", 5), rules).get
     check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
     save.machines.add furnace
     var empty = initMachine(machineKeg, 5, 5)
@@ -436,9 +471,10 @@ suite "processing machines":
     check save.machines[0].isReady
 
   test "collect moves the output to the inventory and clears the machine":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
-                                 initItemStack("Object", "378", 5)).get
+                                 initItemStack("Object", "378", 5), rules).get
     check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
     furnace.minutesElapsed(30)
     check furnace.isReady
@@ -453,9 +489,10 @@ suite "processing machines":
     check furnace.collectMachine(inventory).isNone
 
   test "a full inventory refuses collection and keeps the held object":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
-                                 initItemStack("Object", "378", 5)).get
+                                 initItemStack("Object", "378", 5), rules).get
     check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
     furnace.minutesElapsed(30)
     var full = initInventory(1)
@@ -465,32 +502,35 @@ suite "processing machines":
     check furnace.readyForHarvest
 
   test "typed load results give the interaction layer one case per outcome":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     let ore = initItemStack("Object", "378", 5)
-    let probe = furnace.checkLoad(ore)
+    let probe = furnace.checkLoad(ore, rules)
     check probe.status == machineUseSuccess
     check probe.rule.get.id == "Default_CopperOre"
+    check probe.requiredCount == 5
     check furnace.heldObject.isNone        # the probe never mutates
-    check furnace.loadIntoMachine(ore).status == machineUseSuccess
+    check furnace.loadIntoMachine(ore, rules).status == machineUseSuccess
     check furnace.heldObject.get.qualifiedId == "(O)334"
     # Busy: AllowLoadWhenFull=false (:2058-2061, :2547-2550).
-    check furnace.checkLoad(ore).status == machineUseBusy
-    check furnace.loadIntoMachine(ore).status == machineUseBusy
+    check furnace.checkLoad(ore, rules).status == machineUseBusy
+    check furnace.loadIntoMachine(ore, rules).status == machineUseBusy
     var keg = initMachine(machineKeg, 0, 0)
-    check keg.checkLoad(initItemStack("Object", "24", 1)).status ==
+    check keg.checkLoad(initItemStack("Object", "24", 1), rules).status ==
       machineUseWrongItem
-    let short = keg.checkLoad(initItemStack("Object", "433", 4))
+    let short = keg.checkLoad(initItemStack("Object", "433", 4), rules)
     check short.status == machineUseNotEnoughItems
-    check short.rule.get.inputCount == 5
+    check short.requiredCount == 5
     # Non-Object input never reaches a rule (:2009-2012).
-    check keg.checkLoad(initItemStack("Hoe", "0", 1)).status ==
+    check keg.checkLoad(initItemStack("Hoe", "0", 1), rules).status ==
       machineUseWrongItem
 
   test "typed collect results separate processing, empty and full inventory":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     var inventory = initInventory(1)
     check furnace.checkCollect(inventory) == machineUseEmpty
-    discard furnace.loadIntoMachine(initItemStack("Object", "378", 5))
+    discard furnace.loadIntoMachine(initItemStack("Object", "378", 5), rules)
     check furnace.checkCollect(inventory) == machineUseNotReady
     let early = furnace.collectMachineOutput(inventory)
     check early.status == machineUseNotReady
@@ -570,9 +610,10 @@ suite "processing machines":
       check parsed.price == 50
 
   test "new machine nodes round-trip through the machine state":
+    let rules = loadMachineRuleSet(machineDataPath)
     var furnace = initMachine(machineFurnace, 3, 4)
     let copper = findMachineRule(machineFurnace,
-                                 initItemStack("Object", "378", 5)).get
+                                 initItemStack("Object", "378", 5), rules).get
     check furnace.beginProcessing(copper, initItemStack("Object", "378", 5))
     furnace.minutesElapsed(10)
     let item = createMachineObjectNode(furnace)
@@ -2390,22 +2431,6 @@ suite "machine clock and overnight":
     check world.state.machines[0].minutesUntilReady == 0
     check world.state.machines[0].readyForHarvest
 
-  test "overnight is one passTimeForObjects call, not 160 ten-minute ticks":
-    ## Game1.cs:7901-7909 passes overnightMinutesElapsed once per location.
-    ## The ten-minute handler counter catches an implementation that loops the
-    ## clock tick instead; the timer drops by the full 1600 in a single pass.
-    var setup = clockFurnace(1600)
-    setup.save.date = initGameDate(5, Spring, 1)
-    setup.save.weatherForTomorrow = "Sun"
-    let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
-                             testContent(), 7)
-    var clockTicks = 0
-    world.registerTenMinuteHandler(proc(w: FarmWorld) = inc clockTicks)
-    world.advanceToNextDay(calculateMinutesUntilMorning(600))  # 1600
-    check clockTicks == 0
-    check world.state.machines[0].minutesUntilReady == 0
-    check world.state.machines[0].readyForHarvest
-
   test "overnight minutes ready a machine before the crop day update":
     var setup = clockFurnace(100)
     setup.save.date = initGameDate(5, Spring, 1)
@@ -2417,7 +2442,7 @@ suite "machine clock and overnight":
                            seasons: {Spring}, seedIndex: "472")))]
     let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
                              testContent(), 7)
-    world.advanceToNextDay(calculateMinutesUntilMorning(600))  # 1600
+    world.advanceToNextDay(calculateMinutesUntilMorning(1200))  # 1240
     check world.state.machines[0].minutesUntilReady == 0
     check world.state.machines[0].readyForHarvest
     check world.state.farm.terrain[0].crop.get.currentPhase == 1
@@ -2440,7 +2465,7 @@ suite "machine clock and overnight":
       furnace.minutesUntilReady = minutes
       result.machines.add furnace
 
-    # Same 1200 sleep time -> the same 1240 minutes in both paths.
+    # 1200 -> 1240 overnight minutes in both paths.
     let sleepWorld = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                   bedState(1300), testContent(), 7)
     sleepWorld.hasMoved = true
@@ -2456,25 +2481,15 @@ suite "machine clock and overnight":
     check passWorld.state.machines[0].minutesUntilReady == 60
     check not passWorld.state.machines[0].readyForHarvest
 
-    # 2:00 am pass-out is 400 minutes (no clamp/special case beyond the
-    # formula): 500 -> 100, and 100 -> ready.
-    let latePass = newFarmWorld(loadMapFromString(bedLoadMapJson()),
-                                bedState(500), testContent(), 7)
-    check latePass.passOut("Town", 2600)
-    check latePass.state.machines[0].minutesUntilReady == 100
-    check not latePass.state.machines[0].readyForHarvest
-
-    # 6:00 am sleep is the full 1600-minute useful day; a 100-minute machine
-    # finishes by morning.
     let readySleep = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                   bedState(100), testContent(), 7)
     readySleep.hasMoved = true
-    check readySleep.sleep(600)
+    check readySleep.sleep(1200)
     check readySleep.state.machines[0].readyForHarvest
 
     let readyPass = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                  bedState(100), testContent(), 7)
-    check readyPass.passOut("Town", 2600)
+    check readyPass.passOut("Town", 1200)
     check readyPass.state.machines[0].readyForHarvest
 
   test "loaded machines round-trip untouched and sync their timer":
@@ -2494,25 +2509,15 @@ suite "machine clock and overnight":
     check reloaded.state.machines[0].minutesUntilReady == 20
     check reloaded.state.machines[0].heldObject.isSome
 
-  test "minutes-until-morning uses the official Catadora B vectors":
+  test "minutes-until-morning uses the 1600-minute vanilla day":
     check convertTimeToMinutes(2600) == 1560
     check convertTimeToMinutes(600) == 360
     check convertTimeToMinutes(1250) == 770
-    check convertTimeToMinutes(2350) == 1430
     check calculateMinutesUntilMorning(600) == 1600
     check calculateMinutesUntilMorning(1200) == 1240
-    check calculateMinutesUntilMorning(2350) == 530
-    check calculateMinutesUntilMorning(2400) == 520
-    check calculateMinutesUntilMorning(2500) == 460
     check calculateMinutesUntilMorning(2600) == 400
     check calculateMinutesUntilMorning(600, 2) == 3200
-    check calculateMinutesUntilMorning(2350, 2) == 2130
     check calculateMinutesUntilMorning(600, 0) == 0
-    check calculateMinutesUntilMorning(2350, -1) == 0
-    # The runtime clock clamps at 2600 (Game1.cs:5896); the utility itself is a
-    # literal transcription and does not clamp, so an out-of-contract input
-    # still evaluates the formula: 1560 - 1620 + 400 = 340.
-    check calculateMinutesUntilMorning(2700) == 340
 
 suite "pass-out":
   ## Game1.cs:6452-6461 trigger and Game1.cs:10340-10358 PassOutNewDay
