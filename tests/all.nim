@@ -2571,6 +2571,22 @@ suite "machine clock and overnight":
     check world.state.machines[0].minutesUntilReady == 0
     check world.state.machines[0].readyForHarvest
 
+  test "overnight is one passTimeForObjects call, not 160 ten-minute ticks":
+    ## Game1.cs:7901-7909 passes overnightMinutesElapsed once per location.
+    ## The ten-minute handler counter catches an implementation that loops the
+    ## clock tick instead; the timer drops by the full 1600 in a single pass.
+    var setup = clockFurnace(1600)
+    setup.save.date = initGameDate(5, Spring, 1)
+    setup.save.weatherForTomorrow = "Sun"
+    let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
+                             testContent(), 7)
+    var clockTicks = 0
+    world.registerTenMinuteHandler(proc(w: FarmWorld) = inc clockTicks)
+    world.advanceToNextDay(calculateMinutesUntilMorning(600))  # 1600
+    check clockTicks == 0
+    check world.state.machines[0].minutesUntilReady == 0
+    check world.state.machines[0].readyForHarvest
+
   test "overnight minutes ready a machine before the crop day update":
     var setup = clockFurnace(100)
     setup.save.date = initGameDate(5, Spring, 1)
@@ -2582,7 +2598,7 @@ suite "machine clock and overnight":
                            seasons: {Spring}, seedIndex: "472")))]
     let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
                              testContent(), 7)
-    world.advanceToNextDay(calculateMinutesUntilMorning(1200))  # 1240
+    world.advanceToNextDay(calculateMinutesUntilMorning(600))  # 1600
     check world.state.machines[0].minutesUntilReady == 0
     check world.state.machines[0].readyForHarvest
     check world.state.farm.terrain[0].crop.get.currentPhase == 1
@@ -2605,7 +2621,7 @@ suite "machine clock and overnight":
       furnace.minutesUntilReady = minutes
       result.machines.add furnace
 
-    # 1200 -> 1240 overnight minutes in both paths.
+    # Same 1200 sleep time -> the same 1240 minutes in both paths.
     let sleepWorld = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                   bedState(1300), testContent(), 7)
     sleepWorld.hasMoved = true
@@ -2621,15 +2637,25 @@ suite "machine clock and overnight":
     check passWorld.state.machines[0].minutesUntilReady == 60
     check not passWorld.state.machines[0].readyForHarvest
 
+    # 2:00 am pass-out is 400 minutes (no clamp/special case beyond the
+    # formula): 500 -> 100, and 100 -> ready.
+    let latePass = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                                bedState(500), testContent(), 7)
+    check latePass.passOut("Town", 2600)
+    check latePass.state.machines[0].minutesUntilReady == 100
+    check not latePass.state.machines[0].readyForHarvest
+
+    # 6:00 am sleep is the full 1600-minute useful day; a 100-minute machine
+    # finishes by morning.
     let readySleep = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                   bedState(100), testContent(), 7)
     readySleep.hasMoved = true
-    check readySleep.sleep(1200)
+    check readySleep.sleep(600)
     check readySleep.state.machines[0].readyForHarvest
 
     let readyPass = newFarmWorld(loadMapFromString(bedLoadMapJson()),
                                  bedState(100), testContent(), 7)
-    check readyPass.passOut("Town", 1200)
+    check readyPass.passOut("Town", 2600)
     check readyPass.state.machines[0].readyForHarvest
 
   test "loaded machines round-trip untouched and sync their timer":
@@ -2649,15 +2675,25 @@ suite "machine clock and overnight":
     check reloaded.state.machines[0].minutesUntilReady == 20
     check reloaded.state.machines[0].heldObject.isSome
 
-  test "minutes-until-morning uses the 1600-minute vanilla day":
+  test "minutes-until-morning uses the official Catadora B vectors":
     check convertTimeToMinutes(2600) == 1560
     check convertTimeToMinutes(600) == 360
     check convertTimeToMinutes(1250) == 770
+    check convertTimeToMinutes(2350) == 1430
     check calculateMinutesUntilMorning(600) == 1600
     check calculateMinutesUntilMorning(1200) == 1240
+    check calculateMinutesUntilMorning(2350) == 530
+    check calculateMinutesUntilMorning(2400) == 520
+    check calculateMinutesUntilMorning(2500) == 460
     check calculateMinutesUntilMorning(2600) == 400
     check calculateMinutesUntilMorning(600, 2) == 3200
+    check calculateMinutesUntilMorning(2350, 2) == 2130
     check calculateMinutesUntilMorning(600, 0) == 0
+    check calculateMinutesUntilMorning(2350, -1) == 0
+    # The runtime clock clamps at 2600 (Game1.cs:5896); the utility itself is a
+    # literal transcription and does not clamp, so an out-of-contract input
+    # still evaluates the formula: 1560 - 1620 + 400 = 340.
+    check calculateMinutesUntilMorning(2700) == 340
 
 suite "pass-out":
   ## Game1.cs:6452-6461 trigger and Game1.cs:10340-10358 PassOutNewDay
