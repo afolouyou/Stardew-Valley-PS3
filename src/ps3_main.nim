@@ -10,7 +10,7 @@ import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, shipping_summary, shop_helpers, sleep_prompt]
+import stardew_ps3/ui/[dialogue, hud, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
 
 type
   LocationKind = enum
@@ -2026,6 +2026,55 @@ proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint): cint =
                      clockX + 68 + digit.xOffset, clockY + 196,
                      moneyDigitSrc(digit.digit), 0x800000'u32, 255)
 
+proc emitStaminaBar(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Horizontal adaptation of Game1.drawHUD's stamina bar (Game1.cs:14497-14531)
+  ## with the single-player red-to-green colour (Utility.cs:5113-5116) and the
+  ## exhausted marker gated at stamina <= 0 (Farmer.cs:6861-6875). The 16px bar
+  ## and 12px marker stay legible at 640x480.
+  result = count
+  let stamina = gWorld.state.farmer.stamina
+  let maxStamina = gWorld.state.farmer.maxStamina
+  if not staminaVisible(stamina, maxStamina):
+    return
+  let barW = min(360, max(160, gScreenWidth - 120))
+  let barH = 16
+  let barX = (gScreenWidth - barW) div 2
+  # render/scene.drawHotbar puts 56px slots at screenH - 70 with a 10px outset;
+  # leave 8px between that chrome and this bar.
+  let barY = gScreenHeight - 70 - 10 - barH - 8
+  let fraction = staminaFraction(stamina, maxStamina)
+  let exhausted = staminaExhausted(stamina)
+  let border = if exhausted: 0xFFFF4040'u32 else: 0xFFC8A060'u32
+  result = uiBlend(commands, result, maxCommands, cint(barX), cint(barY),
+                   cint(barW), cint(barH), 0xC0201810'u32)
+  # 2px border so the bar survives a 640x480 output.
+  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
+                  cint(barW), cint(2), border)
+  result = uiFill(commands, result, maxCommands, cint(barX),
+                  cint(barY + barH - 2), cint(barW), cint(2), border)
+  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
+                  cint(2), cint(barH), border)
+  result = uiFill(commands, result, maxCommands, cint(barX + barW - 2),
+                  cint(barY), cint(2), cint(barH), border)
+  let color = staminaColor(fraction)
+  let fillW = max(if exhausted: 3 else: 0,
+                  int(float(barW - 4) * fraction))
+  if fillW > 0:
+    result = uiBlend(commands, result, maxCommands, cint(barX + 2),
+                     cint(barY + 2), cint(fillW), cint(barH - 4),
+                     0xFF000000'u32 or (uint32(color.r) shl 16) or
+                       (uint32(color.g) shl 8) or uint32(color.b))
+  if exhausted:
+    let label = "EXHAUSTED"
+    let labelW = int(uiTextWidth(label.cstring, cint(1)))
+    let labelX = barX + (barW - labelW) div 2
+    let labelY = barY - 14
+    result = uiText(commands, result, maxCommands, cint(labelX + 1),
+                    cint(labelY + 1), label.cstring, cint(1),
+                    0xC0000000'u32)
+    result = uiText(commands, result, maxCommands, cint(labelX),
+                    cint(labelY), label.cstring, cint(1), 0xFFFF6060'u32)
+
 proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   result = count
   # Rebuild the cached clock only when one of its inputs changes, then replay
@@ -2079,6 +2128,8 @@ proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     result = uiText(commands, result, maxCommands, 24, 194,
                     "Select/L2 + arrows, X/V".cstring, 1,
                     0xFFC0C0C0'u32)
+
+  result = emitStaminaBar(commands, result, maxCommands)
 
   let notice =
     if gStatus.len > 0: gStatus
