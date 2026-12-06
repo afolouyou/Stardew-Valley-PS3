@@ -162,7 +162,8 @@ proc basePrompt(ctx: MachineUxContext): string =
       result = MachineConfirmButton & ": load " &
         quantityLabel(loadQuantity(ctx), itemLabel(ctx.held.get))
 
-proc machineUxPrompt*(state: MachineUxState, ctx: MachineUxContext): string =  ## The single line to draw for the current state and world snapshot.
+proc machineUxPrompt*(state: MachineUxState, ctx: MachineUxContext): string =
+  ## The single line to draw for the current state and world snapshot.
   ## Priority: confirmation modal, then a live refusal notice, then the
   ## contextual affordance. The notice is a HUD toast in vanilla and never
   ## blocks play, so it only hides the base line while it lasts
