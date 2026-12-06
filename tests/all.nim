@@ -4633,3 +4633,14 @@ suite "machine feedback state":
     let frame = machineFrame(machine, 100, data)
     check frame.spriteIndex == 21
     check frame.offset == 1
+
+  test "the drawing module spells no button itself":
+    ## Prompt footers come from the shared catalog (ui/ux_hints); a machine
+    ## label must never grow its own pad literal.
+    let here = parentDir(parentDir(currentSourcePath()))
+    let repoRoot =
+      if fileExists(here / "src" / "ps3_main.nim"): here
+      else: getCurrentDir()
+    let source = readFile(repoRoot / "src" / "stardew_ps3/ui" / "machine_ui.nim")
+    for marker in ["Cross", "Circle", "L1", "R1", "L2", "Select", "D-pad"]:
+      check marker notin source

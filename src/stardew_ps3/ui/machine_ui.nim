@@ -12,6 +12,10 @@
 ## wobbles (Object.cs:5605-5615, :5271-5299). The label/status strings here are
 ## port-side presentation for the same state, while the sprite frame choice is
 ## the vanilla one (Object.cs:5505-5522).
+##
+## This module draws no button hint. The prompt footer belongs to the shared pad
+## catalog (ui/ux_hints), so if a label ever needs one it must be taken from
+## `hintText`/`flowHintText` there instead of a literal here.
 
 import std/options
 
