@@ -19,8 +19,9 @@
 ## machine kinds this slice implements are parsed by default (Furnace "(BC)13"
 ## and Keg "(BC)12"); the Preserves Jar is deliberately left empty for the next
 ## slice, see parseMachineRuleSet. Row-level behaviour flags
-## (ShowNextIndexWhileWorking/ShowNextIndexWhenReady/AllowLoadWhenFull) are
-## parsed into MachineRuleSet.flags with false defaults when absent.
+## (ShowNextIndexWhileWorking/ShowNextIndexWhenReady/AllowLoadWhenFull/
+## OnlyCompleteOvernight) are parsed into MachineRuleSet.flags with false
+## defaults when absent.
 ##
 ## Placement sprites/flags come from Data/BigCraftables rows "12" and "13"
 ## (name, price 50, SpriteIndex equal to the id, Fragility 0,
@@ -80,6 +81,7 @@ type
     showNextIndexWhileWorking*: bool  ## MachineData.ShowNextIndexWhileWorking
     showNextIndexWhenReady*: bool     ## MachineData.ShowNextIndexWhenReady
     allowLoadWhenFull*: bool          ## MachineData.AllowLoadWhenFull
+    onlyCompleteOvernight*: bool      ## MachineData.OnlyCompleteOvernight
 
   MachineRuleSet* = object
     ## Rules per machine kind, loaded from Data/Machines. Empty when the dump
@@ -283,7 +285,8 @@ proc parseMachineRuleSet*(root: JsonNode,
     result.flags[kind] = MachineFlags(
       showNextIndexWhileWorking: jsonBool(row, "showNextIndexWhileWorking"),
       showNextIndexWhenReady: jsonBool(row, "showNextIndexWhenReady"),
-      allowLoadWhenFull: jsonBool(row, "allowLoadWhenFull")
+      allowLoadWhenFull: jsonBool(row, "allowLoadWhenFull"),
+      onlyCompleteOvernight: jsonBool(row, "onlyCompleteOvernight")
     )
     if not row.hasKey("outputRules") or
        row["outputRules"].kind != JArray:

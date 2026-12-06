@@ -338,7 +338,7 @@ suite "processing machines":
   ## Real Data/Machines rows, trimmed to the ones these tests assert on.
   const machineRulesJson = """{
     "(BC)13": {"showNextIndexWhileWorking":true,"showNextIndexWhenReady":false,
-     "allowLoadWhenFull":false,"outputRules": [
+     "allowLoadWhenFull":false,"onlyCompleteOvernight":false,"outputRules": [
       {"id":"Default_CopperOre","minutesUntilReady":30,"daysUntilReady":-1,
        "useFirstValidOutput":false,
        "triggers":[{"id":"ItemPlacedInMachine","trigger":"ItemPlacedInMachine",
@@ -406,7 +406,7 @@ suite "processing machines":
 
   ## Synthetic row proving daysUntilReady is stored raw and stays inert until
   ## the clock owner converts it (Object.cs:2576-2578).
-  const daysRuleJson = """{"(BC)13": {"outputRules": [
+  const daysRuleJson = """{"(BC)13": {"onlyCompleteOvernight":true,"outputRules": [
     {"id":"Test_TwoDays","minutesUntilReady":-1,"daysUntilReady":2,
      "useFirstValidOutput":false,
      "triggers":[{"trigger":"ItemPlacedInMachine",
@@ -452,16 +452,22 @@ suite "processing machines":
     check rules.flags[machineFurnace].showNextIndexWhileWorking
     check not rules.flags[machineFurnace].showNextIndexWhenReady
     check not rules.flags[machineFurnace].allowLoadWhenFull
+    check not rules.flags[machineFurnace].onlyCompleteOvernight
     # Keg row omits every flag: absent means false, not inherited/guessed.
     check not rules.flags[machineKeg].showNextIndexWhileWorking
     check not rules.flags[machineKeg].showNextIndexWhenReady
     check not rules.flags[machineKeg].allowLoadWhenFull
+    check not rules.flags[machineKeg].onlyCompleteOvernight
     # Jar row (asked for explicitly) flips the other two.
     let jarOnly = parseMachineRuleSet(parseJson(jarRulesJson),
                                       {machinePreservesJar})
     check not jarOnly.flags[machinePreservesJar].showNextIndexWhileWorking
     check jarOnly.flags[machinePreservesJar].showNextIndexWhenReady
     check jarOnly.flags[machinePreservesJar].allowLoadWhenFull
+    check not jarOnly.flags[machinePreservesJar].onlyCompleteOvernight
+    # True onlyCompleteOvernight survives from a row that sets it.
+    let daysRules = parseMachineRuleSet(parseJson(daysRuleJson))
+    check daysRules.flags[machineFurnace].onlyCompleteOvernight
 
   test "parser keeps tag/condition and DaysUntilReady rows inert":
     let rules = fixtureRules()
@@ -546,7 +552,9 @@ suite "processing machines":
       # working, Keg does not; neither shows a ready-next cell.
       check rules.flags[machineFurnace].showNextIndexWhileWorking
       check not rules.flags[machineFurnace].showNextIndexWhenReady
+      check not rules.flags[machineFurnace].onlyCompleteOvernight
       check not rules.flags[machineKeg].showNextIndexWhileWorking
+      check not rules.flags[machineKeg].onlyCompleteOvernight
       let jarOnly = loadMachineRuleSet(path, {machinePreservesJar})
       check machineRules(jarOnly, machinePreservesJar).len == 4
 
