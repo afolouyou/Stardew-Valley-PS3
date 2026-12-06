@@ -8,6 +8,7 @@
 import std/[algorithm, options, strutils]
 import ../content/map
 import ../sim/[crops, model, world]
+import ../ui/machine_ui
 import ./[appearance, texture]
 
 type
@@ -360,19 +361,6 @@ proc objectSourceRect(sheetIndex: string): Option[IconRect] =
   except ValueError:
     none(IconRect)
 
-proc machineSourceRect*(spriteIndex, offset, texW: int):
-    tuple[x, y, w, h: int] =
-  ## Object.getSourceRectForBigCraftable (Object.cs:1087-1090): 16x32 cells,
-  ## `index % (texture.Width / 16)` columns, `index * 16 / width * 32` rows.
-  ## `offset` is added to the SpriteIndex exactly like ParsedItemData.
-  ## GetSourceRect(offset, ParentSheetIndex), so the base and next frames share
-  ## this mapping. A missing/short sheet yields an empty rect.
-  if texW < 16:
-    return (0, 0, 0, 0)
-  let columns = texW div 16
-  let index = max(0, spriteIndex + offset)
-  ((index mod columns) * 16, (index div columns) * 32, 16, 32)
-
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
@@ -555,13 +543,18 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let machine = machines[entry.machineIndex]
       let texW = view.bank[view.craftablesSlot].width
       let texH = view.bank[view.craftablesSlot].height
-      let src = machineSourceRect(machine.spriteIndex, machine.offset, texW)
-      if src.w == 16 and src.x + src.w <= texW and src.y + src.h <= texH:
+      # machine_ui owns the big-craftable cell rule; scene only supplies the
+      # sheet width and draws the returned 16x32 cell at 4x.
+      let frame = MachineFrame(spriteIndex: machine.spriteIndex,
+                               offset: machine.offset)
+      let (srcX, srcY) = machineSourceRect(frame, texW)
+      if srcX + BigCraftableCellWidth <= texW and
+         srcY + BigCraftableCellHeight <= texH:
         view.addSprite(view.craftablesSlot,
                        machine.tileX * 64 - camX,
                        machine.tileY * 64 - 64 - camY,
-                       64, 128, src.x, src.y, src.w, src.h,
-                       flipX = machine.flipX)
+                       64, 128, srcX, srcY, BigCraftableCellWidth,
+                       BigCraftableCellHeight, flipX = machine.flipX)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
