@@ -44,6 +44,10 @@ type
     # object (chests, machines, forage) stays in the DOM untouched.
     objectsNode: XmlNode
     objectNodes: Table[(int, int), XmlNode]
+    # Farm machines (Furnace/Keg/Preserves Jar): typed MachineState plus the
+    # original <value><Object> node so sync edits only owned fields and keeps
+    # unknown machine/held-item XML. Tile-keyed like objectNodes.
+    machineNodes: Table[(int, int), XmlNode]
     nextUid: int
     itemNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
@@ -202,6 +206,16 @@ proc loadFarmObjects(save: SaveDocument) =
                            parseIntOr(childNamed(valueTile, "X"), 0))
     let tileY = parseIntOr(childNamed(keyTile, "Y"),
                            parseIntOr(childNamed(valueTile, "Y"), 0))
+    # Machines are plain Objects with bigCraftable=true; type them before the
+    # litter category filter so their <Object> node can be synced in place.
+    let machine = parseMachineObject(objectNode, tileX, tileY)
+    if machine.isSome:
+      save.state.machines.add machine.get
+      save.machineNodes[(tileX, tileY)] = objectNode
+      # Litter must not spawn over a placed machine; the existing unmodelled-
+      # object skip is the right guard until machines get their own collision.
+      save.state.farm.otherObjectTiles.incl (tileX, tileY)
+      continue
     if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
       save.state.farm.otherObjectTiles.incl (tileX, tileY)
       continue
@@ -814,10 +828,10 @@ proc syncFarmObjects(save: SaveDocument) =
   if save.farmNode.isNil:
     return
   if save.objectsNode.isNil:
-    if save.state.farm.objects.len == 0:
+    if save.state.farm.objects.len == 0 and save.state.machines.len == 0:
       return
-    # A brand-new Farm spawned Paths litter into typed state before any save
-    # existed; materialise the <objects> node on first write.
+    # A brand-new Farm spawned Paths litter or machines into typed state before
+    # any save existed; materialise the <objects> node on first write.
     save.objectsNode = newElement("objects")
     save.farmNode.add save.objectsNode
   var live: Table[(int, int), MapObjectState]
@@ -903,6 +917,19 @@ proc syncFarmObjects(save: SaveDocument) =
       save.objectsNode.delete(litterSlots[i])
     for i, tile in stateOrder:
       save.objectsNode.insert(save.objectNodes[tile], litterSlots[i])
+  # Typed machines are authoritative for the fields the machine model owns.
+  # Loaded nodes are edited in place (unknown fields survive); a machine that
+  # has no node yet gains the full <item> shape.
+  for machine in save.state.machines:
+    let tile = (machine.tileX, machine.tileY)
+    if save.machineNodes.hasKey(tile):
+      syncMachineObject(save.machineNodes[tile], machine)
+    else:
+      let created = createMachineObjectNode(machine)
+      save.objectsNode.add created
+      let valueNode = firstValueElement(created)
+      if not valueNode.isNil:
+        save.machineNodes[tile] = valueNode
 
 proc syncTerrainFeatures(save: SaveDocument) =
   ## Typed state is authoritative for HoeDirt. Overnight weeds can destroy a
