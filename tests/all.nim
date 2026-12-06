@@ -5380,23 +5380,36 @@ suite "machine interaction flow":
     check wrongItem.notice == "No Copper Ore left"  # identity check comes first
 
   test "every MachineUseStatus maps to exactly one text":
-    let furnace = emptyFurnace()
-    check ux_machine.machineUseText(machineUseSuccess, furnace) == ""
-    check ux_machine.machineUseText(machineUseBusy, furnace) ==
-      "It's still working"
-    check ux_machine.machineUseText(machineUseWrongItem, furnace) ==
+    ## machineStatusNotice is the pure mapping ps3_main will call; one branch
+    ## per enum case, no invented case.
+    check machineStatusNotice(machineUseSuccess) == ""
+    check machineStatusNotice(machineUseBusy) == "It's still working"
+    check machineStatusNotice(machineUseWrongItem) ==
+      "That can't go in the machine"
+    check machineStatusNotice(machineUseWrongItem, machineName = "Furnace") ==
       "That can't go in the Furnace"
+    check machineStatusNotice(machineUseWrongItem, machineName = "Furnace",
+      invalidMessage = "The Furnace only takes ore") ==
+      "The Furnace only takes ore"
+    check machineStatusNotice(machineUseNotEnoughItems, requiredCount = 5,
+      itemName = "Copper Ore") == "Need 5 Copper Ore"
+    check machineStatusNotice(machineUseNotEnoughItems) == "Need 1"
+    check machineStatusNotice(machineUseNotReady) == ""
+    check machineStatusNotice(machineUseEmpty) == ""
+    check machineStatusNotice(machineUseInventoryFull) == "Inventory full"
+
+    # The flow's convenience overload fills the machine name from the state and
+    # must agree with the pure mapping.
+    let furnace = emptyFurnace()
+    for status in MachineUseStatus:
+      check ux_machine.machineUseText(status, furnace,
+        invalidMessage = "", itemName = "", requiredCount = 0) ==
+        machineStatusNotice(status, machineName = "Furnace")
     check ux_machine.machineUseText(machineUseWrongItem, furnace,
       invalidMessage = "The Furnace only takes ore") ==
       "The Furnace only takes ore"
     check ux_machine.machineUseText(machineUseNotEnoughItems, furnace,
       itemName = "Copper Ore", requiredCount = 5) == "Need 5 Copper Ore"
-    check ux_machine.machineUseText(machineUseNotEnoughItems, furnace) ==
-      "Need 1"
-    check ux_machine.machineUseText(machineUseNotReady, furnace) == ""
-    check ux_machine.machineUseText(machineUseEmpty, furnace) == ""
-    check ux_machine.machineUseText(machineUseInventoryFull, furnace) ==
-      "Inventory full"
 
   test "a working machine reports progress without asking for input":
     ## Object.minutesElapsed is the only progress driver (Object.cs:4936-4981);

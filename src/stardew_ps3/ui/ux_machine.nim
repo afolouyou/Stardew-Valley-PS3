@@ -141,17 +141,20 @@ proc machinePhase*(ctx: MachineUxContext): MachinePhase =
 proc quantityLabel(quantity: int, itemName: string): string =
   if quantity > 1: $quantity & " " & itemName else: itemName
 
-proc machineUseText*(status: MachineUseStatus, machine: MachineState,
-                     invalidMessage = "", itemName = "",
-                     requiredCount = 0): string =
-  ## One branch per MachineUseStatus, the single place the flow turns a typed
-  ## sim outcome into player-facing text:
+proc machineStatusNotice*(status: MachineUseStatus, requiredCount = 0,
+                          itemName = "", invalidMessage = "",
+                          machineName = ""): string =
+  ## Pure one-status-one-message mapping for the typed sim outcomes
+  ## (sim/machines.nim:78-88). This is the single place the port turns a
+  ## MachineUseStatus into player-facing text, so ps3_main never grows its own
+  ## string table:
   ##   success         -> "" (the caller composes "collect <item>")
-  ##   busy            -> "It's still working"
-  ##   wrongItem       -> MachineData.InvalidItemMessage, else a neutral refusal
-  ##   notEnoughItems  -> "Need N <item>"
-  ##   notReady/empty  -> "" (vanilla shows no message, just no action)
-  ##   inventoryFull   -> "Inventory full"
+  ##   busy            -> "It's still working" (Object.cs:2058-2061)
+  ##   wrongItem       -> MachineData.InvalidItemMessage when the caller passes
+  ##                      it (Object.cs:2464-2468), else a neutral refusal
+  ##   notEnoughItems  -> "Need N <item>" from RequiredCount (Object.cs:2488)
+  ##   notReady/empty  -> "" (visual states, not errors; Object.cs:4669-4682)
+  ##   inventoryFull   -> "Inventory full" (Object.cs:4629-4633)
   case status
   of machineUseSuccess:
     ""
@@ -159,7 +162,8 @@ proc machineUseText*(status: MachineUseStatus, machine: MachineState,
     "It's still working"
   of machineUseWrongItem:
     if invalidMessage.len > 0: invalidMessage
-    else: "That can't go in the " & displayName(machine)
+    else: "That can't go in the " &
+      (if machineName.len > 0: machineName else: "machine")
   of machineUseNotEnoughItems:
     let count = max(1, requiredCount)
     "Need " & $count &
@@ -168,6 +172,16 @@ proc machineUseText*(status: MachineUseStatus, machine: MachineState,
     ""
   of machineUseInventoryFull:
     MachineInventoryFullMessage
+
+proc machineUseText*(status: MachineUseStatus, machine: MachineState,
+                     invalidMessage = "", itemName = "",
+                     requiredCount = 0): string =
+  ## Convenience for the flow, which already holds the machine state: same
+  ## mapping as machineStatusNotice, with the machine name filled in for the
+  ## neutral wrong-item refusal.
+  machineStatusNotice(status, requiredCount = requiredCount,
+                      itemName = itemName, invalidMessage = invalidMessage,
+                      machineName = displayName(machine))
 
 proc loadProbe(ctx: MachineUxContext): MachineLoadResult =
   ## Non-mutating probe of the held item, or a busy result when there is none
