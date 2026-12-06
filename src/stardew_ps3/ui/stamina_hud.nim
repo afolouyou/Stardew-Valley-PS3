@@ -2,18 +2,20 @@
 ##
 ## Vanilla paints the stamina bar from the stamina/maxStamina ratio and colours
 ## it with Utility.getRedToGreenLerpColor (Game1.cs:14497-14531, colour call at
-## :14520; Utility.cs:5113-5116). The exhausted marker is gated on
-## player.exhausted (Game1.cs:14526-14530), which Farmer.checkForExhaustion sets
-## whenever stamina <= 0 (Farmer.cs:6861-6875). This port draws a horizontal
-## bar above the hotbar and hides it while stamina is full, per the Week 3 HUD
-## slice.
+## :14520; Utility.cs:5113-5116). drawHUD draws the bar unconditionally, so a
+## full bar is visible at fraction 1.0 (green) rather than hidden. The exhausted
+## marker is gated on player.exhausted (Game1.cs:14526-14530), which
+## Farmer.checkForExhaustion sets whenever stamina <= 0 (Farmer.cs:6861-6875).
+## This port draws a horizontal bar above the hotbar.
 
 type
   StaminaRgb* = tuple[r, g, b: int]
 
 proc staminaVisible*(stamina, maxStamina: int): bool =
-  ## The bar is feedback for spent stamina, so it disappears at full.
-  maxStamina > 0 and stamina < maxStamina
+  ## Game1.drawHUD:14497-14531 is unconditional. The bar is only skipped when
+  ## the save has no stamina capacity to normalize against. `stamina` stays in
+  ## the signature so the caller's gate and tests read like the ratio policy.
+  maxStamina > 0
 
 proc staminaFraction*(stamina, maxStamina: int): float =
   ## Ratio used by the vanilla colour lerp, clamped so exhausted values

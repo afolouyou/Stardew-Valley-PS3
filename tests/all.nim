@@ -4375,9 +4375,12 @@ suite "shipping summary modal":
     check state.page == 1
 
 suite "stamina HUD policy":
-  test "full stamina hides the bar":
-    check not staminaVisible(100, 100)
+  test "the bar stays visible at full stamina":
+    ## Game1.drawHUD:14497-14531 draws it unconditionally; matching that is the
+    ## whole point of this correction.
+    check staminaVisible(100, 100)
     check staminaVisible(99, 100)
+    check staminaVisible(150, 100)
     check not staminaVisible(0, 0)
 
   test "fraction clamps at the exhaustion floor and max":
