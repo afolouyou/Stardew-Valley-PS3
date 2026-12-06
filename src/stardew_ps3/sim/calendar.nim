@@ -97,7 +97,9 @@ proc convertTimeToMinutes*(timeOfDay: int): int =
 proc calculateMinutesUntilMorning*(timeOfDay, daysElapsed = 1): int =
   ## Utility.CalculateMinutesUntilMorning (Utility.cs:2584-2601), used by
   ## Object.minutesElapsed for DaysUntilReady outputs. The useful day is 1600
-  ## minutes (26 hours - 6am to 6am), not 1200/1440.
+  ## minutes (26 hours - 6am to 6am), not 1200/1440. This is a literal
+  ## transcription with no clamp: Game1's clock already caps timeOfDay at 2600
+  ## (Game1.cs:5896), so out-of-contract inputs still evaluate the formula.
   if daysElapsed < 1:
     return 0
   convertTimeToMinutes(2600) - convertTimeToMinutes(timeOfDay) + 400 +
