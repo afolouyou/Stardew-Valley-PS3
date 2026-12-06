@@ -226,12 +226,44 @@ o cenário determinístico reproduz o mesmo resultado.
 
 ## Semana 4 — máquinas de processamento
 
-**Status:** em andamento.
+**Status:** entregue no host; gate de device parcial (ver abaixo).
 
 **Recorte escolhido:** Furnace, Keg e Preserves Jar, em três etapas — modelo e
 persistência, depois UI/UX, depois integração no console. Justificativa: valor
 econômico imediato depois de crops e shipping, e reaproveita inventário, save,
 calendário e HUD que já existem.
+
+**Entregue**
+
+- modelo e persistência: `sim/machines.nim`, `sim/model.nim`, `save_farm.nim` e
+  `save_xml.nim` carregam/sincronizam o `<Object>` da Farm preservando o DOM;
+- tempo: tick de 10 minutos por step de relógio e uma única passagem noturna
+  (`calculateMinutesUntilMorning`, 1600 min de dia útil; 2:00 → 400) antes do
+  day update, igual para sono e pass-out;
+- dados: `tools/assetdump` emite `data/machines.json` (regras, triggers,
+  outputs) e as flags por máquina; `content/machines.nim` lê o arquivo e
+  `sim/machines.nim` só parseia `JsonNode`;
+- UI/UX: `ui/machine_ui.nim` (fase, progresso, ETA, frame e source rect 16x32),
+  `ui/machine_adapter.nim`, `ui/ux_machine.nim` (fluxo tipado, probes puros,
+  `machineStatusNotice`) e o desenho/interação no `ps3_main` (slot 10 da folha
+  Craftables, frame de trabalho por flag, coleta e carga via inventário);
+- testes host: 314 verdes, incluindo checkout limpo sem assets além dos JSONs
+  versionados.
+
+**Limites conhecidos**
+
+- Preserves Jar: mecânica pronta, mas a tabela de produção fica vazia — os
+  triggers usam tags derivadas de `Category` e saídas `FLAVORED_ITEM`
+  (preserve, `preservedParentSheetIndex`, preço/cor), que exigem o pipeline de
+  preserve ainda não implementado. Furnace e Keg são data-driven e completos.
+- O sim ainda não grava `showNextIndex` a partir das flags `Data/Machines`; o
+  renderer compensa lendo as flags, então a tela acerta, mas um save escrito no
+  meio do trabalho difere do XML da vanilla.
+- Gate de device: o build sobe, renderiza a Farm a 60 FPS e não trava, mas a
+  confirmação manual de tique/coleta não foi concluída nesta rodada — o
+  teclado sintético não chegou ao RPCS3 na sessão de teste. A fixture
+  (Furnace pré-carregado na frente do spawn) está descrita no histórico e pode
+  ser recriada com `tools/qa`/script de injeção.
 
 Frentes com dono de arquivo explícito para não colidir:
 
