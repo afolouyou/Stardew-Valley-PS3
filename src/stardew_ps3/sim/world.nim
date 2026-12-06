@@ -87,18 +87,19 @@ proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
 proc canSleep*(world: FarmWorld): bool =
   interaction.canSleep(world)
 
-proc sleep*(world: FarmWorld): bool =
-  interaction.sleep(world)
+proc sleep*(world: FarmWorld, timeWentToSleep = -1): bool =
+  interaction.sleep(world, timeWentToSleep)
 
-proc passOut*(world: FarmWorld, locationName: string): bool =
-  interaction.passOut(world, locationName)
+proc passOut*(world: FarmWorld, locationName: string,
+              timeWentToSleep = -1): bool =
+  interaction.passOut(world, locationName, timeWentToSleep)
 
 proc wakePositionForLastSleep*(world: FarmWorld):
     Option[tuple[x, y, facing: int]] =
   interaction.wakePositionForLastSleep(world)
 
-proc advanceToNextDay*(world: FarmWorld) =
-  interaction.advanceToNextDay(world)
+proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
+  interaction.advanceToNextDay(world, minutesUntilMorning)
 
 # --- WorldEvents skeleton -----------------------------------------------------
 # Minimal registration surface for the 10-minute clock, day start/end, and

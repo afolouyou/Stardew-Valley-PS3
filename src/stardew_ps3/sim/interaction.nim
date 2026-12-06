@@ -7,7 +7,7 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils, tables]
-import ./[bed, collision, crops, daily_rng, model, resources, rng, types]
+import ./[bed, calendar, collision, crops, daily_rng, model, resources, rng, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -77,7 +77,7 @@ proc wakePositionForLastSleep*(world: FarmWorld):
       proc(tx, ty: int): bool = world.bedsideClear(tx, ty)))
   none(tuple[x, y, facing: int])
 
-proc advanceToNextDay*(world: FarmWorld) =
+proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   ## Game1._newDayAfterFade's day pass for the Farm, in vanilla's consumption
   ## order: date/ bin / crops (model.nim), then the morning `Game1.random`
   ## stream (Game1.cs:7864-7868), then the stochastic weather roll that
@@ -127,6 +127,12 @@ proc advanceToNextDay*(world: FarmWorld) =
     world.rng = luckRng
     world.state.weatherForTomorrow = world.weatherReroll(world.rng)
   # Location DayUpdate runs after the weather roll and uses the same stream.
+  # Overnight machine pass first: Game1.cs:7906 passTimeForObjects runs before
+  # the location DayUpdate, so a machine timed to finish before 6am is already
+  # ready when the crops/objects update. The caller supplies the minutes from
+  # Utility.CalculateMinutesUntilMorning(timeWentToSleep).
+  if minutesUntilMorning > 0:
+    world.state.advanceMachineMinutes(minutesUntilMorning)
   # Farm terrain first: crop newDay (season death/growth), winter cleanup and
   # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
   # then does outdoor rain water the soil (Game1.cs:8490-8507).
@@ -146,7 +152,16 @@ proc advanceToNextDay*(world: FarmWorld) =
   # prompt requires another real movement.
   world.hasMoved = false
 
-proc sleep*(world: FarmWorld): bool =
+proc overnightMachineMinutes(timeWentToSleep: int): int =
+  ## Utility.CalculateMinutesUntilMorning for callers that know the sleep time.
+  ## A negative time is the compatibility sentinel for old callers that have
+  ## not threaded the clock yet; it skips the overnight machine pass instead of
+  ## guessing a wrong number of minutes.
+  if timeWentToSleep < 0:
+    return 0
+  calculateMinutesUntilMorning(timeWentToSleep)
+
+proc sleep*(world: FarmWorld, timeWentToSleep = -1): bool =
   ## Sleep at the parsed single bed. The PC loader resumes at lastSleepLocation
   ## and the GetBedSpot lastSleepPoint; the runtime wake position uses the
   ## vanilla ShiftPositionForBed left-side predicate and Y+32/facing.
@@ -156,7 +171,7 @@ proc sleep*(world: FarmWorld): bool =
   let spot = bed.getBedSpot
   let wake = shiftPositionForBed(bed,
     proc(tx, ty: int): bool = world.bedsideClear(tx, ty))
-  world.advanceToNextDay()
+  world.advanceToNextDay(overnightMachineMinutes(timeWentToSleep))
   world.state.farmer.lastSleepLocation = "FarmHouse"
   world.state.farmer.lastSleepPointX = spot.x
   world.state.farmer.lastSleepPointY = spot.y
@@ -182,7 +197,8 @@ proc passOutFee(world: FarmWorld, locationName: string): int64 =
     return 0
   min(int64(cap), world.state.farmer.money div 10)
 
-proc passOut*(world: FarmWorld, locationName: string): bool =
+proc passOut*(world: FarmWorld, locationName: string,
+              timeWentToSleep = -1): bool =
   ## Faithful single-player pass-out hand-off: performPassoutWarp moves the
   ## farmer to the FarmHouse bed before PassOutNewDay records lastSleep* and
   ## runs the same day advance as sleep. The visible wake then applies the
@@ -204,7 +220,7 @@ proc passOut*(world: FarmWorld, locationName: string): bool =
     world.state.farmer.lastSleepLocation = "FarmHouse"
     world.state.farmer.lastSleepPointX = spot.x
     world.state.farmer.lastSleepPointY = spot.y
-    world.advanceToNextDay()
+    world.advanceToNextDay(overnightMachineMinutes(timeWentToSleep))
     let fee = passOutFee(world, locationName)
     if fee > 0:
       world.state.farmer.money -= fee
@@ -222,7 +238,7 @@ proc passOut*(world: FarmWorld, locationName: string): bool =
     world.state.farmer.lastSleepLocation = locationName
     world.state.farmer.lastSleepPointX = tile.x
     world.state.farmer.lastSleepPointY = tile.y
-    world.advanceToNextDay()
+    world.advanceToNextDay(overnightMachineMinutes(timeWentToSleep))
     let fee = passOutFee(world, locationName)
     if fee > 0:
       world.state.farmer.money -= fee

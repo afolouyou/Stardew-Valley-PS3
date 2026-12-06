@@ -88,3 +88,17 @@ proc timeString*(clock: GameClock): string =
   let hour12 = if hour24 mod 12 == 0: 12 else: hour24 mod 12
   let suffix = if hour24 < 12: "am" else: "pm"
   $hour12 & ":" & (if minute < 10: "0" else: "") & $minute & " " & suffix
+
+proc convertTimeToMinutes*(timeOfDay: int): int =
+  ## Utility.ConvertTimeToMinutes (Utility.cs:2630-2633): 26-hour HHMM to
+  ## minutes since midnight (2600 -> 1560).
+  timeOfDay div 100 * 60 + timeOfDay mod 100
+
+proc calculateMinutesUntilMorning*(timeOfDay, daysElapsed = 1): int =
+  ## Utility.CalculateMinutesUntilMorning (Utility.cs:2584-2601), used by
+  ## Object.minutesElapsed for DaysUntilReady outputs. The useful day is 1600
+  ## minutes (26 hours - 6am to 6am), not 1200/1440.
+  if daysElapsed < 1:
+    return 0
+  convertTimeToMinutes(2600) - convertTimeToMinutes(timeOfDay) + 400 +
+    (daysElapsed - 1) * 1600
