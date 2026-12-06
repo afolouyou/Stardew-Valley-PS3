@@ -23,13 +23,22 @@ proc shopCloseRequested*(advanceDay, circlePressed: bool): bool =
   ## buy an item, open the crafting page, or reach the world.
   advanceDay or circlePressed
 
+proc clampSlotIndex*(cursor, slotCount: int): int =
+  ## Clamp a pane cursor to [0, slotCount - 1]. An empty pane maps to 0; callers
+  ## that index the list must still guard slotCount == 0.
+  if slotCount <= 0:
+    0
+  else:
+    max(0, min(cursor, slotCount - 1))
+
 proc clampShopCursor*(entriesLen, cursor, scroll, visibleRows: int):
     tuple[cursor, scroll: int] =
-  ## Keeps the highlighted row and window inside the stock list. Pure
-  ## arithmetic over indices; no globals touched.
+  ## Keeps the highlighted row and window inside the active pane list. Pure
+  ## arithmetic over indices; no globals touched. The sell pane must pass
+  ## inventory.slots.len, not the shop stock length.
   if entriesLen == 0:
     return (0, 0)
-  var cur = max(0, min(cursor, entriesLen - 1))
+  var cur = clampSlotIndex(cursor, entriesLen)
   var scr = scroll
   if scr > cur:
     scr = cur

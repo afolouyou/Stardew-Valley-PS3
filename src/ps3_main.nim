@@ -612,8 +612,16 @@ proc closeShopMenu() =
 proc clampShopCursor() =
   ## Thin facade over the pure arithmetic in ui/shop_helpers; keeps the global
   ## state mutation here so the extracted module stays side-effect-free.
+  ## The sell pane draws inventory.slots (drawShopMenu below), so its real
+  ## cursor range is inventory.slots.len (36 today, sim/items.nim:84), not
+  ## gShopEntries.len. The old stock-length clamp left most of the bag
+  ## unreachable and could index past the inventory when stock > 36 on device
+  ## (--checks:off). This is the port's clamp entry point for both panes.
+  let paneLen =
+    if gShopMode == shopSell: gWorld.state.farmer.inventory.slots.len
+    else: gShopEntries.len
   let clamped = shop_helpers.clampShopCursor(
-    gShopEntries.len, gShopCursor, gShopScroll, ShopVisibleRows)
+    paneLen, gShopCursor, gShopScroll, ShopVisibleRows)
   gShopCursor = clamped.cursor
   gShopScroll = clamped.scroll
 
@@ -656,6 +664,14 @@ proc buySelected() =
 proc sellSelectedSlot() =
   ## ShopMenu sell branch: refund sellToStorePrice per unit and remove them from
   ## the slot. Vanilla animates coins flying; the PS3 build reports via status.
+  ## sellFromSlot indexes inventory.slots directly (sim/shop.nim:456), so guard
+  ## the real bag length before the call.
+  let slotCount = gWorld.state.farmer.inventory.slots.len
+  if slotCount == 0:
+    playSfx(sfxCancel)
+    setStatus("Nothing to sell")
+    return
+  gShopCursor = shop_helpers.clampSlotIndex(gShopCursor, slotCount)
   let sold = sellFromSlot(gWorld.state, gShopCursor, gShopQuantity)
   if sold == 0:
     playSfx(sfxCancel)
@@ -763,10 +779,17 @@ proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                     0xFFFFE0A0'u32)
   else:
     let slots = gWorld.state.farmer.inventory.slots
-    let last = min(gShopScroll + ShopVisibleRows, slots.len)
-    for i in gShopScroll ..< last:
-      let y = py + cint(56 + (i - gShopScroll) * 40)
-      let highlighted = i == gShopCursor
+    # Read-only clamp so a stale cursor/scroll from the buy pane (or a large
+    # stock list) can never index slots outside the real bag length. The facade
+    # also clamps on input, but the draw path must be independently safe.
+    let clamped = shop_helpers.clampShopCursor(
+      slots.len, gShopCursor, gShopScroll, ShopVisibleRows)
+    let cursor = clamped.cursor
+    let scroll = clamped.scroll
+    let last = min(scroll + ShopVisibleRows, slots.len)
+    for i in scroll ..< last:
+      let y = py + cint(56 + (i - scroll) * 40)
+      let highlighted = i == cursor
       if highlighted:
         result = uiBlend(commands, result, maxCommands, px + cint(12), y - cint(4),
                          panelW - cint(24), cint(36), 0x40FFFFFF'u32)

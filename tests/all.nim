@@ -4872,3 +4872,15 @@ suite "machine feedback state":
     let source = readFile(repoRoot / "src" / "stardew_ps3/ui" / "machine_ui.nim")
     for marker in ["Cross", "Circle", "L1", "R1", "L2", "Select", "D-pad"]:
       check marker notin source
+
+suite "shop slot cursor clamp":
+  ## The sell pane's real range is inventory.slots.len (36, sim/items.nim:84),
+  ## not the shop stock list. The clamp must cover both ends and an empty bag.
+  test "clamps the sell cursor to the real inventory range":
+    check shop_helpers.clampSlotIndex(0, 36) == 0
+    check shop_helpers.clampSlotIndex(35, 36) == 35
+    check shop_helpers.clampSlotIndex(-1, 36) == 0
+    check shop_helpers.clampSlotIndex(36, 36) == 35
+    check shop_helpers.clampSlotIndex(46, 36) == 35
+    check shop_helpers.clampSlotIndex(0, 0) == 0
+    check shop_helpers.clampSlotIndex(10, 0) == 0
