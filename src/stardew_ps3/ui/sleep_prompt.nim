@@ -15,8 +15,19 @@ type
     sleepConfirmSleep
 
 proc toggleSleepChoice*(choice: SleepChoice): SleepChoice =
-  ## D-pad flips the highlighted answer.
+  ## A D-pad press flips the highlighted answer.
   if choice == sleepYes: sleepNo else: sleepYes
+
+proc sleepPromptDelta*(upHeld, downHeld, prevUp, prevDown: bool): int =
+  ## Rising-edge D-pad step for the Yes/No prompt. Vanilla's direction poll
+  ## checks Up before Down in the same else-if chain (Game1.cs:4995-5007), so
+  ## holding both moves once (Up priority) instead of alternating every frame;
+  ## the prompt itself is press-driven, not held-state driven.
+  let upPressed = upHeld and not prevUp
+  let downPressed = downHeld and not prevDown
+  if upPressed: -1
+  elif downPressed: 1
+  else: 0
 
 proc sleepConfirmAction*(choice: SleepChoice, confirm, cancel: bool):
     SleepConfirmAction =

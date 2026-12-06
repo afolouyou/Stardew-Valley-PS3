@@ -165,6 +165,10 @@ var
   # pair only tracks whether the prompt owns the pad and which answer is lit.
   gSleepConfirmOpen = false
   gSleepChoice = sleepYes
+  # Previous D-pad state for the sleep prompt. Navigation is press-driven, so
+  # a held direction flips Yes/No once instead of every 60 Hz frame.
+  gSleepNavUpPrev = false
+  gSleepNavDownPrev = false
   # Re-entrancy guard for the synchronous collapse hand-off. FarmWorld.passedOut
   # is the once-per-day latch (cleared by the next advanceToNextDay); this bool
   # only stops the same frame from starting a second pass-out while the first
@@ -1502,7 +1506,16 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       playSfx(sfxCancel)
       return
     of sleepConfirmNone:
-      if left or right or up or down:
+      # Fold the horizontal and vertical D-pad into the same rising-edge pair:
+      # a tap flips once, holding does not repeat, and Up wins when both
+      # vertical directions arrive together (Game1.cs:4995-5007).
+      let navUp = up or left
+      let navDown = down or right
+      let delta = sleepPromptDelta(navUp, navDown,
+                                   gSleepNavUpPrev, gSleepNavDownPrev)
+      gSleepNavUpPrev = navUp
+      gSleepNavDownPrev = navDown
+      if delta != 0:
         gSleepChoice = toggleSleepChoice(gSleepChoice)
         playSfx(sfxSelect)
       advanceClockAndTickNpcs()
@@ -1602,6 +1615,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       # avoids.
       gSleepConfirmOpen = true
       gSleepChoice = sleepYes
+      # Seed the edge state with whatever is held when the prompt opens so the
+      # opening Cross press cannot also count as a direction press.
+      gSleepNavUpPrev = up or left
+      gSleepNavDownPrev = down or right
       playSfx(sfxSelect)
       return
     elif gLocation == locationFarm or gLocation == locationFarmHouse:

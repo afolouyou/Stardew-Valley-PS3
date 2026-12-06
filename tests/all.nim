@@ -4576,6 +4576,30 @@ suite "bed sleep confirmation":
     check game.state.farmer.positionY == 160
     check game.state.farmer.facing == ord(Right)
 
+  test "a held direction flips Yes/No only once":
+    var prevUp = false
+    var prevDown = false
+    check sleepPromptDelta(true, false, prevUp, prevDown) == -1
+    prevUp = true
+    for _ in 0 ..< 30:
+      check sleepPromptDelta(true, false, prevUp, prevDown) == 0
+    # Release, then press again: the second edge must move again.
+    prevUp = false
+    check sleepPromptDelta(false, false, prevUp, prevDown) == 0
+    check sleepPromptDelta(true, false, prevUp, prevDown) == -1
+    prevUp = true
+    check sleepPromptDelta(true, false, prevUp, prevDown) == 0
+
+  test "down alone steps the other way":
+    check sleepPromptDelta(false, true, false, false) == 1
+    check sleepPromptDelta(false, true, false, true) == 0
+    check sleepPromptDelta(false, false, false, false) == 0
+
+  test "simultaneous up and down moves once, Up priority":
+    ## Game1.cs:4995-5007 checks Up before Down in the same else-if chain.
+    check sleepPromptDelta(true, true, false, false) == -1
+    check sleepPromptDelta(true, true, true, true) == 0
+
 suite "shipping summary modal":
   ## The overnight sale already credited the money in beginNextDay
   ## (Game1.cs:8050-8078); this overlay is informational (Game1.cs:9112-9122).
