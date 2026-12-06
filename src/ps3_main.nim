@@ -10,7 +10,7 @@ import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
+import stardew_ps3/ui/[dialogue, hud, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
 
 type
   LocationKind = enum
@@ -2229,11 +2229,25 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
           facing: npcFacing(gNpcHandle, i),
           srcX: npcSrcX(gNpcHandle, i),
           srcY: npcSrcY(gNpcHandle, i))
+  var machineList: seq[MachineDrawInfo] = @[]
+  if gLocation == locationFarm:
+    # Big craftables are placed only on the Farm in this slice. machineFrame
+    # applies the vanilla base/next-index precedence; the saved showNextIndex is
+    # authoritative (Object.cs:5505-5522), and scene.nim turns the final index
+    # into the 16x32 sheet rect.
+    for machine in gWorld.state.machines:
+      let frame = machineFrame(machineSnapshotOf(machine), machine.spriteIndex,
+                               MachineSpriteData(),
+                               showNextIndex = some(machine.showNextIndex))
+      machineList.add MachineDrawInfo(
+        tileX: machine.tileX, tileY: machine.tileY,
+        spriteIndex: frame.spriteIndex, offset: frame.offset,
+        flipX: machine.flipped)
   gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,
                        showFarmFeatures = gLocation == locationFarm,
                        showBuildings = gLocation == locationFarm,
                        showFurniture = gLocation == locationFarmHouse,
-                       npcs = npcList)
+                       npcs = npcList, machines = machineList)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break

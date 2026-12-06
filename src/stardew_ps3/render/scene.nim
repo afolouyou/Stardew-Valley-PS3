@@ -42,6 +42,17 @@ type
                         ## row from characters.json; the direction cell is
                         ## srcX + baseX at draw time.
 
+  MachineDrawInfo* = object
+    ## One placed big craftable. ps3_main builds this from machine_adapter /
+    ## machine_ui and passes only flat primitives; scene.nim never imports sim.
+    ## spriteIndex is Data/BigCraftables' SpriteIndex (the Object's
+    ## parentSheetIndex) and offset is MachineFrame.offset (0 base, 1 next),
+    ## matching Object.GetSourceRect(offset, ParentSheetIndex). The 16x32 cell
+    ## is drawn at 4x with its foot at the tile base.
+    tileX*, tileY*: int
+    spriteIndex*, offset*: int
+    flipX*: bool
+
   FarmView* = object
     quads*: seq[SceneQuad]
     bank*: TextureBank
@@ -51,6 +62,10 @@ type
     dirtSlot*: int
     furnitureSlot*: int
     buildingSlot*: int
+    craftablesSlot*: int ## Slot 10 on the Farm, -1 elsewhere. Machines only
+                         ## exist in GameSave.machines for the Farm; a missing
+                         ## TileSheets_craftables.rgba leaves width 0 and
+                         ## addSprite skips every machine quad.
     npcSlot*: int       ## Slot 7 when Town, -1 elsewhere. Bound only if
                         ## Characters_NPCs_atlas.rgba exists; unbound slots
                         ## emit zero quads, so missing art is non-fatal.
@@ -79,6 +94,11 @@ const
                        ## Bound on every location so the HUD can draw the
                        ## vanilla clock regardless of map. Missing art is
                        ## non-fatal (width 0 skips the quads).
+  CraftablesSlot* = 10 ## TileSheets/craftables.rgba: 16x32 big-craftable
+                       ## cells (Object.getSourceRectForBigCraftable,
+                       ## Object.cs:1087-1090). Bound on the Farm only; a
+                       ## missing dump file leaves width 0 and machine quads
+                       ## are skipped by addSprite.
 
 proc bindTexture(bank: var TextureBank, slot: int, path: string): bool =
   if slot < 0 or slot >= bank.len:
@@ -116,6 +136,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     if loadFarmTextures and indoor: FurnitureSlot else: -1
   result.buildingSlot =
     if loadFarmTextures and not indoor: BuildingSlot else: -1
+  result.craftablesSlot = if loadFarmTextures: CraftablesSlot else: -1
   # Wave 2 NPC draw. Slot 7 is free only on non-farm outdoor maps (Town has
   # six map sheets at slots 1-6 and no crop/dirt/furniture/building textures),
   # so the atlas binds there and nowhere else. Missing file leaves width 0;
@@ -143,6 +164,10 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     if not result.bank.bindTexture(DirtSlot,
         textureDirectory & "TerrainFeatures_hoeDirt.rgba"):
       result.error = "missing hoeDirt.rgba"
+    # Big-craftable/machine sheet. Optional while the extractor catches up:
+    # bindTexture leaves width 0 when absent, and addSprite skips the quads.
+    discard result.bank.bindTexture(CraftablesSlot,
+        textureDirectory & "TileSheets_craftables.rgba")
     if indoor:
       discard result.bank.bindTexture(FurnitureSlot,
           textureDirectory & "TileSheets_furniture.rgba")
@@ -335,10 +360,24 @@ proc objectSourceRect(sheetIndex: string): Option[IconRect] =
   except ValueError:
     none(IconRect)
 
+proc machineSourceRect*(spriteIndex, offset, texW: int):
+    tuple[x, y, w, h: int] =
+  ## Object.getSourceRectForBigCraftable (Object.cs:1087-1090): 16x32 cells,
+  ## `index % (texture.Width / 16)` columns, `index * 16 / width * 32` rows.
+  ## `offset` is added to the SpriteIndex exactly like ParsedItemData.
+  ## GetSourceRect(offset, ParentSheetIndex), so the base and next frames share
+  ## this mapping. A missing/short sheet yields an empty rect.
+  if texW < 16:
+    return (0, 0, 0, 0)
+  let columns = texW div 16
+  let index = max(0, spriteIndex + offset)
+  ((index mod columns) * 16, (index div columns) * 32, 16, 32)
+
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
-                        npcs: openArray[NpcDrawInfo] = []) =
+                        npcs: openArray[NpcDrawInfo] = [],
+                        machines: openArray[MachineDrawInfo] = []) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
   ## GameLocation.cs:4149). The integer sortY used before collapsed ties that
@@ -368,6 +407,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     buildingIndex: int
     npcIndex: int
     objectIndex: int
+    machineIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -383,7 +423,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       entries.add Entry(depth: anchorY / DepthScale + BuildingBaseBias,
                         order: 0, dirtIndex: -1,
                         furnitureIndex: -1, buildingIndex: i, npcIndex: -1,
-                        objectIndex: -1)
+                        objectIndex: -1, machineIndex: -1)
   if includeFurniture:
     for i, furniture in state.furniture:
       # Mid-line of the bounding box, nudged down so a farmer overlapping the
@@ -391,7 +431,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let midY = float(furniture.boxY + furniture.boxH div 2)
       entries.add Entry(depth: midY / DepthScale + FurnitureBias,
                         order: 0, dirtIndex: -1, furnitureIndex: i,
-                        buildingIndex: -1, npcIndex: -1, objectIndex: -1)
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                        machineIndex: -1)
   if includeCrops:
     for i, dirt in state.farm.terrain:
       if dirt.crop.isNone:
@@ -401,7 +442,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let footY = float(dirt.tileY * 64 + 32)
       entries.add Entry(depth: footY / DepthScale + CropBias, order: 1,
                         dirtIndex: i, furnitureIndex: -1,
-                        buildingIndex: -1, npcIndex: -1, objectIndex: -1)
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                        machineIndex: -1)
     # Paths-layer litter. Vanilla draws a non-big-craftable object centred on
     # the tile at 4x scale with layer depth (boundingBox.Center.Y)/10000
     # (Object.cs:5599-5603); the 64x64 sprite therefore starts at the tile
@@ -411,7 +453,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
         let footY = float(obj.tileY * 64 + 32)
         entries.add Entry(depth: footY / DepthScale, order: 1,
                           dirtIndex: -1, furnitureIndex: -1,
-                          buildingIndex: -1, npcIndex: -1, objectIndex: i)
+                          buildingIndex: -1, npcIndex: -1, objectIndex: i,
+                          machineIndex: -1)
   # Wave 2 NPC draw. One entry per live character whose atlas row resolves;
   # depth is the tile-center Y plus NpcDepthBias so an NPC on the same row as
   # a crop draws behind it and ahead of furniture, matching vanilla's
@@ -426,13 +469,28 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       let footY = npc.positionY + 32.0
       entries.add Entry(depth: footY / DepthScale + NpcDepthBias,
                         order: 2, dirtIndex: -1, furnitureIndex: -1,
-                        buildingIndex: -1, npcIndex: i, objectIndex: -1)
+                        buildingIndex: -1, npcIndex: i, objectIndex: -1,
+                        machineIndex: -1)
+  # Placed big craftables. Object.draw's big-craftable depth is
+  # Math.Max(0, ((tileY + 1) * 64 - 24) / 10000) + tileX * 1E-05
+  # (Object.cs:5500-5501), which puts the sprite foot at the tile base and
+  # disambiguates same-row machines left-to-right. Missing craftables art
+  # leaves the slot unbound and emits no quads.
+  if machines.len > 0 and view.craftablesSlot >= 0 and
+     view.bank[view.craftablesSlot].width >= 16:
+    for i, machine in machines:
+      let depth = float(max(0, (machine.tileY + 1) * 64 - 24)) /
+                    DepthScale + float(machine.tileX) * 0.00001
+      entries.add Entry(depth: depth, order: 2, dirtIndex: -1,
+                        furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
+                        objectIndex: -1, machineIndex: i)
   # Player uses StandingPixel.Y equivalent: positionY + 32 (box center-ish),
   # no extra bias beyond the default 0 disambiguator.
   let playerY = float(int(state.farmer.positionY) + 32)
   entries.add Entry(depth: playerY / DepthScale, order: 3,
                     dirtIndex: -1, furnitureIndex: -1,
-                    buildingIndex: -1, npcIndex: -1, objectIndex: -1)
+                    buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                    machineIndex: -1)
   entries.sort(proc (a, b: Entry): int =
     # Float compare first; NaN cannot appear here because every term is finite.
     if a.depth < b.depth:
@@ -492,6 +550,18 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      int(npc.positionX) - camX,
                      int(npc.positionY) - 128 - camY,
                      64, 128, srcX, srcY, 16, 32, flipX = flip)
+      continue
+    if entry.machineIndex >= 0:
+      let machine = machines[entry.machineIndex]
+      let texW = view.bank[view.craftablesSlot].width
+      let texH = view.bank[view.craftablesSlot].height
+      let src = machineSourceRect(machine.spriteIndex, machine.offset, texW)
+      if src.w == 16 and src.x + src.w <= texW and src.y + src.h <= texH:
+        view.addSprite(view.craftablesSlot,
+                       machine.tileX * 64 - camX,
+                       machine.tileY * 64 - 64 - camY,
+                       64, 128, src.x, src.y, src.w, src.h,
+                       flipX = machine.flipX)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
@@ -599,7 +669,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      viewportWidth = 1280, viewportHeight = 720,
                      showFarmFeatures = true, showBuildings = true,
                      showFurniture = true,
-                     npcs: openArray[NpcDrawInfo] = []) =
+                     npcs: openArray[NpcDrawInfo] = [],
+                     machines: openArray[MachineDrawInfo] = []) =
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
@@ -612,7 +683,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   if showFarmFeatures:
     view.drawDirt(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
-                          showBuildings, showFurniture, npcs)
+                          showBuildings, showFurniture, npcs, machines)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   view.drawHotbar(world.state, viewportWidth, viewportHeight)
