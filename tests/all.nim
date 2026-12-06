@@ -2356,6 +2356,128 @@ suite "shipping summary":
     check state.shippingSummary.lines.len == 0
     check state.shippingSummary.total == 0
 
+suite "machine clock and overnight":
+  ## Ten-minute tick (GameLocation.cs:13661-13676) and the overnight
+  ## passTimeForObjects call (Game1.cs:7906) feeding Object.minutesElapsed
+  ## (Object.cs:4936-4981). Loaded machines now come through save_farm's
+  ## parseMachineObject/syncMachineObject.
+
+  proc clockFurnace(minutes: int): tuple[save: GameSave, rule: MachineRule] =
+    result.save = initGameSave()
+    var furnace = initMachine(machineFurnace, 3, 4)
+    let rule = findMachineRule(machineFurnace,
+                               initItemStack("Object", "378", 5)).get
+    check furnace.beginProcessing(rule, initItemStack("Object", "378", 5))
+    furnace.minutesUntilReady = minutes
+    result.save.machines.add furnace
+    result.rule = rule
+
+  test "ten-minute tick subtracts exactly 10 and readies only at zero":
+    var setup = clockFurnace(30)
+    let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
+                             testContent(), 7)
+    var clock = newGameClock()
+    check world.advanceWorldClock(clock, 6.9) == 0
+    check world.state.machines[0].minutesUntilReady == 30
+    check world.advanceWorldClock(clock, 0.1) == 1
+    check world.state.machines[0].minutesUntilReady == 20
+    check not world.state.machines[0].readyForHarvest
+    check world.advanceWorldClock(clock, 14.0) == 2
+    check world.state.machines[0].minutesUntilReady == 0
+    check world.state.machines[0].readyForHarvest
+    # Extra ticks keep the timer parked at 0 and the ready flag set.
+    check world.advanceWorldClock(clock, 7.0) == 1
+    check world.state.machines[0].minutesUntilReady == 0
+    check world.state.machines[0].readyForHarvest
+
+  test "overnight minutes ready a machine before the crop day update":
+    var setup = clockFurnace(100)
+    setup.save.date = initGameDate(5, Spring, 1)
+    setup.save.weatherForTomorrow = "Sun"
+    setup.save.farm.terrain = @[HoeDirtState(
+      tileX: 0, tileY: 2, state: DirtWatered,
+      crop: some(CropState(phaseDays: @[1, 99999], currentPhase: 0,
+                           dayOfCurrentPhase: 0, needsWatering: true,
+                           seasons: {Spring}, seedIndex: "472")))]
+    let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
+                             testContent(), 7)
+    world.advanceToNextDay(calculateMinutesUntilMorning(1200))  # 1240
+    check world.state.machines[0].minutesUntilReady == 0
+    check world.state.machines[0].readyForHarvest
+    check world.state.farm.terrain[0].crop.get.currentPhase == 1
+
+  test "sleep and pass-out apply the same overnight minutes":
+    proc bedState(minutes: int): GameSave =
+      result = initGameSave()
+      result.date = initGameDate(5, Spring, 1)
+      result.weatherForTomorrow = "Sun"
+      result.furniture = @[FurnitureState(
+        name: "Bed", itemId: "2048", tileX: 9, tileY: 8,
+        boxX: 576, boxY: 512, boxW: 128, boxH: 192)]
+      result.farmer.positionX = 640
+      result.farmer.positionY = 576
+      result.farmer.facing = ord(Down)
+      var furnace = initMachine(machineFurnace, 3, 4)
+      let rule = findMachineRule(machineFurnace,
+                                 initItemStack("Object", "378", 5)).get
+      check furnace.beginProcessing(rule, initItemStack("Object", "378", 5))
+      furnace.minutesUntilReady = minutes
+      result.machines.add furnace
+
+    # 1200 -> 1240 overnight minutes in both paths.
+    let sleepWorld = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                                  bedState(1300), testContent(), 7)
+    sleepWorld.hasMoved = true
+    check sleepWorld.sleep(1200)
+    check sleepWorld.state.date.day == 6
+    check sleepWorld.state.machines[0].minutesUntilReady == 60
+    check not sleepWorld.state.machines[0].readyForHarvest
+
+    let passWorld = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                                 bedState(1300), testContent(), 7)
+    check passWorld.passOut("Town", 1200)
+    check passWorld.state.date.day == 6
+    check passWorld.state.machines[0].minutesUntilReady == 60
+    check not passWorld.state.machines[0].readyForHarvest
+
+    let readySleep = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                                  bedState(100), testContent(), 7)
+    readySleep.hasMoved = true
+    check readySleep.sleep(1200)
+    check readySleep.state.machines[0].readyForHarvest
+
+    let readyPass = newFarmWorld(loadMapFromString(bedLoadMapJson()),
+                                 bedState(100), testContent(), 7)
+    check readyPass.passOut("Town", 1200)
+    check readyPass.state.machines[0].readyForHarvest
+
+  test "loaded machines round-trip untouched and sync their timer":
+    let save = loadSaveXml(machineFixture)
+    check save.state.machines.len == 1
+    check save.state.machines[0].kind == machineFurnace
+    check save.state.machines[0].minutesUntilReady == 30
+    check save.state.machines[0].heldObject.isSome
+    check save.toXml() == machineFixture
+    save.state.machines[0].minutesUntilReady = 20
+    let written = save.toXml()
+    check "<minutesUntilReady>20</minutesUntilReady>" in written
+    check "<customMachineField note=\"keep\">preserved</customMachineField>" in written
+    check "<customHeldField note=\"keep\">preserved</customHeldField>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.machines.len == 1
+    check reloaded.state.machines[0].minutesUntilReady == 20
+    check reloaded.state.machines[0].heldObject.isSome
+
+  test "minutes-until-morning uses the 1600-minute vanilla day":
+    check convertTimeToMinutes(2600) == 1560
+    check convertTimeToMinutes(600) == 360
+    check convertTimeToMinutes(1250) == 770
+    check calculateMinutesUntilMorning(600) == 1600
+    check calculateMinutesUntilMorning(1200) == 1240
+    check calculateMinutesUntilMorning(2600) == 400
+    check calculateMinutesUntilMorning(600, 2) == 3200
+    check calculateMinutesUntilMorning(600, 0) == 0
+
 suite "pass-out":
   ## Game1.cs:6452-6461 trigger and Game1.cs:10340-10358 PassOutNewDay
   ## hand-off. The port models the requested same-tile wake: record the
@@ -5268,6 +5390,18 @@ suite "machine interaction flow":
     check state.pendingName == ""
     check state.notice == ""
     check state.noticeTicks == 0
+
+suite "shop slot cursor clamp":
+  ## The sell pane's real range is inventory.slots.len (36, sim/items.nim:84),
+  ## not the shop stock list. The clamp must cover both ends and an empty bag.
+  test "clamps the sell cursor to the real inventory range":
+    check shop_helpers.clampSlotIndex(0, 36) == 0
+    check shop_helpers.clampSlotIndex(35, 36) == 35
+    check shop_helpers.clampSlotIndex(-1, 36) == 0
+    check shop_helpers.clampSlotIndex(36, 36) == 35
+    check shop_helpers.clampSlotIndex(46, 36) == 35
+    check shop_helpers.clampSlotIndex(0, 0) == 0
+    check shop_helpers.clampSlotIndex(10, 0) == 0
 
 import stardew_ps3/sim/machines as simMachines
 import stardew_ps3/ui/machine_adapter
