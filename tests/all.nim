@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -4405,6 +4405,7 @@ suite "stamina HUD policy":
     check staminaExhausted(0)
     check staminaExhausted(-15)
     check not staminaExhausted(1)
+
 import stardew_ps3/ui/ux_hints
 
 proc padHintLiterals(source: string): seq[string] =
@@ -4506,3 +4507,129 @@ suite "UX button hint catalog":
     let known = canonicalHintTexts() & legacyHintTexts()
     for literal in padHintLiterals(source):
       check literal in known
+
+suite "machine feedback state":
+  ## Machine fields mirror one save <Object> node: heldObject, readyForHarvest
+  ## and minutesUntilReady (Object.cs:391-415). The phase rules follow
+  ## minutesElapsed (Object.cs:4943-4981) and the harvest reset (:4639-4642).
+
+  test "phase comes from held object and ready flag, not the timer":
+    check machinePhase(MachineSnapshot()) == machineEmpty
+    # A stale ready flag without a held object is emptied on location update
+    # (Object.cs:2634-2637).
+    check machinePhase(MachineSnapshot(readyForHarvest: true,
+                                       minutesUntilReady: 0)) == machineEmpty
+    # Overnight-only machines sit at zero without being ready
+    # (Object.cs:4954-4961).
+    check machinePhase(MachineSnapshot(hasHeldObject: true,
+                                       minutesUntilReady: 0)) ==
+      machineProcessing
+    # A hopper load leaves the timer unset (Object.cs:2036).
+    check machinePhase(MachineSnapshot(hasHeldObject: true,
+                                       minutesUntilReady: -1)) ==
+      machineProcessing
+    check machinePhase(MachineSnapshot(hasHeldObject: true,
+                                       readyForHarvest: true)) == machineReady
+
+  test "progress clamps and needs a caller-supplied total":
+    let working = MachineSnapshot(hasHeldObject: true, minutesUntilReady: 30)
+    check abs(machineProgress(working, 120) - 0.75) < 1e-9
+    # No stored duration in vanilla: without a total there is no fill.
+    check machineProgress(working, 0) == 0.0
+    check machineProgress(working, -10) == 0.0
+    check machineProgress(MachineSnapshot(hasHeldObject: true,
+                                          minutesUntilReady: 120), 120) == 0.0
+    check machineProgress(MachineSnapshot(hasHeldObject: true,
+                                          minutesUntilReady: 200), 120) == 0.0
+    check machineProgress(MachineSnapshot(hasHeldObject: true,
+                                          minutesUntilReady: 0), 120) == 1.0
+    check machineProgress(MachineSnapshot(hasHeldObject: true,
+                                          readyForHarvest: true,
+                                          minutesUntilReady: 0), 120) == 1.0
+    check machineProgress(MachineSnapshot(), 120) == 0.0
+
+  test "labels and status lines":
+    check machineLabel(machineEmpty) == "Empty"
+    check machineLabel(machineProcessing) == "Processing"
+    check machineLabel(machineReady) == "Ready"
+    check machineStatusText(MachineSnapshot()) == "Empty"
+    check machineStatusText(MachineSnapshot(hasHeldObject: true,
+                                            readyForHarvest: true)) == "Ready"
+    check machineStatusText(MachineSnapshot(hasHeldObject: true,
+                                            minutesUntilReady: 90)) ==
+      "Processing - 1h 30m"
+    # Unset or parked timer prints no ETA.
+    check machineStatusText(MachineSnapshot(hasHeldObject: true,
+                                            minutesUntilReady: -1)) ==
+      "Processing"
+    check machineStatusText(MachineSnapshot(hasHeldObject: true,
+                                            minutesUntilReady: 0)) ==
+      "Processing"
+
+  test "remaining time formats as clock hours and minutes":
+    check formatMinutesRemaining(0) == "0m"
+    check formatMinutesRemaining(-30) == "0m"
+    check formatMinutesRemaining(45) == "45m"
+    check formatMinutesRemaining(60) == "1h"
+    check formatMinutesRemaining(90) == "1h 30m"
+    check formatMinutesRemaining(130) == "2h 10m"
+    check formatMinutesRemaining(1600) == "26h 40m"
+
+  test "days-until-ready converts like Utility.CalculateMinutesUntilMorning":
+    ## Utility.cs:2584-2601, reached from Object.cs:2576-2578.
+    check minutesUntilMorning(600) == 1600
+    check minutesUntilMorning(1200) == 1240
+    check minutesUntilMorning(2600) == 400
+    check minutesUntilMorning(600, 2) == 3200
+    check minutesUntilMorning(600, 0) == 0
+
+  test "sprite index prefers the data column":
+    let data = MachineSpriteData(spriteIndex: some(9),
+                                 showNextIndexWhileWorking: true)
+    check machineFrame(machineProcessing, 120, data).spriteIndex == 9
+    check machineFrame(machineProcessing, 120, MachineSpriteData()).spriteIndex ==
+      120
+
+  test "frame flags follow the working and ready transitions":
+    ## Object.cs:2606-2609 (working) and :4963 (ready), drawn as offset 0/1 at
+    ## :5505-5509 and :5650-5654.
+    let both = MachineSpriteData(showNextIndexWhileWorking: true,
+                                 showNextIndexWhenReady: true)
+    check machineFrame(machineProcessing, 0, both).offset == 1
+    check machineFrame(machineReady, 0, both).offset == 1
+    # Collecting clears the flag (Object.cs:4641), so empty never shows it.
+    check machineFrame(machineEmpty, 0, both).offset == 0
+    check machineFrame(machineProcessing, 0, MachineSpriteData()).offset == 0
+    check machineFrame(machineReady, 0, MachineSpriteData()).offset == 0
+    check not machineFrame(machineReady, 0, both).animated
+
+  test "a persisted showNextIndex wins over the derived flag":
+    let data = MachineSpriteData(showNextIndexWhileWorking: true,
+                                 showNextIndexWhenReady: true)
+    check machineFrame(machineReady, 0, data,
+                       showNextIndex = some(false)).offset == 0
+    check machineFrame(machineProcessing, 0, MachineSpriteData(),
+                       showNextIndex = some(true)).offset == 1
+
+  test "animation and incubator offsets outrank the flags":
+    ## Object.cs:5511-5522: animation frame first, then the incubator offset.
+    let both = MachineSpriteData(showNextIndexWhileWorking: true,
+                                 showNextIndexWhenReady: true)
+    let animated = machineFrame(machineProcessing, 0, both,
+                                animationFrame = 3, incubatorOffset = 2)
+    check animated.offset == 3
+    check animated.animated
+    let incubating = machineFrame(machineProcessing, 0, both,
+                                  incubatorOffset = 2)
+    check incubating.offset == 2
+    check not incubating.animated
+    # Empty machines have no held object, so there is nothing to incubate.
+    check machineFrame(machineEmpty, 0, both, incubatorOffset = 2).offset == 0
+
+  test "snapshot overload picks the same frame":
+    let machine = MachineSnapshot(hasHeldObject: true, minutesUntilReady: 10)
+    let data = MachineSpriteData(showNextIndexWhileWorking: true,
+                                 spriteIndex: some(21))
+    let frame = machineFrame(machine, 100, data)
+    check frame.spriteIndex == 21
+    check frame.offset == 1
