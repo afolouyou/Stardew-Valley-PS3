@@ -402,7 +402,8 @@ proc findMachineRule*(kind: MachineKind, input: ItemStack,
 proc findMachineRule*(kind: MachineKind,
                       input: ItemStack): Option[MachineRule] =
   ## Deprecated: embedded fallback for callers that predate the loader. New
-  ## code must pass loadMachineRuleSet(path); this overload is the only reader
+  ## code must pass the MachineRuleSet built by the content layer
+  ## (content/machines.loadMachineRuleSet); this overload is the only reader
   ## of LegacyMachineRuleSet.
   findMachineRule(kind, input, LegacyMachineRuleSet)
 
