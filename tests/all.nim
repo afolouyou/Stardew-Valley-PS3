@@ -1,6 +1,6 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
-import stardew_ps3/content/[actions, data, map, npc, warps]
+import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv

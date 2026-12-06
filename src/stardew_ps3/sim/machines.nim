@@ -11,13 +11,14 @@
 ## (Object.cs:2003-2115, :2422-2497, :2544-2616); collecting is
 ## `CheckForActionOnMachine` (Object.cs:4593-4667).
 ##
-## Rules are DATA: loadMachineRuleSet parses the assetdump output for
-## Data/Machines (build/ps3/run/assets/data/machines.json, 39 rows keyed by
-## qualified big-craftable id). There is no embedded rule table, so an install
-## that lacks the dump has no machine recipes — the same contract as shops
-## without shops.json. Only the machine kinds this slice implements are loaded
-## (Furnace "(BC)13" and Keg "(BC)12"); the Preserves Jar is deliberately left
-## empty for the next slice, see the loader comment.
+## Rules are DATA: parseMachineRuleSet turns the assetdump Data/Machines JSON
+## (39 rows keyed by qualified big-craftable id) into typed rules. The sim
+## never opens files; content/machines.nim owns the I/O and calls the parser.
+## There is no embedded rule table, so an install that lacks the dump has no
+## machine recipes — the same contract as shops without shops.json. Only the
+## machine kinds this slice implements are parsed by default (Furnace "(BC)13"
+## and Keg "(BC)12"); the Preserves Jar is deliberately left empty for the next
+## slice, see parseMachineRuleSet.
 ##
 ## Placement sprites/flags come from Data/BigCraftables rows "12" and "13"
 ## (name, price 50, SpriteIndex equal to the id, Fragility 0,
@@ -242,27 +243,22 @@ proc parseRule(node: JsonNode): MachineRule =
       if entry.kind == JObject:
         result.outputs.add parseOutput(entry)
 
-proc loadMachineRuleSet*(path: string,
-                         kinds: set[MachineKind] = {machineFurnace,
-                                                    machineKeg}): MachineRuleSet =
-  ## Parse Data/Machines from the assetdump JSON (object keyed by qualified
-  ## big-craftable id, each row an `outputRules` array). Missing file or row
-  ## leaves the kind's rule list empty instead of failing the boot.
+proc parseMachineRuleSet*(root: JsonNode,
+                          kinds: set[MachineKind] = {machineFurnace,
+                                                     machineKeg}): MachineRuleSet =
+  ## Parse Data/Machines from the assetdump JSON shape: an object keyed by
+  ## qualified big-craftable id, each row holding an `outputRules` array.
+  ## Missing rows leave the kind's list empty instead of failing.
   ##
   ## The default `kinds` is the scope of this slice: Furnace and Keg. The
-  ## Preserves Jar is intentionally NOT loaded — its rows only have tag/
+  ## Preserves Jar is intentionally NOT parsed — its rows only have tag/
   ## condition triggers and FLAVORED_ITEM outputs (preservedParentSheetIndex,
   ## colour, doubled price), which the port cannot evaluate/produce yet. Its
   ## mechanics stay covered by tests with an explicit rule; the next slice
   ## brings the tag derivation and preserve pipeline.
   result = MachineRuleSet()
-  let stream = open(path, fmRead)
-  if stream.isNil:
-    return
-  defer: stream.close()
-  let root = parseJson(stream.readAll())
-  if root.kind != JObject:
-    raise newException(ValueError, "Data/Machines must be an object: " & path)
+  if root.isNil or root.kind != JObject:
+    raise newException(ValueError, "Data/Machines must be an object")
   for kind in MachineKind:
     if kind notin kinds:
       continue
