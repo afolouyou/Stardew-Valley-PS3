@@ -214,29 +214,62 @@ farm, nenhum input por ~14 min) e o custo:
 - desmaio na Farm com 1334g cobrou 133g (`Min(1000, money/10)` do asset real),
   deixando 1201;
 - barra de stamina: metade da barra em amarelo com 135/270; em `-5` vermelha e
-  com o marcador `EXHAUSTED`; invisível com stamina cheia;
+  com o marcador `EXHAUSTED`; cheia desenhava barra verde só a partir de
+  `a696a4e`, que alinhou o port ao `drawHUD` incondicional da vanilla;
 - 60 FPS, sem `Dead FIFO` nem `possible desync` nas três execuções.
 
-Limites registrados: o `drawHUD` da vanilla 1.6 desenha a barra
-incondicionalmente, então esconder a barra com stamina cheia é escolha do port,
-não regra do original; mail de "found by someone" e hospital seguem fora do
+Limites registrados: mail de "found by someone" e hospital seguem fora do
 recorte.
 
 **Aceite:** save/reload após vários dias conserva os campos que o port possui e
 o cenário determinístico reproduz o mesmo resultado.
 
-## Semana 4 — vertical slice seguinte
+## Semana 4 — máquinas de processamento
 
-Escolher **um** recorte após as evidências das semanas 1–3:
+**Status:** em andamento.
 
-1. pesca;
-2. animais e buildings;
-3. festivais ativos/eventos;
-4. novos interiores e localidades.
+**Recorte escolhido:** Furnace, Keg e Preserves Jar, em três etapas — modelo e
+persistência, depois UI/UX, depois integração no console. Justificativa: valor
+econômico imediato depois de crops e shipping, e reaproveita inventário, save,
+calendário e HUD que já existem.
 
-A escolha deve considerar valor ao jogador, suporte atual de save/renderização,
-pressão de textura/comandos RSX e especificação da Catadora. Não se inicia mais
-de um desses sistemas na mesma semana.
+Frentes com dono de arquivo explícito para não colidir:
+
+- Arquitetura B: `sim/machines.nim`, `sim/model.nim`, `save_farm.nim`;
+- Arquitetura A: `sim/interaction.nim`, `sim/crops.nim`, `save_xml.nim`,
+  `sim/types.nim` e a integração no console;
+- UI B: desenho de máquina em `ui/machine_ui.nim`;
+- UI A: `ps3_main.nim` e os `ui/*.nim` já existentes;
+- UX A: fluxo de interação em `ui/ux_machine.nim`;
+- UX B: catálogo de dicas em `ui/ux_hints.nim` e `docs/UX_AUDIT.md`;
+- Catadora A: dados e o que falta no assetdump;
+- Catadora B: mecânica e passagem de tempo.
+
+## Fila técnica — refatorar o host do console
+
+**Status:** na fila. Não iniciar em paralelo com máquinas.
+
+`src/ps3_main.nim` acumulou boot, estado de localização, loop de input, warps,
+áudio, NPCs e o desenho de todas as telas. É o maior risco de regressão hoje:
+mudar um modal mexe no mesmo arquivo que trata save e warp.
+
+Recortes, cada um sem mudar comportamento e com o teste host equivalente ao
+estado atual:
+
+1. **Modal e posse de input** — extrair o roteamento de qual tela possui o pad
+   e pausa o relógio (diálogo, sono, shipping, loja, crafting) para um módulo de
+   estado de modal.
+2. **Desenho por tela** — `render/hud_draw.nim`, `render/dialogue_draw.nim`,
+   `render/menu_draw.nim`, `render/machine_draw.nim`; o host passa a só emitir.
+3. **Navegação de mundo** — localização atual, warp, spawn, rebind sazonal e
+   retorno da FarmHouse para um módulo de fluxo de localização.
+4. **Bootstrap** — carga de save, mapas, conteúdo, texturas e reconstrução do
+   mundo em um módulo de boot.
+5. **Host fino** — `ps3_main.nim` fica com os globals mínimos e os exports
+   `sdv_init/tick/frame/shutdown`.
+
+Regra que continua valendo depois da refatoração: `sim/` nunca importa UI,
+render ou plataforma; módulos de aplicação podem importar sim e render.
 
 ## Backlog conhecido, sem compromisso
 
