@@ -1,0 +1,2217 @@
+{
+  "(BC)10": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 4,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "OutputCollected, MachinePutDown, DayUpdate",
+            "trigger": "OutputCollected, MachinePutDown, DayUpdate",
+            "requiredCount": 1,
+            "condition": "!LOCATION_SEASON Target Winter"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM Honey NEARBY_FLOWER_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)101": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 9000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputIncubator"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)105": {
+    "outputRules": []
+  },
+  "(BC)114": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 30,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)388",
+            "requiredCount": 10
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)382",
+            "itemId": "(O)382",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)117": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)167",
+            "itemId": "(O)167",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)12": {
+    "outputRules": [
+      {
+        "id": "Default_Wheat",
+        "minutesUntilReady": 1750,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)262",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)346",
+            "itemId": "(O)346",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Hops",
+        "minutesUntilReady": 2250,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)304",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)303",
+            "itemId": "(O)303",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_TeaLeaves",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)815",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)614",
+            "itemId": "(O)614",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_CoffeeBeans",
+        "minutesUntilReady": 120,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)433",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)395",
+            "itemId": "(O)395",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Honey",
+        "minutesUntilReady": 600,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)340",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)459",
+            "itemId": "(O)459",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Rice",
+        "minutesUntilReady": 600,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)423",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)419",
+            "itemId": "(O)419",
+            "minStack": 2,
+            "maxStack": 2
+          }
+        ]
+      },
+      {
+        "id": "Default_Juice",
+        "minutesUntilReady": 6000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine_Vegetable",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_vegetable"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_Forage",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_greens"
+            ],
+            "condition": "!ITEM_CONTEXT_TAG Input edible_mushroom, ITEM_EDIBILITY Input 1"
+          },
+          {
+            "id": "ItemPlacedInMachine_Juice",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "keg_juice"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM Juice DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Wine",
+        "minutesUntilReady": 10000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine_Fruit",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_fruits"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_Wine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "keg_wine"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM Wine DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)127": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputStatueOfEndlessFortune"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)128": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)422",
+            "itemId": "(O)422",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)281",
+            "itemId": "(O)281",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)257",
+            "itemId": "(O)257",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)420",
+            "itemId": "(O)420",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)404",
+            "itemId": "(O)404",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)13": {
+    "outputRules": [
+      {
+        "id": "Default_CopperOre",
+        "minutesUntilReady": 30,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)378",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)334",
+            "itemId": "(O)334",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_IronOre",
+        "minutesUntilReady": 120,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)380",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)335",
+            "itemId": "(O)335",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_GoldOre",
+        "minutesUntilReady": 300,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)384",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)336",
+            "itemId": "(O)336",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_IridiumOre",
+        "minutesUntilReady": 480,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)386",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)337",
+            "itemId": "(O)337",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Quartz",
+        "minutesUntilReady": 90,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)80",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_FireQuartz",
+        "minutesUntilReady": 90,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)82",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": 3,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Bouquet",
+        "minutesUntilReady": 10,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)458",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)277",
+            "itemId": "(O)277",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_RadioactiveOre",
+        "minutesUntilReady": 560,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)909",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)910",
+            "itemId": "(O)910",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)15": {
+    "outputRules": [
+      {
+        "id": "Default_SturgeonRoe",
+        "minutesUntilReady": 6000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)812",
+            "requiredCount": 1,
+            "requiredTags": [
+              "preserve_sheet_index_698"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)445",
+            "itemId": "(O)445",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Roe",
+        "minutesUntilReady": 4000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)812",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM AgedRoe DROP_IN_ID DROP_IN_PRESERVE",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Pickled",
+        "minutesUntilReady": 4000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine_Vegetable",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_vegetable"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_Forage",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_greens"
+            ],
+            "condition": "ITEM_EDIBILITY Input 1"
+          },
+          {
+            "id": "ItemPlacedInMachine_Pickle",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "preserves_pickle"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM Pickle DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Jelly",
+        "minutesUntilReady": 4000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine_Fruit",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_fruits"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_Jelly",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "preserves_jelly"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "FLAVORED_ITEM Jelly DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)154": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "OutputCollected, MachinePutDown",
+            "trigger": "OutputCollected, MachinePutDown",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)685",
+            "itemId": "(O)685",
+            "minStack": 4,
+            "maxStack": 5
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)156": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 4000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "slime_egg_item"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "DROP_IN",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)158": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 1200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)766",
+            "requiredCount": 100
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)439",
+            "itemId": "(O)439",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)437",
+            "itemId": "(O)437",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)413",
+            "itemId": "(O)413",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)680",
+            "itemId": "(O)680",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)16": {
+    "outputRules": [
+      {
+        "id": "Default_GoatMilk",
+        "minutesUntilReady": 200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)436",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)426",
+            "itemId": "(O)426",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_LargeGoatMilk",
+        "minutesUntilReady": 200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)438",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)426",
+            "itemId": "(O)426",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Milk",
+        "minutesUntilReady": 200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)184",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)424",
+            "itemId": "(O)424",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_LargeMilk",
+        "minutesUntilReady": 200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)186",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)424",
+            "itemId": "(O)424",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)160": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)386",
+            "itemId": "(O)386",
+            "minStack": 2,
+            "maxStack": 8
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)163": {
+    "outputRules": [
+      {
+        "id": "Cheese",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)424",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      },
+      {
+        "id": "GoatCheese",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)426",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      },
+      {
+        "id": "Wine",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)348",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      },
+      {
+        "id": "Mead",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)459",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      },
+      {
+        "id": "PaleAle",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)303",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      },
+      {
+        "id": "Beer",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)346",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Objects.Cask, Stardew Valley: OutputCask"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)17": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 240,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)440",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)428",
+            "itemId": "(O)428",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)182": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputGeodeCrusher"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)19": {
+    "outputRules": [
+      {
+        "id": "Default_Corn",
+        "minutesUntilReady": 1000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)270",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)247",
+            "itemId": "(O)247",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Sunflower",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)421",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)247",
+            "itemId": "(O)247",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_SunflowerSeeds",
+        "minutesUntilReady": 3200,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)431",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)247",
+            "itemId": "(O)247",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Truffle",
+        "minutesUntilReady": 360,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)430",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)432",
+            "itemId": "(O)432",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)20": {
+    "outputRules": [
+      {
+        "id": "Default_Trash",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)168",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)382",
+            "itemId": "(O)382",
+            "minStack": 1,
+            "maxStack": 3
+          },
+          {
+            "id": "(O)380",
+            "itemId": "(O)380",
+            "minStack": 1,
+            "maxStack": 3
+          },
+          {
+            "id": "(O)390",
+            "itemId": "(O)390",
+            "minStack": 1,
+            "maxStack": 3
+          }
+        ]
+      },
+      {
+        "id": "Default_Driftwood",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)169",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)382",
+            "itemId": "(O)382",
+            "minStack": 1,
+            "maxStack": 3
+          },
+          {
+            "id": "(O)388",
+            "itemId": "(O)388",
+            "minStack": 1,
+            "maxStack": 3
+          }
+        ]
+      },
+      {
+        "id": "Default_BrokenGlasses",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)170",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_BrokenCd",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)171",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_SoggyNewspaper",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)172",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)428",
+            "itemId": "(O)428",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)93",
+            "itemId": "(O)93",
+            "minStack": 3,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)21": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 5000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "OutputCollected",
+            "trigger": "OutputCollected",
+            "requiredCount": 1
+          },
+          {
+            "id": "ItemPlacedInMachine_Gem",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_gem",
+              "!crystalarium_banned"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_Mineral",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_minerals",
+              "!crystalarium_banned"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "itemId": "DROP_IN",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)211": {
+    "outputRules": [
+      {
+        "id": "Default_Hardwood_Rare",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)709",
+            "requiredCount": 1,
+            "condition": "RANDOM 0.02"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)724",
+            "itemId": "(O)724",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)725",
+            "itemId": "(O)725",
+            "minStack": -1,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)726",
+            "itemId": "(O)726",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Hardwood_Common",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": true,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)709",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Wood_ExtraOutput",
+            "itemId": "(O)388",
+            "minStack": 15,
+            "maxStack": 20
+          },
+          {
+            "id": "Wood_Default",
+            "itemId": "(O)388",
+            "minStack": 5,
+            "maxStack": 10
+          }
+        ]
+      },
+      {
+        "id": "Default_Driftwood",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)169",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)388",
+            "itemId": "(O)388",
+            "minStack": 5,
+            "maxStack": 10
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)231": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputSolarPanel"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)24": {
+    "outputRules": [
+      {
+        "id": "Default_OstrichEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)289",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)306",
+            "itemId": "(O)306",
+            "minStack": 10,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_DuckEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)442",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)307",
+            "itemId": "(O)307",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_VoidEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)305",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)308",
+            "itemId": "(O)308",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_DinosaurEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)107",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)807",
+            "itemId": "(O)807",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_GoldenEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)928",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)306",
+            "itemId": "(O)306",
+            "minStack": 3,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_LargeEgg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "large_egg_item",
+              "egg_item"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)306",
+            "itemId": "(O)306",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_Egg",
+        "minutesUntilReady": 180,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "egg_item"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)306",
+            "itemId": "(O)306",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)246": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)395",
+            "itemId": "(O)395",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)25": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 20,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "!seedmaker_banned"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputSeedMaker"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)254": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 15000,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputIncubator"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)264": {
+    "outputRules": []
+  },
+  "(BC)265": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 60,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputDeconstructor"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)280": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)74",
+            "itemId": "(O)74",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)9": {
+    "outputRules": []
+  },
+  "(BC)90": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 240,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine_Default",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "bone_item",
+              "!id_o_881"
+            ]
+          },
+          {
+            "id": "ItemPlacedInMachine_BoneFragment",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)881",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)466",
+            "itemId": "(O)466",
+            "minStack": 3,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)465",
+            "itemId": "(O)465",
+            "minStack": 5,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)369",
+            "itemId": "(O)369",
+            "minStack": 10,
+            "maxStack": -1
+          },
+          {
+            "id": "(O)805",
+            "itemId": "(O)805",
+            "minStack": 5,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)Anvil": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 0,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "Default",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputAnvil"
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)BaitMaker": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": 10,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_fish"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "FLAVORED_ITEM Bait DROP_IN_ID",
+            "itemId": "FLAVORED_ITEM Bait DROP_IN_ID",
+            "minStack": 5,
+            "maxStack": 10
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)Dehydrator": {
+    "outputRules": [
+      {
+        "id": "Raisins",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)398",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)Raisins",
+            "itemId": "(O)Raisins",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "DriedFruit",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 5,
+            "requiredTags": [
+              "category_fruits"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "FLAVORED_ITEM DriedFruit DROP_IN_ID",
+            "itemId": "FLAVORED_ITEM DriedFruit DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "DriedMushrooms",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 5,
+            "requiredTags": [
+              "edible_mushroom"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "FLAVORED_ITEM DriedMushroom DROP_IN_ID",
+            "itemId": "FLAVORED_ITEM DriedMushroom DROP_IN_ID",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)DeluxeWormBin": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "OutputCollected, MachinePutDown",
+            "trigger": "OutputCollected, MachinePutDown",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)DeluxeBait",
+            "itemId": "(O)DeluxeBait",
+            "minStack": 4,
+            "maxStack": 5
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)FishSmoker": {
+    "outputRules": [
+      {
+        "id": "SmokedFish",
+        "minutesUntilReady": 50,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredCount": 1,
+            "requiredTags": [
+              "category_fish"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "id": "FLAVORED_ITEM SmokedFish DROP_IN_ID DROP_IN_QUALITY",
+            "itemId": "FLAVORED_ITEM SmokedFish DROP_IN_ID DROP_IN_QUALITY",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)HeavyFurnace": {
+    "outputRules": [
+      {
+        "id": "Default_CopperOre",
+        "minutesUntilReady": 30,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)378",
+            "requiredCount": 25
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)334",
+            "itemId": "(O)334",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      },
+      {
+        "id": "Default_IronOre",
+        "minutesUntilReady": 120,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)380",
+            "requiredCount": 25
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)335",
+            "itemId": "(O)335",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      },
+      {
+        "id": "Default_GoldOre",
+        "minutesUntilReady": 300,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)384",
+            "requiredCount": 25
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)336",
+            "itemId": "(O)336",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      },
+      {
+        "id": "Default_IridiumOre",
+        "minutesUntilReady": 480,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)386",
+            "requiredCount": 25
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)337",
+            "itemId": "(O)337",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      },
+      {
+        "id": "Default_Quartz",
+        "minutesUntilReady": 90,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)80",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      },
+      {
+        "id": "Default_FireQuartz",
+        "minutesUntilReady": 90,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)82",
+            "requiredCount": 5
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)338",
+            "itemId": "(O)338",
+            "minStack": 15,
+            "maxStack": 20
+          }
+        ]
+      },
+      {
+        "id": "Default_Bouquet",
+        "minutesUntilReady": 10,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)458",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)277",
+            "itemId": "(O)277",
+            "minStack": -1,
+            "maxStack": -1
+          }
+        ]
+      },
+      {
+        "id": "Default_RadioactiveOre",
+        "minutesUntilReady": 560,
+        "daysUntilReady": -1,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "ItemPlacedInMachine",
+            "trigger": "ItemPlacedInMachine",
+            "requiredItemId": "(O)909",
+            "requiredCount": 25
+          }
+        ],
+        "outputs": [
+          {
+            "id": "(O)910",
+            "itemId": "(O)910",
+            "minStack": 5,
+            "maxStack": 6
+          }
+        ]
+      }
+    ]
+  },
+  "(BC)MushroomLog": {
+    "outputRules": [
+      {
+        "id": "Default",
+        "minutesUntilReady": -1,
+        "daysUntilReady": 3,
+        "useFirstValidOutput": false,
+        "triggers": [
+          {
+            "id": "DayUpdate",
+            "trigger": "DayUpdate",
+            "requiredCount": 1
+          }
+        ],
+        "outputs": [
+          {
+            "id": "???",
+            "minStack": -1,
+            "maxStack": -1,
+            "outputMethod": "StardewValley.Object, Stardew Valley: OutputMushroomLog"
+          }
+        ]
+      }
+    ]
+  }
+}

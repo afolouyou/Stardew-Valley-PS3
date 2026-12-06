@@ -6,6 +6,8 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
 using StardewValley.GameData.Characters;
@@ -15,6 +17,7 @@ using StardewValley.GameData.Objects;
 using StardewValley.GameData.Buildings;
 using StardewValley.GameData.Shops;
 using StardewValley.GameData.LocationContexts;
+using StardewValley.GameData.Machines;
 using xTile;
 using xTile.ObjectModel;
 
@@ -443,6 +446,111 @@ internal static class Program
             File.WriteAllText(Path.Combine(output, "data", "crafting_recipes.json"),
                 JsonSerializer.Serialize(recipes, Indented));
             Console.WriteLine($"crafting recipes: {recipes.Count} -> data/crafting_recipes.json");
+        }
+
+        // Machine processing data: Data/Machines is the missing input for the
+        // port's machines (Furnace/Keg/Preserves Jar and friends). The records
+        // serialize as {} through System.Text.Json because their members are
+        // backing fields, so read them dynamically and emit only fields that
+        // exist. Absent/null optional fields are omitted, never invented.
+        // MachineOutputTrigger.DayUpdate is a trigger enum value, not an
+        // output field; it appears under triggers[].trigger.
+        {
+            var machines = content.Load<Dictionary<string, MachineData>>("Data/Machines");
+            var root = new JsonObject();
+            foreach (var pair in machines.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                dynamic m = pair.Value;
+                var machineObj = new JsonObject();
+                var rulesArr = new JsonArray();
+                var rules = (System.Collections.IEnumerable?)m.OutputRules;
+                if (rules != null)
+                {
+                    foreach (var ruleObj in rules)
+                    {
+                        dynamic rule = ruleObj!;
+                        var ruleJson = new JsonObject();
+                        string? ruleId = rule.Id;
+                        if (!string.IsNullOrEmpty(ruleId)) ruleJson["id"] = ruleId;
+                        ruleJson["minutesUntilReady"] = (int)rule.MinutesUntilReady;
+                        ruleJson["daysUntilReady"] = (int)rule.DaysUntilReady;
+                        ruleJson["useFirstValidOutput"] = (bool)rule.UseFirstValidOutput;
+
+                        var triggersArr = new JsonArray();
+                        var triggers = (System.Collections.IEnumerable?)rule.Triggers;
+                        if (triggers != null)
+                        {
+                            foreach (var triggerObj in triggers)
+                            {
+                                dynamic trigger = triggerObj!;
+                                var triggerJson = new JsonObject();
+                                string? triggerId = trigger.Id;
+                                if (!string.IsNullOrEmpty(triggerId)) triggerJson["id"] = triggerId;
+                                object? triggerValue = trigger.Trigger;
+                                triggerJson["trigger"] = triggerValue?.ToString() ?? "";
+                                string? requiredItemId = trigger.RequiredItemId;
+                                if (!string.IsNullOrEmpty(requiredItemId))
+                                    triggerJson["requiredItemId"] = requiredItemId;
+                                triggerJson["requiredCount"] = (int)trigger.RequiredCount;
+                                var tags = (System.Collections.IEnumerable?)trigger.RequiredTags;
+                                if (tags != null)
+                                {
+                                    var tagArr = new JsonArray();
+                                    foreach (var tag in tags)
+                                        if (tag != null) tagArr.Add(tag.ToString());
+                                    if (tagArr.Count > 0) triggerJson["requiredTags"] = tagArr;
+                                }
+                                string? condition = trigger.Condition;
+                                if (!string.IsNullOrEmpty(condition))
+                                    triggerJson["condition"] = condition;
+                                triggersArr.Add(triggerJson);
+                            }
+                        }
+                        ruleJson["triggers"] = triggersArr;
+
+                        var outputsArr = new JsonArray();
+                        var outputs = (System.Collections.IEnumerable?)rule.OutputItem;
+                        if (outputs != null)
+                        {
+                            foreach (var outputObj in outputs)
+                            {
+                                dynamic outputItem = outputObj!;
+                                var outputJson = new JsonObject();
+                                string? outputId = outputItem.Id;
+                                if (!string.IsNullOrEmpty(outputId)) outputJson["id"] = outputId;
+                                string? itemId = outputItem.ItemId;
+                                if (!string.IsNullOrEmpty(itemId)) outputJson["itemId"] = itemId;
+                                outputJson["minStack"] = (int)outputItem.MinStack;
+                                outputJson["maxStack"] = (int)outputItem.MaxStack;
+                                string? outputMethod = outputItem.OutputMethod;
+                                if (!string.IsNullOrEmpty(outputMethod))
+                                    outputJson["outputMethod"] = outputMethod;
+                                object? preserveValue = outputItem.PreserveType;
+                                string? preserveName = preserveValue?.ToString();
+                                if (!string.IsNullOrEmpty(preserveName))
+                                    outputJson["preserveType"] = preserveName;
+                                string? preserveId = outputItem.PreserveId;
+                                if (!string.IsNullOrEmpty(preserveId))
+                                    outputJson["preserveId"] = preserveId;
+                                outputsArr.Add(outputJson);
+                            }
+                        }
+                        ruleJson["outputs"] = outputsArr;
+
+                        rulesArr.Add(ruleJson);
+                    }
+                }
+                machineObj["outputRules"] = rulesArr;
+                root[pair.Key] = machineObj;
+            }
+            var machineJsonOptions = new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+            };
+            File.WriteAllText(Path.Combine(output, "data", "machines.json"),
+                root.ToJsonString(machineJsonOptions));
+            Console.WriteLine($"machines: {machines.Count} -> data/machines.json");
         }
 
         foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
