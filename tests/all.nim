@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud]
+import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -4918,3 +4918,329 @@ suite "machine feedback state":
     let source = readFile(repoRoot / "src" / "stardew_ps3/ui" / "machine_ui.nim")
     for marker in ["Cross", "Circle", "L1", "R1", "L2", "Select", "D-pad"]:
       check marker notin source
+
+suite "machine interaction flow":
+  ## The pure flow a player walks through at a Furnace/Keg/Preserves Jar:
+  ## empty affordance, load confirmation, working progress, ready collection
+  ## and the inventory-full refusal. Every rule cites its vanilla anchor in
+  ## ui/ux_machine.nim; these checks pin the observable prompt text and the
+  ## per-sample routing so ps3_main only has to draw what `prompt` returns.
+
+  proc parsnipHeld(stack = 5): ItemStack =
+    result = initItemStack("Object", "24", stack)
+    result.name = "Parsnip"
+
+  proc wineHeld(stack = 1): ItemStack =
+    result = initItemStack("Object", "348", stack)
+    result.name = "Wine"
+
+  proc uxContext(hasHeld = false, ready = false, minutes = 0,
+                 held = none(ItemStack), acceptsHeld = false,
+                 invalidMessage = "", canStoreOutput = true,
+                 outputName = "", requiredCount = 0, outputCount = 0,
+                 name = "Keg"): MachineUxContext =
+    MachineUxContext(
+      name: name,
+      snapshot: MachineSnapshot(hasHeldObject: hasHeld,
+                                readyForHarvest: ready,
+                                minutesUntilReady: minutes),
+      outputName: outputName, held: held, acceptsHeld: acceptsHeld,
+      invalidMessage: invalidMessage, canStoreOutput: canStoreOutput,
+      requiredCount: requiredCount, outputCount: outputCount)
+
+  proc neutralStep(state: var MachineUxState, ctx: MachineUxContext):
+      MachineUxEvent =
+    ## One quiet 1/60 s sample: no pad edge, only the notice countdown runs.
+    machineUxStep(state, ctx, MachineUxInput())
+
+  test "an empty machine only offers Cross when the held item is accepted":
+    ## GameLocation.checkAction probes the held item before anything else
+    ## (GameLocation.cs:7789-7795); without an accepted item CheckForActionOn-
+    ## Machine returns false and there is no affordance (Object.cs:4669-4682).
+    var state: MachineUxState
+    machineUxBegin(state)
+    let accepted = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    check neutralStep(state, accepted).prompt == "Cross: load Parsnip"
+    check state.mode == machineUxPrompt
+
+    let emptyHanded = uxContext()
+    check neutralStep(state, emptyHanded).prompt == ""
+    check state.mode == machineUxPassive
+
+    let rejected = uxContext(held = some(wineHeld()), acceptsHeld = false)
+    check neutralStep(state, rejected).prompt == ""
+    check state.mode == machineUxPassive
+
+  test "Cross opens a confirmation instead of consuming the ingredient":
+    ## Port deviation: the load is deferred behind Cross/Circle so a mis-press
+    ## cannot destroy an ingredient. Vanilla loads on the single press
+    ## (GameLocation.cs:7795-7806).
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    let opened = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check opened.action == machineUxNothing
+    check opened.consumed
+    check state.mode == machineUxConfirm
+    check ux_machine.MachineConfirmButton == "Cross"
+    check ux_machine.MachineCancelButton == "Circle"
+    check opened.prompt == "Load Parsnip into Keg?   Cross confirm   Circle cancel"
+
+  test "the opening press can never also confirm the prompt":
+    ## The prompt must not open and close in the same frame: the first sample
+    ## opens it, a second sample with Cross still down is ignored until a
+    ## release re-arms the modal.
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    discard machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check state.mode == machineUxConfirm
+
+    let samePress = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check samePress.action == machineUxNothing
+    check samePress.consumed
+    check state.mode == machineUxConfirm
+
+    discard machineUxStep(state, ctx, MachineUxInput())  # Cross released
+    let loaded = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check loaded.action == machineUxLoad
+    check loaded.itemName == "Parsnip"
+    check loaded.prompt == ""  # the pre-action snapshot is stale by design
+    check state.mode == machineUxPrompt
+
+  test "Circle cancels the confirmation and wins over a same-frame Cross":
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    discard machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check state.mode == machineUxConfirm
+    let cancelled = machineUxStep(state, ctx,
+      MachineUxInput(confirm: true, cancel: true))
+    check cancelled.action == machineUxDismiss
+    check cancelled.consumed
+    check state.mode == machineUxPrompt
+    check state.pendingId == ""
+
+  test "the deferred load revalidates the inventory and the machine":
+    ## Vanilla checks and consumes the active item in the same frame
+    ## (GameLocation.cs:7789-7806). Because the port defers the consume, the
+    ## confirm step must recheck it.
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ready = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    discard machineUxStep(state, ready, MachineUxInput(confirm: true))
+    discard machineUxStep(state, ready, MachineUxInput())
+
+    # The ingredient left the inventory while the prompt was open.
+    let sold = uxContext()
+    let gone = machineUxStep(state, sold, MachineUxInput(confirm: true))
+    check gone.action == machineUxNothing
+    check gone.notice == "No Parsnip left"
+    check gone.prompt == "No Parsnip left"
+    check state.mode == machineUxPassive
+
+    # A different item is not a licence to load: the prompt names one item.
+    var second: MachineUxState
+    machineUxBegin(second)
+    discard machineUxStep(second, ready, MachineUxInput(confirm: true))
+    discard machineUxStep(second, ready, MachineUxInput())
+    let swapped = uxContext(held = some(wineHeld()), acceptsHeld = true)
+    check machineUxStep(second, swapped, MachineUxInput(confirm: true)).action ==
+      machineUxNothing
+    check second.notice == "No Parsnip left"
+
+    # The machine started working under the prompt: drop the stale question.
+    var third: MachineUxState
+    machineUxBegin(third)
+    discard machineUxStep(third, ready, MachineUxInput(confirm: true))
+    discard machineUxStep(third, ready, MachineUxInput())
+    let working = uxContext(hasHeld = true, minutes = 100, outputName = "Wine")
+    let stale = machineUxStep(third, working, MachineUxInput(confirm: true))
+    check stale.action == machineUxNothing
+    check stale.notice == ""
+    check third.mode == machineUxPassive
+
+    # The rule stopped accepting the item (data change, extra requirement).
+    var fourth: MachineUxState
+    machineUxBegin(fourth)
+    discard machineUxStep(fourth, ready, MachineUxInput(confirm: true))
+    discard machineUxStep(fourth, ready, MachineUxInput())
+    let refused = uxContext(held = some(parsnipHeld()), acceptsHeld = false,
+                            invalidMessage = "The Keg only takes fruit")
+    let refusedEvent = machineUxStep(fourth, refused, MachineUxInput(confirm: true))
+    check refusedEvent.action == machineUxNothing
+    check refusedEvent.notice == "The Keg only takes fruit"
+
+  test "a working machine reports progress without asking for input":
+    ## Object.minutesElapsed is the only progress driver (Object.cs:4936-4981);
+    ## the player never has to press anything. Vanilla's signal is the bobbing
+    ## output bubble (:5605-5635); the port shows the held item and the ETA.
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(hasHeld = true, minutes = 200, outputName = "Wine")
+    let idle = neutralStep(state, ctx)
+    check idle.prompt == "Keg: Wine  3h 20m left"
+    check idle.action == machineUxNothing
+    check not idle.consumed
+    check state.mode == machineUxPassive
+
+    let pressed = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check pressed.action == machineUxNothing
+    check not pressed.consumed  # vanilla returns false, so the tool path runs
+    check pressed.prompt == "Keg: Wine  3h 20m left"
+
+    # A parked timer (OnlyCompleteOvernight, Object.cs:4954-4961) has no ETA.
+    let parked = neutralStep(state, uxContext(hasHeld = true, minutes = 0,
+                                              outputName = "Wine"))
+    check parked.prompt == "Keg: Wine"
+
+  test "a ready machine collects when there is room":
+    ## Object.CheckForActionOnMachine adds the held object and clears the flags
+    ## (Object.cs:4626-4646).
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(hasHeld = true, ready = true, outputName = "Wine")
+    check neutralStep(state, ctx).prompt == "Cross: collect Wine"
+    check state.mode == machineUxPrompt
+    let collected = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check collected.action == machineUxCollect
+    check collected.itemName == "Wine"
+    check collected.consumed
+    check collected.prompt == ""
+
+  test "a full inventory keeps the output and says so":
+    ## The output stays held and a red message is shown
+    ## (Object.cs:4626-4634, the Crop.cs.588 string).
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(hasHeld = true, ready = true, outputName = "Wine",
+                        canStoreOutput = false)
+    let full = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check full.action == machineUxNothing
+    check full.consumed  # do not swing a tool at the machine
+    check full.notice == "Inventory full"
+    check full.prompt == "Inventory full"
+    check state.mode == machineUxPassive
+
+    # The notice is a HUD toast, not a modal: it expires on its own
+    # (HUDMessage.cs:62-63) and the collect affordance comes back.
+    for _ in 1 ..< ux_machine.MachineNoticeTicks:
+      discard neutralStep(state, ctx)
+    check machineUxPrompt(state, ctx) == "Inventory full"
+    discard neutralStep(state, ctx)
+    check machineUxPrompt(state, ctx) == "Cross: collect Wine"
+    check state.notice == ""
+
+  test "an empty machine with a rejected item shows the data message":
+    ## Only MachineData.InvalidItemMessage produces a refusal
+    ## (Object.cs:2452-2469). Without a message the press is left alone so the
+    ## caller's tool path still works, mirroring checkAction returning false.
+    var state: MachineUxState
+    machineUxBegin(state)
+    let refused = uxContext(held = some(wineHeld()), acceptsHeld = false,
+                            invalidMessage = "The Furnace only takes ore",
+                            name = "Furnace")
+    let event = machineUxStep(state, refused, MachineUxInput(confirm: true))
+    check event.consumed
+    check event.notice == "The Furnace only takes ore"
+    check event.prompt == "The Furnace only takes ore"
+
+    var silent: MachineUxState
+    machineUxBegin(silent)
+    let unsupported = uxContext(held = some(wineHeld()), acceptsHeld = false)
+    let ignored = machineUxStep(silent, unsupported,
+                                MachineUxInput(confirm: true))
+    check not ignored.consumed
+    check ignored.notice == ""
+    check ignored.prompt == ""
+
+    # No held item at all: vanilla falls through to the tool.
+    var blind: MachineUxState
+    machineUxBegin(blind)
+    let nothing = machineUxStep(blind, uxContext(),
+                                MachineUxInput(confirm: true))
+    check not nothing.consumed
+    check nothing.action == machineUxNothing
+
+  test "the load prompt and action carry the rule's required count":
+    ## MachineOutputTriggerRule.RequiredCount: a furnace job eats five ore
+    ## (Object.cs:2488-2491), so both the question and the event must say five
+    ## instead of silently consuming one.
+    var ore = initItemStack("Object", "378", 7)
+    ore.name = "Copper Ore"
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(held = some(ore), acceptsHeld = true,
+                        requiredCount = 5, name = "Furnace")
+    check neutralStep(state, ctx).prompt == "Cross: load 5 Copper Ore"
+    let opened = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check opened.prompt ==
+      "Load 5 Copper Ore into Furnace?   Cross confirm   Circle cancel"
+    discard neutralStep(state, ctx)  # Cross released
+    let loaded = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check loaded.action == machineUxLoad
+    check loaded.itemName == "Copper Ore"
+    check loaded.itemCount == 5
+
+    # A stack shrunk below the requirement cannot satisfy the open question.
+    var short: MachineUxState
+    machineUxBegin(short)
+    discard machineUxStep(short, ctx, MachineUxInput(confirm: true))
+    discard neutralStep(short, ctx)
+    let twoLeft = uxContext(held = some(initItemStack("Object", "378", 2)),
+                            acceptsHeld = true, requiredCount = 5,
+                            name = "Furnace")
+    let refused = machineUxStep(short, twoLeft, MachineUxInput(confirm: true))
+    check refused.action == machineUxNothing
+    check refused.notice == "Need 5 Copper Ore"
+
+  test "a multi-unit output is collected as a stack":
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(hasHeld = true, ready = true, outputName = "Wine",
+                        outputCount = 3)
+    check neutralStep(state, ctx).prompt == "Cross: collect 3 Wine"
+    let collected = machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check collected.action == machineUxCollect
+    check collected.itemCount == 3
+
+  test "drawing only needs the prompt and the mode":
+    ## ps3_main draws `prompt` and uses `mode` to decide whether to show a
+    ## button glyph; nothing else from this module should reach the renderer.
+    var state: MachineUxState
+    machineUxBegin(state)
+    check state.mode == machineUxPassive
+    discard neutralStep(state, uxContext(hasHeld = true, ready = true,
+                                         outputName = "Wine"))
+    check state.mode == machineUxPrompt
+    check machineUxPrompt(state,
+      uxContext(hasHeld = true, ready = true, outputName = "Wine")) ==
+      "Cross: collect Wine"
+
+  test "only the load question freezes the clock":
+    ## Every port modal pauses time through Game1.shouldTimePass; the machine
+    ## question joins them, while progress and refusal text never do.
+    var state: MachineUxState
+    machineUxBegin(state)
+    check not machineUxBlocksTime(state)
+    let ctx = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    discard machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    check machineUxBlocksTime(state)
+    discard machineUxStep(state, ctx, MachineUxInput(cancel: true))
+    check not machineUxBlocksTime(state)
+
+    let working = uxContext(hasHeld = true, minutes = 30, outputName = "Wine")
+    discard neutralStep(state, working)
+    check not machineUxBlocksTime(state)
+
+  test "dismissing the session clears every transient field":
+    var state: MachineUxState
+    machineUxBegin(state)
+    let ctx = uxContext(held = some(parsnipHeld()), acceptsHeld = true)
+    discard machineUxStep(state, ctx, MachineUxInput(confirm: true))
+    machineUxDismiss(state)
+    check state.mode == machineUxPassive
+    check state.pendingId == ""
+    check state.pendingName == ""
+    check state.notice == ""
+    check state.noticeTicks == 0
