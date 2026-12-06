@@ -1341,7 +1341,9 @@ proc handlePassOut() =
   let fellLocation = locationName(gLocation)
   let fellInFarmHouse = gLocation == locationFarmHouse
   let previousSeason = gWorld.state.date.season
-  if not gWorld.passOut(fellLocation):
+  # Pass the collapse clock so the sim can run CalculateMinutesUntilMorning
+  # (2600 -> 400) through the overnight machine pass before the day update.
+  if not gWorld.passOut(fellLocation, gClock.timeOfDay):
     return
   let wakeX = int(gWorld.state.farmer.positionX)
   let wakeY = int(gWorld.state.farmer.positionY)
@@ -1371,9 +1373,9 @@ proc advanceClockAndTickNpcs() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
   ## runs Character.MovePosition every frame and pulls schedule entries on
   ## ten-minute boundaries (Game1.cs:5882-6023); the port mirrors both here.
-  ## Replacing the bare `discard gClock.advance(...)` at all three call sites
-  ## keeps NPC motion framerate-independent and stops it running while a menu
-  ## owns the pad only if the caller decides so; today every site ticks.
+  ## advanceWorldClock owns the clock step and dispatches exactly one
+  ## fireTenMinuteTick (and therefore one machine passTimeForObjects step) per
+  ## ten-minute boundary; do not call the machine tick again here.
   ## NpcHandle is a distinct int, so equality goes through its underlying value
   ## rather than lifting == onto the nominal type.
   if not shouldTimePass():
@@ -1381,7 +1383,7 @@ proc advanceClockAndTickNpcs() =
     # Game1.cs:6052 gates the time step on shouldTimePass, and
     # GameLocation.cs:4350-4354 skips NPC update when it returns false.
     return
-  let steps = gClock.advance(FixedStepSeconds)
+  let steps = gWorld.advanceWorldClock(gClock, FixedStepSeconds)
   # Game1.cs:6452's collapse check runs once, after the clock step, and only
   # while no menu/fade/warp owns the frame. passedOut is the once-per-day
   # latch (cleared by the next advanceToNextDay); the bool covers re-entry
@@ -1422,7 +1424,9 @@ proc performSleep() =
   ## it after closing. No behavior change: advance the day, reset the clock,
   ## save, and rebind seasonal art when the season rolled over.
   let previousSeason = gWorld.state.date.season
-  if gWorld.sleep():
+  # The sleep time is the moment the player went to bed; the sim turns it into
+  # CalculateMinutesUntilMorning for the overnight machine pass.
+  if gWorld.sleep(gClock.timeOfDay):
     gClock.resetForNewDay()
     saveNow()
     setStatus("Slept - " & seasonTitle(gWorld.state.date))
@@ -1563,7 +1567,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # (Game1.cs:8359). Deterministic given (date, stepsTaken, uniqueID), so
     # saveNow below persists the corrected value and a reload mid-day reopens
     # under the same sky.
-    gWorld.advanceToNextDay()
+    # The debug path uses the live clock for the same
+    # CalculateMinutesUntilMorning pass the normal sleep uses; it is coherent
+    # because this button advances from whatever time the day is currently at.
+    gWorld.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     gClock.resetForNewDay()
     saveNow()
     setStatus("Advanced to " & seasonTitle(gWorld.state.date))
