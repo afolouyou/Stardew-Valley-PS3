@@ -1,9 +1,15 @@
 ## Pure interaction flow for a processing machine (Furnace, Keg, Preserves
 ## Jar): what the player sees while facing a machine and what one pad sample
 ## does. No PS3 ABI, no RSX, no save mutation and no clock: the caller
-## (ps3_main, owned by UI A) supplies the machine snapshot and applies the
-## returned action. The machine phase and its presentation vocabulary come from
-## ui/machine_ui, so the prompt can never disagree with the sprite.
+## (ps3_main, owned by UI A) supplies the machine, the loaded rule set and the
+## inventory, then applies the returned action.
+##
+## The flow owns no machine rule. Every accept/refuse decision comes from the
+## typed sim API in sim/machines — checkLoad (:462-493) and checkCollect
+## (:525-538) are pure probes — and the outcome is rendered through
+## machineUseText, one branch per MachineUseStatus. The phase, the timer text
+## and the sprite vocabulary come from ui/machine_ui via machine_adapter, so the
+## prompt can never disagree with the sprite.
 ##
 ## Vanilla anchors, one per flow decision:
 ##   * GameLocation.checkAction's object branch owns the action button while
@@ -42,8 +48,8 @@
 ##     released, so a prompt can never open and close in the same frame.
 
 import std/options
-import ../sim/items
-import ./[machine_ui, ux_hints]
+import ../sim/[items, machines]
+import ./[machine_adapter, machine_ui, ux_hints]
 
 const
   ## The console pad labels come from the shared hint catalog (ui/ux_hints) so
@@ -64,16 +70,14 @@ const
 
 type
   MachineUxContext* = object
-    ## Everything the flow needs from the world for one sample.
-    name*: string                 ## display name, e.g. "Keg"
-    snapshot*: MachineSnapshot    ## heldObject / readyForHarvest / timer
-    outputName*: string           ## held object's name, while processing/ready
+    ## Everything the flow needs from the world for one sample. The machine,
+    ## the rules and the inventory are the same values the sim actions later
+    ## mutate, so no rule is re-derived here.
+    machine*: MachineState        ## heldObject / readyForHarvest / timer
+    rules*: MachineRuleSet        ## Data/Machines rows for the probes
+    inventory*: Inventory         ## for checkCollect's capacity probe
     held*: Option[ItemStack]      ## item in the active inventory slot
-    acceptsHeld*: bool            ## machine probe accepted `held`
     invalidMessage*: string       ## MachineData.InvalidItemMessage, may be ""
-    canStoreOutput*: bool         ## inventory has room for the ready output
-    requiredCount*: int           ## items the rule consumes; 0 means one
-    outputCount*: int             ## held output stack; 0 means one
 
   MachineUxInput* = object
     ## Edge-triggered pad sample. `confirm` is Cross, `cancel` is Circle.
@@ -89,14 +93,14 @@ type
   MachineUxAction* = enum
     ## What the caller must do after the sample.
     machineUxNothing    ## nothing to do; the caller may fall through
-    machineUxLoad       ## consume `itemCount` of `itemName`, start the machine
-    machineUxCollect    ## add `itemCount` of `itemName` to the inventory
+    machineUxLoad       ## call loadIntoMachine, then consume `itemCount`
+    machineUxCollect    ## call collectMachineOutput; it moves the item
     machineUxDismiss    ## Circle closed the prompt or dropped the session
 
   MachineUxEvent* = object
     action*: MachineUxAction
-    itemName*: string       ## item to load or collect
-    itemCount*: int         ## units to consume or add; 0 without an action
+    itemName*: string       ## item to load or collect, for text and logs
+    itemCount*: int         ## units the load consumes; 0 without an action
     prompt*: string         ## what to draw after this sample
     notice*: string         ## refusal text, "" when none
     consumed*: bool         ## the press was handled; do not fall through
@@ -113,54 +117,122 @@ type
     noticeTicks*: int
     armed*: bool            ## a freshly opened confirm ignores the same press
 
+# --- shared vocabulary -------------------------------------------------------
+
 proc itemLabel(item: ItemStack): string =
   ## Vanilla names an object by its DisplayName; the port falls back to the
   ## qualified id when the data row has no usable label.
   if item.name.len > 0: item.name else: item.qualifiedId
 
-proc displayName(ctx: MachineUxContext): string =
-  if ctx.name.len > 0: ctx.name else: "machine"
+proc displayName(machine: MachineState): string =
+  if machine.name.len > 0: machine.name else: "machine"
 
-proc loadQuantity(ctx: MachineUxContext): int =
-  ## MachineOutputTriggerRule.RequiredCount: the furnace eats five ore per job,
-  ## so the prompt and the action must carry the count, not just the item
-  ## (Object.cs:2488-2491).
-  max(1, ctx.requiredCount)
+proc outputLabel(machine: MachineState): string =
+  if machine.heldObject.isSome: itemLabel(machine.heldObject.get) else: "output"
 
-proc collectQuantity(ctx: MachineUxContext): int =
-  max(1, ctx.outputCount)
+proc outputCount(machine: MachineState): int =
+  if machine.heldObject.isSome: max(1, machine.heldObject.get.stack) else: 0
+
+proc machinePhase*(ctx: MachineUxContext): MachinePhase =
+  ## The phase is machine_ui's, derived by the adapter from the same three
+  ## Object fields the sim stores (machine_adapter.machineSnapshotOf).
+  machineSnapshotOf(ctx.machine).machinePhase
 
 proc quantityLabel(quantity: int, itemName: string): string =
   if quantity > 1: $quantity & " " & itemName else: itemName
 
+proc machineUseText*(status: MachineUseStatus, machine: MachineState,
+                     invalidMessage = "", itemName = "",
+                     requiredCount = 0): string =
+  ## One branch per MachineUseStatus, the single place the flow turns a typed
+  ## sim outcome into player-facing text:
+  ##   success         -> "" (the caller composes "collect <item>")
+  ##   busy            -> "It's still working"
+  ##   wrongItem       -> MachineData.InvalidItemMessage, else a neutral refusal
+  ##   notEnoughItems  -> "Need N <item>"
+  ##   notReady/empty  -> "" (vanilla shows no message, just no action)
+  ##   inventoryFull   -> "Inventory full"
+  case status
+  of machineUseSuccess:
+    ""
+  of machineUseBusy:
+    "It's still working"
+  of machineUseWrongItem:
+    if invalidMessage.len > 0: invalidMessage
+    else: "That can't go in the " & displayName(machine)
+  of machineUseNotEnoughItems:
+    let count = max(1, requiredCount)
+    "Need " & $count &
+      (if itemName.len > 0: " " & itemName else: "")
+  of machineUseNotReady, machineUseEmpty:
+    ""
+  of machineUseInventoryFull:
+    MachineInventoryFullMessage
+
+proc loadProbe(ctx: MachineUxContext): MachineLoadResult =
+  ## Non-mutating probe of the held item, or a busy result when there is none
+  ## to probe. checkLoad is the sim's performObjectDropInAction probe
+  ## (sim/machines.nim:462-493, Object.cs:2003-2075).
+  if ctx.held.isNone:
+    return MachineLoadResult(status: machineUseWrongItem)
+  checkLoad(ctx.machine, ctx.held.get, ctx.rules)
+
+proc collectProbe(ctx: MachineUxContext): MachineUseStatus =
+  ## Non-mutating probe of the collect action, including inventory capacity
+  ## (sim/machines.nim:525-538, Object.cs:4626-4633).
+  checkCollect(ctx.machine, ctx.inventory)
+
+proc loadAffordance(ctx: MachineUxContext): bool =
+  ## Cross is only offered after the probe accepts the held item
+  ## (GameLocation.cs:7789-7795). A tool or any non-Object item is not offered
+  ## because vanilla would fall through to the tool path, not to the machine.
+  if ctx.held.isNone or ctx.held.get.itemType != "Object":
+    return false
+  loadProbe(ctx).status == machineUseSuccess
+
+proc actionable(ctx: MachineUxContext): bool =
+  ## Whether the snapshot offers a Cross action at all: a ready output that
+  ## fits, or an accepted drop.
+  case ctx.machinePhase
+  of machineReady:
+    collectProbe(ctx) == machineUseSuccess
+  of machineEmpty:
+    loadAffordance(ctx)
+  of machineProcessing:
+    false
+
 proc basePrompt(ctx: MachineUxContext): string =
   ## Vanilla's own affordances, as text: the ready bubble
   ## (Object.cs:5605-5635), the working output plus its remaining time, and the
-  ## load affordance that only exists when the held item probes as accepted
+  ## load affordance that only exists when the probe accepts the held item
   ## (GameLocation.cs:7789-7795). An empty machine with no accepted item shows
   ## nothing, because CheckForActionOnMachine returns false without an
   ## InteractMethod (Object.cs:4669-4682).
-  let phase = ctx.snapshot.machinePhase
-  case phase
+  case ctx.machinePhase
   of machineProcessing:
-    let output =
-      if ctx.outputName.len > 0: ctx.outputName else: "processing"
-    let minutes = ctx.snapshot.minutesUntilReady
+    let name = displayName(ctx.machine)
+    let minutes = ctx.machine.minutesUntilReady
     if minutes > 0:
-      result = displayName(ctx) & ": " & output & "  " &
+      result = name & ": " & outputLabel(ctx.machine) & "  " &
         formatMinutesRemaining(minutes) & " left"
     else:
       # Timer unset or parked until the new day (Object.cs:4954-4961): no ETA.
-      result = displayName(ctx) & ": " & output
+      result = name & ": " & outputLabel(ctx.machine)
   of machineReady:
-    let output =
-      if ctx.outputName.len > 0: ctx.outputName else: "output"
-    result = MachineConfirmButton & ": collect " &
-      quantityLabel(collectQuantity(ctx), output)
+    let status = collectProbe(ctx)
+    if status == machineUseSuccess:
+      result = MachineConfirmButton & ": collect " &
+        quantityLabel(outputCount(ctx.machine), outputLabel(ctx.machine))
+    else:
+      # The probe refuses: no Cross, and the reason is the line itself.
+      result = machineUseText(status, ctx.machine)
   of machineEmpty:
-    if ctx.held.isSome and ctx.acceptsHeld:
-      result = MachineConfirmButton & ": load " &
-        quantityLabel(loadQuantity(ctx), itemLabel(ctx.held.get))
+    if ctx.held.isSome and ctx.held.get.itemType == "Object":
+      let probe = loadProbe(ctx)
+      if probe.status == machineUseSuccess:
+        result = MachineConfirmButton & ": load " &
+          quantityLabel(max(1, probe.requiredCount),
+                        itemLabel(ctx.held.get))
 
 proc machineUxPrompt*(state: MachineUxState, ctx: MachineUxContext): string =
   ## The single line to draw for the current state and world snapshot.
@@ -170,7 +242,7 @@ proc machineUxPrompt*(state: MachineUxState, ctx: MachineUxContext): string =
   ## (HUDMessage.cs:62-63).
   if state.mode == machineUxConfirm:
     return "Load " & quantityLabel(state.pendingCount, state.pendingName) &
-      " into " & displayName(ctx) & "?   " & MachineConfirmFooter
+      " into " & displayName(ctx.machine) & "?   " & MachineConfirmFooter
   if state.notice.len > 0 and state.noticeTicks > 0:
     return state.notice
   basePrompt(ctx)
@@ -181,15 +253,6 @@ proc machineUxBlocksTime*(state: MachineUxState): bool =
   ## QuestionDialogue (GameLocation.cs:3786) and every other port modal.
   ## Progress text, refusal notices and the ready affordance never block time.
   state.mode == machineUxConfirm
-
-proc actionable(ctx: MachineUxContext): bool =
-  ## Whether the snapshot offers a Cross action at all. Mirrors where vanilla
-  ## would do something on the action press: collect a ready output
-  ## (Object.cs:4596-4633) or load an accepted item (GameLocation.cs:7789-7795).
-  if ctx.snapshot.machinePhase == machineReady:
-    return true
-  result = ctx.snapshot.machinePhase == machineEmpty and ctx.held.isSome and
-    ctx.acceptsHeld
 
 proc machineUxBegin*(state: var MachineUxState) =
   ## Start a session on a newly focused machine. No prompt has been opened yet,
@@ -230,6 +293,8 @@ proc cancelConfirm(state: var MachineUxState) =
   state.mode = machineUxPrompt
   state.clearPending()
 
+# --- the flow ----------------------------------------------------------------
+
 proc machineUxStep*(state: var MachineUxState, ctx: MachineUxContext,
                     input: MachineUxInput): MachineUxEvent =
   ## One fixed-step sample of the machine interaction. `consumed` mirrors
@@ -242,21 +307,18 @@ proc machineUxStep*(state: var MachineUxState, ctx: MachineUxContext,
   ##      prompt before anything can load.
   ##   2. A confirm prompt opened by a press ignores Cross until a sample with
   ##      Cross released, so it can never open and close in one frame.
-  ##   3. Confirm + Cross revalidates the deferred input: the machine must
-  ##      still be empty, the same item with at least the required count must
-  ##      still be in hand, and the probe must still accept it. Vanilla checks
-  ##      and consumes in the same frame (GameLocation.cs:7789-7806); the
-  ##      deferral forces a recheck. The consumed count is
-  ##      MachineOutputTriggerRule.RequiredCount (Object.cs:2488-2491).
-  ##   4. Ready + Cross collects only when the inventory has room; otherwise
-  ##      the output stays and the "Inventory full" notice is shown
-  ##      (Object.cs:4626-4634).
+  ##   3. Confirm + Cross re-probes the deferred input with checkLoad: the
+  ##      machine must still be empty, the same item must still be in hand, and
+  ##      the status must still be success. Vanilla checks and consumes in the
+  ##      same frame (GameLocation.cs:7789-7806); the deferral forces a recheck.
+  ##      The consumed count is the probe's requiredCount.
+  ##   4. Ready + Cross collects only when checkCollect succeeds; otherwise the
+  ##      output stays and the refusal text is shown (Object.cs:4626-4634).
   ##   5. Processing + Cross does nothing and is not consumed, matching
   ##      CheckForActionOnMachine returning false (Object.cs:4669-4682).
   ##   6. Empty + no held item does nothing and is not consumed. Empty + a
-  ##      rejected item shows the machine's InvalidItemMessage when the data
-  ##      has one (Object.cs:2452-2469) and is consumed; without a message the
-  ##      press is left alone.
+  ##      rejected item shows the machine's InvalidItemMessage or a neutral
+  ##      refusal and is consumed; a tool is left alone so the tool path runs.
   if state.noticeTicks > 0:
     dec state.noticeTicks
     if state.noticeTicks <= 0:
@@ -272,32 +334,28 @@ proc machineUxStep*(state: var MachineUxState, ctx: MachineUxContext,
       result.action = machineUxDismiss
       result.consumed = true
     elif input.confirm and state.armed:
-      if ctx.snapshot.machinePhase != machineEmpty:
-        state.cancelConfirm()  # machine changed under the prompt
-      elif ctx.held.isNone or ctx.held.get.qualifiedId != state.pendingId:
-        # The ingredient left the inventory while the prompt was open.
+      # Re-probe the deferred input instead of trusting the snapshot from the
+      # opening frame.
+      if ctx.held.isNone or ctx.held.get.qualifiedId != state.pendingId:
+        # The ingredient left the inventory while the prompt was open. This is
+        # a flow fact, not a machine rule: there is nothing to probe.
         let name = state.pendingName
         state.cancelConfirm()
         state.raiseNotice("No " & name & " left")
-      elif ctx.held.get.stack < state.pendingCount:
-        # Part of the stack was consumed elsewhere after the question opened.
-        let message =
-          if ctx.invalidMessage.len > 0: ctx.invalidMessage
-          else: "Need " & $state.pendingCount & " " & state.pendingName
-        state.cancelConfirm()
-        state.raiseNotice(message)
-      elif not ctx.acceptsHeld:
-        let message =
-          if ctx.invalidMessage.len > 0: ctx.invalidMessage
-          else: state.pendingName & " can't go in " & displayName(ctx)
-        state.cancelConfirm()
-        state.raiseNotice(message)
       else:
-        result.action = machineUxLoad
-        result.itemName = state.pendingName
-        result.itemCount = state.pendingCount
-        state.clearNotice()
-        state.cancelConfirm()
+        let probe = checkLoad(ctx.machine, ctx.held.get, ctx.rules)
+        if probe.status == machineUseSuccess:
+          result.action = machineUxLoad
+          result.itemName = state.pendingName
+          result.itemCount = state.pendingCount
+          state.clearNotice()
+          state.cancelConfirm()
+        else:
+          let name = state.pendingName
+          state.cancelConfirm()
+          state.raiseNotice(machineUseText(probe.status, ctx.machine,
+            invalidMessage = ctx.invalidMessage, itemName = name,
+            requiredCount = probe.requiredCount))
     # Any press while the modal is open stays inside it.
     if input.confirm or input.cancel:
       result.consumed = true
@@ -323,32 +381,42 @@ proc machineUxStep*(state: var MachineUxState, ctx: MachineUxContext,
     return result
 
   if input.confirm:
-    case ctx.snapshot.machinePhase
+    case ctx.machinePhase
     of machineReady:
-      if ctx.canStoreOutput:
+      let status = collectProbe(ctx)
+      if status == machineUseSuccess:
         result.action = machineUxCollect
-        result.itemName = ctx.outputName
-        result.itemCount = collectQuantity(ctx)
+        result.itemName = outputLabel(ctx.machine)
+        result.itemCount = outputCount(ctx.machine)
         result.consumed = true
         state.clearNotice()
-      else:
-        state.raiseNotice(MachineInventoryFullMessage)
+      elif status == machineUseInventoryFull:
+        state.raiseNotice(machineUseText(status, ctx.machine))
         result.consumed = true
+      else:
+        discard  # stale snapshot: vanilla's CheckForActionOnMachine returns false
     of machineProcessing:
       discard  # vanilla falls through to the tool here
     of machineEmpty:
-      if ctx.held.isSome and ctx.acceptsHeld:
-        state.mode = machineUxConfirm
-        state.pendingId = ctx.held.get.qualifiedId
-        state.pendingName = itemLabel(ctx.held.get)
-        state.pendingCount = loadQuantity(ctx)
-        state.armed = false
-        result.consumed = true
-      elif ctx.held.isSome and ctx.invalidMessage.len > 0:
-        state.raiseNotice(ctx.invalidMessage)
-        result.consumed = true
+      if ctx.held.isSome and ctx.held.get.itemType != "Object":
+        discard  # a tool never targets the machine; leave the press alone
+      elif ctx.held.isSome:
+        let probe = loadProbe(ctx)
+        if probe.status == machineUseSuccess:
+          state.mode = machineUxConfirm
+          state.pendingId = ctx.held.get.qualifiedId
+          state.pendingName = itemLabel(ctx.held.get)
+          state.pendingCount = max(1, probe.requiredCount)
+          state.armed = false
+          result.consumed = true
+        else:
+          state.raiseNotice(machineUseText(probe.status, ctx.machine,
+            invalidMessage = ctx.invalidMessage,
+            itemName = itemLabel(ctx.held.get),
+            requiredCount = probe.requiredCount))
+          result.consumed = true
       else:
-        discard  # empty hand or tool: vanilla returns false to the tool path
+        discard  # empty hand: vanilla returns false to the tool path
 
   if result.action != machineUxLoad and result.action != machineUxCollect:
     result.prompt = machineUxPrompt(state, ctx)
