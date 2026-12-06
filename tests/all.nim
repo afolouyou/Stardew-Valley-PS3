@@ -5087,6 +5087,25 @@ suite "machine feedback state":
     check frame.spriteIndex == 21
     check frame.offset == 1
 
+  test "machine cells follow the 16x32 big-craftable grid":
+    ## Object.cs:1087-1090 on the extracted Craftables sheet (128 px wide, 8
+    ## columns): indices 12/13/15 share a row, they are not a single file.
+    check machineSourceRect(MachineFrame(spriteIndex: 12, offset: 0), 128) ==
+      (srcX: 64, srcY: 32)
+    check machineSourceRect(MachineFrame(spriteIndex: 13, offset: 0), 128) ==
+      (srcX: 80, srcY: 32)
+    check machineSourceRect(MachineFrame(spriteIndex: 15, offset: 0), 128) ==
+      (srcX: 112, srcY: 32)
+    # The next cell of a machine is the following column, not the row below.
+    check machineSourceRect(MachineFrame(spriteIndex: 12, offset: 1), 128) ==
+      (srcX: 80, srcY: 32)
+    # A missing or narrow sheet never yields a negative rectangle.
+    for width in [0, -16, 15]:
+      check machineSourceRect(MachineFrame(spriteIndex: 12), width) ==
+        (srcX: 0, srcY: 0)
+    check machineSourceRect(MachineFrame(spriteIndex: -1), 128) ==
+      (srcX: 0, srcY: 0)
+
   test "the drawing module spells no button itself":
     ## Prompt footers come from the shared catalog (ui/ux_hints); a machine
     ## label must never grow its own pad literal.

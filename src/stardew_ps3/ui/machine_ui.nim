@@ -54,6 +54,9 @@ type
 const
   ## "No override" sentinel for the animation frame and incubator offset.
   NoSpriteIndex* = -1
+  ## Big-craftable atlas cell and pitch (Object.cs:1087-1090 draws 16x32 cells).
+  BigCraftableCellWidth* = 16
+  BigCraftableCellHeight* = 32
   ## Port-side status strings (vanilla only draws the ready bubble).
   MachineLabelEmpty* = "Empty"
   MachineLabelProcessing* = "Processing"
@@ -171,3 +174,22 @@ proc machineFrame*(machine: MachineSnapshot, objectSpriteIndex: int,
   ## phase. Same rules as the phase-based overload.
   machineFrame(machine.machinePhase, objectSpriteIndex, data, showNextIndex,
                animationFrame, incubatorOffset)
+
+proc machineSourceRect*(frame: MachineFrame,
+                        sheetWidth: int): tuple[srcX, srcY: int] =
+  ## Atlas cell for `frame` on the big-craftable sheet. Vanilla's
+  ## Object.getSourceRectForBigCraftable (Object.cs:1087-1090) lays the cells
+  ## on a 16px-pitch grid with 16x32 cells:
+  ## `index % (texture.Width / 16) * 16`, `index * 16 / Width * 16 * 2`,
+  ## which is `(index / columns) * 32` for every sheet width divisible by 16.
+  ## Game1.getSourceRectForStandardTileSheet (Game1.cs:15897-15908) performs the
+  ## same row/column split for square cells and is what vanilla uses on 16x16
+  ## sheets; big craftables take the 16x32 variant above. Invalid geometry
+  ## (width below one cell, negative index) reports (0, 0) instead of a
+  ## negative or wrapped rectangle.
+  let columns = sheetWidth div BigCraftableCellWidth
+  let index = frame.spriteIndex + frame.offset
+  if columns <= 0 or index < 0:
+    return (0, 0)
+  ((index mod columns) * BigCraftableCellWidth,
+   (index div columns) * BigCraftableCellHeight)
