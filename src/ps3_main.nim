@@ -2368,9 +2368,21 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     # authoritative (Object.cs:5505-5522), and scene.nim turns the final index
     # into the 16x32 sheet rect.
     for machine in gWorld.state.machines:
-      let frame = machineFrame(machineSnapshotOf(machine), machine.spriteIndex,
-                               MachineSpriteData(),
-                               showNextIndex = some(machine.showNextIndex))
+      let snapshot = machineSnapshotOf(machine)
+      let flags = gMachineRules.machineFlags(machine.kind)
+      let spriteData = MachineSpriteData(
+        spriteIndex: some(machine.spriteIndex),
+        showNextIndexWhileWorking: flags.showNextIndexWhileWorking,
+        showNextIndexWhenReady: flags.showNextIndexWhenReady)
+      # Object.cs:2606-2609 uses ShowNextIndexWhileWorking for a working
+      # machine; the persisted flag is authoritative once ready
+      # (Object.cs:4963). Forwarding some(false) while working would suppress
+      # the Furnace's next frame, so only ready hands the saved flag through.
+      let persisted =
+        if snapshot.machinePhase == machineReady: some(machine.showNextIndex)
+        else: none(bool)
+      let frame = machineFrame(snapshot, machine.spriteIndex, spriteData,
+                               showNextIndex = persisted)
       machineList.add MachineDrawInfo(
         tileX: machine.tileX, tileY: machine.tileY,
         spriteIndex: frame.spriteIndex, offset: frame.offset,
