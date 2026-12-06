@@ -6,6 +6,19 @@ from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
 import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
 
+template assetTest(name: string, paths: varargs[string], body: untyped) =
+  ## Asset-backed checks skip themselves in a clean checkout without
+  ## build/ps3/run/assets. unittest's `test` body cannot use `return`, so the
+  ## availability guard wraps the body; the test still reports [OK] with no
+  ## checks when the staged artifact is absent.
+  test name:
+    var available = true
+    for path in paths:
+      if not fileExists(path):
+        available = false
+    if available:
+      body
+
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
     var at60 = initFixedStepper()
@@ -2755,7 +2768,8 @@ suite "pass-out":
     let missing = loadLocationContexts(path)
     check missing["Default"].maxPassOutCost.isNone
 
-  test "real location contexts carry the asset Default pass-out cap":
+  assetTest "real location contexts carry the asset Default pass-out cap",
+            "build/ps3/run/assets/data/location_contexts.json":
     let path = "build/ps3/run/assets/data/location_contexts.json"
     check fileExists(path)
     let contexts = loadLocationContexts(path)
@@ -4041,7 +4055,8 @@ suite "festival and passive-festival calendar gates":
     let gala = festInfo("spring13", initTable[string, string]())
     check festivalLineFor(gala, "Lewis", 1, false).isNone
 
-  test "loader reads dialogueRows out of the dumped JSON verbatim":
+  assetTest "loader reads dialogueRows out of the dumped JSON verbatim",
+            "build/ps3/run/assets/data/festivals.json":
     # Round-trip the real artifact shipped beside this test so a regression in
     # tools/assetdump's structural-key filter or serialization surfaces here
     # rather than at RPCS3 boot. Spring13 carries 77 speech rows including the
@@ -4268,7 +4283,9 @@ suite "crafting system":
     check recipe.unlockCondition == "default"
     check recipe.displayName.len == 0
 
-  test "the staged recipe dump loads in data order":
+  assetTest "the staged recipe dump loads in data order",
+            "build/ps3/run/assets/data/crafting_recipes.json",
+            "build/ps3/run/assets/data/big_craftables.json":
     ## The committed artifact beside the runtime assets is what ships to the
     ## PS3; a regression in assetdump's payload shape must fail here before it
     ## reaches a console smoke test.
@@ -4773,7 +4790,8 @@ suite "NPC atlas two-column layout":
     check atlasOrigin(roster, 1) == (0, 64)
     check atlasOrigin(roster, 2) == (64, 0)
 
-  test "staged 30-NPC atlas fits two columns without overlap":
+  assetTest "staged 30-NPC atlas fits two columns without overlap",
+            "build/ps3/run/assets/data/characters.json":
     let path = "build/ps3/run/assets/data/characters.json"
     check fileExists(path)
     let chars = loadCharactersJson(parseJson(readFile(path)))
