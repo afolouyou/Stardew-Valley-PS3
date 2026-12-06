@@ -5244,3 +5244,66 @@ suite "machine interaction flow":
     check state.pendingName == ""
     check state.notice == ""
     check state.noticeTicks == 0
+
+import stardew_ps3/sim/machines as simMachines
+import stardew_ps3/ui/machine_adapter
+
+suite "machine adapter":
+  ## Real MachineState values from sim/machines, mapped through
+  ## machineSnapshotOf and drawn with ui/machine_ui.
+
+  proc loadedFurnace(): simMachines.MachineState =
+    result = simMachines.initMachine(simMachines.machineFurnace, 4, 7)
+    let input = initItemStack("Object", "378", 5)   # copper ore x5
+    let rule = simMachines.findMachineRule(simMachines.machineFurnace, input).get
+    doAssert result.beginProcessing(rule, input)
+
+  test "empty machine maps to empty":
+    let furnace = simMachines.initMachine(simMachines.machineFurnace, 0, 0)
+    let snapshot = machineSnapshotOf(furnace)
+    check not snapshot.hasHeldObject
+    check not snapshot.readyForHarvest
+    check snapshot.minutesUntilReady == 0
+    check machinePhase(snapshot) == machineEmpty
+    let frame = machineFrame(snapshot, furnace.spriteIndex, MachineSpriteData())
+    check frame.spriteIndex == 13
+    check frame.offset == 0
+
+  test "loaded machine maps to processing with the rule timer":
+    var furnace = loadedFurnace()
+    let snapshot = machineSnapshotOf(furnace)
+    check snapshot.hasHeldObject
+    check not snapshot.readyForHarvest
+    check snapshot.minutesUntilReady == 30   # Default_CopperOre
+    check machinePhase(snapshot) == machineProcessing
+    check machineStatusText(snapshot) == "Processing - 30m"
+    let frame = machineFrame(snapshot, furnace.spriteIndex, MachineSpriteData())
+    check frame.spriteIndex == 13
+    check frame.offset == 0
+
+  test "ready machine maps to ready and the data cell is selectable":
+    var furnace = loadedFurnace()
+    furnace.readyForHarvest = true
+    furnace.minutesUntilReady = 0
+    let snapshot = machineSnapshotOf(furnace)
+    check machinePhase(snapshot) == machineReady
+    check machineStatusText(snapshot) == "Ready"
+    let data = MachineSpriteData(showNextIndexWhenReady: true)
+    check machineFrame(snapshot, furnace.spriteIndex, data).offset == 1
+
+  test "held object with a zero timer still maps to processing":
+    ## OnlyCompleteOvernight leaves readyForHarvest false at timer zero
+    ## (Object.cs:4954-4961); none of the three modelled machines has that
+    ## flag, so the state is built directly to pin the mapping.
+    var jar = simMachines.initMachine(simMachines.machinePreservesJar, 2, 3)
+    jar.heldObject = some(initItemStack("Object", "344", 1))
+    jar.minutesUntilReady = 0
+    jar.readyForHarvest = false
+    let snapshot = machineSnapshotOf(jar)
+    check snapshot.hasHeldObject
+    check machinePhase(snapshot) == machineProcessing
+    check machineStatusText(snapshot) == "Processing"
+    check machineProgress(snapshot, 100) == 1.0
+    let frame = machineFrame(snapshot, jar.spriteIndex, MachineSpriteData())
+    check frame.spriteIndex == 15
+    check frame.offset == 0
