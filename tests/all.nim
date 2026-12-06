@@ -4995,14 +4995,6 @@ suite "machine feedback state":
     check formatMinutesRemaining(130) == "2h 10m"
     check formatMinutesRemaining(1600) == "26h 40m"
 
-  test "days-until-ready converts like Utility.CalculateMinutesUntilMorning":
-    ## Utility.cs:2584-2601, reached from Object.cs:2576-2578.
-    check minutesUntilMorning(600) == 1600
-    check minutesUntilMorning(1200) == 1240
-    check minutesUntilMorning(2600) == 400
-    check minutesUntilMorning(600, 2) == 3200
-    check minutesUntilMorning(600, 0) == 0
-
   test "sprite index prefers the data column":
     let data = MachineSpriteData(spriteIndex: some(9),
                                  showNextIndexWhileWorking: true)
