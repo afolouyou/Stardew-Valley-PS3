@@ -2154,22 +2154,30 @@ proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
 
   result = emitStaminaBar(commands, result, maxCommands)
 
+proc drawNotice(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## Transient status/world notice. Drawn by sdvFrame *after* the shop/craft/
+  ## dialogue/sleep/shipping panels so an error ("Not enough gold", "Inventory
+  ## full", craft failures) is not buried behind their opaque chrome; the fade
+  ## still draws last. Text and lifetime are unchanged from the old drawHud
+  ## block.
+  result = count
   let notice =
     if gStatus.len > 0: gStatus
     elif gWorld.notice.len > 0: gWorld.notice
     else: ""
-  if notice.len > 0:
-    # cint casts are load-bearing here too: the selective std/tables import
-    # no longer guarantees implicit int->cint coercion at these call sites.
-    let width = cint(uiTextWidth(notice.cstring, cint(2)))
-    result = uiBlend(commands, result, maxCommands,
-                     cint((gScreenWidth - int(width)) div 2 - 12),
-                     cint(gScreenHeight - 170), width + cint(24), cint(30),
-                     0xB0202010'u32)
-    result = uiText(commands, result, maxCommands,
-                    cint((gScreenWidth - int(width)) div 2),
-                    cint(gScreenHeight - 164), notice.cstring, cint(2),
-                    0xFFFFFFC0'u32)
+  if notice.len == 0:
+    return
+  # cint casts are load-bearing here too: the selective std/tables import
+  # no longer guarantees implicit int->cint coercion at these call sites.
+  let width = cint(uiTextWidth(notice.cstring, cint(2)))
+  result = uiBlend(commands, result, maxCommands,
+                   cint((gScreenWidth - int(width)) div 2 - 12),
+                   cint(gScreenHeight - 170), width + cint(24), cint(30),
+                   0xB0202010'u32)
+  result = uiText(commands, result, maxCommands,
+                  cint((gScreenWidth - int(width)) div 2),
+                  cint(gScreenHeight - 164), notice.cstring, cint(2),
+                  0xFFFFFFC0'u32)
 
 proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
@@ -2220,6 +2228,7 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     count = int(drawSleepConfirm(commands, cint(count), maxCommands))
   if gShippingOpen.open:
     count = int(drawShippingSummary(commands, cint(count), maxCommands))
+  count = int(drawNotice(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
