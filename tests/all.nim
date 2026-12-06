@@ -4405,3 +4405,104 @@ suite "stamina HUD policy":
     check staminaExhausted(0)
     check staminaExhausted(-15)
     check not staminaExhausted(1)
+import stardew_ps3/ui/ux_hints
+
+proc padHintLiterals(source: string): seq[string] =
+  ## Quoted literals that name a pad button, comments skipped. Mirrors how the
+  ## console host still hardcodes its footer hints while the catalog grows.
+  const markers = ["Cross", "Circle", "L1", "R1", "L2", "Select", "D-pad"]
+  for line in source.splitLines:
+    let code = line.strip
+    if code.len == 0 or code.startsWith("#"):
+      continue
+    var i = 0
+    while i < code.len:
+      if code[i] != '"':
+        inc i
+        continue
+      inc i
+      var literal = ""
+      while i < code.len and code[i] != '"':
+        if code[i] == '\\' and i + 1 < code.len:
+          inc i
+        literal.add code[i]
+        inc i
+      inc i
+      let text = literal.strip
+      var isPadHint = false
+      for marker in markers:
+        if marker in text:
+          isPadHint = true
+      if isPadHint:
+        result.add text
+
+suite "UX button hint catalog":
+  test "every audited flow is covered or explicitly passive":
+    for flow in UiFlow:
+      if flow == flowStaminaHud:
+        check flowHintActions(flow).len == 0
+      else:
+        check flowHintActions(flow).len > 0
+
+  test "a flow never lists the same action twice":
+    for flow in UiFlow:
+      var seen: set[HintAction]
+      for action in flowHintActions(flow):
+        check action notin seen
+        seen.incl action
+
+  test "one button cannot mean two actions in the same flow":
+    for flow in UiFlow:
+      var owner: array[PadButton, int]
+      for button in PadButton:
+        owner[button] = -1
+      for action in flowHintActions(flow):
+        for button in hintSpec(action).buttons:
+          check owner[button] == -1 or owner[button] == ord(action)
+          owner[button] = ord(action)
+
+  test "every action renders one non-empty unique hint":
+    var texts: seq[string]
+    for action in HintAction:
+      let text = hintText(action)
+      check text.len > 0
+      check text notin texts
+      texts.add text
+
+  test "golden footer per flow":
+    check flowHintText(flowWorld) == "Cross interact   Circle craft"
+    check flowHintText(flowSleepPrompt) ==
+      "D-pad select   Cross confirm   Circle cancel"
+    check flowHintText(flowShippingSummary) ==
+      "L1/R1 page   Cross/Circle close"
+    check flowHintText(flowShopBuy) ==
+      "Cross buy   Left/Right quantity   L1/R1 switch pane   Circle back"
+    check flowHintText(flowShopSell) ==
+      "Cross sell   Left/Right quantity   L1/R1 switch pane   Circle back"
+    check flowHintText(flowCrafting) ==
+      "Cross craft   L1/R1 page   Circle back"
+    check flowHintText(flowDialogue) == "Cross next"
+    check flowHintText(flowVolumeHud) ==
+      "Select/L2 hold   D-pad volume   Cross/Triangle SFX"
+    check flowHintText(flowStaminaHud) == ""
+
+  test "page hint only applies with more than one page":
+    check not pageHintApplies(0)
+    check not pageHintApplies(1)
+    check pageHintApplies(2)
+
+  test "legacy screen strings are real divergences with a cataloged replacement":
+    let canonical = canonicalHintTexts()
+    for legacy in LegacyScreenHints:
+      check legacy.text notin canonical
+      check legacy.replacement in canonical
+      check legacy.reason.len > 0
+
+  test "the console host never grows an uncataloged pad hint":
+    check padHintLiterals("\"Cross confirm\"\n# \"Cross in a comment\"\n\"plain\"") ==
+      @["Cross confirm"]
+    let repoRoot = parentDir(parentDir(currentSourcePath()))
+    let source = readFile(repoRoot / "src" / "ps3_main.nim")
+    let known = canonicalHintTexts() & legacyHintTexts()
+    for literal in padHintLiterals(source):
+      check literal in known
