@@ -160,7 +160,11 @@ que o port já modela.
 - pass-out e esgotamento: piso de stamina em `-15`, predicado
   `passOutDue` (`c64fb41`); desmaio warpa para a cama da FarmHouse antes de
   rodar o dia, como `performPassoutWarp` (`89b3fa0`); gatilho e troca de mapa
-  no host de console (`b9e6121`).
+  no host de console (`b9e6121`);
+- custo de desmaio real: `MaxPassOutCost` extraído do `Data/LocationContexts`
+  do jogo (`Default = 1000`, `Island = 2500`) em vez de constante (`56b9650`);
+- barra de stamina na HUD com as faixas `getRedToGreenLerpColor` e marcador de
+  esgotado (`4cb3300`).
 
 ### Evidência RPCS3 dos efeitos diários
 
@@ -202,10 +206,21 @@ relógio chegar a 2:00:
   permanecem os mesmos;
 - 60 FPS, sem `Dead FIFO` nem `possible desync`.
 
-Limites registrados: o gatilho das 2:00 usa o mesmo `passOutDue` (testado no
-host, mas não no device por exigir ~14 min de relógio); a multa de desmaio
-continua zero porque o dump não traz `LocationContexts.MaxPassOutCost`; mail
-de "found by someone" e hospital seguem fora do recorte.
+Segundo gate, build release em `4cb3300`, cobrindo o relógio real (`debug_start`
+farm, nenhum input por ~14 min) e o custo:
+
+- às 2:00 o dia virou sozinho (Summer 8 → 9), o farmer foi para a borda da cama
+  da FarmHouse e a stamina voltou a 270;
+- desmaio na Farm com 1334g cobrou 133g (`Min(1000, money/10)` do asset real),
+  deixando 1201;
+- barra de stamina: metade da barra em amarelo com 135/270; em `-5` vermelha e
+  com o marcador `EXHAUSTED`; invisível com stamina cheia;
+- 60 FPS, sem `Dead FIFO` nem `possible desync` nas três execuções.
+
+Limites registrados: o `drawHUD` da vanilla 1.6 desenha a barra
+incondicionalmente, então esconder a barra com stamina cheia é escolha do port,
+não regra do original; mail de "found by someone" e hospital seguem fora do
+recorte.
 
 **Aceite:** save/reload após vários dias conserva os campos que o port possui e
 o cenário determinístico reproduz o mesmo resultado.
