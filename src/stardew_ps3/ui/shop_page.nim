@@ -10,6 +10,14 @@
 ## Scope 4a-1: gold only, buy/sell and the held stack. Buyback, currencies and
 ## trade are 4b (docs/SHOPMENU_PLAN.md §7) and are intentionally absent here.
 ##
+## Held stack, per Catadora B (ShopMenu.cs:1352-1353): the only way to hold an
+## item in the shop is buying one. There is no drag-from-backpack pickup, and
+## selling requires an empty hand (:1024). `holdFromPurchase` models that
+## origin; `collectOrDrop` is the Circle/menuButton exit (ShopMenu.cs:967-978).
+##
+## Selling truncates per unit before multiplying (ShopMenu.cs:1035-1036), which
+## is what `sellTotal` pins on top of sim/shop.sellUnitPrice.
+##
 ## Deliberate differences from the old overlay in ps3_main:
 ## - no quantity selector: Cross buys `modifier` units, clamped by stock,
 ##   money, stack size and free inventory space;
@@ -262,15 +270,21 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
       return ShopIntent(kind: siRefused, slot: state.inventoryCursor)
     return ShopIntent(kind: siSellOne, slot: state.inventoryCursor)
 
-proc holdFromSlot*(state: var ShopPageState, inventory: var Inventory,
-                   slot: int): bool =
-  ## Picks up a stack into the held state (future drag support). Returns false
-  ## for an empty/invalid slot or when something is already held.
-  if state.held.isSome: return false
-  if slot < 0 or slot >= inventory.slots.len: return false
-  if inventory.slots[slot].isNone: return false
-  state.held = inventory.slots[slot]
-  inventory.slots[slot] = none(ItemStack)
+proc sellTotal*(item: ItemStack, units: int): int =
+  ## Gold a sale pays for `units`. Vanilla truncates the unit price before
+  ## multiplying (ShopMenu.cs:1035-1036), so this is unit * units, not the
+  ## truncation of a total.
+  if units <= 0: return 0
+  sellUnitPrice(item) * units
+
+proc holdFromPurchase*(state: var ShopPageState, item: ItemStack): bool =
+  ## Puts a just-purchased stack in the hand (ShopMenu.cs:1352-1353). There is
+  ## no pickup from the backpack: vanilla only creates heldItem on purchase.
+  ## Refuses when the hand is already full or the stack is empty, so a second
+  ## purchase of the same item has to merge through the host first
+  ## (ShopMenu.cs:1431-1458).
+  if state.held.isSome or item.stack <= 0: return false
+  state.held = some(item)
   true
 
 proc collectOrDrop*(state: var ShopPageState, inventory: var Inventory): bool =

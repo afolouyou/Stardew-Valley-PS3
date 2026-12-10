@@ -5996,14 +5996,20 @@ suite "shop page state and rules":
     check not collectOrDrop(blocked, full)
     check blocked.held.isSome
 
-  test "hold from slot empties the slot and refuses a second hold":
-    var inv = initInventory(4)
-    inv.slots[1] = some(parsnip)
+  test "the held stack only comes from a purchase":
     var state = ShopPageState()
-    check holdFromSlot(state, inv, 1)
-    check state.held.isSome and inv.slots[1].isNone
-    inv.slots[2] = some(parsnip)
-    check not holdFromSlot(state, inv, 2)
+    check state.holdFromPurchase(initItemStack("Object", "24", stack = 3))
+    check state.held.get.stack == 3
+    check not state.holdFromPurchase(parsnip) # a second buy must merge first
+    var fresh = ShopPageState()
+    check not fresh.holdFromPurchase(initItemStack("Object", "24", stack = 0))
+
+  test "sale price truncates per unit before multiplying":
+    let silver = initItemStack("Object", "24", stack = 1, quality = 1,
+                               price = 35)
+    check sellUnitPrice(silver) == 43
+    check sellTotal(silver, 5) == 215
+    check sellTotal(silver, 0) == 0
 
   test "row animation grows the focused row and settles":
     var state = ShopPageState()
@@ -6011,6 +6017,8 @@ suite "shop page state and rules":
     check state.rowScale[0] == 1.0'f32
     check abs(state.rowScale[1] - 1.03'f32) < 1e-5
     check state.rowScale[2] == 1.0'f32
+    tickRowAnimation(state, 3, 1)
+    check abs(state.rowScale[1] - 1.06'f32) < 1e-5 # linear, 0.03 per step
     for _ in 0 ..< 20:
       tickRowAnimation(state, 3, 1)
     check abs(state.rowScale[1] - RowMaxScale) < 1e-5

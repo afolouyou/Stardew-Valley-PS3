@@ -220,6 +220,11 @@ mochila (`y+676`) e 12 px acima do menu. O modelo da coordenação, com gap de
 desenha. O "fechar fora" continua usando 680. Desvio documentado no header de
 `render/menu_layout.nim` e coberto por teste de fit nas duas escalas.
 
+Nota de hitbox: o port usa `inventoryCellRect` como fonte única de desenho e de
+hitbox, então normalizar a origem move os dois juntos. O aviso da Catadora sobre
+rects clicáveis presos ao `y+496` (`InventoryMenu.cs:103`, usado por
+`leftClick`/hover) não se aplica: não há rect paralelo ao desenho.
+
 ### 5.3 Escala
 
 O alvo primário é 1280x720, onde 1080x680 cabe com margem (escala 1). Em
@@ -243,11 +248,10 @@ documentado.
 
 ### 5.5 Animação da linha
 
-Alvo: linha focada cresce de 0.03 até 1.1. Para não depender de frame rate,
-propor `scale += (target - scale) * k` por tick fixo a 60 Hz, com
-`target = 1.1` na linha focada e `1.0` nas demais; o valor 0.03 é o passo
-aparente por frame observado pela Catadora. Fórmula exata do `ShopMenu.cs`
-**(confirmar)**.
+Confirmado pela Catadora B: linear, por update, `scale = min(scale + 0.03,
+1.1)` na linha focada e `max(1, scale - 0.03)` nas demais (`ShopMenu.cs:1706`,
+`:1711`). O `tickRowAnimation` do port implementa exatamente esses passos por
+tick fixo, sem easing, e a hitbox permanece o bounds fixo de 106 px (`:1096`).
 
 ## 6. Integração no `ps3_main` (feita pela UX A)
 
@@ -298,29 +302,88 @@ Divisão proposta:
 Esse cache entra junto com o hook, na mesma entrega; sem ele, a loja repete o
 problema de FPS já conhecido.
 
-## 7. Buyback, moeda e trade
+## 7. Buyback, moeda e trade — respostas fechadas
 
-Fase 4a (núcleo): ouro apenas, compra/venda/quantidade, layout, tooltip,
-sold-out, animação, foco. Fase 4b: moeda, trade e buyback completo.
+Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
 
-Perguntas para a Catadora B antes da 4b:
+- **Buyback (preço):** o mesmo preço de venda que o jogador recebeu, não o preço
+  de compra. A venda calcula `num = (int)(sellToStorePrice * sellPercentage)`
+  e chama `AddBuybackItem(item, num, stack)` (`:1035`, `:1060`); a entrada é
+  criada com `ItemStockInformation(sell_unit_price, stock)` (`:1192`) e a compra
+  de volta cobra esse preço (`:1350`, `:1364`).
+- **Buyback (quantidade):** 1 por clique, como qualquer linha, com os mesmos
+  modificadores 5/25/999 (`:1105`, `:1657`). O "stock" da entrada é o stack
+  vendido, dividido em várias entradas quando passa de `maximumStackSize`
+  (`:1176-1205`); a linha some quando `Stock <= 0` (`:1506-1511`).
+- **Buyback (persistência):** só a sessão do menu — `buyBackItems` é campo da
+  instância (`:259`) e o menu é reconstruído do `Data/Shops` a cada abertura.
+  Itens comestíveis vendidos podem voltar amanhã como estoque normal
+  (`buyBackItemsToResellTomorrow`, `:261`, `:1062-1077`, `:1615-1627`), mas isso
+  não é buyback na UI.
+- **Buyback (visual):** glifo próprio sobre o ícone, `mouseCursors2` rect
+  `(64,240,16,16)` (`:1915-1918`).
+- **Moeda:** `ShopData.Currency` é repassado direto (`:304`); valores
+  `0 = ouro`, `1 = star tokens`, `2 = Qi coins`, `4 = Qi gems`
+  (`:226-227`, `:881-891`, `:1290-1309`). O `Price` já vem na moeda da loja,
+  sem conversão (`ShopBuilder.cs:221-237`). São saldos distintos do Farmer;
+  ícone 9x10 em `mouseCursors (193 + currency*9, 373)` (`:1938`), também no
+  tooltip (`:1999-2003`). Pagar/receber usam `chargePlayer(currency, ±preço)`
+  (`:1036`, `:1364`, `:1577`), então vender numa loja de Qi coins credita Qi
+  coins.
+- **Trade:** o ouro **não** é ignorado pelo código — `chargePlayer(Price *
+  stockToBuy)` roda sempre (`:1364`, `:1463`) — mas o `Data/Shops` usa `Price 0`
+  nas entradas de troca (`ShopBuilder.cs:226`). O item de troca consome
+  `TradeItemAmount * quantidade` (`:1339-1348`, `:1439-1447`; default 5).
+  Faltando o item, a linha continua visível e clicável, o clique é recusado com
+  "cancel" e money shake (`:1422-1429`, `:1496-1503`), e o ícone/xN do trade
+  fica a 25%/50% de alpha (`:1951-1961`). Exceções: `(O)858` conta QiGems e
+  `(O)73` conta Golden Walnuts (`:1518-1530`).
+- **Held item:** a **única** origem é a compra — `tryToPurchaseItem` cria
+  `heldItem = item.GetSalableInstance()` com o stack comprado (`:1352-1353`).
+  Não existe pegar da mochila; vender exige mão vazia (`:1024`). Depois de
+  comprar, clicar num slot deposita/troca/empilha a mão (`:1094`, `:1641`;
+  `InventoryMenu.cs:309-348`, `:387-455`). `menuButton`/Circle com item na mão é
+  `CollectOrDrop` (`:967-978`); `readyToClose` exige `heldItem == null`
+  (`:1255-1262`).
+- **Animação:** linear, por update (não por tempo): `scale = min(scale+0.03,
+  1.1)` focado e `max(1, scale-0.03)` fora (`:1706`, `:1711`; base 1 em
+  `ClickableComponent.cs:22`). Só a linha focada cresce; a hitbox continua o
+  bounds fixo de 106 px (`:1096-1142`). O `tickRowAnimation` do port já segue
+  exatamente esses passos.
+- **Out of season:** some da lista; o filtro é no `ShopBuilder`
+  (`ShopBuilder.cs:45-48`, `:115-129`). Exceção: `SeedShop` com o mail
+  `PierreStocklist` aceita a estação, marca `isOutOfSeason` e aplica ×1.5
+  (`ShopBuilder.cs:37`, `:122-126`, `:232-235`) — aí aparece normal, com preço
+  maior. **"Sold out" é estado global:** só quando a lista inteira está vazia,
+  centralizado (`:1964-1968`); não há texto por linha.
+- **Receita:** a linha mostra o ícone do **produto** (recipe é um Object com o
+  mesmo ItemId), com transparência 0.5 e escala ×0.75 e sem dígitos de stack
+  (`Item.cs:458-465`, `:471-474`; `:2034-2038`). Nome = produto + " xN" +
+  sufixo " Recipe" (`Object.cs:601-613`). O tooltip mostra descrição/
+  ingredientes e **também** o preço (`:1997-2003`).
+- **Venda:** clique vende o stack inteiro; secundário vende 1 (metade com
+  Shift) (`:1026-1036` vs `:1565-1577`). O preço é truncado **por unidade**
+  antes de multiplicar (`:1035-1036`; hover em `:1741`). Qualidade usa
+  `sellToStorePrice` com truncamento, depois multiplicadores de profissão,
+  dificuldade e o caso `(O)493 ÷ 2` (`Object.cs:7172-7193`, `:7266-7310`);
+  ferramentas/armas usam `salePrice()/2` (`Item.cs:530-533`).
 
-1. **Buyback**: preço é o preço pago na compra ou o preço de venda? A linha
-   devolve o stack inteiro ou 1 unidade por compra? O buyback persiste ao fechar
-   e reabrir a loja, ou é por sessão de menu?
-2. **Moeda**: `ShopDef.currency` é o índice de qual moeda? O `price` já vem na
-   moeda da loja? Existe display próprio (ícone) e saldo separado do dinheiro?
-3. **Trade**: quando `tradeItemId` existe, o preço em ouro é ignorado? A compra
-   consome `tradeItemAmount * quantidade`? `purchase()` hoje cobra ouro e ignora
-   os campos de trade (`sim/shop.nim:398-442`).
-4. **Held item**: qual é a origem do item na mão dentro da loja? Arrastar da
-   mochila com Cross (proposta) ou só um estado transitório de compra? A
-   resposta define se `Cross` na mochila vende ou pega.
-5. **Animação**: fórmula e duração exatas do 0.03 → 1.1.
-6. **Out of season**: a linha aparece desabilitada com tooltip, ou some?
-7. **Receita**: linha de receita mostra ícone do produto ou ícone genérico?
-8. **Venda de stack com qualidade**: o preço é por unidade × quantidade, com
-   arredondamento por unidade ou no total?
+Implicações para o port (fora de `ui/shop_page`, que é 4a):
+
+1. **Held na compra:** `sim/shop.purchase` hoje deposita direto no inventário.
+   Para a mão vanilla, a Arquitetura precisa devolver o stack comprado (ou um
+   modo "held") e o host chama `holdFromPurchase`. A 4a mantém o depósito atual
+   e o `collectOrDrop` já pronto.
+2. **Out of season:** `resolveShopStock`/`ShopBuilder` deve filtrar linhas fora
+   de estação (exceto Missing Stock List) em vez de entregar `outOfSeason` para
+   a UI. Hoje o `menu_draw` não desenha mais selo por linha; a linha filtrada é
+   responsabilidade do resolver.
+3. **Sold out:** só estado vazio global; `ShopPageView.empty` cobre isso. Linha
+   de buyback com stock 0 some da lista (4b).
+4. **Moeda/trade:** exigem campos de saldo e `chargePlayer` equivalentes no
+   `sim`; `purchase()` ignora `tradeItemId` hoje. Fica com a Arquitetura na 4b.
+5. **Venda:** `sellTotal` já fixa o truncamento por unidade; multiplicadores de
+   profissão continuam ausentes no port (documentado em `sim/shop`).
 
 ## 8. Testes host
 

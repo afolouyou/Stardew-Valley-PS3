@@ -20,11 +20,13 @@ type
     slot*: int
     srcX*, srcY*, srcW*, srcH*: int
     texW*, texH*: int
+    alpha*: int              ## 0..255, 128 for recipe ghosts
 
   ShopRowView* = object
     name*, priceText*, stockText*: string
     icon*: Option[MenuIcon]
-    isBuyback*, isRecipe*, outOfSeason*, soldOut*: bool
+    isBuyback*, isRecipe*: bool
+    iconScale*: float32      ## 0.75 for recipes (Item.cs:458-465)
     scale*: float32          ## hover animation, 1.0 .. 1.1
 
   ShopSlotView* = object
@@ -42,6 +44,7 @@ type
     tooltip*: Option[string]
     hintText*: string        ## quantity modifier line, supplied by the host
     hasPrev*, hasNext*: bool
+    empty*: bool             ## whole list empty: centred "Sold out" (:1964-1968)
 
 const
   PanelColor* = 0xFFF3E6C8'u32
@@ -77,7 +80,8 @@ proc emitIcon(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   command.v0 = mapped.v0
   command.u1 = mapped.u1
   command.v1 = mapped.v1
-  command.color = 0xFFFFFFFF'u32
+  let alpha = uint32(max(0, min(255, icon.alpha)))
+  command.color = (alpha shl 24) or 0x00FFFFFF'u32
   table[int(index)] = command
   inc index
 
@@ -123,11 +127,13 @@ proc drawShopPage*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     var textX = rect.x + pad
     if row.icon.isSome:
       let icon = row.icon.get
-      let iconX = rect.x + pad
-      let iconY = rect.y + (rect.h - iconBox) div 2
+      let iconScale = if row.iconScale > 0: row.iconScale else: 1.0'f32
+      let drawn = int(float32(iconBox) * iconScale)
+      let iconX = rect.x + pad + (iconBox - drawn) div 2
+      let iconY = rect.y + (rect.h - drawn) div 2
       emitIcon(commands, result, maxCommands, icon, iconX, iconY,
-               iconBox, iconBox)
-      textX = iconX + iconBox + pad
+               drawn, drawn)
+      textX = rect.x + pad + iconBox + pad
     let nameY = rect.y + rect.h div 2 - int(uiTextHeight(cint(textScale))) div 2
     result = uiText(commands, result, maxCommands, cint(textX), cint(nameY),
                     row.name.cstring, cint(textScale), TextColor)
@@ -137,13 +143,22 @@ proc drawShopPage*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                       cint(rect.x + rect.w - pad - priceW),
                       cint(nameY), row.priceText.cstring, cint(smallScale),
                       PriceColor)
-    if row.soldOut:
-      let label = if row.stockText.len > 0: row.stockText else: "Sold out"
-      let labelW = int(uiTextWidth(label.cstring, cint(textScale)))
-      let labelY = rect.y + rect.h div 2 - int(uiTextHeight(cint(textScale))) div 2
+    if row.stockText.len > 0:
+      let stockW = int(uiTextWidth(row.stockText.cstring, cint(smallScale)))
       result = uiText(commands, result, maxCommands,
-                      cint(rect.x + (rect.w - labelW) div 2), cint(labelY),
-                      label.cstring, cint(textScale), SoldOutColor)
+                      cint(rect.x + rect.w - pad - stockW),
+                      cint(nameY - int(uiTextHeight(cint(smallScale)))),
+                      row.stockText.cstring, cint(smallScale), DimTextColor)
+
+  if view.empty and view.rows.len == 0:
+    # Vanilla only prints "Sold out" when the whole list is empty
+    # (ShopMenu.cs:1964-1968); rows never carry a per-line sold-out label.
+    let label = "Sold out"
+    let labelW = int(uiTextWidth(label.cstring, cint(textScale)))
+    result = uiText(commands, result, maxCommands,
+                    cint(l.panel.x + (l.panel.w - labelW) div 2),
+                    cint(l.panel.y + l.panel.h div 2),
+                    label.cstring, cint(textScale), SoldOutColor)
 
   # Backpack panel and grid, always visible (no buy/sell pane in 1.6). The
   # panel rect comes from menu_layout and is sized so the grid fits inside the
