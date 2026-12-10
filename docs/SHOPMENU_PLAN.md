@@ -1,0 +1,325 @@
+# Plano — ShopMenu 1.6.15 (Fase 4)
+
+**Status: plano apenas. Nada implementado.** Aguardando o OK da UX A, que está
+com `ps3_main.nim` até o GameMenu validar. Este documento define ownership,
+mapeamento de pad, layout, estado puro e contrato de integração para a
+implementação posterior.
+
+Fontes:
+
+- deltas funcionais e de layout fornecidos pela Catadora B (referência
+  `ShopMenu.cs` 1.6.15). O dump deste container **não inclui `Menus/`**, então
+  nada disso pôde ser reverificado aqui; os pontos marcados **(confirmar)** são
+  perguntas abertas para a Catadora;
+- código atual do port: `src/ps3_main.nim` (`drawShopMenu`,
+  `tickShopInput`, `buySelected`, `sellSelectedSlot`), `sim/shop.nim`,
+  `content/data.nim`, `ui/shop_helpers.nim`, `ui/inventory.nim`;
+- anchors vanilla já presentes no port (`Game1.cs`, `IClickableMenu.cs`,
+  `ShopMenu.cs` citado nos comentários existentes).
+
+## 0. Supera o plano anterior de footers
+
+O plano de migração de footers em `docs/UX_AUDIT.md` §10.1/§10.2 assume rodapé
+de texto no painel. O layout 1.6 **não tem rodapé**. Depois do OK, §10.1 (loja)
+e §10.2 (crafting overlay) precisam ser reescritos: o catálogo continua valendo
+para GameMenu, sono, shipping, diálogo e volume, e as dicas de loja passam a
+viver no tooltip (L1 ×5, R1 ×25) em vez de um rodapé.
+
+## 1. Deltas contra o overlay atual
+
+| Área | Port hoje | Alvo 1.6.15 |
+|---|---|---|
+| Quantidade | seletor "Qty x1..N" com Left/Right (`ps3_main.nim:750-755`, `:806-815`) | **não existe seletor**; clique compra 1, com modificadores 5/25/999 |
+| Painel | 760x460, 8 linhas de 40 px (`:790-795`, `:810-830`) | 1080x680, 4 linhas de 106 px em `(x+16, y+16+i*106, 1048, 106)` |
+| Sell | pane separado alternado por L1/R1 (`:759-763`, `:779-783`) | **sem pane**: mochila 12x3 sempre visível em `(x+280, y+496)` |
+| Dinheiro | "$N" no topo direito (`:804-806`) | à esquerda, em `(x-36, y+460)` |
+| Rodapé | literal "Cross confirm   L1/R1 switch pane   Circle back" (`:863-865`) | **sem rodapé** |
+| Linha | destaque plano + texto | ícone + animação de escala 0.03 → 1.1 |
+| Esgotado | sufixo "[0]"/"(out of season)" no texto | "Sold out" centralizado na linha |
+| Tooltip | não existe | no cursor: nome, preço/moeda, requisito de trade |
+| Venda | pane de venda, quantidade selecionável | clique no slot vende o stack inteiro; secundário vende 1 |
+| Buyback | não existe | item vendido vira linha da loja |
+| Circle | fecha o menu sempre (`shop_helpers.nim:17-24`) | com item na mão = CollectOrDrop; fecha só com mão vazia |
+| Moeda/trade | `StockEntry` já tem `tradeItemId`/`tradeItemAmount`, `ShopDef.currency` é parseado (`content/data.nim:65-69`, `:86`), mas `purchase()` só cobra ouro (`sim/shop.nim:398-442`) | tooltip e cobrança por moeda/trade |
+
+## 2. Ownership proposto
+
+| Arquivo | Dono | Conteúdo |
+|---|---|---|
+| `src/stardew_ps3/ui/shop_page.nim` (novo) | UX B | estado e lógica pura: foco, cursor, scroll, quantidade, compra/venda, held, buyback, animação por tick |
+| `src/stardew_ps3/render/menu_draw.nim` (novo) | UX B | desenho puro de loja (e depois crafting): retângulos, ícones, textos, tooltip; sem globals |
+| `src/ps3_main.nim` | UI A | só o hook de chamada e o preenchimento do view; nenhuma geometria |
+| `sim/shop.nim` | Arquitetura | extensões de moeda/trade/buyback quando a fase 4b começar |
+| `docs/SHOPMENU_PLAN.md` | UX B | este plano |
+
+Regra: `ui/shop_page` não importa `render/` nem `ps3_api`; `render/menu_draw`
+não importa `sim/` além de tipos de item já usados por `ui/inventory`, e não lê
+globals.
+
+## 3. Mapeamento de pad proposto
+
+Não há cursor de mouse: o foco é explícito. O foco começa na vitrine; Down na
+última linha entra na mochila; Up na primeira linha da mochila volta para a
+última linha da vitrine. Left/Right só movem dentro da mochila (wrap como no
+GameMenu, `ui/nav.moveGrid`). Sem pane, L1/R1 ficam livres para quantidade.
+
+### 3.1 Tabela principal (recomendada)
+
+| Entrada | Foco vitrine/buyback | Foco mochila | Com item na mão |
+|---|---|---|---|
+| D-pad Up/Down | move linha (clamp) | move linha; Up na primeira sai para a vitrine | — |
+| D-pad Left/Right | — | move coluna (wrap) | — |
+| Cross | compra a quantidade do modificador | vende o **stack inteiro** | coloca no slot focado (se vazio/merge) |
+| Square | — | vende **1 unidade** (secundário) | — |
+| Circle | fecha (mão vazia) | fecha (mão vazia) | **CollectOrDrop**: devolve ao inventário; nunca fecha |
+| L1 (segurar) | quantidade 5 | — | — |
+| R1 (segurar) | quantidade 25 | — | — |
+| L1+R1 (segurar) | quantidade 999 | — | — |
+| Start | abre/fecha GameMenu como no resto do jogo | idem | idem |
+
+Quantidade efetiva = `min(modificador, stock finito, stack máximo, unidades
+pagáveis, espaço no inventário)`. Sem modificador = 1. O tooltip mostra a
+quantidade **real** que será comprada (não a pedida).
+
+### 3.2 Por que Square e não Circle para o secundário
+
+A Catadora escreve "RMB/Circle secundário vende 1". No pad, o equivalente
+vanilla de RMB é **X/Square**: `Game1.cs:5059-5072` mapeia
+`Buttons.X` → `receiveRightClick`, exatamente como já fazemos no GameMenu
+(`ui/game_menu.nim:144-147`, `platform/ps3/main.c:168-169`). Circle é
+`menuButton`/B (`Game1.cs:13379-13384`), que é o botão de fechar.
+
+Recomendação: **Square = vende 1** e **Circle = CollectOrDrop/fechar**, o que
+mantém uma única semântica de Circle em todos os modais e evita fechar a loja
+no meio de uma venda. Se a coordenação preferir a leitura literal, a
+alternativa é Circle vender 1 quando o foco está na mochila e fechar nos demais
+focos; o custo é inconsistência com o GameMenu e risco de fechar por engano.
+**(decisão pendente)**
+
+### 3.3 Conflitos e custos
+
+- L1/R1 deixam de trocar pane (pane não existe mais). Não há perda funcional;
+  há perda de hábito para quem testou o overlay antigo.
+- Sem rodapé, a descoberta de L1/R1 depende do tooltip. Proposta: o tooltip
+  traz uma linha curta "L1 ×5   R1 ×25" quando o foco está na vitrine, e nada
+  quando está na mochila. É a única exceção ao "sem rodapé", ancorada no cursor.
+- Segurar L1/R1 não repete a compra: a compra é por borda de Cross. Modificador
+  é lido no instante do Cross.
+- 999 é o equivalente funcional de Shift+Ctrl+1; não existe "999 fixo" sem
+  modificador.
+- Recipe (`StockEntry.isRecipe`) compra sempre 1 e ignora modificador, porque
+  `purchase()` recusa `units > 1` para receita (`sim/shop.nim:412-414`).
+
+## 4. Estado puro — `ui/shop_page.nim`
+
+```nim
+type
+  ShopFocus* = enum sfStock, sfBuyback, sfInventory
+
+  ShopModifier* = enum smOne = 1, smFive = 5, smTwentyFive = 25, smAll = 999
+
+  BuybackEntry* = object      ## forma final depende da Catadora (§7)
+    item*: ItemStack
+    price*: int
+    quantity*: int
+
+  ShopPageState* = object
+    focus*: ShopFocus
+    stockCursor*, scroll*: int
+    inventoryCursor*: int
+    held*: Option[ItemStack]
+    buyback*: seq[BuybackEntry]
+    rowScale*: seq[float32]   ## animação por linha, atualizada por tick
+
+  ShopPageIntent* = enum      ## saída pura para o host aplicar no sim
+    spiNone, spiBuy, spiSellAll, spiSellOne, spiCollectOrDrop,
+    spiClose, spiFocusChanged, spiRefused
+```
+
+Funções (todas puras, testáveis sem PS3):
+
+- `buyQuantity(entry, money, inventory, modifier): int` — aplica o clamp de
+  §3.1. Retorna 0 quando não há como comprar (sem dinheiro/espaço/stock).
+- `tickShopPage(state, input): ShopPageIntent` — traduz bordas em intenção;
+  não muta `GameSave`.
+- `moveStockFocus(state, stockLen, delta)` e `moveInventoryFocus(state, slots,
+  dCol, dRow)` — foco/clamp, sem wrap vertical entre regiões além da travessia.
+- `sellAll(slot)` / `sellOne(slot)` — encapsulam `sellFromSlot` por unidade vs
+  stack, devolvendo intenção + unidades.
+- `collectOrDrop()` — resolve o held (merge/space) e só então permite fechar.
+- `applyBuyback(soldItem, price)` / `consumeBuyback(index)`.
+- `tickRowAnimation(state, focusedRow)` — avança a escala por tick a 60 Hz
+  (fórmula exata a confirmar, §7).
+
+Invariantes para teste:
+
+1. dinheiro nunca fica negativo e nunca é cobrado quando a compra falha;
+2. stock finito nunca fica negativo e não muda em compra recusada;
+3. `buyQuantity` nunca excede money/stock/stack/espaço, e devolve 0 quando
+   qualquer limite é zero;
+4. vender stack inteiro remove o slot; vender 1 preserva o resto;
+5. Circle com held nunca retorna `spiClose`;
+6. foco nunca aponta para índice fora do conjunto atual (inclusive buyback
+   removido durante a sessão).
+
+## 5. Desenho — `render/menu_draw.nim`
+
+### 5.1 Contrato
+
+```nim
+type
+  ShopRowView* = object
+    icon*: Option[SrcRect]
+    name*: string
+    priceText*: string
+    stockText*: string        ## "Sold out" quando zerado
+    isBuyback*, isRecipe*, outOfSeason*: bool
+    scale*: float32
+  ShopPageView* = object
+    rect*: Rect
+    scale*: int               ## 1 ou 2 (ver 5.3)
+    focus*: ShopFocus
+    focusedRow*, focusedSlot*: int
+    rows*: seq[ShopRowView]   ## só as 4 visíveis
+    inventory*: seq[Option[SrcRect]]
+    moneyText*, currencyText*: string
+    tooltip*: Option[string]
+    hasPrevPage*, hasNextPage*: bool
+
+proc drawShopPage*(commands: ptr Rsx2dCmd, index, maxCommands: cint,
+                   view: ShopPageView): cint
+```
+
+Sem `gWorld`, sem `gContent`, sem slots globais: o `icon`/`SrcRect` chega
+resolvido pelo host, como o GameMenu já faz com `objectSourceRect`
+(`ps3_main.nim:1128-1158`). `drawCraftPage` entra no mesmo módulo quando a aba
+crafting do GameMenu precisar.
+
+### 5.2 Retângulos de referência (escala 1)
+
+| Elemento | Retângulo |
+|---|---|
+| painel | centrado, 1080x680 |
+| linha i (vitrine) | `(x+16, y+16+i*106, 1048, 106)`, i 0..3 |
+| mochila | origem `(x+280, y+496)`, 12x3 células de 64 |
+| dinheiro | `(x-36, y+460)` |
+| setas/scroll | 44x48 |
+| tooltip | no cursor/foco, acima ou ao lado da linha |
+| "Sold out" | centralizado na linha |
+| rodapé | **nenhum** |
+
+Achado aritmético para confirmar: `y+496 + 3*64 = y+688`, oito pixels abaixo do
+painel de 680. Pode ser borda/overlap intencional ou o painel real ter 696;
+**(confirmar)** antes de fixar constantes.
+
+### 5.3 Escala
+
+O alvo primário é 1280x720, onde 1080x680 cabe com margem (escala 1). Em
+640x480 a escala 0.5 cabe (540x340). Proposta: escolher a maior entre
+{1.0, 0.5} que caiba com 8 px de margem; nada de escala fracionária
+intermediária, para evitar seams de textura. Texto em 480p usa o mesmo
+`uiText` escala 1 já usado nos rodapés atuais, com risco de legibilidade
+documentado.
+
+### 5.4 Ordem de desenho
+
+1. fundo escurecido da tela (o host já desenha);
+2. painel e bordas;
+3. linhas da vitrine/buyback, com ícone, nome, preço e stock;
+4. mochila 12x3, com ícones e quantidades;
+5. dinheiro/moeda;
+6. setas de scroll;
+7. tooltip (por último, para não ser coberto);
+8. nada depois: o aviso global do HUD já é desenhado acima dos painéis
+   (`ps3_main.nim:2671-2688`).
+
+### 5.5 Animação da linha
+
+Alvo: linha focada cresce de 0.03 até 1.1. Para não depender de frame rate,
+propor `scale += (target - scale) * k` por tick fixo a 60 Hz, com
+`target = 1.1` na linha focada e `1.0` nas demais; o valor 0.03 é o passo
+aparente por frame observado pela Catadora. Fórmula exata do `ShopMenu.cs`
+**(confirmar)**.
+
+## 6. Integração no `ps3_main` (feita pela UX A)
+
+Hook mínimo, sem geometria no host:
+
+```nim
+if gShopOpen:
+  let view = buildShopPageView(gShopPage, gShopEntries, gWorld.state,
+                               gContent, gView, gScreenWidth, gScreenHeight)
+  count = int(menu_draw.drawShopPage(commands, cint(count), maxCommands, view))
+```
+
+`buildShopPageView` pode morar em `render/menu_draw.nim` ou num adapter fino
+`ui/shop_adapter.nim` (mesmo padrão de `machine_adapter.nim`), desde que só
+leia estado e devolva dados planos. O host continua dono de
+`gShopEntries`/`gShopOpen`; `ui/shop_page` substitui `gShopCursor`,
+`gShopScroll`, `gShopQuantity` e `gShopMode`.
+
+Enquanto o hook não entrar, `drawShopMenu`/`tickShopInput` atuais ficam
+intocados. Nada de implementação parcial no `ps3_main`.
+
+## 7. Buyback, moeda e trade
+
+Fase 4a (núcleo): ouro apenas, compra/venda/quantidade, layout, tooltip,
+sold-out, animação, foco. Fase 4b: moeda, trade e buyback completo.
+
+Perguntas para a Catadora B antes da 4b:
+
+1. **Buyback**: preço é o preço pago na compra ou o preço de venda? A linha
+   devolve o stack inteiro ou 1 unidade por compra? O buyback persiste ao fechar
+   e reabrir a loja, ou é por sessão de menu?
+2. **Moeda**: `ShopDef.currency` é o índice de qual moeda? O `price` já vem na
+   moeda da loja? Existe display próprio (ícone) e saldo separado do dinheiro?
+3. **Trade**: quando `tradeItemId` existe, o preço em ouro é ignorado? A compra
+   consome `tradeItemAmount * quantidade`? `purchase()` hoje cobra ouro e ignora
+   os campos de trade (`sim/shop.nim:398-442`).
+4. **Held item**: qual é a origem do item na mão dentro da loja? Arrastar da
+   mochila com Cross (proposta) ou só um estado transitório de compra? A
+   resposta define se `Cross` na mochila vende ou pega.
+5. **Animação**: fórmula e duração exatas do 0.03 → 1.1.
+6. **Out of season**: a linha aparece desabilitada com tooltip, ou some?
+7. **Receita**: linha de receita mostra ícone do produto ou ícone genérico?
+8. **Venda de stack com qualidade**: o preço é por unidade × quantidade, com
+   arredondamento por unidade ou no total?
+
+## 8. Testes host
+
+- `ui/shop_page`: matriz de quantidade (4 modificadores × dinheiro/stock/stack/
+  espaço), dinheiro negativo, compra recusada, venda stack/1, CollectOrDrop com
+  bolsa cheia, buyback adiciona/consome, foco atravessa vitrine↔mochila e nunca
+  sai dos limites.
+- `render/menu_draw`: `shopLayout(scale)` exposto como função pura para golden
+  tests de retângulos em 1280x720 e 640x480; nenhum literal de botão (o guard do
+  catálogo passa a varrer `menu_draw.nim` também).
+- Integração: nenhum teste host chama `ps3_main`; o hook é validado no smoke
+  RPCS3 pela device lane.
+
+## 9. Fases e definição de pronto
+
+1. **4a-1** `ui/shop_page` + testes host, sem tocar no host do console;
+2. **4a-2** `render/menu_draw` + golden de layout, ainda sem hook;
+3. **4a-3** hook da UX A, remoção do overlay antigo (`drawShopMenu`,
+   `tickShopInput`, `gShopMode`, `gShopQuantity`), smoke RPCS3;
+4. **4b** moeda/trade/buyback depois das respostas da Catadora.
+
+Pronto quando: testes host verdes, uma única fonte de strings (catálogo ou
+tooltip), `ps3_main` sem geometria de loja, e smoke no RPCS3 com compra/venda/
+quantidade/CollectOrDrop/buyback.
+
+## 10. Riscos
+
+- Vender por engano ao atravessar foco: mitigar com confirmação apenas em
+  venda de stack inteiro? **(decisão: vanilla não confirma; propor não
+  confirmar, mas exigir foco explícito na mochila)**.
+- Sem rodapé, L1/R1 ficam menos descobríveis; o tooltip é a única pista.
+- 1080x680 em 640x480 exige escala 0.5 e texto pequeno.
+- Ícones de item na vitrine exigem `ObjectsSlot` já carregado (o GameMenu usa;
+  a loja hoje é texto puro). Sem atlas novo, sem custo de slot.
+- Orçamento de comandos: ~4 linhas + 36 slots + tooltip ≈ 200 comandos, dentro
+  dos 8192, mas o pior caso com tooltip e animação precisa ser medido.
+- `purchase()` recusa compra quando o inventário não cabe inteiro
+  (`sim/shop.nim:436-438`); a quantidade efetiva tem que ser clampada antes para
+  não transformar um pedido grande em recusa silenciosa.
