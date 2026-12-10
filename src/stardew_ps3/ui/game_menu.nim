@@ -34,15 +34,20 @@ type
 
   GameMenuAction* = enum
     gmaNone
-    gmaChanged     ## cursor, tab or held stack changed (host may play a cue)
-    gmaClose       ## menu closed normally
-    gmaRequestExit ## the Exit tab's Quit row was confirmed
+    gmaChanged       ## cursor, tab or held stack changed (host may play a cue)
+    gmaClose         ## menu closed normally
+    gmaCloseBlocked  ## close pressed with a held stack that has no room
+    gmaRequestExit   ## the Exit tab's Quit row was confirmed
 
   GameMenuState* = object
     open*: bool
     tab*: GameMenuTab
     cursor*: int
     held*: Option[ItemStack]
+    ## Transient line shown inside the menu (e.g. the blocked-close refusal).
+    ## Runtime only: never saved. The host sets the text and tick count.
+    notice*: string
+    noticeTicks*: int
 
 const
   GridColumns* = layout.InventoryColumns
@@ -62,6 +67,8 @@ proc openMenu*(state: var GameMenuState, tab = gmInventory) =
   state.open = true
   state.tab = tab
   state.cursor = 0
+  state.notice = ""
+  state.noticeTicks = 0
 
 proc slotLimit*(inv: Inventory): int =
   min(inv.slots.len, GridCapacity)
@@ -97,10 +104,18 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
   if not state.open:
     return gmaNone
 
+  if state.noticeTicks > 0:
+    dec state.noticeTicks
+    if state.noticeTicks <= 0:
+      state.notice = ""
+
   if input.back:
     if state.closeMenu(inv):
       return gmaClose
-    return gmaChanged
+    ## The held stack has no room in the bag. Vanilla keeps the menu open
+    ## (GameMenu.readyToClose -> InventoryPage.readyToClose) and the port must
+    ## say why instead of swallowing the press.
+    return gmaCloseBlocked
 
   if input.prevTab:
     let target = state.tab.shiftTab(-1)

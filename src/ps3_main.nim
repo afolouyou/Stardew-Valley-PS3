@@ -860,8 +860,9 @@ proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     result = uiText(commands, result, maxCommands, px + cint(24),
                     py + panelH - cint(60), qtyLine.cstring, cint(2),
                     0xFFFFE0A0'u32)
-  result = uiText(commands, result, maxCommands, px + cint(24), py + panelH - cint(32),
-                  "Cross confirm   L1/R1 switch pane   Circle back".cstring,
+  result = uiText(commands, result, maxCommands, px + cint(24),
+                  py + panelH - cint(32),
+                  flowHintText(if gShopMode == shopSell: flowShopSell else: flowShopBuy).cstring,
                   cint(1), 0xFFB0A898'u32)
 
 const
@@ -1021,7 +1022,7 @@ proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
         lineY += cint(26)
   result = uiText(commands, result, maxCommands, px + cint(24),
                   py + panelH - cint(32),
-                  "Cross craft   L1/R1 page   Circle back".cstring,
+                  flowHintText(flowCrafting).cstring,
                   cint(1), 0xFFB0A898'u32)
 
 proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad)
@@ -1158,6 +1159,9 @@ proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
 
   menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 96,
             gGameMenu.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
+  if gGameMenu.noticeTicks > 0 and gGameMenu.notice.len > 0:
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 130,
+              gGameMenu.notice, 1, 0xFF8A2A1A'u32)
 
   case gGameMenu.tab
   of gmInventory:
@@ -1206,10 +1210,13 @@ proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     else:
       menuLabel(commands, result, maxCommands, origin.x, footerY,
                 "Empty slot", 2, 0xFF6A4A28'u32)
+    var footer = flowHintText(flowGameMenu)
+    when defined(sdvDebug):
+      # -d:sdvDebug keeps Square=save and Triangle=advance-day, so the release
+      # "Square split" hint would be false in a debug build.
+      footer = hintText([hintMove, hintBack, hintPage])
     menuLabel(commands, result, maxCommands, origin.x,
-              menu.y + menu.h - 36,
-              flowHintText(flowGameMenu),
-              1, 0xFF6A4A28'u32)
+              menu.y + menu.h - 36, footer, 1, 0xFF6A4A28'u32)
   of gmExit:
     ## Catadora B's 1.6.15 reference: ExitPage shows "Exit to Title" and
     ## "Exit to Desktop" and asks nothing. The port has no title screen, so it
@@ -1855,6 +1862,13 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     case gGameMenu.handle(gWorld.state.farmer.inventory, menuInput)
     of gmaClose:
       playSfx(sfxCancel)
+    of gmaCloseBlocked:
+      # The bag cannot take the held stack: say so inside the menu instead of
+      # swallowing the press (vanilla keeps the page open with the item in
+      # hand). The line lives in the menu state so drawGameMenu can show it.
+      gGameMenu.notice = MachineInventoryFullMessage
+      gGameMenu.noticeTicks = MachineNoticeTicks
+      playSfx(sfxCancel)
     of gmaRequestExit:
       gExitRequested = true
     of gmaChanged:
@@ -1942,11 +1956,11 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
 
   if menu or openCraft or craftTab:
     # Start and Circle open the GameMenu (vanilla Start / B, Game1.cs:13384-
-    # 13399); Triangle opens it directly on the crafting tab (vanilla Y,
-    # Game1.cs:13402-13408). The opening press is consumed so it cannot also
-    # move or use a tool.
+    # 13399). Triangle is vanilla's crafting shortcut (Game1.cs:13402-13408),
+    # but the crafting tab is still a placeholder, so it keeps opening the
+    # legacy crafting overlay until that page exists.
     if craftTab:
-      gGameMenu.openMenu(gmCrafting)
+      openCraftMenu()
     else:
       gGameMenu.openMenu(gmInventory)
     playSfx(sfxSelect)

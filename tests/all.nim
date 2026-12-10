@@ -4688,8 +4688,9 @@ suite "game menu state":
     var state: GameMenuState
     state.openMenu()
     state.held = some(initItemStack("Object", "24", 1))
-    check not state.closeMenu(inv)
+    check state.handle(inv, GameMenuInput(back: true)) == gmaCloseBlocked
     check state.open
+    check not state.closeMenu(inv)
     # Free a slot and the close succeeds.
     inv.slots[0] = none(ItemStack)
     check state.closeMenu(inv)
