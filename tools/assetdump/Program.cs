@@ -607,6 +607,10 @@ internal static class Program
         textureNames.Add("TileSheets/furniture");
         textureNames.Add("TileSheets/craftables");
         textureNames.Add("LooseSprites/Cursors");
+        // TitleMenu loads this for the ConcernedApe splash and the title
+        // buttons (TitleMenu.cs:256). The runtime only binds the cropped intro
+        // atlas; the full sheet is dumped for later title-menu work.
+        textureNames.Add("Minigames/TitleButtons");
         var loadedTextures = new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase);
         foreach (string textureName in textureNames.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
@@ -642,6 +646,7 @@ internal static class Program
 
         WriteFarmBuildingAtlas(loadedTextures, output);
         WriteNpcAtlas(loadedTextures, output);
+        WriteTitleButtonsIntro(loadedTextures, output);
 
         Console.WriteLine($"crops: {crops.Count}, objects: {objects.Count}, output: {output}");
         return 0;
@@ -767,6 +772,47 @@ internal static class Program
         Console.WriteLine(
             $"npc atlas: {AtlasWidth}x{atlasHeight} ({blocks.Count} characters, " +
             $"columns {column0Height}/{column1Height})");
+    }
+
+    /// <summary>
+    /// Crop the ConcernedApe splash out of Minigames/TitleButtons into its own
+    /// 394x139 atlas (origin 0,306). ui/intro_view binds only this file: the
+    /// splash samples the two monkey cells and the two "Developed by
+    /// ConcernedApe" plaque cells, so staging the full 400x655 sheet would cost
+    /// four times the texture for pixels the intro never reads. The crop keeps
+    /// the plaque row at y=5 (sheet row 311 - crop origin 306) and the second
+    /// monkey row at y=69 (sheet row 375).
+    /// </summary>
+    private static void WriteTitleButtonsIntro(
+        Dictionary<string, DecodedTexture> textures, string output)
+    {
+        const int CropX = 0;
+        const int CropY = 306;
+        const int CropWidth = 394;
+        const int CropHeight = 139;   // rows 306..444: two 69px monkey rows
+        if (!textures.TryGetValue("Minigames/TitleButtons", out var sheet))
+        {
+            Console.WriteLine("title buttons: sheet missing; intro atlas skipped");
+            return;
+        }
+        if (sheet.Width < CropX + CropWidth || sheet.Height < CropY + CropHeight)
+        {
+            Console.WriteLine(
+                $"title buttons: {sheet.Width}x{sheet.Height} too small for the intro crop");
+            return;
+        }
+        var crop = new DecodedTexture
+        {
+            Width = CropWidth,
+            Height = CropHeight,
+            Format = sheet.Format,
+            Rgba = new byte[CropWidth * CropHeight * 4]
+        };
+        Blit(crop, 0, 0, CropWidth, CropHeight, sheet, CropX, CropY);
+        WriteTexture(crop,
+            Path.Combine(output, "textures", "Minigames_TitleButtons_intro"));
+        Console.WriteLine(
+            $"title buttons intro: {CropWidth}x{CropHeight} (crop {CropX},{CropY})");
     }
 
     /// <summary>

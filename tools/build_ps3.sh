@@ -265,7 +265,8 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
     Characters_NPCs_atlas \
     TileSheets_crops TileSheets_furniture TileSheets_craftables \
     TerrainFeatures_hoeDirt \
-    Buildings_farm_atlas LooseSprites_Cursors; do
+    Buildings_farm_atlas LooseSprites_Cursors \
+    Minigames_TitleButtons_intro; do
     source="$ASSET_ROOT/textures/$name.rgba"
     if [[ -f "$source" ]]; then
       cp "$source" "$RUN/assets/textures/"
