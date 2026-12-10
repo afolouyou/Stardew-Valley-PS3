@@ -112,28 +112,31 @@ focos; o custo é inconsistência com o GameMenu e risco de fechar por engano.
 
 ## 4. Estado puro — `ui/shop_page.nim`
 
+Esboço do alvo 4b; a 4a implementa o subconjunto sem buyback/moeda/trade
+(`ShopFocus = sfStock, sfInventory`, `ShopIntentKind`, `ShopContext`).
+
 ```nim
 type
-  ShopFocus* = enum sfStock, sfBuyback, sfInventory
+  ShopFocus* = enum sfStock, sfInventory          ## 4b soma o buyback ao stock
 
   ShopModifier* = enum smOne = 1, smFive = 5, smTwentyFive = 25, smAll = 999
 
-  BuybackEntry* = object      ## forma final depende da Catadora (§7)
-    item*: ItemStack
-    price*: int
-    quantity*: int
+  BuybackEntry* = object      ## um lote vendido, nunca um "cap" arbitrário
+    item*: ItemStack          ## stack vendido (dividido se passar do max)
+    unitPrice*: int           ## mesmo preço de venda que o jogador recebeu
+    stock*: int               ## unidades ainda compráveis; 0 remove a linha
 
   ShopPageState* = object
     focus*: ShopFocus
     stockCursor*, scroll*: int
     inventoryCursor*: int
-    held*: Option[ItemStack]
-    buyback*: seq[BuybackEntry]
+    held*: Option[ItemStack]  ## só nasce de compra (ShopMenu.cs:1352)
+    buyback*: seq[BuybackEntry] ## sessão do menu; sem persistência
     rowScale*: seq[float32]   ## animação por linha, atualizada por tick
 
-  ShopPageIntent* = enum      ## saída pura para o host aplicar no sim
-    spiNone, spiBuy, spiSellAll, spiSellOne, spiCollectOrDrop,
-    spiClose, spiFocusChanged, spiRefused
+  ShopIntentKind* = enum      ## saída pura para o host aplicar no sim
+    siNone, siChanged, siBuy, siSellAll, siSellOne, siCollectOrDrop,
+    siClose, siRefused
 ```
 
 Funções (todas puras, testáveis sem PS3):
@@ -147,9 +150,14 @@ Funções (todas puras, testáveis sem PS3):
 - `sellAll(slot)` / `sellOne(slot)` — encapsulam `sellFromSlot` por unidade vs
   stack, devolvendo intenção + unidades.
 - `collectOrDrop()` — resolve o held (merge/space) e só então permite fechar.
-- `applyBuyback(soldItem, price)` / `consumeBuyback(index)`.
-- `tickRowAnimation(state, focusedRow)` — avança a escala por tick a 60 Hz
-  (fórmula exata a confirmar, §7).
+- `recordSale(soldItem)` — cria/atualiza o lote de buyback com o preço de venda
+  por unidade, dividindo o stack em vários lotes quando passar de
+  `maximumStackSize` (ShopMenu.cs:1176-1205). Sem limite fixo: a lista é da
+  sessão e a linha some quando `stock == 0` (:1506-1511).
+- `consumeBuyback(index)` — debita 1 unidade (ou o modificador) quando o host
+  conclui a recompra.
+- `tickRowAnimation(state, focusedRow)` — passos lineares de 0.03 por tick,
+  teto 1.1 e piso 1.0 (:1706, :1711).
 
 Invariantes para teste:
 
@@ -157,34 +165,47 @@ Invariantes para teste:
 2. stock finito nunca fica negativo e não muda em compra recusada;
 3. `buyQuantity` nunca excede money/stock/stack/espaço, e devolve 0 quando
    qualquer limite é zero;
-4. vender stack inteiro remove o slot; vender 1 preserva o resto;
+4. vender stack inteiro remove o slot; vender 1 preserva o resto; o total
+   usa truncamento por unidade antes de multiplicar;
 5. Circle com held nunca retorna `spiClose`;
-6. foco nunca aponta para índice fora do conjunto atual (inclusive buyback
-   removido durante a sessão).
+6. foco nunca aponta para índice fora do conjunto atual (inclusive lote de
+   buyback removido durante a sessão);
+7. o buyback guarda o preço de venda recebido, nunca o preço de compra, e some
+   quando `stock` chega a 0.
 
 ## 5. Desenho — `render/menu_draw.nim`
 
 ### 5.1 Contrato
 
 ```nim
+```nim
 type
+  MenuIcon* = object
+    slot*, srcX*, srcY*, srcW*, srcH*, texW*, texH*: int
+    alpha*: int              ## 128 para receita (ghost)
+
   ShopRowView* = object
-    icon*: Option[SrcRect]
-    name*: string
-    priceText*: string
-    stockText*: string        ## "Sold out" quando zerado
-    isBuyback*, isRecipe*, outOfSeason*: bool
-    scale*: float32
+    icon*: Option[MenuIcon]
+    name*, priceText*, stockText*: string
+    isBuyback*, isRecipe*: bool
+    iconScale*: float32      ## 0.75 para receita
+    scale*: float32          ## hover 1.0 .. 1.1
+
+  ShopSlotView* = object
+    icon*: Option[MenuIcon]
+    count*: int
+
   ShopPageView* = object
-    rect*: Rect
-    scale*: int               ## 1 ou 2 (ver 5.3)
-    focus*: ShopFocus
+    layout*: ShopLayout
+    focusInventory*: bool
     focusedRow*, focusedSlot*: int
-    rows*: seq[ShopRowView]   ## só as 4 visíveis
-    inventory*: seq[Option[SrcRect]]
+    rows*: seq[ShopRowView]
+    slots*: seq[ShopSlotView]
     moneyText*, currencyText*: string
     tooltip*: Option[string]
-    hasPrevPage*, hasNextPage*: bool
+    hintText*: string
+    hasPrev*, hasNext*: bool
+    empty*: bool             ## lista vazia: "Sold out" centralizado
 
 proc drawShopPage*(commands: ptr Rsx2dCmd, index, maxCommands: cint,
                    view: ShopPageView): cint
@@ -223,7 +244,9 @@ desenha. O "fechar fora" continua usando 680. Desvio documentado no header de
 Nota de hitbox: o port usa `inventoryCellRect` como fonte única de desenho e de
 hitbox, então normalizar a origem move os dois juntos. O aviso da Catadora sobre
 rects clicáveis presos ao `y+496` (`InventoryMenu.cs:103`, usado por
-`leftClick`/hover) não se aplica: não há rect paralelo ao desenho.
+`leftClick`/hover) não se aplica: não há rect paralelo ao desenho. A constante
+única é `ShopInventoryY = 476` em `render/menu_layout.nim`; se a coordenação
+preferir `484`, troca-se só ela e testes/goldens acompanham.
 
 ### 5.3 Escala
 
@@ -330,9 +353,11 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
   tooltip (`:1999-2003`). Pagar/receber usam `chargePlayer(currency, ±preço)`
   (`:1036`, `:1364`, `:1577`), então vender numa loja de Qi coins credita Qi
   coins.
-- **Trade:** o ouro **não** é ignorado pelo código — `chargePlayer(Price *
-  stockToBuy)` roda sempre (`:1364`, `:1463`) — mas o `Data/Shops` usa `Price 0`
-  nas entradas de troca (`ShopBuilder.cs:226`). O item de troca consome
+- **Trade:** o vanilla cobra **ouro E itens de troca** na mesma compra —
+  `chargePlayer(Price * stockToBuy)` roda sempre (`:1364`, `:1463`) e
+  `ConsumeTradeItem` roda quando `TradeItem != null` (`:1365-1368`,
+  `:1475-1478`). `Price 0` é apenas a convenção do `Data/Shops` para entradas de
+  troca (`ShopBuilder.cs:226`), não um "grátis". O item de troca consome
   `TradeItemAmount * quantidade` (`:1339-1348`, `:1439-1447`; default 5).
   Faltando o item, a linha continua visível e clicável, o clique é recusado com
   "cancel" e money shake (`:1422-1429`, `:1496-1503`), e o ícone/xN do trade
@@ -370,6 +395,10 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
 
 Implicações para o port (fora de `ui/shop_page`, que é 4a):
 
+0. **`purchase()` está incompleto para trade:** hoje cobra só ouro e ignora
+   `tradeItemId`/`tradeItemAmount` (`sim/shop.nim:398-442`). A 4b precisa
+   consumir ouro **e** itens (incluindo as exceções `(O)858`/`(O)73`), devolver a
+   recusa com cancel + shake quando faltar o item, e manter a linha clicável.
 1. **Held na compra:** `sim/shop.purchase` hoje deposita direto no inventário.
    Para a mão vanilla, a Arquitetura precisa devolver o stack comprado (ou um
    modo "held") e o host chama `holdFromPurchase`. A 4a mantém o depósito atual
@@ -380,10 +409,28 @@ Implicações para o port (fora de `ui/shop_page`, que é 4a):
    responsabilidade do resolver.
 3. **Sold out:** só estado vazio global; `ShopPageView.empty` cobre isso. Linha
    de buyback com stock 0 some da lista (4b).
-4. **Moeda/trade:** exigem campos de saldo e `chargePlayer` equivalentes no
-   `sim`; `purchase()` ignora `tradeItemId` hoje. Fica com a Arquitetura na 4b.
+4. **Moeda:** os quatro saldos (0/1/2/4) e o `chargePlayer` de ida e volta são
+   pré-requisito da 4b; trade está no item 0.
 5. **Venda:** `sellTotal` já fixa o truncamento por unidade; multiplicadores de
    profissão continuam ausentes no port (documentado em `sim/shop`).
+
+### 7.1 Checklist de execução da 4b
+
+1. `sim/shop`: `purchase` cobra ouro + `TradeItemAmount * qtd`; `chargePlayer`
+   por moeda (0/1/2/4); saldos separados; recusa de trade não altera nada.
+2. `sim/shop`/resolver: filtrar itens fora de estação (exceto Missing Stock
+   List, ×1.5) antes de montar a lista; não desabilitar na UI.
+3. `ui/shop_page`: buyback por sessão, preço de venda, 1 por clique com
+   modificadores, estoque = stack vendido dividido pelo max, linha some em 0;
+   held só de compra; tooltip com ingredientes e preço para receita.
+4. `render/menu_draw`: glifo de buyback (`mouseCursors2` 64,240,16,16), ícone de
+   moeda (`mouseCursors` 193+currency*9,373), alpha 25%/50% no requisito de
+   trade, "Sold out" só global.
+5. Verificação: vender em loja de Qi coins credita Qi coins; comprar em loja de
+   Qi gems debita gems; trade com item faltando recusa sem cobrar ouro; buyback
+   não sobrevive a fechar/reabrir.
+6. Venda: truncamento por unidade (já pinado por `sellTotal`) + multiplicadores
+   de profissão quando o port os tiver.
 
 ## 8. Testes host
 
