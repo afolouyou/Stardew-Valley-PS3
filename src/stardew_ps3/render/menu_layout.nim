@@ -16,10 +16,12 @@
 ## Deviation from the reference (Catadora B, 09/Dez): vanilla 1.6 really bleeds
 ## the backpack — the last slot reaches y+692 and InventoryMenu bounds run to
 ## y+704 — while the menu panel is 680. The port keeps the 680 panel and
-## normalizes: the grid origin moves from y+496 to y+484, inside the inventory
-## panel (x+256, y+424, 824, 252), so the last row closes exactly on that
-## panel's bottom edge and nothing leaves the menu. Column pitch, cell size and
-## the money/arrow anchors stay as measured.
+## normalizes with an 8 px margin: the grid origin moves from y+496 to y+476,
+## inside the inventory panel (x+256, y+424, 824, 252). With the port's
+## contiguous 64 px cells the last row closes at y+668, i.e. 8 px above the
+## inventory panel bottom (y+676) and 12 px above the menu; the coordinator's
+## 4 px-gap model would put it at 672. Nothing leaves the menu either way.
+## Column pitch, cell size and money/arrow anchors stay as measured.
 
 import ../ui/layout
 
@@ -32,7 +34,7 @@ const
   ShopRowHeight* = 106
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
-  ShopInventoryY* = 484   ## normalized from 496; see header
+  ShopInventoryY* = 476   ## normalized from 496 (8 px margin); see header
   ShopInventoryPanelX* = 256
   ShopInventoryPanelY* = 424
   ShopInventoryPanelWidth* = 824

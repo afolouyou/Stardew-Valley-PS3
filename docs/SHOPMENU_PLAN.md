@@ -202,7 +202,7 @@ crafting do GameMenu precisar.
 | painel | centrado, 1080x680 |
 | linha i (vitrine) | `(x+16, y+16+i*106, 1048, 106)`, i 0..3 |
 | painel da mochila | `(x+256, y+424, 824, 252)` |
-| mochila (grid) | origem `(x+280, y+484)`, 12x3 células de 64 — normalizado |
+| mochila (grid) | origem `(x+280, y+476)`, 12x3 células de 64 — normalizado |
 | dinheiro | `(x-36, y+460)` |
 | setas/scroll | 44x48 |
 | tooltip | no cursor/foco, acima ou ao lado da linha |
@@ -211,11 +211,13 @@ crafting do GameMenu precisar.
 
 Medição fechada pela Catadora B (09/Dez): o painel é **680**, e o bleed é real
 no vanilla — o último slot chega a `y+692` e os bounds do `InventoryMenu` vão
-até `y+704`. **Decisão: o port não reproduz o bleed.** O painel continua 680, o
-painel da mochila fica em `(x+256, y+424, 824, 252)` e a origem do grid sobe de
-`y+496` para `y+484`, de modo que a última linha fecha exatamente no fim do
-painel da mochila (`y+676` relativo, `y+696` absoluto em 720p) e nada sai do
-menu. O "fechar fora" continua usando 680. Desvio documentado no header de
+até `y+704`. **Decisão: o port não reproduz o bleed e mantém 8 px de margem.**
+O painel continua 680, o painel da mochila fica em `(x+256, y+424, 824, 252)` e
+a origem do grid fica em `y+476` (era `y+496`). Com as células contíguas de
+64 px do port, a última linha fecha em `y+668`: 8 px acima do fim do painel da
+mochila (`y+676`) e 12 px acima do menu. O modelo da coordenação, com gap de
+4 px entre linhas, fecharia em `y+672`; a diferença é só o gap que o port não
+desenha. O "fechar fora" continua usando 680. Desvio documentado no header de
 `render/menu_layout.nim` e coberto por teste de fit nas duas escalas.
 
 ### 5.3 Escala
