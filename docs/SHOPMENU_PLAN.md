@@ -151,9 +151,11 @@ Funções (todas puras, testáveis sem PS3):
   stack, devolvendo intenção + unidades.
 - `collectOrDrop()` — resolve o held (merge/space) e só então permite fechar.
 - `recordSale(soldItem)` — cria/atualiza o lote de buyback com o preço de venda
-  por unidade, dividindo o stack em vários lotes quando passar de
-  `maximumStackSize` (ShopMenu.cs:1176-1205). Sem limite fixo: a lista é da
-  sessão e a linha some quando `stock == 0` (:1506-1511).
+  por unidade. Item idêntico **empilha** no lote existente somando `stock`; item
+  novo é **anexado no fim** da lista, depois do estoque normal
+  (ShopMenu.cs:1191-1206). Sem teto: 1.6 usa `HashSet<ISalable>` (`:259`), não a
+  lista limitada do 1.5; o limite prático é o tamanho de `forSale`. A linha some
+  quando `stock == 0` (`:1506-1511`).
 - `consumeBuyback(index)` — debita 1 unidade (ou o modificador) quando o host
   conclui a recompra.
 - `tickRowAnimation(state, focusedRow)` — passos lineares de 0.03 por tick,
@@ -239,6 +241,14 @@ a origem do grid é `min(panelY+496, panelY+680-8-192)`: em 720p resolve para
 com 8 px de margem dentro do painel; em 480p resolve para `y+310`. O "fechar
 fora" continua usando 680. Desvio documentado no header de `render/menu_layout`
 e coberto por teste de fit nas duas escalas.
+
+Nota de coordenadas (para não reabrir a dúvida do 696): o `y+696` do port é
+ABSOLUTO — 20 (topo do painel) + 676 (fundo do painel da mochila) — e o relativo
+é `y+676`; portanto não há sangria. A grade usa células contíguas de 64 px
+(span 192), não o span de 196 do modelo com gap de 4 px da Catadora; por isso a
+última linha em 720p fica em 500..692, com 8 px até o fundo do menu (700) e 4 px
+até o fundo do painel da mochila (696). Se um dia o gap de 4 px for adotado, os
+números passam a bater com os dela.
 
 Nota de hitbox: o port usa `inventoryCellRect` como fonte única de desenho e de
 hitbox, então normalizar a origem move os dois juntos. O aviso da Catadora sobre
@@ -335,10 +345,14 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
   de volta cobra esse preço (`:1350`, `:1364`).
 - **Buyback (quantidade):** 1 por clique, como qualquer linha, com os mesmos
   modificadores 5/25/999 (`:1105`, `:1657`). O "stock" da entrada é o stack
-  vendido, dividido em várias entradas quando passa de `maximumStackSize`
-  (`:1176-1205`); a linha some quando `Stock <= 0` (`:1506-1511`).
-- **Buyback (persistência):** só a sessão do menu — `buyBackItems` é campo da
-  instância (`:259`) e o menu é reconstruído do `Data/Shops` a cada abertura.
+  vendido (`:1192`); item idêntico empilha e soma `Stock`, item novo é anexado
+  no fim (`:1196-1204`). **Não há teto de 12 no 1.6.15** — `buyBackItems` é
+  `HashSet<ISalable>` (`:259`), o teto era do 1.5. A linha some quando
+  `Stock <= 0` (`:1506-1511`).
+- **Buyback (persistência e ordem):** só a sessão do menu — `buyBackItems` é
+  campo da instância (`:259`) e o menu é reconstruído do `Data/Shops` a cada
+  abertura. A ordem é a de inserção: o último vendido é a última linha, depois
+  do estoque normal (`forSale = itemPriceAndStock.Keys.ToList()`, `:1206`).
   Itens comestíveis vendidos podem voltar amanhã como estoque normal
   (`buyBackItemsToResellTomorrow`, `:261`, `:1062-1077`, `:1615-1627`), mas isso
   não é buyback na UI.
@@ -360,8 +374,12 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
   `TradeItemAmount * quantidade` (`:1339-1348`, `:1439-1447`; default 5).
   Faltando o item, a linha continua visível e clicável, o clique é recusado com
   "cancel" e money shake (`:1422-1429`, `:1496-1503`), e o ícone/xN do trade
-  fica a 25%/50% de alpha (`:1951-1961`). Exceções: `(O)858` conta QiGems e
-  `(O)73` conta Golden Walnuts (`:1518-1530`).
+  fica a 25%/50% de alpha (`:1951-1961`). **O tooltip mostra o requisito**:
+  `getHoveredItemExtraItemIndex/Amount` (`:1802-1818`) alimentam `drawToolTip`
+  (`:1999-2003`), que desenha ícone + "Requirements: N <item>"
+  (`IClickableMenu.cs:1056-1063`); o preço em ouro, quando > 0, aparece junto
+  (`hoverPrice`). Exceções: `(O)858` conta QiGems e `(O)73` conta Golden
+  Walnuts (`:1518-1530`).
 - **Held item:** a **única** origem é a compra — `tryToPurchaseItem` cria
   `heldItem = item.GetSalableInstance()` com o stack comprado (`:1352-1353`).
   Não existe pegar da mochila; vender exige mão vazia (`:1024`). Depois de
@@ -420,16 +438,20 @@ Implicações para o port (fora de `ui/shop_page`, que é 4a):
 2. `sim/shop`/resolver: filtrar itens fora de estação (exceto Missing Stock
    List, ×1.5) antes de montar a lista; não desabilitar na UI.
 3. `ui/shop_page`: buyback por sessão, preço de venda, 1 por clique com
-   modificadores, estoque = stack vendido dividido pelo max, linha some em 0;
-   held só de compra; tooltip com ingredientes e preço para receita.
+   modificadores, estoque = stack vendido, item igual empilha, item novo anexa
+   no fim, **sem teto**, linha some em 0; held só de compra; tooltip com
+   ingredientes e preço para receita.
 4. `render/menu_draw`: glifo de buyback (`mouseCursors2` 64,240,16,16), ícone de
    moeda (`mouseCursors` 193+currency*9,373), alpha 25%/50% no requisito de
-   trade, "Sold out" só global.
+   trade, linha "Requirements: N <item>" no tooltip (com o preço em ouro quando
+   > 0), "Sold out" só global.
 5. Verificação: vender em loja de Qi coins credita Qi coins; comprar em loja de
    Qi gems debita gems; trade com item faltando recusa sem cobrar ouro; buyback
    não sobrevive a fechar/reabrir.
 6. Venda: truncamento por unidade (já pinado por `sellTotal`) + multiplicadores
    de profissão quando o port os tiver.
+7. Buyback sem cap: não reintroduzir teto de 12 (era 1.5); `HashSet` + ordem de
+   inserção no 1.6.15.
 
 **Notas para o sim (4b):** saldo por moeda (0/1/2/4) no host/save, com
 `chargePlayer` de ida e volta; `TradeItemAmount * qtd` consumido na mesma
