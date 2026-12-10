@@ -267,6 +267,35 @@ leia estado e devolva dados planos. O host continua dono de
 Enquanto o hook não entrar, `drawShopMenu`/`tickShopInput` atuais ficam
 intocados. Nada de implementação parcial no `ps3_main`.
 
+### 6.1 Cache de texto (obrigatório no hook)
+
+O GameMenu mediu ~21 FPS com o menu aberto porque `uiText` emite um quad por
+glifo a cada frame. A loja tem 4 linhas + 36 slots + dinheiro + tooltip, então
+o hook **não pode** redesenhar texto estático por frame.
+
+Divisão proposta:
+
+- **Camada estática** (cacheada em `seq[Rsx2dCmd]`, como o HUD já faz em
+  `ps3_main.nim:2526`): painel, painel da mochila, bordas, nomes, preços,
+  "Sold out", ícones e contagens dos slots, rótulo de dinheiro. Reconstruída
+  **somente** quando a chave muda: abertura/fechamento, compra/venda concluída,
+  troca de foco que altere o texto do tooltip não conta, mudança de dinheiro,
+  troca de moeda (4b) ou mudança de estoque.
+- **Camada dinâmica** (emitida por frame, poucos comandos): realce da linha/slot
+  focado, escala 0.03→1.1, setas de scroll e o tooltip/quantidade. Se o tooltip
+  mudar só quando o foco muda, dá para cachear por linha focada.
+- **Sem alocação por frame**: a chave é comparada por campos primitivos
+  (contador de abertura, hash simples de linhas/dinheiro/estoque/versão do
+  inventário), nunca por `$` de strings grandes.
+- **Orçamento**: cache da loja com 40 slots ≈ 250–350 comandos; o pior caso
+  (tooltip + 4 linhas + 36 ícones) precisa caber nos 8192 sem truncar. Medir no
+  RPCS3 com o mesmo método que flagrou o GameMenu.
+- Se o texto do tooltip for caro, cachear as variantes por linha (nome+preço+
+  requisito) na abertura, porque elas não mudam durante o hover.
+
+Esse cache entra junto com o hook, na mesma entrega; sem ele, a loja repete o
+problema de FPS já conhecido.
+
 ## 7. Buyback, moeda e trade
 
 Fase 4a (núcleo): ouro apenas, compra/venda/quantidade, layout, tooltip,
