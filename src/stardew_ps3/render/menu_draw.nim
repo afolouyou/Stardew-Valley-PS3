@@ -145,7 +145,21 @@ proc drawShopPage*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                       cint(rect.x + (rect.w - labelW) div 2), cint(labelY),
                       label.cstring, cint(textScale), SoldOutColor)
 
-  # Backpack grid, always visible (no buy/sell pane in 1.6).
+  # Backpack panel and grid, always visible (no buy/sell pane in 1.6). The
+  # panel rect comes from menu_layout and is sized so the grid fits inside the
+  # 680 menu; vanilla's 12 px bleed is deliberately not reproduced.
+  let invPanel = l.inventoryPanel
+  if invPanel.w > 0 and invPanel.h > 0:
+    result = uiBlend(commands, result, maxCommands,
+                     cint(invPanel.x), cint(invPanel.y),
+                     cint(invPanel.w), cint(invPanel.h), 0x30A07040'u32)
+    result = uiBlend(commands, result, maxCommands,
+                     cint(invPanel.x), cint(invPanel.y),
+                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32)
+    result = uiBlend(commands, result, maxCommands,
+                     cint(invPanel.x), cint(invPanel.y + invPanel.h -
+                                            scaleBy(2, pct)),
+                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32)
   for i in 0 ..< min(view.slots.len, ShopInventoryCols * ShopInventoryRows):
     let cell = l.inventoryCellRect(i)
     let focused = view.focusInventory and i == view.focusedSlot

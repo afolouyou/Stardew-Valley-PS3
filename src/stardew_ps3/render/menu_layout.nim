@@ -13,12 +13,13 @@
 ## Scale policy: 100% at 720p, 50% at 480p, nothing in between, so atlases are
 ## never sampled at fractional scales.
 ##
-## Deviation from the reference: the backpack at y+496 with three 64 px rows
-## ends 8 px below the 680 px panel. Rather than reproducing that overflow, the
-## grid is lifted so its last row keeps an 8 px margin inside the panel (720p:
-## y+500; 480p: y+310). Only the vertical origin changes; column pitch, cell
-## size and the money/arrow anchors stay as attributed. Revisit only if the
-## vanilla hitbox turns out to depend on the exact y+496.
+## Deviation from the reference (Catadora B, 09/Dez): vanilla 1.6 really bleeds
+## the backpack — the last slot reaches y+692 and InventoryMenu bounds run to
+## y+704 — while the menu panel is 680. The port keeps the 680 panel and
+## normalizes: the grid origin moves from y+496 to y+484, inside the inventory
+## panel (x+256, y+424, 824, 252), so the last row closes exactly on that
+## panel's bottom edge and nothing leaves the menu. Column pitch, cell size and
+## the money/arrow anchors stay as measured.
 
 import ../ui/layout
 
@@ -31,7 +32,11 @@ const
   ShopRowHeight* = 106
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
-  ShopInventoryY* = 496
+  ShopInventoryY* = 484   ## normalized from 496; see header
+  ShopInventoryPanelX* = 256
+  ShopInventoryPanelY* = 424
+  ShopInventoryPanelWidth* = 824
+  ShopInventoryPanelHeight* = 252
   ShopInventoryCols* = layout.InventoryColumns
   ShopInventoryRows* = layout.InventoryRows
   ShopMoneyX* = -36
@@ -40,13 +45,13 @@ const
   ShopMoneyHeight* = 44
   ShopArrowWidth* = 44
   ShopArrowHeight* = 48
-  ShopPanelMargin* = 8
 
 type
   ShopLayout* = object
     scalePct*: int                 ## 100 or 50
     panel*: layout.Rect
     rows*: array[ShopVisibleRows, layout.Rect]
+    inventoryPanel*: layout.Rect
     inventoryOriginX*, inventoryOriginY*: int
     cell*: int
     money*: layout.Rect
@@ -76,14 +81,14 @@ proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
       y: y + scaleBy(ShopRowY + i * ShopRowHeight, pct),
       w: scaleBy(ShopRowWidth, pct),
       h: scaleBy(ShopRowHeight, pct))
+  result.inventoryPanel = layout.Rect(
+    x: x + scaleBy(ShopInventoryPanelX, pct),
+    y: y + scaleBy(ShopInventoryPanelY, pct),
+    w: scaleBy(ShopInventoryPanelWidth, pct),
+    h: scaleBy(ShopInventoryPanelHeight, pct))
   result.inventoryOriginX = x + scaleBy(ShopInventoryX, pct)
+  result.inventoryOriginY = y + scaleBy(ShopInventoryY, pct)
   result.cell = scaleBy(layout.InventoryCell, pct)
-  # Fit the 12x3 grid inside the panel instead of copying the 8 px overflow
-  # from the reference layout (see the module header).
-  let gridHeight = ShopInventoryRows * result.cell
-  let gridBottomLimit = y + height - scaleBy(ShopPanelMargin, pct) - gridHeight
-  result.inventoryOriginY =
-    min(y + scaleBy(ShopInventoryY, pct), gridBottomLimit)
   result.money = layout.Rect(
     x: x + scaleBy(ShopMoneyX, pct),
     y: y + scaleBy(ShopMoneyY, pct),

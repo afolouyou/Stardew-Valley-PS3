@@ -1,9 +1,9 @@
 # Plano — ShopMenu 1.6.15 (Fase 4)
 
-**Status: plano apenas. Nada implementado.** Aguardando o OK da UX A, que está
-com `ps3_main.nim` até o GameMenu validar. Este documento define ownership,
-mapeamento de pad, layout, estado puro e contrato de integração para a
-implementação posterior.
+**Status: plano aprovado; 4a-1 e 4a-2 implementados, sem hook.** `ui/shop_page`
+e `render/menu_layout` + `render/menu_draw` já existem e têm testes host
+(commits `3dbf09e` e `c16619d`). Falta apenas o hook no `ps3_main`, que é da UX A
+e continua bloqueado até o GameMenu validar. Buyback, moeda e trade são 4b.
 
 Fontes:
 
@@ -201,16 +201,22 @@ crafting do GameMenu precisar.
 |---|---|
 | painel | centrado, 1080x680 |
 | linha i (vitrine) | `(x+16, y+16+i*106, 1048, 106)`, i 0..3 |
-| mochila | origem `(x+280, y+496)`, 12x3 células de 64 |
+| painel da mochila | `(x+256, y+424, 824, 252)` |
+| mochila (grid) | origem `(x+280, y+484)`, 12x3 células de 64 — normalizado |
 | dinheiro | `(x-36, y+460)` |
 | setas/scroll | 44x48 |
 | tooltip | no cursor/foco, acima ou ao lado da linha |
 | "Sold out" | centralizado na linha |
 | rodapé | **nenhum** |
 
-Achado aritmético para confirmar: `y+496 + 3*64 = y+688`, oito pixels abaixo do
-painel de 680. Pode ser borda/overlap intencional ou o painel real ter 696;
-**(confirmar)** antes de fixar constantes.
+Medição fechada pela Catadora B (09/Dez): o painel é **680**, e o bleed é real
+no vanilla — o último slot chega a `y+692` e os bounds do `InventoryMenu` vão
+até `y+704`. **Decisão: o port não reproduz o bleed.** O painel continua 680, o
+painel da mochila fica em `(x+256, y+424, 824, 252)` e a origem do grid sobe de
+`y+496` para `y+484`, de modo que a última linha fecha exatamente no fim do
+painel da mochila (`y+676` relativo, `y+696` absoluto em 720p) e nada sai do
+menu. O "fechar fora" continua usando 680. Desvio documentado no header de
+`render/menu_layout.nim` e coberto por teste de fit nas duas escalas.
 
 ### 5.3 Escala
 
