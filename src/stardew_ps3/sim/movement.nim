@@ -42,6 +42,14 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   if world.map.name == "Farm" and
      world.state.farm.objectIndexAt(tx, ty) >= 0:
     return false
+  # Placed big craftables are ordinary GameLocation.objects entries, so their
+  # tile is solid exactly like litter. Machine state is keyed by tile and only
+  # belongs to the Farm (GameLocation.cs:2514-2919 checks objects before the
+  # passable tile test). Without this the farmer walks through a Furnace and
+  # the front-tile interaction can never line up.
+  if world.map.name == "Farm" and
+     world.state.machineIndexAt(tx, ty) >= 0:
+    return false
   if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
     return false
   true
@@ -62,14 +70,20 @@ proc movePlayer*(world: FarmWorld, direction: Direction,
   ## both success and rejection (pinned by tests/all.nim "player movement
   ## stops at blocked corners"); updateMovement resolves the final facing
   ## from held axes afterwards, mirroring vanilla's dedicated facing pass.
+  ## Vanilla keeps Position as a float and adds the full movementSpeed every
+  ## tick (Farmer.cs:8600-8616), so sub-pixel deltas accumulate instead of
+  ## being truncated per frame. The port used to int() the step, which made a
+  ## walk 2 px/frame instead of 2.2 and a diagonal 1 px/axis instead of 1.56.
+  ## The collision rectangle still samples integer pixels, exactly like
+  ## isCollidingPosition(farmerBox).
   let vector = directionVector(direction)
-  let stepX = int(float64(vector.x) * distance)
-  let stepY = int(float64(vector.y) * distance)
-  let nextX = int(world.state.farmer.positionX) + stepX
-  let nextY = int(world.state.farmer.positionY) + stepY
-  if world.isRectPassable(farmerBox(nextX, nextY)):
-    world.state.farmer.positionX = float32(nextX)
-    world.state.farmer.positionY = float32(nextY)
+  let deltaX = float32(vector.x) * float32(distance)
+  let deltaY = float32(vector.y) * float32(distance)
+  let nextX = world.state.farmer.positionX + deltaX
+  let nextY = world.state.farmer.positionY + deltaY
+  if world.isRectPassable(farmerBox(int(nextX), int(nextY))):
+    world.state.farmer.positionX = nextX
+    world.state.farmer.positionY = nextY
     world.setFacing(direction)
     return true
   world.setFacing(direction)

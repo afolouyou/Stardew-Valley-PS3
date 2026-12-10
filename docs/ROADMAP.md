@@ -226,7 +226,7 @@ o cenário determinístico reproduz o mesmo resultado.
 
 ## Semana 4 — máquinas de processamento
 
-**Status:** entregue no host; gate de device parcial (ver abaixo).
+**Status:** entregue no host e validada no device (RPCS3).
 
 **Recorte escolhido:** Furnace, Keg e Preserves Jar, em três etapas — modelo e
 persistência, depois UI/UX, depois integração no console. Justificativa: valor
@@ -247,8 +247,16 @@ calendário e HUD que já existem.
   `ui/machine_adapter.nim`, `ui/ux_machine.nim` (fluxo tipado, probes puros,
   `machineStatusNotice`) e o desenho/interação no `ps3_main` (slot 10 da folha
   Craftables, frame de trabalho por flag, coleta e carga via inventário);
-- testes host: 314 verdes, incluindo checkout limpo sem assets além dos JSONs
+- testes host: 315 verdes, incluindo checkout limpo sem assets além dos JSONs
   versionados.
+- correções do teste manual: o tile da máquina na Farm agora é sólido
+  (`movement.isTilePassable` consulta `machineIndexAt`, espelhando
+  `GameLocation.objects`), então o farmer não atravessa o Furnace e o tile da
+  frente alinha com a interação; a navegação de menus passou a usar bordas de
+  press (D-pad segurado não rola mais a lista de crafting a 60 Hz); o farmer
+  usa `autoRun` (velocidade 5), acumula o delta float de `Farmer.Position` e o
+  atlas foi refeito com 3 frames de caminhada por direção e as linhas
+  up/down corretas.
 
 **Limites conhecidos**
 
@@ -259,11 +267,14 @@ calendário e HUD que já existem.
 - O sim ainda não grava `showNextIndex` a partir das flags `Data/Machines`; o
   renderer compensa lendo as flags, então a tela acerta, mas um save escrito no
   meio do trabalho difere do XML da vanilla.
-- Gate de device: o build sobe, renderiza a Farm a 60 FPS e não trava, mas a
-  confirmação manual de tique/coleta não foi concluída nesta rodada — o
-  teclado sintético não chegou ao RPCS3 na sessão de teste. A fixture
-  (Furnace pré-carregado na frente do spawn) está descrita no histórico e pode
-  ser recriada com `tools/qa`/script de injeção.
+- Gate de device (RPCS3, build release): validado com um pad virtual uinput
+  ligado ao input Evdev do RPCS3. O Furnace bloqueia o tile (o farmer parou
+  antes de entrar nele), o prompt "Load 5 Copper Ore into Furnace?" aparece,
+  a carga consome as 5 unidades, o timer mostra "Copper Bar 20m left" com o
+  estado aceso, a coleta entrega a barra no inventário e o save preserva o
+  estado. Também validados: 660 px em 2,0 s (velocidade run 5), uma linha por
+  toque no crafting mesmo com D-pad segurado por 1 s, e as quatro direções do
+  sprite (frente, costas, lado esquerdo) com o walk cycle.
 
 Frentes com dono de arquivo explícito para não colidir:
 

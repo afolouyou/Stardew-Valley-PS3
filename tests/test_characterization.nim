@@ -62,48 +62,48 @@ proc newCharWorld(seed: int32): FarmWorld =
 const TickDt = 1.0 / 60.0   ## FixedStepSeconds; matches the C shim's cadence.
 
 suite "characterization: movement step size":
-  test "walk tick moves 2 px; run tick moves 5 px (vanilla formula)":
-    ## FLIPPED FROM WAVE 0 DEVIATION: the port now uses vanilla
-    ## max(1, speed * 0.066 * elapsedMs) with walk=2 / run=5 resolved from
-    ## PlayerInput.running (Farmer.cs:8063-8082, :2694-2710). At 60 Hz
-    ## (elapsedMs ~= 16.67): walk 2*0.066*16.67 ~= 2.2 -> truncated to 2;
-    ## run 5*0.066*16.67 ~= 5.5 -> truncated to 5. movePlayer truncates to int
-    ## before storing, so deltas are integer pixel counts.
+  proc near(a, b: float32): bool = abs(a - b) < 0.001'f32
+
+  test "walk tick moves 2.2 px; run tick moves 5.5 px (vanilla formula)":
+    ## Vanilla max(1, speed * 0.066 * elapsedMs) with walk=2 / run=5 resolved
+    ## from PlayerInput.running (Farmer.cs:8063-8082, :2694-2710). At 60 Hz
+    ## walk 2*0.066*16.67 = 2.2, run 5*0.066*16.67 = 5.5. Farmer.Position is a
+    ## float and MovePositionImpl adds the full movementSpeed
+    ## (Farmer.cs:8600-8616), so the sub-pixel remainder accumulates instead
+    ## of being truncated every tick.
     let w = newCharWorld(12345'i32)
     let startX = w.state.farmer.positionX
     w.updateMovement(PlayerInput(right: true), TickDt)
-    check w.state.farmer.positionX == startX + 2.0'f32   # walk
+    check near(w.state.farmer.positionX, startX + 2.2'f32)   # walk
     let midX = w.state.farmer.positionX
     w.updateMovement(PlayerInput(right: true, running: true), TickDt)
-    check w.state.farmer.positionX == midX + 5.0'f32     # run
+    check near(w.state.farmer.positionX, midX + 5.5'f32)     # run
 
-  test "two axes held scale distance by 0.707 before truncation":
+  test "two axes held scale distance by 0.707 without truncation":
     ## Diagonal factor applied after the base step (Farmer.cs:8074-8077).
-    ## Walk diagonal: 2.2 * 0.707 ~= 1.56 -> truncated to 1 on each axis, and
-    ## BOTH held axes move per tick (Farmer.MovePosition's chain calls
-    ## MovePositionImpl for every held direction, Farmer.cs:8544-8551).
-    ## Facing priority is vanilla's left > right > up > down, taken from held
-    ## keys (Farmer.updateMovementAnimation, Farmer.cs:8703-8714), so up+right
+    ## Walk diagonal: 2.2 * 0.707 = 1.5554 per axis, and BOTH held axes move
+    ## per tick (Farmer.MovePosition's chain calls MovePositionImpl for every
+    ## held direction, Farmer.cs:8544-8551). Facing priority is vanilla's
+    ## left > right > up > down, taken from held keys
+    ## (Farmer.updateMovementAnimation, Farmer.cs:8703-8714), so up+right
     ## faces Right.
     let w = newCharWorld(1'i32)
     let startX = w.state.farmer.positionX
     let startY = w.state.farmer.positionY
     w.updateMovement(PlayerInput(up: true, right: true), TickDt)
     check w.state.farmer.facing == ord(Right)   # right beats up (Farmer.cs:8703-8714)
-    check w.state.farmer.positionX == startX + 1.0'f32
-    check w.state.farmer.positionY == startY - 1.0'f32
+    check near(w.state.farmer.positionX, startX + 1.5554'f32)
+    check near(w.state.farmer.positionY, startY - 1.5554'f32)
 
-  test "same-axis conflict resolves Up over Down, per-axis delta truncation":
+  test "same-axis conflict resolves Up over Down, float delta":
     ## Vanilla forbids opposites in movementDirections (setMoving guards,
     ## Farmer.cs:6881-6906); the port resolves the tie deterministically to
-    ## Up. The walk step 2.2 px truncates to 2 BEFORE hitting the position
-    ## (int(delta), not int(position + delta)), so 208 -> 206, not 205.
+    ## Up. The 2.2 px walk step is applied as a float, not truncated.
     let w = newCharWorld(1'i32)
     let startY = w.state.farmer.positionY
     w.updateMovement(PlayerInput(down: true, up: true), TickDt)
     check w.state.farmer.facing == ord(Up)     # Up resolves over Down
-    check w.state.farmer.positionY == startY - 2.0'f32   # walk delta</think><tool_call>edit<arg_key>newString</arg_key><arg_value>    check w.state.farmer.facing == ord(Up)     # Up resolves over Down
-    check w.state.farmer.positionY == startY - 2.0'f32   # walk delta
+    check near(w.state.farmer.positionY, startY - 2.2'f32)   # walk delta
 
   test "no input leaves position untouched":
     let w = newCharWorld(1'i32)

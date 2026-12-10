@@ -2571,6 +2571,26 @@ suite "machine clock and overnight":
     check world.state.machines[0].minutesUntilReady == 0
     check world.state.machines[0].readyForHarvest
 
+  test "a placed machine blocks its Farm tile like any object":
+    ## GameLocation.isCollidingPosition treats every GameLocation.objects entry
+    ## as solid before the passable tile test (GameLocation.cs:2514-2919). The
+    ## machine mask is typed separately from litter, so the Farm guard in
+    ## movement.isTilePassable must include it or the farmer walks through a
+    ## Furnace and the front-tile interaction can never line up.
+    var setup = clockFurnace(0)
+    # The 4x4 test map only spans 0..3, so move the fixture furnace in-bounds.
+    setup.save.machines[0].tileX = 2
+    setup.save.machines[0].tileY = 2
+    let world = newFarmWorld(loadMapFromString(testMapJson), setup.save,
+                             testContent(), 7)
+    world.map.name = "Farm"
+    check not world.isTilePassable(2, 2)   # the machine tile
+    check world.isTilePassable(0, 0)       # plain ground stays walkable
+    # Off the Farm the same machine state must not shadow unrelated maps: the
+    # save keeps Farm machines resident while the player is in Town.
+    world.map.name = "Town"
+    check world.isTilePassable(2, 2)
+
   test "overnight is one passTimeForObjects call, not 160 ten-minute ticks":
     ## Game1.cs:7901-7909 passes overnightMinutesElapsed once per location.
     ## The ten-minute handler counter catches an implementation that loops the
