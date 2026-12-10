@@ -5727,3 +5727,119 @@ suite "machine adapter":
     let frame = machineFrame(snapshot, jar.spriteIndex, MachineSpriteData())
     check frame.spriteIndex == 15
     check frame.offset == 0
+
+import stardew_ps3/ui/intro
+import stardew_ps3/render/[intro_view, texture]
+
+suite "intro splash":
+  ## Timeline and quads from TitleMenu's ConcernedApe splash: white background
+  ## (TitleMenu.cs:1974), logo alpha (:1977, :1981), 100 ms frame swap (:1981).
+
+  test "timeline runs exactly five seconds and clamps":
+    var s = initIntro()
+    check not introDone(s)
+    check introRemainingMs(s) == 5000
+    introStep(s, 4999)
+    check not introDone(s)
+    introStep(s, 1)
+    check introDone(s)
+    introStep(s, 500)
+    check introDone(s)
+    check introRemainingMs(s) == 0
+
+  test "non-positive steps do not rewind":
+    var s = initIntro()
+    introStep(s, 1000)
+    introStep(s, 0)
+    introStep(s, -250)
+    check introRemainingMs(s) == 4000
+
+  test "logo alpha fades in and out on the vanilla branches":
+    var s = initIntro()
+    check introLogoAlpha(s) == 0.0
+    introStep(s, 250)
+    check introLogoAlpha(s) == 0.5
+    introStep(s, 250)                 # elapsed 500 -> remaining 4500
+    check introLogoAlpha(s) == 1.0
+    introStep(s, 4000)                # elapsed 4500 -> remaining 500
+    check introLogoAlpha(s) == 1.0
+    introStep(s, 250)                 # remaining 250
+    check introLogoAlpha(s) == 0.5
+    introStep(s, 250)
+    check introLogoAlpha(s) == 0.0
+
+  test "frame variant swaps every 100 ms from the remaining timer":
+    var s = initIntro()
+    check introFrameVariant(s) == 0   # 5000 / 100 = 50, even
+    introStep(s, 1)
+    check introFrameVariant(s) == 1   # 4999 / 100 = 49
+    introStep(s, 99)                  # remaining 4900 -> 49
+    check introFrameVariant(s) == 1
+    introStep(s, 1)                   # remaining 4899 -> 48
+    check introFrameVariant(s) == 0
+    introStep(s, 100)                 # remaining 4799 -> 47
+    check introFrameVariant(s) == 1
+
+  test "skip ends the splash immediately":
+    var s = initIntro()
+    introStep(s, 1200)
+    introSkip(s)
+    check introDone(s)
+    check s.skipped
+    check introRemainingMs(s) == 0
+    check introLogoAlpha(s) == 0.0
+
+  test "scene is white background plus plaque and monkey":
+    var bank: TextureBank
+    bank[14] = Texture(width: 394, height: 139)
+    var s = initIntro()
+    introStep(s, 500)                 # alpha 1, remaining 4500 -> variant 1
+    let scene = buildIntroScene(bank, 14, s, 1280, 720)
+    check scene.len == 3
+    check scene[0].kind == introFill
+    check scene[0].dstW == 1280 and scene[0].dstH == 720
+    check scene[0].color == IntroWhite and scene[0].alpha == 255
+    check scene[1].kind == introSprite
+    check scene[1].srcX == 171 and scene[1].srcY == 5
+    check scene[1].dstX == 640 and scene[1].dstY == 720 div 2 - 90
+    check scene[1].dstW == 333 and scene[1].dstH == 180
+    check scene[1].alpha == 255
+    check scene[2].srcX == 0 and scene[2].srcY == 0
+    check scene[2].dstX == 640 - 261 and scene[2].dstY == 360 - 102
+    check scene[2].dstW == 255 and scene[2].dstH == 207
+
+  test "shades row and even cells":
+    var bank: TextureBank
+    bank[14] = Texture(width: 394, height: 139)
+    var h = initIntro()
+    introStep(h, 600)                 # remaining 4400 -> variant 0
+    let held = buildIntroScene(bank, 14, h, 640, 360, shades = true)
+    check held.len == 3
+    check held[1].srcX == 282
+    check held[2].srcX == 85
+    check held[2].srcY == 69
+
+  test "full-sheet binding can offset the source row":
+    var bank: TextureBank
+    bank[14] = Texture(width: 512, height: 588)
+    var s = initIntro()
+    introStep(s, 600)
+    let scene = buildIntroScene(bank, 14, s, 640, 360,
+                                shades = true, sourceYOffset = IntroSheetCropY)
+    check scene[1].srcY == 311
+    check scene[2].srcY == 375
+
+  test "missing atlas still paints the white screen":
+    var bank: TextureBank
+    let s = initIntro()
+    let scene = buildIntroScene(bank, 14, s, 320, 240)
+    check scene.len == 1
+    check scene[0].kind == introFill
+    check scene[0].dstW == 320
+
+  test "nothing is emitted after the splash":
+    var bank: TextureBank
+    bank[14] = Texture(width: 394, height: 139)
+    var s = initIntro()
+    introSkip(s)
+    check buildIntroScene(bank, 14, s, 1280, 720).len == 0
