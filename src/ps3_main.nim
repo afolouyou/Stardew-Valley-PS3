@@ -7,11 +7,11 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[scene, texture, uv]
+import stardew_ps3/render/[intro_view, scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, game_menu, hud, layout, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_hints, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, hud, intro, layout, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_hints, ux_machine]
 
 type
   LocationKind = enum
@@ -51,6 +51,9 @@ type
 
 const
   AssetRoot = "/app_home/assets"
+  ## Spare texture-bank slot that holds the splash atlas while the intro runs
+  ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
+  IntroSlot = 14
   SavePath = "/app_home/save.xml"
   DefaultScreenWidth = 1280
   DefaultScreenHeight = 720
@@ -180,6 +183,14 @@ var
   # Quit row (Start no longer quits directly).
   gGameMenu: GameMenuState
   gExitRequested = false
+  # ConcernedApe splash. It owns the screen until the 5 s timeline ends or the
+  # player skips it with Cross/Start; the world does not tick while it shows.
+  # Slot 14 is the intro atlas (Minigames_TitleButtons_intro.rgba); it is
+  # uploaded once at boot and released from the bank when the splash ends.
+  gIntro = initIntro()
+  gIntroActive = true
+  gIntroBound = false
+  gIntroShades = false
   # Bed sleep confirmation. Vanilla turns the FarmHouse bed action into a
   # Yes/No QuestionDialogue (GameLocation.cs:3786) and only Sleep_Yes reaches
   # startSleep (:12380). The pure choice/routing lives in ui/sleep_prompt; this
@@ -340,25 +351,30 @@ proc updateFootsteps(oldX, oldY: float32) =
     else:
       playSfx(sfxGrassStep)
 
+proc uploadTextureSlot(bank: var TextureBank, slot: int) =
+  if slot < 0 or slot >= bank.len:
+    return
+  let texture = bank[slot]
+  if texture.width <= 0 or texture.height <= 0:
+    return
+  let pixelCount = texture.width * texture.height
+  if texture.rgba.len < pixelCount * 4:
+    return
+  var words = newSeq[uint32](pixelCount)
+  for i in 0 ..< pixelCount:
+    let offset = i * 4
+    let a = uint32(texture.rgba[offset + 3])
+    let r = uint32(texture.rgba[offset])
+    let g = uint32(texture.rgba[offset + 1])
+    let b = uint32(texture.rgba[offset + 2])
+    words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+  if rsx2dSetTextureSlot(cint(slot), cint(texture.width),
+                         cint(texture.height), addr words[0]) == 0:
+    setStatus("texture slot " & $slot & " failed")
+
 proc uploadTextureBank(bank: var TextureBank) =
   for slot in 0 ..< bank.len:
-    let texture = bank[slot]
-    if texture.width <= 0 or texture.height <= 0:
-      continue
-    let pixelCount = texture.width * texture.height
-    if texture.rgba.len < pixelCount * 4:
-      continue
-    var words = newSeq[uint32](pixelCount)
-    for i in 0 ..< pixelCount:
-      let offset = i * 4
-      let a = uint32(texture.rgba[offset + 3])
-      let r = uint32(texture.rgba[offset])
-      let g = uint32(texture.rgba[offset + 1])
-      let b = uint32(texture.rgba[offset + 2])
-      words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-    if rsx2dSetTextureSlot(cint(slot), cint(texture.width),
-                           cint(texture.height), addr words[0]) == 0:
-      setStatus("texture slot " & $slot & " failed")
+    bank.uploadTextureSlot(slot)
 
 proc safeSpawn(map: GameMap, x, y, fallbackX, fallbackY: int):
     tuple[x, y: int] =
@@ -1559,6 +1575,37 @@ proc tryMapWarp(input: PlayerInput): bool =
       return true
   false
 
+proc emitIntroQuad(commands: ptr Rsx2dCmd, index: int, quad: IntroQuad) =
+  ## One splash quad, same command encoding as emitQuad. The white background
+  ## is an opaque fill; the two logo sprites use the alpha-cutout textured kind
+  ## with their own alpha byte and point-sampled texel-centre UVs.
+  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  var command = table[index]
+  command.x = int32(quad.dstX)
+  command.y = int32(quad.dstY)
+  command.w = int32(quad.dstW)
+  command.h = int32(quad.dstH)
+  command.u0 = 0
+  command.v0 = 0
+  command.u1 = int32(Rsx2dUvScale)
+  command.v1 = int32(Rsx2dUvScale)
+  case quad.kind
+  of introFill:
+    command.kind = Rsx2dFillRect
+    command.color = quad.color and 0x00FFFFFF'u32
+  of introSprite:
+    command.kind = Rsx2dTexturedQuadAlpha or
+      (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
+    command.color = (uint32(quad.alpha) shl 24) or
+      (quad.color and 0x00FFFFFF'u32)
+    let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
+                          quad.texW, quad.texH, Rsx2dUvScale, false)
+    command.u0 = mapped.u0
+    command.v0 = mapped.v0
+    command.u1 = mapped.u1
+    command.v1 = mapped.v1
+  table[index] = command
+
 proc seasonTitle(date: GameDate): string
 
 proc npcTilePassable(tx, ty: int): bool =
@@ -2330,6 +2377,14 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gClock.timeOfDay = 900
     useLocation(startLocation, finalX, finalY, initial = true)
     sdvLog("view built")
+    if gIntroActive:
+      # The intro owns the first frames; load its atlas into the spare slot and
+      # upload just that one. A missing dump leaves the white splash only.
+      gIntroShades = (gSaveDocument.summary.uniqueIDForThisGame and 1) == 1
+      if bindIntroTexture(gView.bank, IntroSlot, AssetRoot & "/textures/"):
+        gIntroBound = true
+        uploadTextureSlot(gView.bank, IntroSlot)
+        sdvLog("intro atlas bound")
     if gView.error.len > 0:
       gError = gView.error
       return 0
@@ -2355,6 +2410,21 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
               audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
   if gWorld.isNil:
+    return
+  if gIntroActive:
+    # The splash runs on the fixed step; Cross or Start ends it early
+    # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
+    # addition). The press is consumed here and never reaches the world.
+    if use != 0 or menu != 0:
+      introSkip(gIntro)
+    introStep(gIntro, int(FixedStepSeconds * 1000.0))
+    if introDone(gIntro):
+      gIntroActive = false
+      if gIntroBound:
+        # Release the CPU-side atlas; the RSX slot stays allocated but is not
+        # referenced by anything after this point.
+        gView.bank[IntroSlot] = default(Texture)
+        gIntroBound = false
     return
   if audioModifier != 0:
     gVolumeHudTicks = 180
@@ -2662,6 +2732,19 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
   if gWorld.isNil or commands.isNil or maxCommands <= 1:
     return 0
+  if gIntroActive:
+    # The splash owns the whole screen until introDone: no world, HUD or modal
+    # is drawn underneath it (TitleMenu is a full screen in vanilla, :1974).
+    var introCount = 0
+    let quads = buildIntroScene(gView.bank, IntroSlot, gIntro,
+                                gScreenWidth, gScreenHeight,
+                                shades = gIntroShades)
+    for quad in quads:
+      if introCount >= int(maxCommands):
+        break
+      emitIntroQuad(commands, introCount, quad)
+      inc introCount
+    return cint(introCount)
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var count = 0
   table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
