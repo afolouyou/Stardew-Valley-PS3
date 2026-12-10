@@ -6088,7 +6088,9 @@ suite "intro splash":
     writeFile(directory / (IntroTextureName & ".rgba"), data)
     var bank: TextureBank
     check bindIntroTexture(bank, 14, directory & "/")
-    check bank[14].width == 2
+    # loadTexture pads the width to a 16-pixel multiple so the RSX surface
+    # pitch (width * 4) stays 64-byte aligned.
+    check bank[14].width == 16
     check bank[14].height == 1
     removeDir(directory)
 

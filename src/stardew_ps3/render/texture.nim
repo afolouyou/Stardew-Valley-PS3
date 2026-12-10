@@ -46,11 +46,22 @@ proc loadTexture*(path: string): Texture =
   let bytes = width * height * 4
   if data.len < 15 + bytes:
     return
-  result.width = width
+  # The RSX takes the texture pitch straight from the width (ps3_rsx2d.c
+  # `tex.pitch = tw * 4`) and a linear surface pitch has to be 64-byte
+  # aligned, i.e. a multiple of 16 pixels. Atasheets such as the 394-wide
+  # TitleButtons crop are not, and the hardware can corrupt or fault on that
+  # upload while RPCS3 accepts it. Pad on the right with transparent pixels:
+  # source rectangles keep their pixel coordinates, only the normalising width
+  # grows.
+  let paddedWidth = (width + 15) and not 15
+  result.width = paddedWidth
   result.height = height
-  result.rgba = newSeq[uint8](bytes)
-  for i in 0 ..< bytes:
-    result.rgba[i] = uint8(data[15 + i])
+  result.rgba = newSeq[uint8](paddedWidth * height * 4)
+  for y in 0 ..< height:
+    let src = y * width * 4
+    let dst = y * paddedWidth * 4
+    for i in 0 ..< width * 4:
+      result.rgba[dst + i] = uint8(data[15 + src + i])
 
 proc sampleRgba*(texture: Texture, x, y: int,
                  outR, outG, outB, outA: var uint8) =

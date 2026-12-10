@@ -26,6 +26,10 @@ const
 
 proc sdvLog*(message: cstring) {.importc: "sdv_log".}
 
+## Services sysutil events while the Nim side is busy loading (init runs for
+## several seconds before the frame loop starts pumping).
+proc sdvPump*() {.importc: "sdv_pump".}
+
 proc sdvAudioPlay*(cue: cint) {.importc: "sdv_audio_play", cdecl.}
 proc sdvAudioMusic*(name: cstring) {.importc: "sdv_audio_music", cdecl.}
 proc sdvAudioSetMasterVolume*(volume: cfloat)

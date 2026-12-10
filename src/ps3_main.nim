@@ -110,6 +110,9 @@ var
   gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
   gError = ""
+  ## Init failure stage for hardware diagnosis: 1 = save unreadable,
+  ## 2 = asset/view error, 3 = exception. main.c paints the failure colour.
+  gErrorStage = 0
   gStatus = ""
   gStatusTicks = 0
   gNoticeTicks = 0
@@ -195,6 +198,17 @@ var
   gIntroActive = true
   gIntroBound = false
   gIntroShades = false
+  ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
+  ## launch that dies before the first visible frame still shows how far it
+  ## got. Each flag keeps the log to one line per phase.
+  gLoggedFirstFrame = false
+  gLoggedFirstWorldTick = false
+  gFrameCount = 0
+  ## Diagnostic stage fill: after the splash the frame loop paints the screen
+  ## solid blue for 1.5 s before the world is drawn. Seeing the blue proves the
+  ## intro finished and the crash is in the world draw; no blue means the app
+  ## died on the intro-to-world transition. Remove once hardware boot is fixed.
+  gStageFillTicks = 0
   # Bed sleep confirmation. Vanilla turns the FarmHouse bed action into a
   # Yes/No QuestionDialogue (GameLocation.cs:3786) and only Sleep_Yes reaches
   # startSleep (:12380). The pure choice/routing lives in ui/sleep_prompt; this
@@ -240,6 +254,9 @@ var
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
   gError.cstring
+
+proc sdvErrorStage*(): cint {.exportc: "sdv_error_stage", cdecl.} =
+  cint(gErrorStage)
 
 proc setStatus(message: string) =
   gStatus = message
@@ -356,6 +373,7 @@ proc updateFootsteps(oldX, oldY: float32) =
       playSfx(sfxGrassStep)
 
 proc uploadTextureSlot(bank: var TextureBank, slot: int) =
+  sdvPump()
   if slot < 0 or slot >= bank.len:
     return
   let texture = bank[slot]
@@ -380,6 +398,14 @@ proc uploadTextureBank(bank: var TextureBank) =
   for slot in 0 ..< bank.len:
     bank.uploadTextureSlot(slot)
 
+proc releaseTexturePixels(bank: var TextureBank) =
+  ## RGBA pixels are only needed to upload. The renderer reads width/height
+  ## from the bank afterwards, so dropping the CPU copy right after the upload
+  ## returns ~12.7 MB at the peak of the boot on the 128 MiB PS3 heap.
+  for slot in 0 ..< bank.len:
+    if bank[slot].rgba.len > 0:
+      bank[slot].rgba = @[]
+
 proc safeSpawn(map: GameMap, x, y, fallbackX, fallbackY: int):
     tuple[x, y: int] =
   if map.isRectPassable(farmerBox(x, y)):
@@ -400,6 +426,7 @@ proc useLocation(location: LocationKind, spawnX, spawnY: int,
                  initial = false) =
   ensureLocationMap(location)
   gLocation = location
+  sdvPump()
   sdvLog(("location " & locationName(location)).cstring)
   gWorld.map = mapFor(location)
   # GameLocation.loadObjects only runs from the map constructor, never when a
@@ -436,6 +463,7 @@ proc useLocation(location: LocationKind, spawnX, spawnY: int,
   if gView.error.len > 0:
     gError = gView.error
   uploadTextureBank(gView.bank)
+  releaseTexturePixels(gView.bank)
   gWorld.notice = ""
   gStepDistance = 0.0'f32
   # GameLocation uses a sentinel lastTouchActionLocation. On the first tick
@@ -468,6 +496,7 @@ proc rebindSeasonalView(initial: bool) =
   if gView.error.len > 0:
     gError = gView.error
   uploadTextureBank(gView.bank)
+  releaseTexturePixels(gView.bank)
   refreshMusic()
 
 proc saveNow() =
@@ -2149,6 +2178,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gScreenWidth = int(width)
       gScreenHeight = int(height)
     sdvLog("reading save")
+    sdvPump()
     var saveXml = readTextFile(SavePath)
     if saveXml.len == 0:
       # A packaged build has no writable save until the first launch. Adopt the
@@ -2157,19 +2187,27 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       # SavePath and the seed is never touched again.
       saveXml = readTextFile(DefaultSavePath)
       if saveXml.len > 0:
-        if writeTextFile(SavePath, saveXml):
-          sdvLog("adopted save_default.xml")
+        # Do not write here: the installed app home is not a save location on
+        # hardware (writes can fail or block before the first frame). The seed
+        # is adopted in memory; saving goes through the regular save action.
+        sdvLog("adopted save_default.xml in memory")
     if saveXml.len == 0:
       gError = "cannot read " & SavePath
+      gErrorStage = 1
       return 0
+    sdvPump()
     gSaveDocument = loadSaveXml(saveXml)
+    saveXml = ""            # free the 3.7 MB XML string; the DOM owns the state
     sdvLog("save parsed")
+    sdvPump()
     sdvLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
     sdvLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
             " gameId: " & $gSaveDocument.state.uniqueIdForThisGame).cstring)
     sdvLog(("farm litter loaded: " &
             $gSaveDocument.state.farm.objects.len).cstring)
+    sdvPump()
     gContent = loadContent(AssetRoot & "/data")
+    sdvPump()
     gMachineRules = machine_content.loadMachineRuleSet(
       AssetRoot & "/data/machines.json")
     sdvLog("content parsed")
@@ -2400,8 +2438,18 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         sdvLog("intro atlas bound")
     if gView.error.len > 0:
       gError = gView.error
+      gErrorStage = 2
       return 0
     sdvLog("textures uploaded")
+    var texBytes = 0
+    var texCount = 0
+    for texture in gView.bank:
+      if texture.width > 0 and texture.height > 0:
+        inc texCount
+        texBytes += texture.width * texture.height * 4
+    sdvLog(("textures: " & $texCount & " slots, " &
+            $(texBytes div 1024) & " KiB").cstring)
+    sdvLog("init complete")
     setStatus("Loaded " & locationName(startLocation))
     if debugCraftMenu:
       # RPCS3 smoke affordance: open the crafting page at boot so the recipe
@@ -2416,6 +2464,14 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     return 1
   except CatchableError as error:
     gError = "init: " & error.msg
+    gErrorStage = 3
+    return 0
+  except Defect as error:
+    ## OutOfMemoryDefect/IndexDefect abort the process when uncaught, which is
+    ## exactly a black screen with no colour on hardware. Catch it so main.c
+    ## can paint the stage instead.
+    gError = "defect: " & error.msg
+    gErrorStage = 4
     return 0
 
 proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
@@ -2433,12 +2489,19 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     introStep(gIntro, int(FixedStepSeconds * 1000.0))
     if introDone(gIntro):
       gIntroActive = false
+      gStageFillTicks = 90
+      sdvLog("intro finished")
       if gIntroBound:
         # Release the CPU-side atlas; the RSX slot stays allocated but is not
         # referenced by anything after this point.
         gView.bank[IntroSlot] = default(Texture)
         gIntroBound = false
     return
+  if gStageFillTicks > 0:
+    dec gStageFillTicks
+  if not gLoggedFirstWorldTick:
+    gLoggedFirstWorldTick = true
+    sdvLog("first world tick")
   if audioModifier != 0:
     gVolumeHudTicks = 180
     return
@@ -2745,6 +2808,13 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
   if gWorld.isNil or commands.isNil or maxCommands <= 1:
     return 0
+  if not gLoggedFirstFrame:
+    gLoggedFirstFrame = true
+    sdvLog("first frame")
+  inc gFrameCount
+  if gFrameCount == 60 or gFrameCount == 180 or gFrameCount == 600 or
+     gFrameCount == 1200:
+    sdvLog(("frame " & $gFrameCount).cstring)
   if gIntroActive:
     # The splash owns the whole screen until introDone: no world, HUD or modal
     # is drawn underneath it (TitleMenu is a full screen in vanilla, :1974).
@@ -2758,6 +2828,12 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
       emitIntroQuad(commands, introCount, quad)
       inc introCount
     return cint(introCount)
+  if gStageFillTicks > 0:
+    let stageTable = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+    stageTable[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
+                             w: int32(gScreenWidth), h: int32(gScreenHeight),
+                             color: 0xFF2C6BD6'u32)
+    return 1
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var count = 0
   table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
@@ -2844,6 +2920,7 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   cint(count)
 
 proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
+  sdvLog("shutdown requested")
   saveNow()
   gView = default(FarmView)
   gWorld = nil

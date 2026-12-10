@@ -6,10 +6,12 @@
  * the Nim core, so the host preview and the PS3 path share their behaviour.
  */
 #include <stdio.h>
+
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
 #include <unistd.h>
+
 
 #include <io/pad.h>
 #include <sysutil/sysutil.h>
@@ -40,6 +42,7 @@ PS3TC_HEAP_SIZE(UINT64_C(128) * 1024 * 1024);
 extern void NimMain(void);
 extern int sdv_init(int width, int height);
 extern const char *sdv_error(void);
+extern int sdv_error_stage(void);
 extern void sdv_tick(int up, int down, int left, int right, int use,
                      int prev_slot, int next_slot, int save,
                      int advance_day, int warp, int craft,
@@ -54,6 +57,14 @@ void sdv_log(const char *message)
 {
   fprintf(stderr, "[sdv] %s\n", message);
   fflush(stderr);
+}
+
+/* Let the main thread service sysutil events while Nim is still loading
+ * (save parse, content, texture upload). The system expects the callback to
+ * be pumped regularly; RPCS3 only queues events, the console does not. */
+void sdv_pump(void)
+{
+  sysUtilCheckCallback();
 }
 
 typedef struct {
@@ -185,7 +196,8 @@ int main(void)
 {
   void *host_address;
   ps3_rsx2d_fb framebuffers[MAX_BUFFERS];
-  ps3_rsx2d_cmd commands[MAX_COMMANDS];
+  /* 320 KiB of command storage: static keeps it off the main thread stack. */
+  static ps3_rsx2d_cmd commands[MAX_COMMANDS];
   uint16_t width = 1280;
   uint16_t height = 720;
   int current = 0;
@@ -243,16 +255,56 @@ int main(void)
 
   if (!sdv_init(width, height)) {
     fprintf(stderr, "sdv: init failed: %s\n", sdv_error());
+    {
+      char failure[512];
+      snprintf(failure, sizeof(failure), "init failed: %s", sdv_error());
+      sdv_log(failure);
+    }
+    /* Hardware has no visible stderr: hold a coloured screen for ten seconds
+       so a failed init is distinguishable from a crash before the first frame.
+       red = save unreadable, green = asset/view error, blue = exception,
+       magenta = unknown stage. */
+    unsigned int fail_color = 0xC000C0;
+    switch (sdv_error_stage()) {
+    case 1: fail_color = 0xC00000; break;
+    case 2: fail_color = 0x00C000; break;
+    case 3: fail_color = 0x0000C0; break;
+    case 4: fail_color = 0xC0C000; break;
+    default: break;
+    }
+    for (int i = 0; i < 600; i++) {
+      sysUtilCheckCallback();
+      ps3_rsx2d_begin_frame();
+      ps3_rsx2d_bind_framebuffer(&framebuffers[0]);
+      ps3_rsx2d_clear(fail_color);
+      ps3_rsx2d_present(framebuffers[0].id);
+      usleep(16666);
+    }
     ioPadEnd();
     ps3_rsx2d_shutdown();
     free(host_address);
     return 1;
   }
 
+  /* Hardware diagnostic: a solid cyan screen proves init finished and the RSX
+     presentation works. It runs before the game draws anything, so it also
+     separates "init never returned" from "renderer never presented". */
+  for (int i = 0; i < 180; i++) {
+    sysUtilCheckCallback();
+    ps3_rsx2d_begin_frame();
+    ps3_rsx2d_bind_framebuffer(&framebuffers[0]);
+    ps3_rsx2d_clear(0x00C0C0);
+    ps3_rsx2d_present(framebuffers[0].id);
+    usleep(16666);
+  }
+
   /* Keep the initial map/texture load free of the SFX heap.  After the view
      exists, start audio and ask Nim to select the first music track. */
-  sdv_audio_init("/app_home/assets/audio");
-  sdv_music_refresh();
+  if (sdv_audio_init("/app_home/assets/audio") == 0) {
+    fprintf(stderr, "sdv: audio init failed; continuing silent\n");
+  } else {
+    sdv_music_refresh();
+  }
 
   if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
     fprintf(stderr, "sdv: presentation rate rejected\n");
@@ -391,7 +443,7 @@ int main(void)
       count = 0;
     if (count > MAX_COMMANDS)
       count = MAX_COMMANDS;
-    ps3_rsx2d_clear(0x000000);
+    ps3_rsx2d_clear(0x800080);
     ps3_rsx2d_draw(commands, count);
     if (!ps3_rsx2d_present(framebuffers[current].id)) {
       fprintf(stderr, "sdv: present failed\n");
