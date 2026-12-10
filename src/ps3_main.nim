@@ -7,11 +7,11 @@ import stardew_ps3/fileio
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[intro_view, scene, texture, uv]
+import stardew_ps3/render/[hud_view, intro_view, scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, game_menu, hud, intro, layout, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_hints, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, intro, layout, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, ux_hints, ux_machine]
 
 type
   LocationKind = enum
@@ -242,15 +242,9 @@ var
   # purchases / season changes, so the command list is rebuilt only when one of
   # those inputs changes and copied verbatim into the frame buffer otherwise.
   # The transient overlays (volume, status notice) still draw every frame.
-  gHudCache: seq[Rsx2dCmd]
-  gHudCacheLen = 0
-  gHudCacheValid = false
-  gHudKeyTime = -1
-  gHudKeyDay = -1
-  gHudKeyMoney = -1
-  gHudKeySeason = -1
-  gHudKeyRaining = false
-  gHudKeyPassing = false
+  # Vanilla clock HUD cache (DayTimeMoneyBox). The drawing state lives in
+  # render/hud_view; this is only the live cache instance.
+  gHudCache: HudClockCache
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
   gError.cstring
@@ -1074,8 +1068,6 @@ proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   flowHintText(flowCrafting).cstring,
                   cint(1), 0xFFB0A898'u32)
 
-proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad)
-
 proc gameMenuTabName(tab: GameMenuTab): string =
   case tab
   of gmInventory: "Inventory"
@@ -1097,7 +1089,7 @@ proc menuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   let tex = gView.bank[slot]
   if tex.width <= 0 or tex.height <= 0:
     return
-  emitQuad(commands, int(index), SceneQuad(
+  emitSceneQuad(commands, int(index), SceneQuad(
     kind: quadSprite, slot: slot,
     dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH,
     srcX: srcX, srcY: srcY, srcW: srcW, srcH: srcH,
@@ -2522,40 +2514,6 @@ proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## confirmation; Start no longer quits directly.
   (if gExitRequested: 1 else: 0)
 
-proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
-  var command = table[index]
-  command.x = int32(quad.dstX)
-  command.y = int32(quad.dstY)
-  command.w = int32(quad.dstW)
-  command.h = int32(quad.dstH)
-  command.u0 = 0
-  command.v0 = 0
-  command.u1 = int32(Rsx2dUvScale)
-  command.v1 = int32(Rsx2dUvScale)
-  case quad.kind
-  of quadFill:
-    command.kind = Rsx2dFillRect
-    command.color = quad.color and 0x00FFFFFF'u32
-  of quadBlend:
-    command.kind = Rsx2dBlendRect
-    command.color = quad.color
-  of quadSprite:
-    command.kind = Rsx2dTexturedQuadAlpha or
-      (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
-    command.color = (uint32(quad.alpha) shl 24) or
-      (quad.color and 0x00FFFFFF'u32)
-    # Point sampling must not touch the neighbouring atlas cell. render/uv maps
-    # both ends to texel centers, instead of the old lower bound that truncated
-    # below the cell and picked the previous row/column at the first pixel.
-    let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
-                          quad.texW, quad.texH, Rsx2dUvScale, quad.flipX)
-    command.u0 = mapped.u0
-    command.v0 = mapped.v0
-    command.u1 = mapped.u1
-    command.v1 = mapped.v1
-  table[index] = command
-
 proc seasonTitle(date: GameDate): string =
   let season =
     case date.season
@@ -2564,245 +2522,6 @@ proc seasonTitle(date: GameDate): string =
     of Fall: "Fall"
     of Winter: "Winter"
   season & " " & $date.day & ", Year " & $date.year
-
-proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
-                       maxCommands: cint, slot, texW, texH: int,
-                       dstX, dstY: int, src: SrcRect,
-                       color: uint32, alpha: uint8) =
-  ## Emit one Cursors-atlas sprite at 4x (the DayTimeMoneyBox scale) into the
-  ## command buffer. Reuses emitQuad's texel-center UV mapping so the point
-  ## sampler cannot bleed into the neighbouring cell.
-  if index >= maxCommands:
-    return
-  emitQuad(commands, int(index), SceneQuad(
-    kind: quadSprite, slot: slot,
-    dstX: dstX, dstY: dstY,
-    dstW: src.w * ClockScale, dstH: src.h * ClockScale,
-    srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
-    texW: texW, texH: texH, color: color, alpha: alpha))
-  inc index
-
-proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint): cint =
-  ## Build the static clock/money command list starting at index 0. Both the
-  ## per-frame cache and its rebuild feed this. Mirrors DayTimeMoneyBox.cs
-  ## (337-518): face, date, season/weather icons, time and the money dial. The
-  ## rotating clock hand needs quad rotation the renderer does not support yet,
-  ## so it is omitted for now.
-  result = 0
-  let cursors = gView.bank[CursorsSlot]
-  let texW = cursors.width
-  let texH = cursors.height
-  if texW <= 0 or texH <= 0:
-    return
-  let (clockX, clockY) = clockOrigin(gScreenWidth)
-  # Clock face (DayTimeMoneyBox.cs:360, 4x).
-  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                   clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
-
-  # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
-  let dateText = formatDate(gWorld.state.date.day)
-  let dateW = uiTextWidth(dateText.cstring, cint(2))
-  let dateH = uiTextHeight(cint(2))
-  let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
-  let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
-  result = uiText(commands, result, maxCommands,
-                  cint(dateX + 3), cint(dateY + 3), dateText.cstring,
-                  cint(2), TextShadowColor)
-  result = uiText(commands, result, maxCommands, cint(dateX), cint(dateY),
-                  dateText.cstring, cint(2), TextColor)
-
-  # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397). The save
-  # retains today's sky only as isRaining (applyWeatherForNewDay,
-  # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
-  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                   clockX + 212, clockY + 68,
-                   seasonIconSrc(ord(gWorld.state.date.season)),
-                   0xFFFFFF'u32, 255)
-  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                   clockX + 116, clockY + 68,
-                   weatherIconSrc(weatherIcon(gWorld.state.isRaining, false)),
-                   0xFFFFFF'u32, 255)
-
-  # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
-  let timeText = formatClock(gClock.timeOfDay)
-  let timeW = uiTextWidth(timeText.cstring, cint(2))
-  let timeH = uiTextHeight(cint(2))
-  let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
-  let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
-  let timeColor =
-    if shouldTimePass(): TextColor
-    else: dimmedTextColor(TextColor)
-  result = uiText(commands, result, maxCommands,
-                  cint(timeX + 3), cint(timeY + 3), timeText.cstring,
-                  cint(2), TextShadowColor)
-  result = uiText(commands, result, maxCommands, cint(timeX), cint(timeY),
-                  timeText.cstring, cint(2), timeColor)
-
-  # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
-  emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                   clockX + 28, clockY + 172, MoneyBoxSrc,
-                   0xFFFFFF'u32, 255)
-  for digit in moneyDigits(gWorld.state.farmer.money):
-    emitCursorSprite(commands, result, maxCommands, CursorsSlot, texW, texH,
-                     clockX + 68 + digit.xOffset, clockY + 196,
-                     moneyDigitSrc(digit.digit), 0x800000'u32, 255)
-
-proc emitStaminaBar(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
-  ## Horizontal adaptation of Game1.drawHUD's stamina bar (Game1.cs:14497-14531)
-  ## with the single-player red-to-green colour (Utility.cs:5113-5116) and the
-  ## exhausted marker gated at stamina <= 0 (Farmer.cs:6861-6875). The 16px bar
-  ## and 12px marker stay legible at 640x480.
-  result = count
-  let stamina = gWorld.state.farmer.stamina
-  let maxStamina = gWorld.state.farmer.maxStamina
-  if not staminaVisible(stamina, maxStamina):
-    return
-  let barW = min(360, max(160, gScreenWidth - 120))
-  let barH = 16
-  let barX = (gScreenWidth - barW) div 2
-  # render/scene.drawHotbar puts 56px slots at screenH - 70 with a 10px outset;
-  # leave 8px between that chrome and this bar.
-  let barY = gScreenHeight - 70 - 10 - barH - 8
-  let fraction = staminaFraction(stamina, maxStamina)
-  let exhausted = staminaExhausted(stamina)
-  let border = if exhausted: 0xFFFF4040'u32 else: 0xFFC8A060'u32
-  result = uiBlend(commands, result, maxCommands, cint(barX), cint(barY),
-                   cint(barW), cint(barH), 0xC0201810'u32)
-  # 2px border so the bar survives a 640x480 output.
-  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
-                  cint(barW), cint(2), border)
-  result = uiFill(commands, result, maxCommands, cint(barX),
-                  cint(barY + barH - 2), cint(barW), cint(2), border)
-  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
-                  cint(2), cint(barH), border)
-  result = uiFill(commands, result, maxCommands, cint(barX + barW - 2),
-                  cint(barY), cint(2), cint(barH), border)
-  let color = staminaColor(fraction)
-  let fillW = max(if exhausted: 3 else: 0,
-                  int(float(barW - 4) * fraction))
-  if fillW > 0:
-    result = uiBlend(commands, result, maxCommands, cint(barX + 2),
-                     cint(barY + 2), cint(fillW), cint(barH - 4),
-                     0xFF000000'u32 or (uint32(color.r) shl 16) or
-                       (uint32(color.g) shl 8) or uint32(color.b))
-  if exhausted:
-    let label = "EXHAUSTED"
-    let labelW = int(uiTextWidth(label.cstring, cint(1)))
-    let labelX = barX + (barW - labelW) div 2
-    let labelY = barY - 14
-    result = uiText(commands, result, maxCommands, cint(labelX + 1),
-                    cint(labelY + 1), label.cstring, cint(1),
-                    0xC0000000'u32)
-    result = uiText(commands, result, maxCommands, cint(labelX),
-                    cint(labelY), label.cstring, cint(1), 0xFFFF6060'u32)
-
-proc emitMachinePrompt(commands: ptr Rsx2dCmd, count,
-                       maxCommands: cint): cint =
-  ## Contextual machine line from the pure ux_machine flow. Drawn above the
-  ## transient notice and the stamina bar; a confirmation/refusal uses the same
-  ## line the flow returned, so the prompt can never disagree with the machine
-  ## state the action will probe.
-  result = count
-  if gMachinePrompt.len == 0:
-    return
-  var scale = 2
-  var width = int(uiTextWidth(gMachinePrompt.cstring, cint(scale)))
-  if width > gScreenWidth - 48:
-    scale = 1
-    width = int(uiTextWidth(gMachinePrompt.cstring, cint(scale)))
-  let x = (gScreenWidth - width) div 2
-  let y = max(8, gScreenHeight - 210)
-  let color =
-    if gMachineUx.noticeTicks > 0: 0xFFFF8080'u32
-    else: 0xFFFFFFC0'u32
-  result = uiBlend(commands, result, maxCommands, cint(x - 12), cint(y - 6),
-                   cint(width + 24), cint(30), 0xB0202010'u32)
-  result = uiText(commands, result, maxCommands, cint(x + 1), cint(y + 1),
-                  gMachinePrompt.cstring, cint(scale), 0xC0000000'u32)
-  result = uiText(commands, result, maxCommands, cint(x), cint(y),
-                  gMachinePrompt.cstring, cint(scale), color)
-
-proc drawHud(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
-  result = count
-  # Rebuild the cached clock only when one of its inputs changes, then replay
-  # the cached commands. This removes the per-frame string building and
-  # per-glyph blend emission from the hot path (the clock only visibly changes
-  # on ten-minute ticks, day rollovers, purchases and season changes).
-  let passing = shouldTimePass()
-  let raining = gWorld.state.isRaining
-  let season = ord(gWorld.state.date.season)
-  if not gHudCacheValid or
-     gHudKeyTime != gClock.timeOfDay or
-     gHudKeyDay != gWorld.state.date.day or
-     gHudKeyMoney != gWorld.state.farmer.money or
-     gHudKeySeason != season or
-     gHudKeyRaining != raining or
-     gHudKeyPassing != passing:
-    if gHudCache.len < MaxCommands:
-      gHudCache.setLen(MaxCommands)
-    if gHudCache.len > 0:
-      gHudCacheLen = int(emitClockHud(
-        cast[ptr Rsx2dCmd](addr gHudCache[0]), cint(gHudCache.len)))
-    gHudKeyTime = gClock.timeOfDay
-    gHudKeyDay = gWorld.state.date.day
-    gHudKeyMoney = gWorld.state.farmer.money
-    gHudKeySeason = season
-    gHudKeyRaining = raining
-    gHudKeyPassing = passing
-    gHudCacheValid = true
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
-  for i in 0 ..< gHudCacheLen:
-    if result >= maxCommands:
-      break
-    table[int(result)] = gHudCache[i]
-    inc result
-
-  if gVolumeHudTicks > 0:
-    let master = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)
-    let music = int(float64(sdvAudioGetMusicVolume()) * 100.0 + 0.5)
-    let sfx = int(float64(sdvAudioGetSfxVolume()) * 100.0 + 0.5)
-    result = uiBlend(commands, result, maxCommands, 12, 92, 430, 142,
-                     0xC0202010'u32)
-    result = uiText(commands, result, maxCommands, 24, 102,
-                    ("Master  " & $master & "%").cstring, 2,
-                    0xFFFFFFFF'u32)
-    result = uiText(commands, result, maxCommands, 24, 130,
-                    ("Music   " & $music & "%").cstring, 2,
-                    0xFFFFE0A0'u32)
-    result = uiText(commands, result, maxCommands, 24, 158,
-                    ("SFX     " & $sfx & "%").cstring, 2,
-                    0xFFA0E0FF'u32)
-    result = uiText(commands, result, maxCommands, 24, 194,
-                    "Select/L2 + arrows, X/V".cstring, 1,
-                    0xFFC0C0C0'u32)
-
-  result = emitStaminaBar(commands, result, maxCommands)
-  result = emitMachinePrompt(commands, result, maxCommands)
-
-proc drawNotice(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
-  ## Transient status/world notice. Drawn by sdvFrame *after* the shop/craft/
-  ## dialogue/sleep/shipping panels so an error ("Not enough gold", "Inventory
-  ## full", craft failures) is not buried behind their opaque chrome; the fade
-  ## still draws last. Text and lifetime are unchanged from the old drawHud
-  ## block.
-  result = count
-  let notice =
-    if gStatus.len > 0: gStatus
-    elif gWorld.notice.len > 0: gWorld.notice
-    else: ""
-  if notice.len == 0:
-    return
-  # cint casts are load-bearing here too: the selective std/tables import
-  # no longer guarantees implicit int->cint coercion at these call sites.
-  let width = cint(uiTextWidth(notice.cstring, cint(2)))
-  result = uiBlend(commands, result, maxCommands,
-                   cint((gScreenWidth - int(width)) div 2 - 12),
-                   cint(gScreenHeight - 170), width + cint(24), cint(30),
-                   0xB0202010'u32)
-  result = uiText(commands, result, maxCommands,
-                  cint((gScreenWidth - int(width)) div 2),
-                  cint(gScreenHeight - 164), notice.cstring, cint(2),
-                  0xFFFFFFC0'u32)
 
 proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
@@ -2891,9 +2610,37 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
-    emitQuad(commands, count, quad)
+    emitSceneQuad(commands, count, quad)
     inc count
-  count = int(drawHud(commands, cint(count), maxCommands))
+  # Audio percentages are only sampled while the volume overlay is visible,
+  # matching the old drawHud, which read them inside its volume branch.
+  var masterPercent = 0
+  var musicPercent = 0
+  var sfxPercent = 0
+  if gVolumeHudTicks > 0:
+    masterPercent = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)
+    musicPercent = int(float64(sdvAudioGetMusicVolume()) * 100.0 + 0.5)
+    sfxPercent = int(float64(sdvAudioGetSfxVolume()) * 100.0 + 0.5)
+  let hudState = HudViewState(
+    screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+    cursorsSlot: CursorsSlot,
+    cursorsTexW: gView.bank[CursorsSlot].width,
+    cursorsTexH: gView.bank[CursorsSlot].height,
+    timeOfDay: gClock.timeOfDay,
+    day: gWorld.state.date.day,
+    season: ord(gWorld.state.date.season),
+    money: gWorld.state.farmer.money,
+    stamina: gWorld.state.farmer.stamina,
+    maxStamina: gWorld.state.farmer.maxStamina,
+    raining: gWorld.state.isRaining,
+    timePassing: shouldTimePass(),
+    machinePrompt: gMachinePrompt,
+    machineNoticeTicks: gMachineUx.noticeTicks,
+    volumeHudTicks: gVolumeHudTicks,
+    volumeMasterPercent: masterPercent,
+    volumeMusicPercent: musicPercent,
+    volumeSfxPercent: sfxPercent)
+  count = int(drawHud(commands, cint(count), maxCommands, hudState, gHudCache))
   if gShopOpen:
     count = int(drawShopMenu(commands, cint(count), maxCommands))
   if gCraftOpen:
@@ -2906,7 +2653,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     count = int(drawSleepConfirm(commands, cint(count), maxCommands))
   if gShippingOpen.open:
     count = int(drawShippingSummary(commands, cint(count), maxCommands))
-  count = int(drawNotice(commands, cint(count), maxCommands))
+  count = int(drawNotice(commands, cint(count), maxCommands,
+                         gStatus, gWorld.notice, gScreenWidth, gScreenHeight))
   if gGameMenu.open:
     # The GameMenu is the topmost opaque screen; draw it after the notice so a
     # stale world message cannot bleed through the cream panel.
