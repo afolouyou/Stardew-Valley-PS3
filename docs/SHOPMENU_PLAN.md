@@ -346,7 +346,8 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
 - **Buyback (quantidade):** 1 por clique, como qualquer linha, com os mesmos
   modificadores 5/25/999 (`:1105`, `:1657`). O "stock" da entrada é o stack
   vendido (`:1192`); item idêntico empilha e soma `Stock`, item novo é anexado
-  no fim (`:1196-1204`). **Não há teto de 12 no 1.6.15** — `buyBackItems` é
+  no fim (`:1196-1204`) e um stack maior que `maximumStackSize` se divide em
+  mais de uma entrada (`:1176-1205`). **Não há teto de 12 no 1.6.15** — `buyBackItems` é
   `HashSet<ISalable>` (`:259`), o teto era do 1.5. A linha some quando
   `Stock <= 0` (`:1506-1511`).
 - **Buyback (persistência e ordem):** só a sessão do menu — `buyBackItems` é
@@ -382,8 +383,9 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
   Walnuts (`:1518-1530`).
 - **Held item:** a **única** origem é a compra — `tryToPurchaseItem` cria
   `heldItem = item.GetSalableInstance()` com o stack comprado (`:1352-1353`).
-  Não existe pegar da mochila; vender exige mão vazia (`:1024`). Depois de
-  comprar, clicar num slot deposita/troca/empilha a mão (`:1094`, `:1641`;
+  Não existe pegar da mochila; vender exige mão vazia (`:1024`). Comprar de
+  novo o mesmo item soma no held (`:1431-1458`). Depois de comprar, clicar num
+  slot deposita/troca/empilha a mão (`:1094`, `:1641`;
   `InventoryMenu.cs:309-348`, `:387-455`). `menuButton`/Circle com item na mão é
   `CollectOrDrop` (`:967-978`); `readyToClose` exige `heldItem == null`
   (`:1255-1262`).
