@@ -26,7 +26,11 @@ const
   ## (GameMenu.cs:91-188; `new Rectangle(xPositionOnScreen + 64 + 64 * i, ...)`).
   TabSize* = 64
   TabPitch* = 64
-  TabCount* = 9              ## GameMenu.numberOfTabs (GameMenu.cs:79).
+  ## 1.6.15 has ten tabs: inventory, skills, social, map, crafting, animals,
+  ## powers, collections, options and exit (GameMenu.cs:12-52, :91-188).
+  ## GameMenu.numberOfTabs is 9 but the exit tab at index 9 is a real tab
+  ## (changeTab only refuses R1 from exit; GameMenu.cs:250-264).
+  TabCount* = 10
 
   ## Inventory is a 12-column x 3-row grid of 64px cells
   ## (InventoryMenu.cs:78-85; `64 * (capacity / rows)` wide, `64 * rows + 16`).

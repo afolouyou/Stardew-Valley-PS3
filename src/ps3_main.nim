@@ -11,7 +11,7 @@ import stardew_ps3/render/[scene, texture, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, hud, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, hud, layout, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_hints, ux_machine]
 
 type
   LocationKind = enum
@@ -109,6 +109,21 @@ var
   gPresentationHz = 60
   gScreenWidth = DefaultScreenWidth
   gScreenHeight = DefaultScreenHeight
+  # D-pad edges for menu navigation. Vanilla menus act on key/button *presses*
+  # (IClickableMenu.receiveKeyPress / receiveGamePadButton, Game1.cs:4885),
+  # never on a held direction, so the shop and crafting lists move one row per
+  # tap instead of once per 60 Hz frame.
+  gPrevHeldUp = false
+  gPrevHeldDown = false
+  gPrevHeldLeft = false
+  gPrevHeldRight = false
+  # Farmer walk cycle, presentation only. The sim owns position; this phase
+  # only selects the sprite cell (three atlas frames interleaved [A,N,B,N]).
+  gWalkTicks = 0
+  gWalkPhase = 1
+  # Auto-run is the vanilla option default (Options.cs:679), so the farmer
+  # moves at speed 5 unless a walk modifier is wired later.
+  gAutoRun = true
   gFade = 0
   gFadeDirection = 0
   gPendingWarp: Option[WarpEntry]
@@ -160,6 +175,11 @@ var
   gCraftReady: seq[bool]
   gCraftCursor = 0
   gCraftScroll = 0
+  # GameMenu (Start/Circle). Pure state lives in ui/game_menu; this is only the
+  # live instance. gExitRequested is the Nim->C hand-off for the Exit tab's
+  # Quit row (Start no longer quits directly).
+  gGameMenu: GameMenuState
+  gExitRequested = false
   # Bed sleep confirmation. Vanilla turns the FarmHouse bed action into a
   # Yes/No QuestionDialogue (GameLocation.cs:3786) and only Sleep_Yes reaches
   # startSleep (:12380). The pure choice/routing lives in ui/sleep_prompt; this
@@ -279,6 +299,27 @@ proc refreshMusic() =
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gWorld.isNil:
     refreshMusic()
+
+const
+  ## Vanilla walk animations advance every 200 ms scaled by intervalModifier
+  ## (FarmerSprite.cs:1183-1211, Farmer.cs:8551). At run speed the modifier
+  ## lands near 165 ms, i.e. ten 60 Hz ticks.
+  WalkFrameTicks = 10
+  ## The four-phase sprite cycle interleaves steps with the neutral frame.
+  WalkPhaseFrames = [0, 1, 2, 1]
+
+proc advanceWalkAnimation(up, down, left, right: bool) =
+  ## Presentation-only walk cycle. A held direction keeps animating even when
+  ## a wall blocks the step, mirroring Farmer.updateMovementAnimation, which
+  ## keys off movementDirections rather than a successful MovePositionImpl.
+  if not (up or down or left or right):
+    gWalkTicks = 0
+    gWalkPhase = 1
+    return
+  inc gWalkTicks
+  if gWalkTicks >= WalkFrameTicks:
+    gWalkTicks = 0
+    gWalkPhase = (gWalkPhase + 1) mod WalkPhaseFrames.len
 
 proc updateFootsteps(oldX, oldY: float32) =
   ## Integrate actual movement instead of counting ticks.  The test harness
@@ -983,6 +1024,197 @@ proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   "Cross craft   L1/R1 page   Circle back".cstring,
                   cint(1), 0xFFB0A898'u32)
 
+proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad)
+
+proc gameMenuTabName(tab: GameMenuTab): string =
+  case tab
+  of gmInventory: "Inventory"
+  of gmSkills: "Skills"
+  of gmSocial: "Social"
+  of gmMap: "Map"
+  of gmCrafting: "Crafting"
+  of gmAnimals: "Animals"
+  of gmPowers: "Powers"
+  of gmCollections: "Collections"
+  of gmOptions: "Options"
+  of gmExit: "Exit"
+
+proc menuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+                slot, dstX, dstY, dstW, dstH: int,
+                srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  if index >= maxCommands or slot < 0 or slot >= gView.bank.len:
+    return
+  let tex = gView.bank[slot]
+  if tex.width <= 0 or tex.height <= 0:
+    return
+  emitQuad(commands, int(index), SceneQuad(
+    kind: quadSprite, slot: slot,
+    dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH,
+    srcX: srcX, srcY: srcY, srcW: srcW, srcH: srcH,
+    texW: tex.width, texH: tex.height,
+    color: 0xFFFFFF'u32, alpha: alpha))
+  inc index
+
+proc menuLabel(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+               x, y: int, text: string, scale: int, argb: uint32) =
+  if index >= maxCommands:
+    return
+  index = uiText(commands, index, maxCommands, cint(x), cint(y),
+                 text.cstring, cint(scale), argb)
+
+proc menuItemSource(item: ItemStack): Option[IconRect] =
+  ## Object rows index Maps/springobjects by their local item id, which equals
+  ## parentSheetIndex for every crop/ore/forage row. Loaded inventory items do
+  ## not carry <parentSheetIndex> yet (save_xml.parseItemNode leaves spriteIndex
+  ## at its 0 default), so spriteIndex must not drive this lookup. Tools,
+  ## weapons and clothing have no cell on that sheet and draw a flat square
+  ## instead of borrowing an unrelated springobjects icon.
+  if item.itemType == "Object":
+    objectSourceRect(item.itemId)
+  else:
+    none(IconRect)
+
+proc gameMenuTabShort(tab: GameMenuTab): string =
+  ## Compact tab-strip label. Vanilla draws a Cursors icon per tab; the port
+  ## labels the strip until the menu atlas lands, because binding that slot
+  ## together with the panel stalls RPCS3's texture pass (see drawGameMenu).
+  case tab
+  of gmInventory: "Inv"
+  of gmSkills: "Skill"
+  of gmSocial: "Social"
+  of gmMap: "Map"
+  of gmCrafting: "Craft"
+  of gmAnimals: "Animal"
+  of gmPowers: "Power"
+  of gmCollections: "Coll"
+  of gmOptions: "Opt"
+  of gmExit: "Exit"
+
+proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+  ## GameMenu shell: 880x680 cream panel, ten vanilla tabs and the live
+  ## inventory page. Vanilla draws fadeToBlackRect over the viewport at 0.4
+  ## (GameMenu.cs:489); the port dims only the four bands the opaque panel does
+  ## not cover, which is visually identical and avoids a full-screen blend.
+  result = count
+  if not gGameMenu.open:
+    return
+  let menu = layout.gameMenuRect(gScreenWidth, gScreenHeight)
+  let topH = max(0, menu.y)
+  let bottomY = menu.y + menu.h
+  let bottomH = max(0, gScreenHeight - bottomY)
+  let leftW = max(0, menu.x)
+  let rightX = menu.x + menu.w
+  let rightW = max(0, gScreenWidth - rightX)
+  if topH > 0:
+    result = uiBlend(commands, result, maxCommands, 0, 0,
+                     cint(gScreenWidth), cint(topH), 0x70000000'u32)
+  if bottomH > 0:
+    result = uiBlend(commands, result, maxCommands, 0, cint(bottomY),
+                     cint(gScreenWidth), cint(bottomH), 0x70000000'u32)
+  if leftW > 0:
+    result = uiBlend(commands, result, maxCommands, 0, cint(menu.y),
+                     cint(leftW), cint(menu.h), 0x70000000'u32)
+  if rightW > 0:
+    result = uiBlend(commands, result, maxCommands, cint(rightX),
+                     cint(menu.y), cint(rightW), cint(menu.h), 0x70000000'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32)
+  const Border = 4
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(Border), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x),
+                   cint(menu.y + menu.h - Border), cint(menu.w),
+                   cint(Border), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands,
+                   cint(menu.x + menu.w - Border), cint(menu.y),
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
+
+  for i in 0 ..< layout.TabCount:
+    let tab = GameMenuTab(i)
+    let tr = layout.tabRect(menu, i)
+    let selected = tab == gGameMenu.tab
+    let ty = tr.y + (if selected: 8 else: 0)
+    if selected:
+      result = uiBlend(commands, result, maxCommands, cint(tr.x), cint(ty),
+                       cint(tr.w), cint(tr.h), 0x50FFFFFF'u32)
+    menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
+              tab.gameMenuTabShort, 1,
+              if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
+
+  menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 96,
+            gGameMenu.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
+
+  case gGameMenu.tab
+  of gmInventory:
+    let origin = layout.inventoryOrigin(menu)
+    let inv = gWorld.state.farmer.inventory
+    let selected = gGameMenu.cursorClamp(inv)
+    let objectsBound = gView.bank[ObjectsSlot].width > 0
+    for i in 0 ..< game_menu.GridCapacity:
+      let cell = layout.inventoryCellRect(origin, i)
+      let isSel = i == selected
+      result = uiBlend(commands, result, maxCommands,
+                       cint(cell.x + 2), cint(cell.y + 2),
+                       cint(cell.w - 4), cint(cell.h - 4),
+                       if isSel: 0x70D8B060'u32 else: 0x28A07040'u32)
+      if i >= inv.slots.len or inv.slots[i].isNone:
+        continue
+      let item = inv.slots[i].get
+      if objectsBound:
+        let src = menuItemSource(item)
+        if src.isSome:
+          let s = src.get
+          menuSprite(commands, result, maxCommands, ObjectsSlot,
+                     cell.x, cell.y, 64, 64, s.x, s.y, s.w, s.h)
+        else:
+          result = uiBlend(commands, result, maxCommands,
+                           cint(cell.x + 16), cint(cell.y + 16),
+                           cint(32), cint(32), 0xC09A6A3A'u32)
+      if item.stack > 1:
+        menuLabel(commands, result, maxCommands, cell.x + 36, cell.y + 42,
+                  $item.stack, 1, 0xFFFFFFFF'u32)
+    if gGameMenu.held.isSome:
+      let src = menuItemSource(gGameMenu.held.get)
+      if src.isSome:
+        let s = src.get
+        let cell = layout.inventoryCellRect(origin, selected)
+        menuSprite(commands, result, maxCommands, ObjectsSlot,
+                   cell.x + 10, cell.y + 10, 44, 44, s.x, s.y, s.w, s.h, 190)
+    let footerY = origin.y + origin.h + 20
+    if selected < inv.slots.len and inv.slots[selected].isSome:
+      let item = inv.slots[selected].get
+      menuLabel(commands, result, maxCommands, origin.x, footerY,
+                item.name & "  x" & $item.stack, 2, 0xFF3A2410'u32)
+      let kind = if item.objType.len > 0: item.objType else: item.itemType
+      menuLabel(commands, result, maxCommands, origin.x, footerY + 30,
+                kind & "   " & $item.price & "g", 1, 0xFF6A4A28'u32)
+    else:
+      menuLabel(commands, result, maxCommands, origin.x, footerY,
+                "Empty slot", 2, 0xFF6A4A28'u32)
+    menuLabel(commands, result, maxCommands, origin.x,
+              menu.y + menu.h - 36,
+              flowHintText(flowGameMenu),
+              1, 0xFF6A4A28'u32)
+  of gmExit:
+    ## Catadora B's 1.6.15 reference: ExitPage shows "Exit to Title" and
+    ## "Exit to Desktop" and asks nothing. The port has no title screen, so it
+    ## keeps only the Desktop action, labelled "Quit game", and quits on the
+    ## first Cross.
+    let cx = menu.x + menu.w div 2
+    menuLabel(commands, result, maxCommands, cx - 70, menu.y + 260,
+              "Quit game", 3, 0xFF3A2410'u32)
+    menuLabel(commands, result, maxCommands, cx - 90, menu.y + 330,
+              buttonLabel(padCross) & " quit   " & hintText(hintBack),
+              1, 0xFF6A4A28'u32)
+  else:
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 180,
+              "Not implemented yet", 2, 0xFF6A4A28'u32)
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 220,
+              hintText(hintPage) & " switches tabs; the inventory page is live.",
+              1, 0xFF6A4A28'u32)
+
 const
   DialogueTypingFramesPerChar = 2 ## ~33 ms per glyph at 60 Hz, close to
                                   ## Menus/DialogueBox.cs characterDelay.
@@ -1338,9 +1570,9 @@ proc shouldTimePass(): bool =
   ## a DialogueBox is an activeClickableMenu in vanilla (Game1.cs:9539), so the
   ## conversation, shop, crafting page, bed prompt and shipping report all
   ## pause time and NPCs.
-  not gShopOpen and not gCraftOpen and gDialogueNpcIndex < 0 and
-    not gSleepConfirmOpen and not gShippingOpen.open and
-    not machineUxBlocksTime(gMachineUx)
+  not gShopOpen and not gCraftOpen and not gGameMenu.open and
+    gDialogueNpcIndex < 0 and not gSleepConfirmOpen and
+    not gShippingOpen.open and not machineUxBlocksTime(gMachineUx)
 
 proc handlePassOut() =
   ## One collapse hand-off. The sim owns the day pass, fee and bed-edge spot;
@@ -1557,7 +1789,19 @@ proc tickMachineInteraction(use, cancel: bool): bool =
   confirmMode or event.consumed
 
 proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
-          advanceDay, openCraft: bool) =
+          advanceDay, openCraft, menu, craftTab, secondary: bool) =
+  # Menus navigate on press edges; the world keeps using the held state. The
+  # previous state is updated before any early return so an open modal and the
+  # world below it always see the same edge.
+  let upPressed = up and not gPrevHeldUp
+  let downPressed = down and not gPrevHeldDown
+  let leftPressed = left and not gPrevHeldLeft
+  let rightPressed = right and not gPrevHeldRight
+  gPrevHeldUp = up
+  gPrevHeldDown = down
+  gPrevHeldLeft = left
+  gPrevHeldRight = right
+
   if gStatusTicks > 0:
     dec gStatusTicks
     if gStatusTicks == 0:
@@ -1587,6 +1831,25 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     advanceClockAndTickNpcs()
     return
 
+  if gGameMenu.open:
+    # The GameMenu owns the pad. Start (menu) and Circle both close it like
+    # vanilla's B; Cross/face buttons stay inside the page.
+    let menuInput = GameMenuInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, secondary: secondary,
+      back: menu or openCraft,
+      prevTab: prevSlot, nextTab: nextSlot)
+    case gGameMenu.handle(gWorld.state.farmer.inventory, menuInput)
+    of gmaClose:
+      playSfx(sfxCancel)
+    of gmaRequestExit:
+      gExitRequested = true
+    of gmaChanged:
+      playSfx(sfxToolSwap)
+    of gmaNone:
+      discard
+    return
+
   if gShopOpen:
     # An open shop owns the pad. Circle is the normal cancel button and
     # Triangle remains the debug hard-close; either closes before any menu
@@ -1594,7 +1857,8 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     if shop_helpers.shopCloseRequested(advanceDay, openCraft):
       closeShopMenu()
       return
-    tickShopInput(up, down, left, right, use, prevSlot, nextSlot)
+    tickShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
+                  prevSlot, nextSlot)
     advanceClockAndTickNpcs()
     return
 
@@ -1604,7 +1868,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     if advanceDay or openCraft:
       closeCraftMenu()
       return
-    tickCraftInput(up, down, use, prevSlot, nextSlot)
+    tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot)
     advanceClockAndTickNpcs()
     return
 
@@ -1663,10 +1927,16 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # processing/empty/no-held returns false and lets the tool path run.
     return
 
-  if openCraft:
-    # Circle opens the crafting page anywhere, like the console Crafting
-    # shortcut. The tick is consumed so the same press cannot also move.
-    openCraftMenu()
+  if menu or openCraft or craftTab:
+    # Start and Circle open the GameMenu (vanilla Start / B, Game1.cs:13384-
+    # 13399); Triangle opens it directly on the crafting tab (vanilla Y,
+    # Game1.cs:13402-13408). The opening press is consumed so it cannot also
+    # move or use a tool.
+    if craftTab:
+      gGameMenu.openMenu(gmCrafting)
+    else:
+      gGameMenu.openMenu(gmInventory)
+    playSfx(sfxSelect)
     return
 
   let oldSlot = gWorld.selectedSlot
@@ -1751,7 +2021,8 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
       let previousNotice = gWorld.notice
       action = gWorld.step(PlayerInput(up: up, down: down, left: left,
-                                       right: right, use: true))
+                                       right: right, running: gAutoRun,
+                                       use: true))
       if gWorld.notice != previousNotice:
         gNoticeTicks = 150
     else:
@@ -1761,8 +2032,10 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     let oldX = gWorld.state.farmer.positionX
     let oldY = gWorld.state.farmer.positionY
     action = gWorld.step(PlayerInput(up: up, down: down, left: left,
-                                     right: right))
+                                     right: right, running: gAutoRun))
     updateFootsteps(oldX, oldY)
+
+  advanceWalkAnimation(up, down, left, right)
 
   case action.kind
   of actionHoed:
@@ -1789,7 +2062,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if gWarpArmed:
     tryTouchAction()
     discard tryMapWarp(PlayerInput(up: up, down: down, left: left,
-                                   right: right))
+                                   right: right, running: gAutoRun))
 
 proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
   try:
@@ -2051,7 +2324,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     return 0
 
 proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
-              advanceDay, warp, openCraft, audioModifier: cint)
+              advanceDay, warp, openCraft, menu, craftTab, secondary,
+              audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
   if gWorld.isNil:
     return
@@ -2067,8 +2341,13 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     return
   tick(up != 0, down != 0, left != 0, right != 0, use != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
-       openCraft != 0)
+       openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
   advanceClockAndTickNpcs()
+
+proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
+  ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
+  ## confirmation; Start no longer quits directly.
+  (if gExitRequested: 1 else: 0)
 
 proc emitQuad(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
@@ -2408,7 +2687,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
                        showFarmFeatures = gLocation == locationFarm,
                        showBuildings = gLocation == locationFarm,
                        showFurniture = gLocation == locationFarmHouse,
-                       npcs = npcList, machines = machineList)
+                       npcs = npcList, machines = machineList,
+                       farmerWalkFrame = WalkPhaseFrames[gWalkPhase])
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -2428,6 +2708,10 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
   if gShippingOpen.open:
     count = int(drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands))
+  if gGameMenu.open:
+    # The GameMenu is the topmost opaque screen; draw it after the notice so a
+    # stale world message cannot bleed through the cream panel.
+    count = int(drawGameMenu(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.

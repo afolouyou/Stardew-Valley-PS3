@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/uv
-import stardew_ps3/ui/[dialogue, hud, inventory, layout, machine_ui, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
@@ -4618,6 +4618,105 @@ suite "menu focus navigation":
   test "tab cycling wraps at both ends":
     check cycleTab(8, 9, 1) == 0
     check cycleTab(0, 9, -1) == 8
+
+suite "game menu state":
+  test "tabs follow GameMenu order and clamp at the ends":
+    check ord(gmInventory) == 0
+    check ord(gmCrafting) == 4
+    check ord(gmExit) == 9
+    check ord(gmInventory) + 1 == ord(gmSkills)
+    check shiftTab(gmInventory, -1) == gmInventory
+    check shiftTab(gmExit, 1) == gmExit
+    check shiftTab(gmOptions, 1) == gmExit
+    check shiftTab(gmCrafting, -1) == gmMap
+
+  test "opening resets cursor and tab":
+    var state: GameMenuState
+    state.cursor = 27
+    state.openMenu(gmCrafting)
+    check state.open
+    check state.tab == gmCrafting
+    check state.cursor == 0
+
+  test "inventory grid moves and clamps to the real slot count":
+    var inv = initInventory(36)
+    inv.slots[0] = some(initItemStack("Object", "24", 3))
+    var state: GameMenuState
+    state.openMenu()
+    check state.handle(inv, GameMenuInput(down: true)) == gmaChanged
+    check state.cursor == 12
+    check state.handle(inv, GameMenuInput(right: true)) == gmaChanged
+    check state.cursor == 13
+    # A 10-slot bag clamps the cursor below the grid capacity.
+    var small = initInventory(10)
+    state.cursor = 11
+    check state.cursorClamp(small) == 9
+
+  test "cross picks up, drops and merges through InventoryMenu rules":
+    var inv = initInventory(36)
+    inv.slots[0] = some(initItemStack("Object", "24", 3))
+    var state: GameMenuState
+    state.openMenu()
+    check state.handle(inv, GameMenuInput(confirm: true)) == gmaChanged
+    check state.held.isSome
+    check state.held.get.stack == 3
+    check inv.slots[0].isNone
+    # Drop into the next empty slot.
+    discard state.handle(inv, GameMenuInput(right: true))
+    check state.handle(inv, GameMenuInput(confirm: true)) == gmaChanged
+    check state.held.isNone
+    check inv.slots[1].isSome
+    check inv.slots[1].get.stack == 3
+
+  test "square moves a single item through secondaryClick":
+    ## Square is the console right-click: InventoryMenu secondaryClick moves
+    ## one unit, keeping the rest in the slot (InventoryMenu.cs:387-478).
+    var inv = initInventory(36)
+    inv.slots[0] = some(initItemStack("Object", "24", 3))
+    var state: GameMenuState
+    state.openMenu()
+    check state.handle(inv, GameMenuInput(secondary: true)) == gmaChanged
+    check state.held.isSome
+    check state.held.get.stack == 1
+    check inv.slots[0].isSome
+    check inv.slots[0].get.stack == 2
+
+  test "closing returns the held stack and refuses when the bag is full":
+    var inv = initInventory(4)
+    for i in 0 ..< inv.slots.len:
+      inv.slots[i] = some(initItemStack("Object", "24", MaxItemStack))
+    var state: GameMenuState
+    state.openMenu()
+    state.held = some(initItemStack("Object", "24", 1))
+    check not state.closeMenu(inv)
+    check state.open
+    # Free a slot and the close succeeds.
+    inv.slots[0] = none(ItemStack)
+    check state.closeMenu(inv)
+    check not state.open
+    check state.held.isNone
+
+  test "exit tab quits on the first Cross, like ExitPage":
+    ## Catadora B's 1.6.15 reference: ExitPage has no confirmation; the port
+    ## keeps only the Desktop action while it has no title screen.
+    var inv = initInventory(36)
+    var state: GameMenuState
+    state.openMenu(gmExit)
+    check state.handle(inv, GameMenuInput(confirm: true)) == gmaRequestExit
+    # Circle still closes the menu instead of quitting.
+    state.openMenu(gmExit)
+    check state.handle(inv, GameMenuInput(back: true)) == gmaClose
+    check not state.open
+
+  test "modal ownership and time pause follow shouldTimePass":
+    check modal.ownsPad(modalGameMenu)
+    check not modal.ownsPad(modalNone)
+    check modal.pausesTime(modalGameMenu)
+    check modal.pausesTime(modalShop)
+    check modal.pausesTime(modalDialogue)
+    check not modal.pausesTime(modalIntro)
+    check not modal.pausesTime(modalNone)
+    check modal.isPreGame(modalIntro)
 
 suite "vanilla clock and money formatting":
   test "clock text mirrors DayTimeMoneyBox.cs default branch":

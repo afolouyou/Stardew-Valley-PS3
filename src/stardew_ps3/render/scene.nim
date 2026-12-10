@@ -85,7 +85,7 @@ const
   DirtSlot = 6
   FurnitureSlot = 7
   BuildingSlot = 7
-  ObjectsSlot = 8      ## Maps/springobjects.rgba: 384x624 grid of 16x16
+  ObjectsSlot* = 8     ## Maps/springobjects.rgba: 384x624 grid of 16x16
                        ## item icons, 24 columns wide. Used by drawHotbar so
                        ## the bar shows real sprites instead of colored
                        ## squares. Slot 9 keeps the Farm inside the 128 MiB
@@ -344,9 +344,9 @@ const
   ObjectTilePx = 16         ## Vanilla sprite cells are 16x16 pixels.
   HotbarIconScale = 4       ## 16x16 source -> 64x64 drawn, matching tile zoom.
 
-type IconRect = tuple[x, y, w, h: int]
+type IconRect* = tuple[x, y, w, h: int]
 
-proc objectSourceRect(sheetIndex: string): Option[IconRect] =
+proc objectSourceRect*(sheetIndex: string): Option[IconRect] =
   ## Maps/springobjects indexes items by parentSheetIndex on a 24-column grid
   ## of 16x16 cells (vanilla Item.parentSheetIndex semantics). Returns none for
   ## non-numeric or negative indices so callers fall back to colored squares
@@ -365,7 +365,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
                         npcs: openArray[NpcDrawInfo] = [],
-                        machines: openArray[MachineDrawInfo] = []) =
+                        machines: openArray[MachineDrawInfo] = [],
+                        farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
   ## GameLocation.cs:4149). The integer sortY used before collapsed ties that
@@ -576,11 +577,24 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
         of 2: BaseDownX
         else: BaseSideX
       let flip = direction == 3
+      # The walk cycle is three atlas frames: step A, neutral/idle, step B.
+      # Vanilla interleaves them as [A, N, B, N] (FarmerSprite.cs:1183-1211);
+      # the caller advances the four-phase cycle.
+      let walkFrame =
+        if farmerWalkFrame >= 0 and farmerWalkFrame < WalkFrameCount:
+          farmerWalkFrame
+        else: 1
+      # featureYOffsetPerFrame for the same frames (FarmerRenderer.cs:68-83):
+      # down [1,0,2] -> 2,1,2; side [7,6,8] -> 2,1,2; up [13,12,14] -> 1,0,1.
+      let featureY =
+        case direction
+        of 0: [1, 0, 1][walkFrame]
+        else: [2, 1, 2][walkFrame]
       view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
-                     baseX, 0, 16, 32, flipX = flip)
+                     baseX, walkFrame * 32, 16, 32, flipX = flip)
       if view.hasPants:
         view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
-                       baseX, PantsY, 16, 32, flipX = flip)
+                       baseX, PantsY + walkFrame * 32, 16, 32, flipX = flip)
       if view.hasShirt:
         let shirtX =
           case direction
@@ -588,10 +602,16 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
           of 1: 8
           of 3: 16
           else: 0
-        view.addSprite(view.playerSlot, playerX + 16, playerY + 56, 32, 32,
+        view.addSprite(view.playerSlot, playerX + 16,
+                       playerY + 56 + featureY * 4, 32, 32,
                        shirtX, ShirtY, 8, 8)
       if view.hasHair:
-        view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
+        let genderOffset =
+          if state.farmer.female and state.farmer.hairIndex < 16: 4
+          elif not state.farmer.female and state.farmer.hairIndex >= 16: -4
+          else: 0
+        view.addSprite(view.playerSlot, playerX,
+                       playerY + featureY * 4 + genderOffset, 64, 128,
                        baseX, HairY, 16, 32, flipX = flip)
       continue
     let dirt = state.farm.terrain[entry.dirtIndex]
@@ -663,7 +683,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      showFarmFeatures = true, showBuildings = true,
                      showFurniture = true,
                      npcs: openArray[NpcDrawInfo] = [],
-                     machines: openArray[MachineDrawInfo] = []) =
+                     machines: openArray[MachineDrawInfo] = [],
+                     farmerWalkFrame = 1) =
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
@@ -676,7 +697,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   if showFarmFeatures:
     view.drawDirt(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
-                          showBuildings, showFurniture, npcs, machines)
+                          showBuildings, showFurniture, npcs, machines,
+                          farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   view.drawHotbar(world.state, viewportWidth, viewportHeight)

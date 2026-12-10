@@ -43,7 +43,9 @@ extern const char *sdv_error(void);
 extern void sdv_tick(int up, int down, int left, int right, int use,
                      int prev_slot, int next_slot, int save,
                      int advance_day, int warp, int craft,
+                     int menu, int craft_tab, int secondary,
                      int audio_modifier);
+extern int sdv_exit_requested(void);
 extern int sdv_frame(ps3_rsx2d_cmd *commands, int max_commands);
 extern void sdv_music_refresh(void);
 extern void sdv_shutdown(void);
@@ -58,6 +60,7 @@ typedef struct {
   int held_up, held_down, held_left, held_right;
   int up_pressed, down_pressed, left_pressed, right_pressed;
   int use, prev_slot, next_slot, save, advance_day, warp, craft;
+  int menu, craft_tab, secondary;
   int l2_held, select_held, select_released;
   int quit;
 } input_state;
@@ -147,11 +150,13 @@ static void read_pad(input_state *out)
       !(previous_digital2 & PAD_CTRL_CIRCLE);
     /* B3: Square=save, Triangle=advance-day+save and R2=debug location cycle
      * are development affordances, not shipped controls. They are compiled in
-     * only under -DSDV_DEBUG (tools/build_ps3.sh --debug). Release builds leave
-     * them at zero so normal play cannot skip the day or teleport between maps.
-     * Start always quits: without it a release build has no exit path on PS3
-     * homebrew/RPCS3, and quitting is never destructive (the save runs on the
-     * shutdown hook in sdv_shutdown). */
+     * only under -DSDV_DEBUG (tools/build_ps3.sh --debug). Release builds use
+     * Square as the inventory secondary click and Triangle as the vanilla
+     * crafting-tab shortcut (Game1.cs:13402-13408).
+     *
+     * Start opens the GameMenu now (vanilla Game1.cs:13384-13399); quitting
+     * moved to the GameMenu's Exit tab, which asks Nim through
+     * sdv_exit_requested(). */
 #ifdef SDV_DEBUG
     out->save = (held_digital2 & PAD_CTRL_SQUARE) != 0 &&
       !(previous_digital2 & PAD_CTRL_SQUARE);
@@ -159,8 +164,13 @@ static void read_pad(input_state *out)
       !(previous_digital2 & PAD_CTRL_TRIANGLE);
     out->warp = (held_digital2 & PAD_CTRL_R2) != 0 &&
       !(previous_digital2 & PAD_CTRL_R2);
+#else
+    out->secondary = (held_digital2 & PAD_CTRL_SQUARE) != 0 &&
+      !(previous_digital2 & PAD_CTRL_SQUARE);
+    out->craft_tab = (held_digital2 & PAD_CTRL_TRIANGLE) != 0 &&
+      !(previous_digital2 & PAD_CTRL_TRIANGLE);
 #endif
-    out->quit = (held_digital1 & PAD_CTRL_START) != 0 &&
+    out->menu = (held_digital1 & PAD_CTRL_START) != 0 &&
       !(previous_digital1 & PAD_CTRL_START);
     previous_digital1 = held_digital1;
     previous_digital2 = held_digital2;
@@ -184,6 +194,7 @@ int main(void)
   int pending_use = 0, pending_prev = 0, pending_next = 0;
   int pending_save = 0, pending_day = 0, pending_warp = 0;
   int pending_craft = 0;
+  int pending_menu = 0, pending_craft_tab = 0, pending_secondary = 0;
   int pending_presentation = 0;
   int select_chord_used = 0;
   double accumulator = 0.0;
@@ -257,7 +268,7 @@ int main(void)
     sysUtilCheckCallback();
     read_pad(&input);
 
-    quit = input.quit || g_sys_exit;
+    quit = input.quit || g_sys_exit || sdv_exit_requested();
     if (quit)
       break;
 
@@ -310,11 +321,13 @@ int main(void)
         pending_use = pending_prev = pending_next = 0;
         pending_save = pending_day = pending_warp = 0;
         pending_craft = 0;
+        pending_menu = pending_craft_tab = pending_secondary = 0;
         input.held_up = input.held_down = 0;
         input.held_left = input.held_right = 0;
         input.use = input.prev_slot = input.next_slot = 0;
         input.save = input.advance_day = input.warp = 0;
         input.craft = 0;
+        input.menu = input.craft_tab = input.secondary = 0;
       } else {
         pending_use |= input.use;
         pending_prev |= input.prev_slot;
@@ -323,6 +336,9 @@ int main(void)
         pending_day |= input.advance_day;
         pending_warp |= input.warp;
         pending_craft |= input.craft;
+        pending_menu |= input.menu;
+        pending_craft_tab |= input.craft_tab;
+        pending_secondary |= input.secondary;
       }
 
       if (input.select_released && !input.l2_held) {
@@ -356,10 +372,12 @@ int main(void)
       sdv_tick(input.held_up, input.held_down, input.held_left,
                input.held_right, pending_use, pending_prev, pending_next,
                pending_save, pending_day, pending_warp, pending_craft,
+               pending_menu, pending_craft_tab, pending_secondary,
                input.l2_held || input.select_held);
       pending_use = pending_prev = pending_next = 0;
       pending_save = pending_day = pending_warp = 0;
       pending_craft = 0;
+      pending_menu = pending_craft_tab = pending_secondary = 0;
       accumulator -= TICK_SECONDS;
       steps++;
     }
