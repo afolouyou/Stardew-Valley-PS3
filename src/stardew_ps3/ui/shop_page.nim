@@ -7,12 +7,17 @@
 ## attributed rather than re-verified here). The purchase arithmetic reuses
 ## `sim/shop` so money, stock and stack limits stay single-sourced.
 ##
+## Scope 4a-1: gold only, buy/sell and the held stack. Buyback, currencies and
+## trade are 4b (docs/SHOPMENU_PLAN.md §7) and are intentionally absent here.
+##
 ## Deliberate differences from the old overlay in ps3_main:
 ## - no quantity selector: Cross buys `modifier` units, clamped by stock,
 ##   money, stack size and free inventory space;
 ## - no buy/sell pane: the 12x3 backpack is always visible, so L1/R1 are free
 ##   for the x5/x25 modifiers;
-## - buyback rows join the stock list, so there is no separate focus region.
+## - the modifier is a pure parameter. L1=5x and R1=25x are approved; the
+##   L1+R1=x999 combo needs l1_held/r1_held exposed by the console ABI and is
+##   resolved by the host hook, not here.
 
 import std/options
 import ../sim/[items, shop]
@@ -20,7 +25,7 @@ import ./layout
 
 type
   ShopFocus* = enum
-    sfStock        ## stock list, including appended buyback rows
+    sfStock        ## purchasable stock rows
     sfInventory    ## the 12x3 backpack grid
 
   ShopModifier* = enum
@@ -29,20 +34,12 @@ type
     smTwentyFive = 25
     smAll = 999
 
-  BuybackEntry* = object
-    ## A sold stack that reappears as a stock row. Price and stack semantics are
-    ## still open with Catadora B (docs/SHOPMENU_PLAN.md §7); the module stores
-    ## what the host gives it and never re-derives the price.
-    item*: ItemStack
-    price*: int
-
   ShopPageState* = object
     focus*: ShopFocus
     stockCursor*: int
     stockScroll*: int
     inventoryCursor*: int
     held*: Option[ItemStack]
-    buyback*: seq[BuybackEntry]
     rowScale*: seq[float32]
 
   ShopPageInput* = object
@@ -67,7 +64,7 @@ type
 
   ShopContext* = object
     ## Everything the rules need about the outside world for one tick.
-    stockLen*: int          ## purchasable rows, excluding buyback
+    stockLen*: int          ## purchasable rows (buyback arrives in 4b)
     inventorySlots*: int
     money*: int64
     modifier*: ShopModifier
@@ -76,13 +73,15 @@ type
     focusedStack*: int      ## units in the focused backpack slot (0 = empty)
 
 const
-  BuybackCap* = 12          ## provisional; vanilla cap to confirm
   RowGrowStep* = 0.03'f32   ## observed hover growth per frame (to confirm)
   RowMaxScale* = 1.1'f32
   RowMinScale* = 1.0'f32
 
 proc modifierFor*(l1, r1: bool): ShopModifier =
   ## L1 alone 5x, R1 alone 25x, both 999x (Shift / Shift+Ctrl / Shift+Ctrl+1).
+  ## Convenience for the host hook once the ABI exposes held states; the page
+  ## itself only ever sees a `ShopModifier`, so the 4a-1 tests pin the pure
+  ## mapping without depending on pad plumbing.
   if l1 and r1: smAll
   elif r1: smTwentyFive
   elif l1: smFive
@@ -136,22 +135,10 @@ proc sellableUnits*(inventory: Inventory, slot: int): int =
   if inventory.slots[slot].isNone: return 0
   inventory.slots[slot].get.stack
 
-proc focusedIsBuyback*(state: ShopPageState, stockLen: int): bool =
-  state.stockCursor >= stockLen
-
-proc combinedStockLen*(stockLen, buybackLen: int): int =
-  max(0, stockLen) + max(0, buybackLen)
-
-proc buybackIndex*(state: ShopPageState, stockLen: int): int =
-  ## Index into `state.buyback` for the focused row, or -1 for a shop row.
-  let idx = state.stockCursor - stockLen
-  if idx >= 0 and idx < state.buyback.len: idx else: -1
-
-proc clampStock*(state: var ShopPageState, stockLen, buybackLen: int) =
-  let total = combinedStockLen(stockLen, buybackLen)
+proc clampStock*(state: var ShopPageState, stockLen: int) =
   state.stockCursor =
-    if total <= 0: 0
-    else: max(0, min(state.stockCursor, total - 1))
+    if stockLen <= 0: 0
+    else: max(0, min(state.stockCursor, stockLen - 1))
 
 proc clampInventory*(state: var ShopPageState, inventorySlots: int) =
   state.inventoryCursor =
@@ -195,8 +182,8 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
   ## are returned as an intent for the host to apply through sim/shop. Back is
   ## checked first: with a held stack it becomes CollectOrDrop, never a close.
   result = ShopIntent(kind: siNone, slot: -1)
-  let total = combinedStockLen(ctx.stockLen, state.buyback.len)
-  clampStock(state, ctx.stockLen, state.buyback.len)
+  let total = max(0, ctx.stockLen)
+  clampStock(state, ctx.stockLen)
   clampInventory(state, ctx.inventorySlots)
 
   if input.back:
@@ -274,20 +261,6 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
     if ctx.focusedStack <= 0:
       return ShopIntent(kind: siRefused, slot: state.inventoryCursor)
     return ShopIntent(kind: siSellOne, slot: state.inventoryCursor)
-
-proc recordSale*(state: var ShopPageState, item: ItemStack, price: int,
-                 cap = BuybackCap) =
-  ## Appends a sold stack as a buyback row. Newest rows go last so the shop
-  ## list keeps its data order and the player can page down to what just sold.
-  state.buyback.add BuybackEntry(item: item, price: price)
-  while cap > 0 and state.buyback.len > cap:
-    state.buyback.delete(0)
-
-proc consumeBuyback*(state: var ShopPageState, index: int): Option[BuybackEntry] =
-  ## Removes and returns a buyback row once the host has bought it back.
-  if index < 0 or index >= state.buyback.len: return none(BuybackEntry)
-  result = some(state.buyback[index])
-  state.buyback.delete(index)
 
 proc holdFromSlot*(state: var ShopPageState, inventory: var Inventory,
                    slot: int): bool =

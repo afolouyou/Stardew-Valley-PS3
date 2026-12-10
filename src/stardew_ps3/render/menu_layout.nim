@@ -12,6 +12,13 @@
 ##
 ## Scale policy: 100% at 720p, 50% at 480p, nothing in between, so atlases are
 ## never sampled at fractional scales.
+##
+## Deviation from the reference: the backpack at y+496 with three 64 px rows
+## ends 8 px below the 680 px panel. Rather than reproducing that overflow, the
+## grid is lifted so its last row keeps an 8 px margin inside the panel (720p:
+## y+500; 480p: y+310). Only the vertical origin changes; column pitch, cell
+## size and the money/arrow anchors stay as attributed. Revisit only if the
+## vanilla hitbox turns out to depend on the exact y+496.
 
 import ../ui/layout
 
@@ -33,6 +40,7 @@ const
   ShopMoneyHeight* = 44
   ShopArrowWidth* = 44
   ShopArrowHeight* = 48
+  ShopPanelMargin* = 8
 
 type
   ShopLayout* = object
@@ -69,8 +77,13 @@ proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
       w: scaleBy(ShopRowWidth, pct),
       h: scaleBy(ShopRowHeight, pct))
   result.inventoryOriginX = x + scaleBy(ShopInventoryX, pct)
-  result.inventoryOriginY = y + scaleBy(ShopInventoryY, pct)
   result.cell = scaleBy(layout.InventoryCell, pct)
+  # Fit the 12x3 grid inside the panel instead of copying the 8 px overflow
+  # from the reference layout (see the module header).
+  let gridHeight = ShopInventoryRows * result.cell
+  let gridBottomLimit = y + height - scaleBy(ShopPanelMargin, pct) - gridHeight
+  result.inventoryOriginY =
+    min(y + scaleBy(ShopInventoryY, pct), gridBottomLimit)
   result.money = layout.Rect(
     x: x + scaleBy(ShopMoneyX, pct),
     y: y + scaleBy(ShopMoneyY, pct),

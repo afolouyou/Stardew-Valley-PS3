@@ -6005,27 +6005,6 @@ suite "shop page state and rules":
     inv.slots[2] = some(parsnip)
     check not holdFromSlot(state, inv, 2)
 
-  test "buyback rows append, cap and consume":
-    var state = ShopPageState()
-    for i in 0 ..< BuybackCap + 3:
-      state.recordSale(parsnip, 100 + i)
-    check state.buyback.len == BuybackCap
-    check state.buyback[0].price == 103 # oldest rows dropped first
-    check state.buyback[^1].price == 100 + BuybackCap + 2
-    let removed = state.consumeBuyback(0)
-    check removed.isSome
-    check state.buyback.len == BuybackCap - 1
-    check state.consumeBuyback(-1).isNone
-
-  test "buyback rows join the stock cursor":
-    var state = ShopPageState(stockCursor: 2)
-    state.recordSale(parsnip, 90)
-    var ctx = ShopContext(stockLen: 2, inventorySlots: 36, money: 0,
-                          modifier: smOne)
-    check state.stockCursor == 2
-    check state.focusedIsBuyback(2)
-    check state.buybackIndex(2) == 0
-
   test "row animation grows the focused row and settles":
     var state = ShopPageState()
     tickRowAnimation(state, 3, 1)
@@ -6052,7 +6031,7 @@ suite "shop menu layout":
     check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
     check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
     check l.inventoryOriginX == 380
-    check l.inventoryOriginY == 516
+    check l.inventoryOriginY == 500
     check l.cell == 64
     check l.money == layout.Rect(x: 64, y: 480, w: 150, h: 44)
 
@@ -6062,14 +6041,21 @@ suite "shop menu layout":
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
     check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
     check l.inventoryOriginX == 190
-    check l.inventoryOriginY == 318
+    check l.inventoryOriginY == 310
     check l.cell == 32
     check l.money == layout.Rect(x: 32, y: 300, w: 75, h: 22)
 
+  test "the backpack grid fits inside the panel at both scales":
+    for screen in [(1280, 720), (640, 480)]:
+      let l = shopLayout(screen[0], screen[1])
+      let last = inventoryCellRect(l, 35)
+      check last.y + last.h <= l.panel.y + l.panel.h - scaleBy(8, l.scalePct)
+      check inventoryCellRect(l, 0).y >= l.panel.y
+
   test "cells and out-of-range rects stay inside the menu":
     let l = shopLayout(1280, 720)
-    check inventoryCellRect(l, 0) == layout.Rect(x: 380, y: 516, w: 64, h: 64)
-    check inventoryCellRect(l, 13) == layout.Rect(x: 444, y: 580, w: 64, h: 64)
+    check inventoryCellRect(l, 0) == layout.Rect(x: 380, y: 500, w: 64, h: 64)
+    check inventoryCellRect(l, 13) == layout.Rect(x: 444, y: 564, w: 64, h: 64)
     check inventoryCellRect(l, -1).w == 0
     check inventoryCellRect(l, 36).w == 0
     check stockRowRect(l, 4).w == 0
