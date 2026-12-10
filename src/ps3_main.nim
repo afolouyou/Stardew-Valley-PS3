@@ -4,6 +4,7 @@
 
 import std/[options, sets, strformat, strutils, tables]
 import stardew_ps3/fileio
+import stardew_ps3/host/locations
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
@@ -14,43 +15,11 @@ import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, ux_hints, ux_machine]
 
 type
-  LocationKind = enum
-    locationFarm
-    locationFarmHouse
-    locationBusStop
-    locationTown
-    locationSeedShop
-
-  Sfx = enum
-    sfxNone = 0
-    sfxHoe
-    sfxWater
-    sfxSeeds
-    sfxHarvest
-    sfxPickup
-    sfxCoin
-    sfxDoorOpen
-    sfxDoorClose
-    sfxToolSwap
-    sfxSelect
-    sfxShip
-    sfxBusDoor
-    sfxCancel
-    sfxGrassStep
-    sfxWoodStep
-    sfxStoneStep
-
-  WarpEntry = object
-    sourceX, sourceY: int
-    target: LocationKind
-    targetX, targetY: int
-
   ShopMenuMode = enum
     shopBrowse   ## scrolling the stock list, choosing quantity
     shopSell     ## scrolling the player's inventory to sell
 
 const
-  AssetRoot = "/app_home/assets"
   ## Spare texture-bank slot that holds the splash atlas while the intro runs
   ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
   IntroSlot = 14
@@ -62,21 +31,14 @@ const
   DefaultScreenWidth = 1280
   DefaultScreenHeight = 720
   MaxCommands = 8192
-  FadeStep = 16
 
 var
   gSaveDocument: SaveDocument
   gWorld: FarmWorld
-  gView: FarmView
   ## Wave 2 NPC registry handle (opaque distinct int from sim/npc_facade).
   ## -1 means "no runtime allocated yet"; every accessor in the facade treats
   ## an invalid handle as empty, so early-return paths stay safe.
   gNpcHandle = NpcHandle(-1)
-  gFarmMap: GameMap
-  gHouseMap: GameMap
-  gBusMap: GameMap
-  gTownMap: GameMap
-  gSeedShopMap: GameMap
   gContent: ContentData
   # Wave 2 social core: per-NPC dialogue tables keyed by character name,
   # each holding the Dictionary<string,string> shape vanilla loads from
@@ -106,10 +68,7 @@ var
   # (LocationWeather.cs:158-170) without changing any other behavior.
   gFestivals: seq[FestivalInfo]
   gPassiveFestivals: Table[string, PassiveFestivalInfo]
-  gLocation = locationFarm
-  gWarps: array[LocationKind, seq[MapWarp]]
   gClock: GameClock
-  gError = ""
   ## Init failure stage for hardware diagnosis: 1 = save unreadable,
   ## 2 = asset/view error, 3 = exception. main.c paints the failure colour.
   gErrorStage = 0
@@ -134,14 +93,7 @@ var
   # Auto-run is the vanilla option default (Options.cs:679), so the farmer
   # moves at speed 5 unless a walk modifier is wired later.
   gAutoRun = true
-  gFade = 0
-  gFadeDirection = 0
-  gPendingWarp: Option[WarpEntry]
-  gWarpArmed = true
-  gStepDistance = 0.0'f32
   gVolumeHudTicks = 0
-  gLastTouchTileX = -1
-  gLastTouchTileY = -1
   # Shop menu state. The stock list is rebuilt whenever the menu opens so it
   # always reflects the current date (season/year gates) and gold; per-session
   # finite-stock decrements live in gShopEntries until the menu closes.
@@ -256,41 +208,6 @@ proc setStatus(message: string) =
   gStatus = message
   gStatusTicks = 180
 
-proc locationName(location: LocationKind): string =
-  case location
-  of locationFarm: "Farm"
-  of locationFarmHouse: "FarmHouse"
-  of locationBusStop: "Bus Stop"
-  of locationTown: "Town"
-  of locationSeedShop: "Pierre's"
-
-proc locationFromName(name: string): Option[LocationKind] =
-  case name
-  of "Farm": some(locationFarm)
-  of "FarmHouse": some(locationFarmHouse)
-  of "BusStop": some(locationBusStop)
-  of "Town": some(locationTown)
-  of "SeedShop": some(locationSeedShop)
-  else: none(LocationKind)
-
-proc mapFor(location: LocationKind): GameMap =
-  case location
-  of locationFarm: gFarmMap
-  of locationFarmHouse: gHouseMap
-  of locationBusStop: gBusMap
-  of locationTown: gTownMap
-  of locationSeedShop: gSeedShopMap
-
-proc ensureLocationMap(location: LocationKind) =
-  ## Town is already close to the PS3's 128 MiB heap limit during startup.
-  ## SeedShop is only needed after a successful door action, so defer its
-  ## JSON/property-table allocation until then instead of penalizing every
-  ## Farm/Town boot.
-  if location == locationSeedShop and gSeedShopMap.width == 0:
-    gSeedShopMap = loadMap(AssetRoot & "/maps/SeedShop.json")
-    gWarps[locationSeedShop] = warps.parseWarps(gSeedShopMap)
-    sdvLog("seed shop map parsed")
-
 proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
     sdvAudioPlay(cint(ord(sfx)))
@@ -400,98 +317,16 @@ proc releaseTexturePixels(bank: var TextureBank) =
     if bank[slot].rgba.len > 0:
       bank[slot].rgba = @[]
 
-proc safeSpawn(map: GameMap, x, y, fallbackX, fallbackY: int):
-    tuple[x, y: int] =
-  if map.isRectPassable(farmerBox(x, y)):
-    return (x, y)
-  if map.isRectPassable(farmerBox(fallbackX, fallbackY)):
-    return (fallbackX, fallbackY)
-  (x, y)
+proc presentLocationView(view: var FarmView) =
+  uploadTextureBank(view.bank)
+  releaseTexturePixels(view.bank)
 
-proc defaultSpawn(location: LocationKind): tuple[x, y: int] =
-  case location
-  of locationFarm: (64 * 64, 16 * 64)
-  of locationFarmHouse: (3 * 64, 11 * 64)
-  of locationBusStop: (11 * 64, 23 * 64)
-  of locationTown: (0, 54 * 64)
-  of locationSeedShop: (6 * 64, 29 * 64)
-
-proc useLocation(location: LocationKind, spawnX, spawnY: int,
-                 initial = false) =
-  ensureLocationMap(location)
-  gLocation = location
-  sdvPump()
-  sdvLog(("location " & locationName(location)).cstring)
-  gWorld.map = mapFor(location)
-  # GameLocation.loadObjects only runs from the map constructor, never when a
-  # location is restored from XML (GameLocation.cs:1549-1566). The port mirrors
-  # that with objectsLoaded: a save with a Farm node keeps exactly the litter
-  # it had, and only a brand-new Farm gets the Paths spawn.
-  if location == locationFarm and not gWorld.state.farm.objectsLoaded:
-    gWorld.state.farm.objects = spawnPathsLitter(
-      gWorld.map, gWorld.state.date.season, gWorld.rng)
-    gWorld.state.farm.objectsLoaded = true
-    sdvLog(("farm litter spawned: " &
-            $gWorld.state.farm.objects.len).cstring)
-  let fallback = defaultSpawn(location)
-  let spawn = safeSpawn(gWorld.map, spawnX, spawnY,
-                        fallback.x, fallback.y)
-  gWorld.state.farmer.positionX = float32(spawn.x)
-  gWorld.state.farmer.positionY = float32(spawn.y)
-  if not initial:
-    gWorld.state.farmer.facing = 2
-  let farmLike = location == locationFarm or
-    location == locationFarmHouse
-  let indoor = location == locationFarmHouse or location == locationSeedShop
-  # Release the previous map's texture bank before allocating the new one.
-  # Warping between large seasonal maps otherwise peaks above the 128 MiB
-  # PS3 heap even though the steady-state footprint fits.
-  gView = default(FarmView)
-  gView = loadFarmView(AssetRoot, gWorld.map,
-                       indoor = indoor,
-                       farmer = gWorld.state.farmer,
-                       mapSlotStart = (if farmLike: 2 else: 1),
-                       loadFarmTextures = farmLike,
-                       season = (if indoor: ""
-                                 else: seasonName(gWorld.state.date.season)))
-  if gView.error.len > 0:
-    gError = gView.error
-  uploadTextureBank(gView.bank)
-  releaseTexturePixels(gView.bank)
-  gWorld.notice = ""
-  gStepDistance = 0.0'f32
-  # GameLocation uses a sentinel lastTouchActionLocation. On the first tick
-  # on a tile it evaluates Back.TouchAction once; after leaving the tile it
-  # clears the sentinel and waits for the next tick before evaluating again.
-  gLastTouchTileX = -1
-  gLastTouchTileY = -1
-  gWarpArmed = initial
-  refreshMusic()
-  if not initial:
-    setStatus("Entered " & locationName(location))
-
-proc rebindSeasonalView(initial: bool) =
-  ## B2: recompose the texture bank for the CURRENT season without a warp.
-  ## useLocation already does this on entry; day advance and sleep must do it
-  ## too, otherwise crossing spring->summer shows stale seasonal sheets until
-  ## the next door transition (ps3_main.nim rebind site in useLocation).
-  let farmLike = gLocation == locationFarm or gLocation == locationFarmHouse
-  let indoor = gLocation == locationFarmHouse or gLocation == locationSeedShop
-  # Release the previous bank before allocating the new one so warping between
-  # large seasonal maps never peaks above the 128 MiB PS3 heap.
-  gView = default(FarmView)
-  gView = loadFarmView(AssetRoot, gWorld.map,
-                       indoor = indoor,
-                       farmer = gWorld.state.farmer,
-                       mapSlotStart = (if farmLike: 2 else: 1),
-                       loadFarmTextures = farmLike,
-                       season = (if indoor: ""
-                                 else: seasonName(gWorld.state.date.season)))
-  if gView.error.len > 0:
-    gError = gView.error
-  uploadTextureBank(gView.bank)
-  releaseTexturePixels(gView.bank)
-  refreshMusic()
+proc installLocationHooks() =
+  locationHooks = LocationHooks(
+    setStatus: setStatus,
+    playSfx: playSfx,
+    refreshMusic: refreshMusic,
+    presentView: presentLocationView)
 
 proc saveNow() =
   if gSaveDocument.isNil or gWorld.isNil:
@@ -501,35 +336,6 @@ proc saveNow() =
     setStatus("Saved")
   else:
     setStatus("Save failed")
-
-proc doorAhead(): bool =
-  if gLocation != locationFarmHouse and gLocation != locationFarm:
-    return false
-  let target = frontTile(int(gWorld.state.farmer.positionX),
-                         int(gWorld.state.farmer.positionY),
-                         gWorld.facing)
-  if gLocation == locationFarmHouse:
-    target.x in 2 .. 4 and target.y in 10 .. 11 and
-      gWorld.state.farmer.facing == 2
-  else:
-    target.x in 63 .. 65 and target.y in 14 .. 16 and
-      gWorld.state.farmer.facing == 0
-
-proc beginWarp(target: LocationKind, targetX, targetY: int,
-               sound = sfxNone) =
-  if gFadeDirection != 0 or gPendingWarp.isSome:
-    return
-  gPendingWarp = some(WarpEntry(target: target, targetX: targetX,
-                                targetY: targetY))
-  gFadeDirection = 1
-  gWarpArmed = false
-  playSfx(sound)
-
-proc beginDoorWarp() =
-  if gLocation == locationFarmHouse:
-    beginWarp(locationFarm, 64, 15, sfxDoorOpen)
-  elif gLocation == locationFarm:
-    beginWarp(locationFarmHouse, 3, 11, sfxDoorOpen)
 
 proc showActionNotice(message: string) =
   gWorld.notice = message
@@ -1365,53 +1171,6 @@ proc tryTouchAction() =
     gLastTouchTileX = -1
     gLastTouchTileY = -1
 
-proc switchLocation() =
-  ## Direct debug cycle used by the R2 button. Normal play uses the fade and
-  ## map-warp/action path above.
-  playSfx(sfxToolSwap)
-  gStepDistance = 0.0'f32
-  case gLocation
-  of locationFarm:
-    useLocation(locationFarmHouse, 3 * 64, 11 * 64)
-  of locationFarmHouse:
-    useLocation(locationBusStop, 11 * 64, 23 * 64)
-  of locationBusStop:
-    useLocation(locationTown, 0, 54 * 64)
-  of locationTown:
-    useLocation(locationSeedShop, 6 * 64, 29 * 64)
-  of locationSeedShop:
-    useLocation(locationFarm, 64 * 64, 16 * 64)
-
-proc advanceFade() =
-  if gFadeDirection > 0:
-    gFade = min(255, gFade + FadeStep)
-    if gFade >= 255:
-      if gPendingWarp.isSome:
-        let warp = gPendingWarp.get
-        useLocation(warp.target, warp.targetX * 64, warp.targetY * 64)
-        gPendingWarp = none(WarpEntry)
-      gFadeDirection = -1
-  elif gFadeDirection < 0:
-    gFade = max(0, gFade - FadeStep)
-    if gFade <= 0:
-      gFadeDirection = 0
-
-proc tryMapWarp(input: PlayerInput): bool =
-  if not gWarpArmed or gFadeDirection != 0:
-    return false
-  let found = warps.findWarp(
-    gWarps[gLocation], gWorld.map.width, gWorld.map.height,
-    int(gWorld.state.farmer.positionX), int(gWorld.state.farmer.positionY),
-    input.up, input.down, input.left, input.right,
-    warpLookahead(input))
-  if found.isSome:
-    let target = locationFromName(found.get.targetName)
-    if target.isSome:
-      beginWarp(target.get, found.get.targetX, found.get.targetY,
-                sfxDoorClose)
-      return true
-  false
-
 proc emitIntroQuad(commands: ptr Rsx2dCmd, index: int, quad: IntroQuad) =
   ## One splash quad, same command encoding as emitQuad. The white background
   ## is an opaque fill; the two logo sprites use the alpha-cutout textured kind
@@ -1497,7 +1256,7 @@ proc handlePassOut() =
     # Reuse the normal entry path so FarmHouse's map and texture bank load
     # exactly like a warp. useLocation resets spawn/facing, so reapply the
     # sim's bed-edge result afterwards.
-    useLocation(locationFarmHouse, wakeX, wakeY)
+    useLocation(gWorld, locationFarmHouse, wakeX, wakeY)
     gWorld.state.farmer.positionX = float32(wakeX)
     gWorld.state.farmer.positionY = float32(wakeY)
     gWorld.state.farmer.facing = wakeFacing
@@ -1507,7 +1266,7 @@ proc handlePassOut() =
   # from another map, useLocation already loaded FarmHouse's new-season view.
   if gWorld.state.date.season != previousSeason:
     if fellInFarmHouse:
-      rebindSeasonalView(false)
+      rebindSeasonalView(gWorld, false)
   else:
     refreshMusic()
   # Vanilla's pass-out is not a sleep, so do not open the shipping summary
@@ -1581,7 +1340,7 @@ proc performSleep() =
     # warp. Indoors (this is always FarmHouse here) has no seasonal sheet,
     # so only the outdoor locations need the rebind.
     if gWorld.state.date.season != previousSeason:
-      rebindSeasonalView(false)
+      rebindSeasonalView(gWorld, false)
     else:
       refreshMusic()
     openShippingModal()
@@ -1881,7 +1640,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     if gWorld.state.date.season != previousSeason and
        (gLocation == locationFarm or gLocation == locationBusStop or
         gLocation == locationTown):
-      rebindSeasonalView(false)
+      rebindSeasonalView(gWorld, false)
     else:
       refreshMusic()
 
@@ -1911,7 +1670,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     gDialogueNpcIndex = -1
     if tryMapAction():
       discard
-    elif doorAhead():
+    elif doorAhead(gWorld):
       beginDoorWarp()
     elif gLocation == locationFarmHouse and gWorld.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue
@@ -1972,12 +1731,13 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     gWarpArmed = true
   if gWarpArmed:
     tryTouchAction()
-    discard tryMapWarp(PlayerInput(up: up, down: down, left: left,
-                                   right: right, running: gAutoRun))
+    discard tryMapWarp(gWorld, PlayerInput(up: up, down: down, left: left,
+                                          right: right, running: gAutoRun))
 
 proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
   try:
     sdvLog("sdv_init begin")
+    installLocationHooks()
     if width > 0 and height > 0:
       gScreenWidth = int(width)
       gScreenHeight = int(height)
@@ -2230,7 +1990,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gWorld.state.farmer.facing = 0
     if debugTownPierre:
       gClock.timeOfDay = 900
-    useLocation(startLocation, finalX, finalY, initial = true)
+    useLocation(gWorld, startLocation, finalX, finalY, initial = true)
     sdvLog("view built")
     if gIntroActive:
       # The intro owns the first frames; load its atlas into the spare slot and
@@ -2310,10 +2070,10 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     gVolumeHudTicks = 180
     return
   if gFadeDirection != 0:
-    advanceFade()
+    advanceFade(gWorld)
     return
   if warp != 0:
-    switchLocation()
+    switchLocation(gWorld)
     advanceClockAndTickNpcs()
     return
   tick(up != 0, down != 0, left != 0, right != 0, use != 0,
