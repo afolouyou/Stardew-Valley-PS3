@@ -26,6 +26,7 @@ CONTENT_ID="${CONTENT_ID:-UP0001-SDVPS3000_00-0000000000000000}"
 TITLE_ID="${TITLE_ID:-SDVPS3000}"
 TITLE="${TITLE:-Stardew Valley}"
 APP_VER="${APP_VER:-01.00}"
+ART_DIR="${ART_DIR:-$ROOT/build/pkg-art}"
 
 ELF="$BUILD/sdv.stripped.elf"
 ASSETS="$RUN/assets"
@@ -87,6 +88,20 @@ EOF
 "$SFO" --fromxml "$SFO_XML" "$STAGE/PARAM.SFO" >/dev/null
 
 [[ -f "$ICON" ]] && cp "$ICON" "$STAGE/ICON0.PNG"
+
+# --- XMB artwork ------------------------------------------------------------
+# ICON0/PIC1/SND0 come from tools/make_pkg_art.sh when it has been run; the
+# stock PSL1GHT icon is the fallback so the package always shows something.
+for art in ICON0.PNG PIC1.PNG SND0.AT3; do
+  if [[ -f "$ART_DIR/$art" ]]; then
+    cp "$ART_DIR/$art" "$STAGE/$art"
+  fi
+done
+if [[ -f "$ART_DIR/ICON0.PNG" ]]; then
+  echo "package_pkg: XMB artwork from $ART_DIR"
+else
+  echo "package_pkg: no $ART_DIR/ICON0.PNG; using the stock PSL1GHT icon" >&2
+fi
 
 # --- Assets (hardlink when possible; pkg copies the bytes anyway) ----------
 cp -al "$ASSETS" "$STAGE/USRDIR/assets" 2>/dev/null \

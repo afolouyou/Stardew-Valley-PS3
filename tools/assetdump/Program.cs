@@ -607,6 +607,10 @@ internal static class Program
         textureNames.Add("TileSheets/furniture");
         textureNames.Add("TileSheets/craftables");
         textureNames.Add("LooseSprites/Cursors");
+        // XMB artwork: the wooden wordmark and the day background used by the
+        // character/title screens (LooseSprites/logo, LooseSprites/daybg).
+        textureNames.Add("LooseSprites/logo");
+        textureNames.Add("LooseSprites/daybg");
         // TitleMenu loads this for the ConcernedApe splash and the title
         // buttons (TitleMenu.cs:256). The runtime only binds the cropped intro
         // atlas; the full sheet is dumped for later title-menu work.

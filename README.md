@@ -137,6 +137,14 @@ and `USRDIR/{EBOOT.BIN,assets}`. The title id and content id are overridable
 with `TITLE_ID` / `CONTENT_ID`; the defaults are `SDVPS3000` and
 `UP0001-SDVPS3000_00-0000000000000000`.
 
+XMB artwork lives in `build/pkg-art` (`ICON0.PNG`, `PIC1.PNG`, `SND0.AT3`).
+`tools/make_pkg_art.sh` regenerates it from local data: the farm render comes
+from `build/farm_preview`, the wordmark from
+`assets/textures/LooseSprites_logo.rgba`, and the spring theme is encoded to
+ATRAC3 with an `ATRACDENC` binary (`atracdenc -e atrac3 --container riff`).
+`package_pkg.sh` copies the three files when they exist and otherwise falls
+back to the stock PSL1GHT icon.
+
 The package also bundles `USRDIR/save_default.xml` from `build/ps3/run/save.xml`.
 On first launch `sdv_init` copies it to `save.xml` only when the console has no
 save yet, so a fresh install boots instead of exiting and a package update never
