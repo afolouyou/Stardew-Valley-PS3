@@ -4,12 +4,12 @@
 
 import std/[options, sets, strformat, strutils, tables]
 import stardew_ps3/fileio
-import stardew_ps3/host/locations
+import stardew_ps3/host/[clock, dialogue, locations]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
 import stardew_ps3/render/[hud_view, intro_view, menu_view, scene, texture, uv]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, fatigue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, ux_hints, ux_machine]
@@ -68,7 +68,6 @@ var
   # (LocationWeather.cs:158-170) without changing any other behavior.
   gFestivals: seq[FestivalInfo]
   gPassiveFestivals: Table[string, PassiveFestivalInfo]
-  gClock: GameClock
   ## Init failure stage for hardware diagnosis: 1 = save unreadable,
   ## 2 = asset/view error, 3 = exception. main.c paints the failure colour.
   gErrorStage = 0
@@ -108,24 +107,6 @@ var
   # instead of extending the gShopOpen boolean pattern that cannot scale to
   # store/dialogue/inventory/pause at once. gDialogueNpcIndex is -1 whenever no
   # conversation is in flight; the tick() early-return below owns routing.
-  gDialogueNpcIndex = -1
-  # Modal DialogueBox state (Wave 2 social core). Vanilla types text one
-  # character per ~30 ms and advances pages on Cross (Menus/DialogueBox.cs
-  # characterDelay / numberOfCharactersDisplayed); we approximate with a
-  # frame-counted reveal driven off the same 60 Hz fixed step so typing speed
-  # is framerate-independent. The resolved line lives here until the box closes,
-  # at which point it resets to "" and gDialogueNpcIndex returns to -1.
-  gDialogueCharsShown = 0
-  gDialogueTypingTicks = 0
-  # The decorated line split into '#' pages (Dialogue.cs:597), then wrapped and
-  # subdivided so no page overflows the box. Each page is a list of pre-wrapped
-  # lines; gDialoguePageLines is the page being revealed and gDialoguePageChars
-  # its flat length (each newline counts as one character). tickDialogueInput
-  # advances gDialoguePageIndex on Cross until the last page dismisses the box.
-  gDialoguePages: seq[seq[string]] = @[]
-  gDialoguePageIndex = 0
-  gDialoguePageLines: seq[string] = @[]
-  gDialoguePageChars = 0
   gShopQuantity = 1
   # Wave 4 crafting menu. gCraftRecipes mirrors CraftingPage.GetRecipesToDisplay
   # (known recipes in Data/CraftingRecipes order); gCraftReady caches the
@@ -161,16 +142,6 @@ var
   ## intro finished and the crash is in the world draw; no blue means the app
   ## died on the intro-to-world transition. Remove once hardware boot is fixed.
   gStageFillTicks = 0
-  # Bed sleep confirmation. Vanilla turns the FarmHouse bed action into a
-  # Yes/No QuestionDialogue (GameLocation.cs:3786) and only Sleep_Yes reaches
-  # startSleep (:12380). The pure choice/routing lives in ui/sleep_prompt; this
-  # pair only tracks whether the prompt owns the pad and which answer is lit.
-  gSleepConfirmOpen = false
-  gSleepChoice = sleepYes
-  # Previous D-pad state for the sleep prompt. Navigation is press-driven, so
-  # a held direction flips Yes/No once instead of every 60 Hz frame.
-  gSleepNavUpPrev = false
-  gSleepNavDownPrev = false
   # Machine interaction session. The pure ux_machine flow owns the mode,
   # pending confirmation and notice lifetime; ps3_main only tracks which
   # placed machine is currently faced and caches the line to draw.
@@ -178,17 +149,6 @@ var
   gMachineFocus = -1
   gMachineRules: MachineRuleSet
   gMachinePrompt = ""
-  # Re-entrancy guard for the synchronous collapse hand-off. FarmWorld.passedOut
-  # is the once-per-day latch (cleared by the next advanceToNextDay); this bool
-  # only stops the same frame from starting a second pass-out while the first
-  # one is still running.
-  gPassOutHandling = false
-  # Overnight shipping report. beginNextDay already sold the bin and credited
-  # the money (Game1.cs:8050-8078); this modal is informational only and is
-  # cleared when the player closes it (Game1.cs:9112-9122). Pages are cached on
-  # open so the draw path never rebuilds the row list per frame.
-  gShippingOpen: ShippingSummaryState
-  gShippingPages: seq[seq[ShippingRow]] = @[]
   # Vanilla clock HUD cache (DayTimeMoneyBox). The face, date, time, money dial
   # and season/weather icons are static between clock ticks / day rollovers /
   # purchases / season changes, so the command list is rebuilt only when one of
@@ -349,129 +309,6 @@ proc showActionNotice(message: string) =
 # talkToNpc below applies it and then opens the modal, so a repeat conversation
 # the same day still shows the line but awards no extra points.
 
-proc openDialogueLine(line: string): bool
-
-proc talkToNpc(index: int) =
-  ## Grant the daily first-talk friendship bonus and open the speech modal for
-  ## the villager at spawn index `index`. The grant fires only once per day
-  ## (sim/dialogue.conversationFriendship); a later conversation the same day
-  ## reopens the dialogue and repeats the line without extra points.
-  if int(gNpcHandle) == -1:
-    return
-  # Dialogue/friendship/schedule data is keyed by the internal Data/Characters
-  # name ("Penny"). displayName is a localized UI token, so it must never be a
-  # lookup key; resolve it separately only for the visible notice/header.
-  let internalName = npcInternalName(gNpcHandle, index)
-  if internalName.len == 0:
-    return
-  var displayName = npcName(gNpcHandle, index)
-  if displayName.len == 0:
-    displayName = internalName
-  playSfx(sfxSelect)
-  # Table[string, T] stores values, so getOrDefault returns an immutable
-  # snapshot. conversationFriendship returns a fresh state (granted or not) and
-  # we assign it back once, covering both the lazy-create path (Game1.cs:7349-7351)
-  # and the point-grant update.
-  let old = gWorld.state.friendships.getOrDefault(internalName)
-  let updated = conversationFriendship(old)
-  gWorld.state.friendships[internalName] = updated
-  # Build the display context before choosing the source row: festival rows
-  # bypass resolveLine, but still need the same gender/token/code pass
-  # (decorateLine) so neither path leaks a raw %token or mood code.
-  let ctx = DialogueContext(
-    playerName: gWorld.state.farmer.name,
-    farmName: gWorld.state.farmer.farmName,
-    female: gWorld.state.farmer.female,
-    timeOfDay: gClock.timeOfDay,
-    locationName: locationName(gLocation),
-    tileX: npcTileX(gNpcHandle, index),
-    tileY: npcTileY(gNpcHandle, index),
-    hearts: clamp(updated.points div 250, 0, 10),
-    # Game1.stats.DaysPlayed, read from the save: the counter is 0 on Spring 1
-    # (Game1.cs:7796) and CreateDaySaveRandom consumes it as stored
-    # (NPC.cs:3613). Re-deriving from the calendar would seed one day ahead.
-    daysPlayed: uint32(gWorld.state.daysPlayed),
-    # season/year drive the tryToRetrieveDialogue ladder in sim/dialogue
-    # (NPC.cs:3881-3884, 4038-4075): the season-prefixed pass runs first,
-    # then the bare pass. getSeasonKey stringifies lowercase (Utility.cs:
-    # 1676-1686), which is exactly what seasonName returns.
-    season: seasonName(gWorld.state.date.season),
-    year: gWorld.state.date.year,
-    # Rainy override (NPC.cs:3868-3880): the resolver rolls NextBool with the
-    # same day-seeded RNG, so only isRaining needs threading here; internalName
-    # lets it look up this villager in the flat rainy table and apply the
-    # Krobus-on-Friday exclusion.
-    npcName: internalName,
-    rainy: gWorld.state.isRaining,
-    uniqueIDForThisGame: gSaveDocument.summary.uniqueIDForThisGame)
-  # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
-  # dumped payload carries a row for this villager, serve it through the same
-  # modal instead of the ordinary daily line. This closes step 1 of
-  # loadCurrentDialogue's deferred special-context branch without pretending
-  # the event engine exists -- vanilla pulls these rows from Data/Festivals/<id>
-  # via TryGetFestivalDialogueForYear(actor.Name [+ _roommate|_spouse]) with a
-  # modular year-suffix walk (Event.cs:4401-4443); festivalLineFor reproduces
-  # both. Unlike the weather gate, which forecasts TOMORROW (LocationWeather.cs:
-  # 158-160), conversation happens during the live festival, so we look up
-  # today's date. The friendship grant above still fires exactly like vanilla,
-  # which awards points normally on festival days; only the text changes.
-  # None-result falls straight through to the daily resolver untouched.
-  var festivalLine = none(string)
-  let todayFest = festivalOn(gFestivals, gWorld.state.date)
-  if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
-    festivalLine = festivalLineFor(todayFest.get, internalName,
-                                   gWorld.state.date.year, false)
-  if festivalLine.isSome:
-    if openDialogueLine(decorateLine(festivalLine.get, ctx)):
-      gDialogueNpcIndex = index
-    else:
-      showActionNotice("Spoke with " & displayName)
-    return
-  # Resolve today's line through sim/dialogue so the modal shows real text
-  # instead of a bare greeting notice. Falls back to the notice when the table
-  # has no entry for this NPC or resolveLine returns none, preserving the
-  # pre-modal behavior for NPCs whose dialogue has not been authored yet.
-  let resolved = resolveLine(gDialogues.getOrDefault(internalName), ctx,
-                             gWorld.state.date.day, gRainyLines)
-  if resolved.isSome and openDialogueLine(resolved.get):
-    gDialogueNpcIndex = index
-  else:
-    showActionNotice("Spoke with " & displayName)
-
-proc makeWeatherContext(): WeatherContext =
-  ## Everything sim/weather's evaluator needs from the live world. daysPlayed
-  ## comes straight from the save: Game1.stats.DaysPlayed is persisted in
-  ## <stats> and drives CreateRandomSeed exactly as stored (Game1.cs:7857) —
-  ## no date re-derivation, which would be off by one against the 0-based
-  ## counter.
-  WeatherContext(
-    date: gWorld.state.date,
-    daysPlayed: uint32(gWorld.state.daysPlayed),
-    stepsTaken: gWorld.state.farmer.stepsTaken,
-    uniqueIdForThisGame: gSaveDocument.summary.uniqueIDForThisGame,
-    # Green rain belongs to its own event system (Wave 3+); disabled today so
-    # IS_GREEN_RAIN_DAY never fires, matching a world where the calendar
-    # feature has not unlocked yet.
-    greenRainEnabled: false)
-
-proc installWeatherReroll() =
-  ## Wire the world's weatherReroll hook to sim/weather's pure evaluator once
-  ## the world exists. The hook runs inside FarmWorld.advanceToNextDay on the
-  ## freshly seeded morning stream, so the forecast roll consumes the same
-  ## shared Game1.random that Farm.DayUpdate's litter draws continue from
-  ## (UpdateWeatherForNewDay passes `random` straight into
-  ## UpdateDailyWeather, Game1.cs:8851). Pre-dump installs leave the hook nil
-  ## and keep the anchor-only roll.
-  if gLocationContexts.len == 0:
-    return
-  gWorld.weatherReroll = proc(rng: var CompatRandom): string =
-    # The two optional tables drive the pre-ladder short-circuits
-    # (LocationWeather.cs:158-170): an active festival tomorrow forces
-    # "Festival", an active passive festival forces "Sun", and only then does
-    # the declarative condition ladder run. Empty tables disable both gates,
-    # which is why pre-dump installs still get correct early-game skies.
-    rollForecastRng(gLocationContexts, "Default", makeWeatherContext(),
-                    rng, gFestivals, gPassiveFestivals)
 
 #
 # Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
@@ -894,48 +731,6 @@ proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
       objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
                                      height: objects.height)))
 
-const
-  DialogueTypingFramesPerChar = 2 ## ~33 ms per glyph at 60 Hz, close to
-                                  ## Menus/DialogueBox.cs characterDelay.
-  DialoguePanelW = 760
-  DialoguePanelMinH = 180
-  DialoguePanelMaxH = 360
-  DialoguePanelBottom = 40
-  DialoguePadX = 28
-  DialogueLineH = 34
-  DialogueHeaderH = 40
-  DialogueHintH = 44
-  DialogueInnerW = DialoguePanelW - DialoguePadX * 2
-  ## A paginated page may use at most the lines that fit in the tallest box.
-  ## (360 - 40 header - 44 hint) / 34 = 8 lines.
-  DialogueMaxLines =
-    (DialoguePanelMaxH - DialogueHeaderH - DialogueHintH) div DialogueLineH
-
-proc dialogueMeasure(s: string): int =
-  ## Font width for dialogue text at scale 2, injected into ui/dialogue.wrapText
-  ## so the pure wrapper stays free of the ps3_rsx2d_ui ABI. A plain proc (no
-  ## captures) so passing it does not allocate a closure per frame.
-  int(uiTextWidth(s.cstring, cint(2)))
-
-proc openDialogueLine(line: string): bool =
-  ## Populate the modal from a decorated display line. The line is split into
-  ## '#' pages (Dialogue.cs:597), then each page is wrapped and subdivided so
-  ## it fits the box; a long page becomes several Cross-advanced pages instead
-  ## of overflowing. Returns false when there is nothing to show, letting the
-  ## caller fall back to the HUD notice rather than opening an empty box.
-  gDialoguePages = paginatePages(splitPages(line), DialogueInnerW,
-                                 DialogueMaxLines, dialogueMeasure)
-  gDialoguePageIndex = 0
-  gDialogueCharsShown = 0
-  gDialogueTypingTicks = 0
-  if gDialoguePages.len == 0:
-    gDialoguePageLines = @[]
-    gDialoguePageChars = 0
-    return false
-  gDialoguePageLines = gDialoguePages[0]
-  gDialoguePageChars = pageLength(gDialoguePageLines)
-  true
-
 proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   ## Modal NPC speech box. No portrait atlas yet (Wave 2 social core ships text
   ## only), so the header carries the speaker name where vanilla draws a face.
@@ -1088,39 +883,6 @@ proc drawShippingSummary(commands: ptr Rsx2dCmd, count,
                     py + panelH - cint(34), pageText.cstring, cint(1),
                     0xFFB0A898'u32)
 
-proc tickDialogueInput(use: bool) =
-  ## Drives the typewriter reveal, page advance and dismissal. Called from
-  ## tick() whenever gDialogueNpcIndex >= 0; owns the pad exclusively while a
-  ## conversation is open so movement/tool-use never leak through underneath.
-  inc gDialogueTypingTicks
-  if gDialogueTypingTicks >= DialogueTypingFramesPerChar:
-    gDialogueTypingTicks = 0
-    if gDialogueCharsShown < gDialoguePageChars:
-      inc gDialogueCharsShown
-  if use:
-    if gDialogueCharsShown < gDialoguePageChars:
-      # Fast-forward: dump the rest immediately, mirroring vanilla's behaviour
-      # where pressing the action button during typing reveals the full page.
-      gDialogueCharsShown = gDialoguePageChars
-    elif gDialoguePageIndex + 1 < gDialoguePages.len:
-      # Advance to the next page, retyping it from the top.
-      inc gDialoguePageIndex
-      gDialoguePageLines = gDialoguePages[gDialoguePageIndex]
-      gDialoguePageChars = pageLength(gDialoguePageLines)
-      gDialogueCharsShown = 0
-      gDialogueTypingTicks = 0
-      playSfx(sfxSelect)
-    else:
-      # Last page: dismiss and reset so the next talk re-resolves a fresh line.
-      gDialoguePageLines = @[]
-      gDialoguePageChars = 0
-      gDialogueCharsShown = 0
-      gDialogueTypingTicks = 0
-      gDialoguePages = @[]
-      gDialoguePageIndex = 0
-      gDialogueNpcIndex = -1
-      playSfx(sfxSelect)
-
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -1202,8 +964,6 @@ proc emitIntroQuad(commands: ptr Rsx2dCmd, index: int, quad: IntroQuad) =
     command.v1 = mapped.v1
   table[index] = command
 
-proc seasonTitle(date: GameDate): string
-
 proc npcTilePassable(tx, ty: int): bool =
   ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
   ## isPositionImpassableForNPCSchedule (PathFindController.cs:513-536)
@@ -1226,124 +986,6 @@ proc npcTerrainBonus(tx, ty: int): int =
   ## getPreferenceValueForTerrainType for the live map
   ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
   gWorld.map.scheduleTerrainBonus(tx, ty)
-
-proc shouldTimePass(): bool =
-  ## Port of Game1.shouldTimePass (Game1.cs:9277-9310), reduced to the modal
-  ## menus the port actually opens. Any open clickable menu freezes the clock;
-  ## a DialogueBox is an activeClickableMenu in vanilla (Game1.cs:9539), so the
-  ## conversation, shop, crafting page, bed prompt and shipping report all
-  ## pause time and NPCs.
-  not gShopOpen and not gCraftOpen and not gGameMenu.open and
-    gDialogueNpcIndex < 0 and not gSleepConfirmOpen and
-    not gShippingOpen.open and not machineUxBlocksTime(gMachineUx)
-
-proc handlePassOut() =
-  ## One collapse hand-off. The sim owns the day pass, fee and bed-edge spot;
-  ## ps3_main owns the location switch and the view/clock/save follow-up. Only
-  ## called from advanceClockAndTickNpcs, after shouldTimePass and the menu
-  ## gates have already excluded modal frames.
-  let fellLocation = locationName(gLocation)
-  let fellInFarmHouse = gLocation == locationFarmHouse
-  let previousSeason = gWorld.state.date.season
-  # Pass the collapse clock so the sim can run CalculateMinutesUntilMorning
-  # (2600 -> 400) through the overnight machine pass before the day update.
-  if not gWorld.passOut(fellLocation, gClock.timeOfDay):
-    return
-  let wakeX = int(gWorld.state.farmer.positionX)
-  let wakeY = int(gWorld.state.farmer.positionY)
-  let wakeFacing = gWorld.state.farmer.facing
-  if not fellInFarmHouse:
-    # Reuse the normal entry path so FarmHouse's map and texture bank load
-    # exactly like a warp. useLocation resets spawn/facing, so reapply the
-    # sim's bed-edge result afterwards.
-    useLocation(gWorld, locationFarmHouse, wakeX, wakeY)
-    gWorld.state.farmer.positionX = float32(wakeX)
-    gWorld.state.farmer.positionY = float32(wakeY)
-    gWorld.state.farmer.facing = wakeFacing
-  gClock.resetForNewDay()
-  saveNow()
-  # Same seasonal rebind treatment as performSleep. When the collapse came
-  # from another map, useLocation already loaded FarmHouse's new-season view.
-  if gWorld.state.date.season != previousSeason:
-    if fellInFarmHouse:
-      rebindSeasonalView(gWorld, false)
-  else:
-    refreshMusic()
-  # Vanilla's pass-out is not a sleep, so do not open the shipping summary
-  # here even though the day advance produced one.
-  setStatus("You passed out...")
-
-proc advanceClockAndTickNpcs() =
-  ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
-  ## runs Character.MovePosition every frame and pulls schedule entries on
-  ## ten-minute boundaries (Game1.cs:5882-6023); the port mirrors both here.
-  ## advanceWorldClock owns the clock step and dispatches exactly one
-  ## fireTenMinuteTick (and therefore one machine passTimeForObjects step) per
-  ## ten-minute boundary; do not call the machine tick again here.
-  ## NpcHandle is a distinct int, so equality goes through its underlying value
-  ## rather than lifting == onto the nominal type.
-  if not shouldTimePass():
-    # An open menu freezes the clock and the villagers exactly like vanilla:
-    # Game1.cs:6052 gates the time step on shouldTimePass, and
-    # GameLocation.cs:4350-4354 skips NPC update when it returns false.
-    return
-  let steps = gWorld.advanceWorldClock(gClock, FixedStepSeconds)
-  # Game1.cs:6452's collapse check runs once, after the clock step, and only
-  # while no menu/fade/warp owns the frame. passedOut is the once-per-day
-  # latch (cleared by the next advanceToNextDay); the bool covers re-entry
-  # during the synchronous hand-off.
-  if not gPassOutHandling and not gWorld.passedOut and
-     gFadeDirection == 0 and gPendingWarp.isNone and
-     passOutDue(gWorld.state.farmer.stamina, gClock.timeOfDay):
-    gPassOutHandling = true
-    try:
-      handlePassOut()
-    finally:
-      gPassOutHandling = false
-    return
-  if int(gNpcHandle) != -1:
-    # Per-frame pixel walk (PathFindController.cs:163 -> Character.cs:822+):
-    # speed 2 px per fixed step at 60 Hz reproduces vanilla's 840 px per
-    # ten-minute step exactly. Runs every tick, not only on ten-minute
-    # boundaries.
-    npcWalkFrame(gNpcHandle)
-  if steps > 0 and int(gNpcHandle) != -1:
-    discard npcUpdateAll(gNpcHandle, npcTilePassable, gClock.timeOfDay,
-                         npcTerrainBonus)
-
-const ShippingRowsPerPage = 10
-
-proc openShippingModal() =
-  ## Push the overnight report over the new day, but only when the sleep path
-  ## actually produced lines. The money is already in the wallet at this point;
-  ## this only builds the display rows (Game1.cs:9112-9122).
-  if openShippingSummary(gShippingOpen, gWorld.state.shippingSummary):
-    gShippingPages = paginateShipping(
-      shippingRows(gWorld.state.shippingSummary), ShippingRowsPerPage)
-  else:
-    gShippingPages = @[]
-
-proc performSleep() =
-  ## The pre-existing sleep path, extracted so the prompt's Yes answer can call
-  ## it after closing. No behavior change: advance the day, reset the clock,
-  ## save, and rebind seasonal art when the season rolled over.
-  let previousSeason = gWorld.state.date.season
-  # The sleep time is the moment the player went to bed; the sim turns it into
-  # CalculateMinutesUntilMorning for the overnight machine pass.
-  if gWorld.sleep(gClock.timeOfDay):
-    gClock.resetForNewDay()
-    saveNow()
-    setStatus("Slept - " & seasonTitle(gWorld.state.date))
-    # B2: sleeping across a season boundary must recompose the texture bank
-    # for the new season before the player walks outside; otherwise Farm,
-    # Bus Stop and Town keep showing the old season's sheets until the next
-    # warp. Indoors (this is always FarmHouse here) has no seasonal sheet,
-    # so only the outdoor locations need the rebind.
-    if gWorld.state.date.season != previousSeason:
-      rebindSeasonalView(gWorld, false)
-    else:
-      refreshMusic()
-    openShippingModal()
 
 proc hydrateMachineHeld(index: int) =
   ## The sim's outputItem() intentionally carries only the local item id
@@ -1942,6 +1584,22 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # Day updates always run against the Farm location, even when the player
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
     gWorld.farmMap = gFarmMap
+    # Host clock layer: hand it the live world and the loaded data tables, and
+    # wire the glue that stays in this file (save, music, status, the menus the
+    # clock does not own). installWeatherReroll below uses clockEnv.
+    clockEnv.world = gWorld
+    clockEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
+    clockEnv.festivals = gFestivals
+    clockEnv.passiveFestivals = gPassiveFestivals
+    clockEnv.locationContexts = gLocationContexts
+    clockEnv.npcTilePassable = npcTilePassable
+    clockEnv.npcTerrainBonus = npcTerrainBonus
+    clockHooks.saveNow = proc() = saveNow()
+    clockHooks.refreshMusic = proc() = refreshMusic()
+    clockHooks.setStatus = proc(message: string) = setStatus(message)
+    clockHooks.otherModalsOpen = proc(): bool =
+      gShopOpen or gCraftOpen or gGameMenu.open or
+        machineUxBlocksTime(gMachineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.
@@ -1970,6 +1628,16 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       AssetRoot & "/data/characters.json",
       ord(gWorld.state.date.season))
     sdvLog(("npcs spawned: " & $npcLive).cstring)
+    # Host dialogue layer and the clock's NPC handle (created above).
+    clockEnv.npcHandle = gNpcHandle
+    dialogueEnv.world = gWorld
+    dialogueEnv.npcHandle = gNpcHandle
+    dialogueEnv.dialogues = gDialogues
+    dialogueEnv.rainyLines = gRainyLines
+    dialogueEnv.festivals = gFestivals
+    dialogueEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
+    dialogueHooks.playSfx = proc(sfx: Sfx) = playSfx(sfx)
+    dialogueHooks.notice = proc(message: string) = showActionNotice(message)
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the
     # module-global gNpcHandle at call time rather than capturing a snapshot,
@@ -2085,15 +1753,6 @@ proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
   ## confirmation; Start no longer quits directly.
   (if gExitRequested: 1 else: 0)
-
-proc seasonTitle(date: GameDate): string =
-  let season =
-    case date.season
-    of Spring: "Spring"
-    of Summer: "Summer"
-    of Fall: "Fall"
-    of Winter: "Winter"
-  season & " " & $date.day & ", Year " & $date.year
 
 proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
