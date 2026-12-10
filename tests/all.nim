@@ -6020,6 +6020,40 @@ suite "shop page state and rules":
     check buyQuantity(recipe, 49, initInventory(0), smAll) == 0
     check buyQuantity(recipe, 50, initInventory(0), smAll) == 1
 
+  test "the held flow ignores backpack space and clamps by hand room":
+    # A full bag does not block a hand purchase (ShopMenu.cs:1352-1353).
+    var emptyHand = none(ItemStack)
+    check buyQuantityHeld(entry, 10_000, smFive, emptyHand) == 5
+    check buyQuantityHeld(entry, 10_000, smAll, emptyHand) == 10 # stock cap
+    var nearlyFull = some(initItemStack("Object", "24", stack = 997))
+    check buyQuantityHeld(entry, 10_000, smFive, nearlyFull) == 2
+    var otherItem = some(initItemStack("Object", "999", stack = 1))
+    check buyQuantityHeld(entry, 10_000, smFive, otherItem) == 0
+    var rich = entry
+    rich.price = 1
+    let infinite = StockEntry(entryId: "x", item: parsnip, price: 1,
+                              stock: HighValueStock)
+    check buyQuantityHeld(infinite, 1_000_000, smAll, emptyHand) == 999
+    var recipe = entry
+    recipe.isRecipe = true
+    check buyQuantityHeld(recipe, 10_000, smAll, emptyHand) == 1
+
+  test "mergeHeld absorbs matching stacks and reports leftovers":
+    var state = ShopPageState()
+    check state.mergeHeld(initItemStack("Object", "24", stack = 3)).isNone
+    check state.held.get.stack == 3
+    check state.mergeHeld(initItemStack("Object", "24", stack = 4)).isNone
+    check state.held.get.stack == 7
+    let different = initItemStack("Object", "999", stack = 1)
+    let leftover = state.mergeHeld(different)
+    check leftover.isSome and leftover.get.stack == 1
+    check state.held.get.stack == 7
+    var full = ShopPageState(held: some(initItemStack("Object", "24",
+                                                      stack = 998)))
+    let overflow = full.mergeHeld(initItemStack("Object", "24", stack = 5))
+    check overflow.isSome and overflow.get.stack == 4
+    check full.held.get.stack == MaxItemStack
+
   test "sellable units read the focused stack":
     var inv = initInventory(36)
     inv.slots[3] = some(initItemStack("Object", "24", stack = 7))

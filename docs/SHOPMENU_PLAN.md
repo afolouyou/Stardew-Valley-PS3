@@ -359,16 +359,17 @@ Semântica exigida pela UI (e já implementada no sim):
 - `purchase()` antigo (depósito direto) fica só para o overlay legado até a
   4a-3 removê-lo.
 
-Dois pontos abertos com a Arquitetura B:
+Fechados com a Arquitetura B (09/Dez), já implementados na UI:
 
-1. **Espaço**: `buyQuantity` clampa pelo espaço do inventário, o que vale para
-   o caminho de depósito mas não para a mão. Proposta: `buyQuantityHeld(entry,
-   money, modifier)` sem clamp de espaço; o sim não exige espaço em
-   `purchaseToHand`.
-2. **Merge na mão**: comprar o mesmo item com a mão ocupada soma no held
-   (`ShopMenu.cs:1431-1458`). Como o sim não conhece a mão, a UI ganha
-   `mergeHeld(state, item): Option[ItemStack]` (devolve o que não coube); o
-   host só deposita/recusa depois do merge.
+1. **Espaço**: `buyQuantityHeld(entry, money, modifier, held)` substitui o
+   clamp de mochila pelo espaço da mão (`heldRoomFor`). Mão vazia aceita um
+   stack; item diferente na mão devolve 0; receita só checa dinheiro/estoque.
+   O sim confirmou que `purchaseToHand` não exige espaço no inventário.
+2. **Merge na mão**: `mergeHeld(state, item): Option[ItemStack]` devolve o que
+   não coube. O clamp acontece **antes da cobrança**, como em
+   `ShopMenu.cs:1431-1452`: compra-se só o que cabe na mão, sem comprar N para
+   derramar o excedente. Item diferente nunca substitui o held; o host
+   deposita/recusa o leftover.
 
 Outras combinações:
 

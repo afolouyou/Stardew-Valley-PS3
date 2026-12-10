@@ -137,6 +137,43 @@ proc buyQuantity*(entry: StockEntry, money: int64, inventory: Inventory,
     return buyQuantity(entry, money, MaxItemStack, modifier)
   buyQuantity(entry, money, inventorySpaceFor(inventory, entry.item), modifier)
 
+proc heldRoomFor*(entry: StockEntry, held: Option[ItemStack]): int =
+  ## How many units of `entry` still fit in the hand before charging. Vanilla
+  ## clamps stockToBuy by (held.maximumStackSize - held.Stack) / item.Stack
+  ## before charging (ShopMenu.cs:1431-1452), so a purchase never overflows the
+  ## held stack and gets dumped afterwards. An empty hand takes a full stack; a
+  ## different item in hand takes nothing.
+  if entry.isRecipe:
+    return 1 # recipes never reach the hand; the host ignores held
+  let perUnit = max(1, entry.item.stack)
+  if held.isNone:
+    return entry.maximumStackSize() div perUnit
+  if not sameItem(held.get, entry.item):
+    return 0
+  max(0, (entry.maximumStackSize() - held.get.stack) div perUnit)
+
+proc buyQuantityHeld*(entry: StockEntry, money: int64,
+                      modifier: ShopModifier,
+                      held: Option[ItemStack]): int =
+  ## Same clamp as buyQuantity, but by held-stack room instead of backpack
+  ## space: the 1.6 flow puts the purchase in the hand, so a full bag is not a
+  ## refusal (ShopMenu.cs:1352-1353). Recipes only need money/stock.
+  if entry.stock <= 0:
+    return 0
+  if entry.isRecipe:
+    return buyQuantity(entry, money, MaxItemStack, modifier)
+  let perUnit = max(1, entry.item.stack)
+  let stackCap = entry.maximumStackSize() div perUnit
+  let stockCap =
+    if entry.stock == HighValueStock: stackCap
+    else: entry.stock
+  let afford =
+    if entry.price <= 0: stackCap
+    else: int(money div int64(entry.price))
+  let room = heldRoomFor(entry, held)
+  let wanted = min(modifier.ord, min(stackCap, min(stockCap, afford)))
+  max(0, min(wanted, room))
+
 proc sellableUnits*(inventory: Inventory, slot: int): int =
   ## Units a Cross press would sell from `slot` (whole stack), 0 for empty.
   if slot < 0 or slot >= inventory.slots.len: return 0
@@ -286,6 +323,35 @@ proc holdFromPurchase*(state: var ShopPageState, item: ItemStack): bool =
   if state.held.isSome or item.stack <= 0: return false
   state.held = some(item)
   true
+
+proc mergeHeld*(state: var ShopPageState, item: ItemStack): Option[ItemStack] =
+  ## Puts a purchased stack in the hand, merging into the held stack when the
+  ## item matches (ShopMenu.cs:1431-1458). Returns the leftover that did not
+  ## fit, so the host can deposit or refuse it; None means the hand absorbed
+  ## everything. A different held item is never replaced.
+  if item.stack <= 0:
+    return none(ItemStack)
+  if state.held.isNone:
+    if item.stack <= MaxItemStack:
+      state.held = some(item)
+      return none(ItemStack)
+    var held = item
+    held.stack = MaxItemStack
+    state.held = some(held)
+    var rest = item
+    rest.stack = item.stack - MaxItemStack
+    return some(rest)
+  var held = state.held.get
+  if not sameItem(held, item):
+    return some(item)
+  let moved = min(MaxItemStack - held.stack, item.stack)
+  held.stack += moved
+  state.held = some(held)
+  if moved < item.stack:
+    var rest = item
+    rest.stack = item.stack - moved
+    return some(rest)
+  none(ItemStack)
 
 proc collectOrDrop*(state: var ShopPageState, inventory: var Inventory): bool =
   ## Circle with a held stack: put it back. Only clears the hand when the whole
