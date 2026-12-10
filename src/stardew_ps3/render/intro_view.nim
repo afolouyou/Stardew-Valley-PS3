@@ -59,6 +59,21 @@ const
 
   IntroWhite* = 0xFFFFFFFF'u32   ## opaque white ARGB for the background fill
 
+proc bindIntroTexture*(bank: var TextureBank, slot: int,
+                       textureDirectory: string): bool =
+  ## Load the cropped splash atlas into `slot` and report whether art is
+  ## available. `textureDirectory` follows the scene convention and ends with a
+  ## slash (`/app_home/assets/textures/`). This only fills the CPU-side bank,
+  ## exactly like scene.bindTexture: the console host still has to upload the
+  ## slot to RSX (ps3_main.uploadTextureBank) before drawing, and clear or
+  ## rebind it when the splash ends. An invalid slot or missing file returns
+  ## false and leaves the slot untouched, so buildIntroScene keeps painting the
+  ## white background.
+  if slot < 0 or slot >= bank.len:
+    return false
+  bank[slot] = loadTexture(textureDirectory & IntroTextureName & ".rgba")
+  bank[slot].width > 0 and bank[slot].height > 0
+
 proc introAlphaByte*(alpha: float): uint8 =
   ## 0..1 float to the 8-bit alpha the command struct carries, rounded so a
   ## full-opacity logo stays 255 instead of drifting to 254.

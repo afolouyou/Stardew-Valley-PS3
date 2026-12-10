@@ -5843,3 +5843,24 @@ suite "intro splash":
     var s = initIntro()
     introSkip(s)
     check buildIntroScene(bank, 14, s, 1280, 720).len == 0
+
+  test "binding the intro atlas loads the cropped rgba":
+    let directory = getTempDir() / "sdv-intro-bind-test"
+    createDir(directory)
+    var data = "SDVTEX1"
+    for value in [2, 0, 0, 0, 1, 0, 0, 0]:   # width 2, height 1, little endian
+      data.add char(value)
+    data.add repeat(char(0xFF), 2 * 4)
+    writeFile(directory / (IntroTextureName & ".rgba"), data)
+    var bank: TextureBank
+    check bindIntroTexture(bank, 14, directory & "/")
+    check bank[14].width == 2
+    check bank[14].height == 1
+    removeDir(directory)
+
+  test "binding rejects bad slots and missing art":
+    var bank: TextureBank
+    check not bindIntroTexture(bank, -1, "/nonexistent/")
+    check not bindIntroTexture(bank, bank.len, "/nonexistent/")
+    check not bindIntroTexture(bank, 14, "/nonexistent/")
+    check bank[14].width == 0
