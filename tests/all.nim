@@ -6039,7 +6039,7 @@ suite "shop menu layout":
     check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
     check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
     check l.inventoryOriginX == 380
-    check l.inventoryOriginY == 496
+    check l.inventoryOriginY == 500
     check l.cell == 64
     check l.money == layout.Rect(x: 64, y: 480, w: 150, h: 44)
     check l.inventoryPanel == layout.Rect(x: 356, y: 444, w: 824, h: 252)
@@ -6050,7 +6050,7 @@ suite "shop menu layout":
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
     check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
     check l.inventoryOriginX == 190
-    check l.inventoryOriginY == 308
+    check l.inventoryOriginY == 310
     check l.cell == 32
     check l.money == layout.Rect(x: 32, y: 300, w: 75, h: 22)
     check l.inventoryPanel == layout.Rect(x: 178, y: 282, w: 412, h: 126)
@@ -6059,18 +6059,19 @@ suite "shop menu layout":
     for screen in [(1280, 720), (640, 480)]:
       let l = shopLayout(screen[0], screen[1])
       let last = inventoryCellRect(l, 35)
-      # Vanilla bleeds 12 px past the menu; the port keeps an 8 px margin inside
-      # the normalized inventory panel (4 px at half scale).
+      # Vanilla bleeds 12 px past the menu; the port clamps the grid to keep an
+      # 8 px margin under the menu panel (4 px at half scale).
       check last.y + last.h ==
-        l.inventoryPanel.y + l.inventoryPanel.h - scaleBy(8, l.scalePct)
+        l.panel.y + l.panel.h - scaleBy(8, l.scalePct)
+      check last.y + last.h <= l.inventoryPanel.y + l.inventoryPanel.h
       check l.inventoryPanel.y + l.inventoryPanel.h <= l.panel.y + l.panel.h
       check l.inventoryPanel.x >= l.panel.x
       check l.inventoryPanel.x + l.inventoryPanel.w <= l.panel.x + l.panel.w
 
   test "cells and out-of-range rects stay inside the menu":
     let l = shopLayout(1280, 720)
-    check inventoryCellRect(l, 0) == layout.Rect(x: 380, y: 496, w: 64, h: 64)
-    check inventoryCellRect(l, 13) == layout.Rect(x: 444, y: 560, w: 64, h: 64)
+    check inventoryCellRect(l, 0) == layout.Rect(x: 380, y: 500, w: 64, h: 64)
+    check inventoryCellRect(l, 13) == layout.Rect(x: 444, y: 564, w: 64, h: 64)
     check inventoryCellRect(l, -1).w == 0
     check inventoryCellRect(l, 36).w == 0
     check stockRowRect(l, 4).w == 0

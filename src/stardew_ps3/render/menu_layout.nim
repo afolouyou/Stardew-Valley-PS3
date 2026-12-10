@@ -16,12 +16,12 @@
 ## Deviation from the reference (Catadora B, 09/Dez): vanilla 1.6 really bleeds
 ## the backpack — the last slot reaches y+692 and InventoryMenu bounds run to
 ## y+704 — while the menu panel is 680. The port keeps the 680 panel and
-## normalizes with an 8 px margin: the grid origin moves from y+496 to y+476,
-## inside the inventory panel (x+256, y+424, 824, 252). With the port's
-## contiguous 64 px cells the last row closes at y+668, i.e. 8 px above the
-## inventory panel bottom (y+676) and 12 px above the menu; the coordinator's
-## 4 px-gap model would put it at 672. Nothing leaves the menu either way.
-## Column pitch, cell size and money/arrow anchors stay as measured.
+## normalizes with an 8 px margin: the grid origin is clamped to
+## min(panelY+496, panelY+680-8-192), which at 720p resolves to y+500 absolute
+## (480 relative to the panel) and closes the last row at y+692. At 480p the
+## same formula gives y+310. Hit and draw share this origin through
+## inventoryCellRect. Column pitch, cell size and money/arrow anchors stay as
+## measured.
 
 import ../ui/layout
 
@@ -34,7 +34,7 @@ const
   ShopRowHeight* = 106
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
-  ShopInventoryY* = 476   ## normalized from 496 (8 px margin); see header
+  ShopInventoryY* = 480   ## 500 absolute at 720p after the 8 px clamp
   ShopInventoryPanelX* = 256
   ShopInventoryPanelY* = 424
   ShopInventoryPanelWidth* = 824
@@ -89,8 +89,13 @@ proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
     w: scaleBy(ShopInventoryPanelWidth, pct),
     h: scaleBy(ShopInventoryPanelHeight, pct))
   result.inventoryOriginX = x + scaleBy(ShopInventoryX, pct)
-  result.inventoryOriginY = y + scaleBy(ShopInventoryY, pct)
   result.cell = scaleBy(layout.InventoryCell, pct)
+  # Clamp instead of copying the vanilla bleed: keep 8 px between the last row
+  # and the panel bottom (4 px at half scale).
+  let gridHeight = ShopInventoryRows * result.cell
+  let gridBottomLimit = y + height - scaleBy(8, pct) - gridHeight
+  result.inventoryOriginY =
+    min(y + scaleBy(ShopInventoryY, pct), gridBottomLimit)
   result.money = layout.Rect(
     x: x + scaleBy(ShopMoneyX, pct),
     y: y + scaleBy(ShopMoneyY, pct),

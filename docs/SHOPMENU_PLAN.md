@@ -223,7 +223,7 @@ crafting do GameMenu precisar.
 | painel | centrado, 1080x680 |
 | linha i (vitrine) | `(x+16, y+16+i*106, 1048, 106)`, i 0..3 |
 | painel da mochila | `(x+256, y+424, 824, 252)` |
-| mochila (grid) | origem `(x+280, y+476)`, 12x3 células de 64 — normalizado |
+| mochila (grid) | origem `(x+280, y+500)` absoluta em 720p — clamp de 8 px |
 | dinheiro | `(x-36, y+460)` |
 | setas/scroll | 44x48 |
 | tooltip | no cursor/foco, acima ou ao lado da linha |
@@ -234,19 +234,18 @@ Medição fechada pela Catadora B (09/Dez): o painel é **680**, e o bleed é re
 no vanilla — o último slot chega a `y+692` e os bounds do `InventoryMenu` vão
 até `y+704`. **Decisão: o port não reproduz o bleed e mantém 8 px de margem.**
 O painel continua 680, o painel da mochila fica em `(x+256, y+424, 824, 252)` e
-a origem do grid fica em `y+476` (era `y+496`). Com as células contíguas de
-64 px do port, a última linha fecha em `y+668`: 8 px acima do fim do painel da
-mochila (`y+676`) e 12 px acima do menu. O modelo da coordenação, com gap de
-4 px entre linhas, fecharia em `y+672`; a diferença é só o gap que o port não
-desenha. O "fechar fora" continua usando 680. Desvio documentado no header de
-`render/menu_layout.nim` e coberto por teste de fit nas duas escalas.
+a origem do grid é `min(panelY+496, panelY+680-8-192)`: em 720p resolve para
+`y+500` absoluto (480 relativo ao painel) e a última linha fecha em `y+692`,
+com 8 px de margem dentro do painel; em 480p resolve para `y+310`. O "fechar
+fora" continua usando 680. Desvio documentado no header de `render/menu_layout`
+e coberto por teste de fit nas duas escalas.
 
 Nota de hitbox: o port usa `inventoryCellRect` como fonte única de desenho e de
 hitbox, então normalizar a origem move os dois juntos. O aviso da Catadora sobre
 rects clicáveis presos ao `y+496` (`InventoryMenu.cs:103`, usado por
 `leftClick`/hover) não se aplica: não há rect paralelo ao desenho. A constante
-única é `ShopInventoryY = 476` em `render/menu_layout.nim`; se a coordenação
-preferir `484`, troca-se só ela e testes/goldens acompanham.
+base é `ShopInventoryY = 480` em `render/menu_layout.nim`, sempre clampada pela
+margem de 8 px; desenho e hitbox usam o resultado do clamp.
 
 ### 5.3 Escala
 
@@ -399,14 +398,14 @@ Implicações para o port (fora de `ui/shop_page`, que é 4a):
    `tradeItemId`/`tradeItemAmount` (`sim/shop.nim:398-442`). A 4b precisa
    consumir ouro **e** itens (incluindo as exceções `(O)858`/`(O)73`), devolver a
    recusa com cancel + shake quando faltar o item, e manter a linha clicável.
-1. **Held na compra:** `sim/shop.purchase` hoje deposita direto no inventário.
-   Para a mão vanilla, a Arquitetura precisa devolver o stack comprado (ou um
-   modo "held") e o host chama `holdFromPurchase`. A 4a mantém o depósito atual
-   e o `collectOrDrop` já pronto.
-2. **Out of season:** `resolveShopStock`/`ShopBuilder` deve filtrar linhas fora
-   de estação (exceto Missing Stock List) em vez de entregar `outOfSeason` para
-   a UI. Hoje o `menu_draw` não desenha mais selo por linha; a linha filtrada é
-   responsabilidade do resolver.
+1. **Held na compra (4a, feito):** `sim/shop.purchaseToHand` cobra ouro,
+   estoque e (quando receita) ensina, devolvendo `PurchaseResult.held` sem
+   inserir nada no inventário; o host chama `ui/shop_page.holdFromPurchase`.
+   `purchase()` antigo continua depositando direto para o overlay legado até a
+   4a-3 removê-lo; o `collectOrDrop` já está pronto.
+2. **Out of season:** `resolveShopStock`/`ShopBuilder` filtra linhas fora de
+   estação (exceto Missing Stock List, ×1.5) antes de montar a lista; a UI não
+   desenha selo por linha. Coberto por teste com e sem a lista.
 3. **Sold out:** só estado vazio global; `ShopPageView.empty` cobre isso. Linha
    de buyback com stock 0 some da lista (4b).
 4. **Moeda:** os quatro saldos (0/1/2/4) e o `chargePlayer` de ida e volta são
@@ -431,6 +430,12 @@ Implicações para o port (fora de `ui/shop_page`, que é 4a):
    não sobrevive a fechar/reabrir.
 6. Venda: truncamento por unidade (já pinado por `sellTotal`) + multiplicadores
    de profissão quando o port os tiver.
+
+**Notas para o sim (4b):** saldo por moeda (0/1/2/4) no host/save, com
+`chargePlayer` de ida e volta; `TradeItemAmount * qtd` consumido na mesma
+transação da compra (exceções `(O)858`/`(O)73`), recusando sem cobrar ouro;
+buyback é estado de sessão do menu (não persiste), com preço igual ao
+`sellUnitPrice` pago na venda. Nada disso entra na 4a.
 
 ## 8. Testes host
 
