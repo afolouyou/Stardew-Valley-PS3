@@ -335,6 +335,48 @@ Divisão proposta:
 Esse cache entra junto com o hook, na mesma entrega; sem ele, a loja repete o
 problema de FPS já conhecido.
 
+### 6.2 Contrato com `sim/shop` (combinado com a Arquitetura B)
+
+A assinatura já no HEAD (`fb514d0`) é a que a UI consome:
+
+```nim
+type
+  PurchaseResult* = object
+    outcome*: PurchaseOutcome
+    held*: Option[ItemStack]
+
+proc purchaseToHand*(state: var GameSave, entry: var StockEntry,
+                     units: int): PurchaseResult
+```
+
+Semântica exigida pela UI (e já implementada no sim):
+
+- recusa (`purchaseOutOfStock`, `purchaseNoMoney`, `purchaseInventoryFull`) não
+  muta dinheiro, estoque nem inventário;
+- receita aprende e devolve `held = none`; `units > 1` é recusa;
+- sucesso normal devolve o stack em `held` e **não** grava no inventário;
+  mochila cheia não é recusa;
+- `purchase()` antigo (depósito direto) fica só para o overlay legado até a
+  4a-3 removê-lo.
+
+Dois pontos abertos com a Arquitetura B:
+
+1. **Espaço**: `buyQuantity` clampa pelo espaço do inventário, o que vale para
+   o caminho de depósito mas não para a mão. Proposta: `buyQuantityHeld(entry,
+   money, modifier)` sem clamp de espaço; o sim não exige espaço em
+   `purchaseToHand`.
+2. **Merge na mão**: comprar o mesmo item com a mão ocupada soma no held
+   (`ShopMenu.cs:1431-1458`). Como o sim não conhece a mão, a UI ganha
+   `mergeHeld(state, item): Option[ItemStack]` (devolve o que não coube); o
+   host só deposita/recusa depois do merge.
+
+Outras combinações:
+
+- **Out of season** é filtro do resolver (exceto Missing Stock List, ×1.5); a
+  UI ignora `outOfSeason` e não desabilita linha.
+- **Estabilidade 4b**: trade/moeda podem estender `PurchaseOutcome`/
+  `PurchaseResult`, mas sem renomear `outcome`/`held`.
+
 ## 7. Buyback, moeda e trade — respostas fechadas
 
 Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
