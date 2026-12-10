@@ -1090,6 +1090,19 @@ proc gameMenuTabShort(tab: GameMenuTab): string =
   of gmOptions: "Opt"
   of gmExit: "Exit"
 
+# Pending menu chrome, from Catadora A's 1.6.15 reference (not staged yet):
+# Game1.menuTexture is Maps/MenuTiles (256x1152, Game1.cs:2941), NOT
+# LooseSprites/menuTexture. IClickableMenu.drawTextureBox samples its corners
+# from (0,256,60,60) (IClickableMenu.cs:950-953) with 64x64 partition cells
+# (Game1.cs:15897-15908): 1=(64,0), 4=(0,64), 5=(64,64), 6=(128,64),
+# 7=(192,64), 13=(64,192), 25=(64,384), 26=(128,384). LooseSprites/Cursors_1_6
+# is 512x512 (Game1.cs:2385) and holds the powers tab icon (216,494,16,16) and
+# the animals tab icon (257,246,16,16) (GameMenu.cs:530,533). When those sheets
+# are staged, replace the flat panel with the 9-slice and the text strip with
+# icons drawn through the UI texture slot (TEXTURED_QUAD_UI); retest the frame
+# rate, because scene-slot tab sprites plus the panel stalled RPCS3 at ~21 FPS
+# with the current Cursors sheet and forced the text-tab fallback below.
+
 proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
   ## GameMenu shell: 880x680 cream panel, ten vanilla tabs and the live
   ## inventory page. Vanilla draws fadeToBlackRect over the viewport at 0.4
