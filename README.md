@@ -137,6 +137,11 @@ and `USRDIR/{EBOOT.BIN,assets}`. The title id and content id are overridable
 with `TITLE_ID` / `CONTENT_ID`; the defaults are `SDVPS3000` and
 `UP0001-SDVPS3000_00-0000000000000000`.
 
+The package also bundles `USRDIR/save_default.xml` from `build/ps3/run/save.xml`.
+On first launch `sdv_init` copies it to `save.xml` only when the console has no
+save yet, so a fresh install boots instead of exiting and a package update never
+overwrites the player's save.
+
 Host tests and the host scene preview:
 
 ```sh

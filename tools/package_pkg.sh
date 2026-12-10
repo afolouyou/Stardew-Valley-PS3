@@ -92,6 +92,16 @@ EOF
 cp -al "$ASSETS" "$STAGE/USRDIR/assets" 2>/dev/null \
   || cp -a "$ASSETS" "$STAGE/USRDIR/assets"
 
+# --- Seed save -------------------------------------------------------------
+# Installed under a non-player name: sdv_init copies it to save.xml only when
+# the console has no save yet, so updating the package never clobbers one.
+if [[ -f "$RUN/save.xml" ]]; then
+  cp "$RUN/save.xml" "$STAGE/USRDIR/save_default.xml"
+  echo "package_pkg: bundled $RUN/save.xml as save_default.xml"
+else
+  echo "package_pkg: warning: no $RUN/save.xml; the package will not boot on a fresh install" >&2
+fi
+
 PKG_OUT="$OUT_DIR/$TITLE_ID-$APP_VER.pkg"
 rm -f "$PKG_OUT"
 "$PKG" --contentid="$CONTENT_ID" "$STAGE" "$PKG_OUT"

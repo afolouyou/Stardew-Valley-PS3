@@ -55,6 +55,10 @@ const
   ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
   IntroSlot = 14
   SavePath = "/app_home/save.xml"
+  ## Seed save shipped inside the package. It is copied to SavePath only when no
+  ## player save exists, so reinstalling or updating the package never
+  ## overwrites a save that already lives on the console.
+  DefaultSavePath = "/app_home/save_default.xml"
   DefaultScreenWidth = 1280
   DefaultScreenHeight = 720
   MaxCommands = 8192
@@ -2145,7 +2149,16 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gScreenWidth = int(width)
       gScreenHeight = int(height)
     sdvLog("reading save")
-    let saveXml = readTextFile(SavePath)
+    var saveXml = readTextFile(SavePath)
+    if saveXml.len == 0:
+      # A packaged build has no writable save until the first launch. Adopt the
+      # seed save shipped next to EBOOT.BIN so a fresh install boots instead of
+      # exiting with "cannot read /app_home/save.xml"; later saves land in
+      # SavePath and the seed is never touched again.
+      saveXml = readTextFile(DefaultSavePath)
+      if saveXml.len > 0:
+        if writeTextFile(SavePath, saveXml):
+          sdvLog("adopted save_default.xml")
     if saveXml.len == 0:
       gError = "cannot read " & SavePath
       return 0
