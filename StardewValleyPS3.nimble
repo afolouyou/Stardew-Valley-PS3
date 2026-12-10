@@ -1,5 +1,5 @@
 version       = "0.1.0"
-author        = "Stardew Valley PS3 contributors"
+author        = "Folou"
 description   = "Portable simulation core for the Stardew Valley PS3 port"
 license       = "GPL-3.0-or-later"
 srcDir        = "src"

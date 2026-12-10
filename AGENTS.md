@@ -30,6 +30,7 @@ cmake --build build-ppc64 --target rsx2d  # once, if rsx2d changed
 dotnet run --project tools/assetdump -- --game-dir "/path/to/Stardew Valley" --out /tmp/sdv-assets
 STARDEW_GAME_DIR="/path/to/Stardew Valley" tools/extract_audio.py --out build/audio   # optional audio
 SDV_AUDIO_DIR="$PWD/build/audio" tools/build_ps3.sh --stage /tmp/sdv-assets           # -> build/ps3/run/sdv.fake.self
+tools/package_pkg.sh build/ps3/pkg                                                     # -> build/ps3/pkg/SDVPS3000-01.00.pkg
 ```
 
 Overridable env: `PS3DEV`, `RSX2D_ROOT`, `RSX2D_BUILD`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. `MINIAUDIO_DIR` follows the same two-candidate search (`../sources/miniaudio`, `../../sources/miniaudio`) before failing. Without audio, staging keeps the existing `assets/audio` files and prints a warning instead of deleting them. The script derives `--cpu:powerpc` or `--cpu:powerpc64` from the target compiler's pointer width; the default PPC64 renderer directory is `build-ppc64`.

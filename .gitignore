@@ -15,3 +15,6 @@ debug_start.txt
 # Persistent RPCS3 extraction (moved out of tmpfs per user request)
 rpcs3-extracted/
 build/ps3/run/save.xml.tmp
+# packaged .pkg output and its staging tree; distributed via releases
+build/ps3/pkg/
+build/ps3/pkg-stage/

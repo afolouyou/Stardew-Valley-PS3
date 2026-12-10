@@ -125,6 +125,18 @@ The result is `build/ps3/run/sdv.fake.self` plus `build/ps3/run/assets`.
 The staged assets are for local testing only and must not be redistributed.
 Audio details and the cue table are in `docs/AUDIO.md`.
 
+Wrap the finished build into an installable PS3 package (fake package, NPDRM
+EBOOT, installs on HEN/CFW consoles):
+
+```sh
+tools/package_pkg.sh build/ps3/pkg
+```
+
+It writes `build/ps3/pkg/SDVPS3000-01.00.pkg` with `PARAM.SFO`, `ICON0.PNG`
+and `USRDIR/{EBOOT.BIN,assets}`. The title id and content id are overridable
+with `TITLE_ID` / `CONTENT_ID`; the defaults are `SDVPS3000` and
+`UP0001-SDVPS3000_00-0000000000000000`.
+
 Host tests and the host scene preview:
 
 ```sh
