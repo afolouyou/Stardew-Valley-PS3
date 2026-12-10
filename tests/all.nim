@@ -5864,3 +5864,219 @@ suite "intro splash":
     check not bindIntroTexture(bank, bank.len, "/nonexistent/")
     check not bindIntroTexture(bank, 14, "/nonexistent/")
     check bank[14].width == 0
+
+import stardew_ps3/ui/shop_page
+import stardew_ps3/render/menu_layout
+
+suite "shop page state and rules":
+  let parsnip = initItemStack("Object", "24", stack = 1)
+  let entry = StockEntry(entryId: "Parsnip", item: parsnip, price: 100,
+                         stock: 10)
+
+  test "modifier mapping follows L1/R1 holds":
+    check modifierFor(false, false) == smOne
+    check modifierFor(true, false) == smFive
+    check modifierFor(false, true) == smTwentyFive
+    check modifierFor(true, true) == smAll
+
+  test "quantity clamps by modifier, stock, money and space":
+    let emptyBag = initInventory(36)
+    check buyQuantity(entry, 10_000, emptyBag, smOne) == 1
+    check buyQuantity(entry, 10_000, emptyBag, smFive) == 5
+    check buyQuantity(entry, 10_000, emptyBag, smAll) == 10 # stock cap
+    check buyQuantity(entry, 250, emptyBag, smFive) == 2    # money cap
+    check buyQuantity(entry, 50, emptyBag, smFive) == 0     # cannot afford one
+    var tiny = initInventory(1)
+    var almost = parsnip
+    almost.stack = MaxItemStack - 1
+    tiny.slots[0] = some(almost)
+    check buyQuantity(entry, 10_000, tiny, smFive) == 1    # one unit of space
+    var outOfStock = entry
+    outOfStock.stock = 0
+    check buyQuantity(outOfStock, 10_000, emptyBag, smOne) == 0
+    var infinite = entry
+    infinite.stock = HighValueStock
+    check buyQuantity(infinite, 10_000, emptyBag, smAll) == 100 # money cap
+    check buyQuantity(infinite, 10_000, emptyBag, smFive) == 5
+
+  test "a recipe buys exactly one and never needs bag space":
+    var recipe = entry
+    recipe.isRecipe = true
+    recipe.price = 50
+    check buyQuantity(recipe, 49, initInventory(0), smAll) == 0
+    check buyQuantity(recipe, 50, initInventory(0), smAll) == 1
+
+  test "sellable units read the focused stack":
+    var inv = initInventory(36)
+    inv.slots[3] = some(initItemStack("Object", "24", stack = 7))
+    check sellableUnits(inv, 3) == 7
+    check sellableUnits(inv, 4) == 0
+    check sellableUnits(inv, -1) == 0
+
+  test "focus crosses from the last stock row into the backpack":
+    var state = ShopPageState(focus: sfStock, stockCursor: 2)
+    var ctx = ShopContext(stockLen: 3, inventorySlots: 36, money: 1000,
+                          modifier: smOne)
+    var moved = tickShopPage(state, ShopPageInput(down: true), ctx)
+    check moved.kind == siChanged
+    check state.focus == sfInventory
+    check state.inventoryCursor == 0
+    var back = tickShopPage(state, ShopPageInput(up: true), ctx)
+    check back.kind == siChanged
+    check state.focus == sfStock
+    check state.stockCursor == 2
+
+  test "backpack navigation wraps columns and clamps rows":
+    var state = ShopPageState(focus: sfInventory, inventoryCursor: 0)
+    check moveInventoryCursor(state, 36, -1, 0)
+    check state.inventoryCursor == 11
+    check moveInventoryCursor(state, 36, 1, 0)
+    check state.inventoryCursor == 0
+    check moveInventoryCursor(state, 36, 0, 1)
+    check state.inventoryCursor == 12
+    state.inventoryCursor = 0
+    check not moveInventoryCursor(state, 36, 0, -1) # already on the first row
+    var lastRow = ShopPageState(focus: sfInventory, inventoryCursor: 23)
+    check moveInventoryCursor(lastRow, 36, 0, 1)
+    check lastRow.inventoryCursor == 35
+    check not moveInventoryCursor(lastRow, 36, 0, 1) # already on row 2
+
+  test "back is CollectOrDrop with a held stack and Close otherwise":
+    var ctx = ShopContext(stockLen: 1, inventorySlots: 36, money: 0,
+                          modifier: smOne)
+    var empty = ShopPageState()
+    check tickShopPage(empty, ShopPageInput(back: true), ctx).kind == siClose
+    var holding = ShopPageState(held: some(parsnip))
+    check tickShopPage(holding, ShopPageInput(back: true), ctx).kind ==
+      siCollectOrDrop
+    check holding.held.isSome # the intent never mutates the hand by itself
+
+  test "stock confirm returns the clamped buy request":
+    var ctx = ShopContext(stockLen: 1, inventorySlots: 36, money: 250,
+                          modifier: smFive, focusedEntry: some(entry),
+                          buySpace: 999)
+    var state = ShopPageState(focus: sfStock)
+    let intent = tickShopPage(state, ShopPageInput(confirm: true), ctx)
+    check intent.kind == siBuy
+    check intent.units == 2
+    check intent.slot == 0
+    var broke = ctx
+    broke.money = 0
+    check tickShopPage(state, ShopPageInput(confirm: true), broke).kind ==
+      siRefused
+    var noEntry = ctx
+    noEntry.focusedEntry = none(StockEntry)
+    check tickShopPage(state, ShopPageInput(confirm: true), noEntry).kind ==
+      siRefused
+
+  test "backpack confirm sells the stack and secondary sells one":
+    var ctx = ShopContext(stockLen: 0, inventorySlots: 36, money: 0,
+                          modifier: smOne, focusedStack: 7)
+    var state = ShopPageState(focus: sfInventory)
+    let whole = tickShopPage(state, ShopPageInput(confirm: true), ctx)
+    check whole.kind == siSellAll and whole.slot == 0
+    let one = tickShopPage(state, ShopPageInput(secondary: true), ctx)
+    check one.kind == siSellOne and one.units == 0 and one.slot == 0
+    var emptyCtx = ctx
+    emptyCtx.focusedStack = 0
+    check tickShopPage(state, ShopPageInput(confirm: true), emptyCtx).kind ==
+      siRefused
+    check tickShopPage(state, ShopPageInput(secondary: true), emptyCtx).kind ==
+      siRefused
+
+  test "collect or drop only clears the hand when the stack fits":
+    var state = ShopPageState(held: some(parsnip))
+    var roomy = initInventory(2)
+    check collectOrDrop(state, roomy)
+    check state.held.isNone
+    check roomy.slots[0].isSome
+    var full = initInventory(1)
+    full.slots[0] = some(initItemStack("Object", "999", stack = MaxItemStack))
+    var blocked = ShopPageState(held: some(parsnip))
+    check not collectOrDrop(blocked, full)
+    check blocked.held.isSome
+
+  test "hold from slot empties the slot and refuses a second hold":
+    var inv = initInventory(4)
+    inv.slots[1] = some(parsnip)
+    var state = ShopPageState()
+    check holdFromSlot(state, inv, 1)
+    check state.held.isSome and inv.slots[1].isNone
+    inv.slots[2] = some(parsnip)
+    check not holdFromSlot(state, inv, 2)
+
+  test "buyback rows append, cap and consume":
+    var state = ShopPageState()
+    for i in 0 ..< BuybackCap + 3:
+      state.recordSale(parsnip, 100 + i)
+    check state.buyback.len == BuybackCap
+    check state.buyback[0].price == 103 # oldest rows dropped first
+    check state.buyback[^1].price == 100 + BuybackCap + 2
+    let removed = state.consumeBuyback(0)
+    check removed.isSome
+    check state.buyback.len == BuybackCap - 1
+    check state.consumeBuyback(-1).isNone
+
+  test "buyback rows join the stock cursor":
+    var state = ShopPageState(stockCursor: 2)
+    state.recordSale(parsnip, 90)
+    var ctx = ShopContext(stockLen: 2, inventorySlots: 36, money: 0,
+                          modifier: smOne)
+    check state.stockCursor == 2
+    check state.focusedIsBuyback(2)
+    check state.buybackIndex(2) == 0
+
+  test "row animation grows the focused row and settles":
+    var state = ShopPageState()
+    tickRowAnimation(state, 3, 1)
+    check state.rowScale[0] == 1.0'f32
+    check abs(state.rowScale[1] - 1.03'f32) < 1e-5
+    check state.rowScale[2] == 1.0'f32
+    for _ in 0 ..< 20:
+      tickRowAnimation(state, 3, 1)
+    check abs(state.rowScale[1] - RowMaxScale) < 1e-5
+    check state.rowScale[0] == RowMinScale
+    for _ in 0 ..< 20:
+      tickRowAnimation(state, 3, 0)
+    check abs(state.rowScale[1] - RowMinScale) < 1e-5
+
+  test "the GameMenu footer now advertises the tab switch":
+    check flowHintText(flowGameMenu) ==
+      "Cross move   Square split   L1/R1 tab   Circle back"
+
+suite "shop menu layout":
+  test "720p uses the full 1080x680 reference":
+    let l = shopLayout(1280, 720)
+    check l.scalePct == 100
+    check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
+    check l.inventoryOriginX == 380
+    check l.inventoryOriginY == 516
+    check l.cell == 64
+    check l.money == layout.Rect(x: 64, y: 480, w: 150, h: 44)
+
+  test "480p halves the menu and keeps it centred":
+    let l = shopLayout(640, 480)
+    check l.scalePct == 50
+    check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
+    check l.inventoryOriginX == 190
+    check l.inventoryOriginY == 318
+    check l.cell == 32
+    check l.money == layout.Rect(x: 32, y: 300, w: 75, h: 22)
+
+  test "cells and out-of-range rects stay inside the menu":
+    let l = shopLayout(1280, 720)
+    check inventoryCellRect(l, 0) == layout.Rect(x: 380, y: 516, w: 64, h: 64)
+    check inventoryCellRect(l, 13) == layout.Rect(x: 444, y: 580, w: 64, h: 64)
+    check inventoryCellRect(l, -1).w == 0
+    check inventoryCellRect(l, 36).w == 0
+    check stockRowRect(l, 4).w == 0
+
+  test "shop modules never spell a pad button":
+    let repoRoot = parentDir(parentDir(currentSourcePath()))
+    for path in ["src/stardew_ps3/ui/shop_page.nim",
+                 "src/stardew_ps3/render/menu_layout.nim",
+                 "src/stardew_ps3/render/menu_draw.nim"]:
+      check padHintLiterals(readFile(repoRoot / path)).len == 0

@@ -152,7 +152,7 @@ proc flowHintActions*(flow: UiFlow): seq[HintAction] =
   of flowShopBuy: @[hintBuy, hintQuantity, hintSwitchPane, hintBack]
   of flowShopSell: @[hintSell, hintQuantity, hintSwitchPane, hintBack]
   of flowCrafting: @[hintCraft, hintPage, hintBack]
-  of flowGameMenu: @[hintMove, hintSplit, hintBack, hintPage]
+  of flowGameMenu: @[hintMove, hintSplit, hintSwitchTab, hintBack]
   of flowDialogue: @[hintAdvance]
   of flowVolumeHud: @[hintVolumeChord, hintVolumeDpad, hintVolumeSfx]
   of flowStaminaHud: @[]
