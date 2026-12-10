@@ -1,0 +1,244 @@
+## Drawing for the vanilla GameMenu shell. Emission only: the host builds a
+## plain `GameMenuView` from its globals and this module pushes rsx2d commands.
+##
+## Moved out of ps3_main in the stage-3 refactor. Geometry lives in ui/layout;
+## item icons resolve through render/scene.objectSourceRect, and the tab strip
+## stays textual until the MenuTiles/Cursors_1_6 sheets are staged.
+##
+## The sprite encoding duplicates the small quad-to-command conversion instead
+## of exporting emitSceneQuad, so this module owns no other renderer's inter-
+## nals. Dedupe later if the host pass grows a shared emitter.
+
+import std/options
+import ../platform/ps3_api
+import ../sim/items
+import ../ui/[game_menu, layout, ux_hints]
+import ./[scene, uv]
+
+type
+  MenuIconTex* = object
+    ## Objects atlas bound for this frame. width == 0 means "not bound", in
+    ## which case inventory cells fall back to flat squares.
+    slot*, width*, height*: int
+
+  GameMenuView* = object
+    open*: bool
+    screenWidth*, screenHeight*: int
+    tab*: GameMenuTab
+    selected*: int              ## cursor clamped by the host (cursorClamp)
+    notice*: string
+    noticeTicks*: int
+    inventory*: Inventory
+    held*: Option[ItemStack]
+    objects*: MenuIconTex
+
+proc gameMenuTabName(tab: GameMenuTab): string =
+  case tab
+  of gmInventory: "Inventory"
+  of gmSkills: "Skills"
+  of gmSocial: "Social"
+  of gmMap: "Map"
+  of gmCrafting: "Crafting"
+  of gmAnimals: "Animals"
+  of gmPowers: "Powers"
+  of gmCollections: "Collections"
+  of gmOptions: "Options"
+  of gmExit: "Exit"
+
+proc gameMenuTabShort(tab: GameMenuTab): string =
+  ## Compact tab-strip label. Vanilla draws a Cursors icon per tab; the port
+  ## labels the strip until the menu atlas lands, because binding that slot
+  ## together with the panel stalls RPCS3's texture pass (see the module doc).
+  case tab
+  of gmInventory: "Inv"
+  of gmSkills: "Skill"
+  of gmSocial: "Social"
+  of gmMap: "Map"
+  of gmCrafting: "Craft"
+  of gmAnimals: "Animal"
+  of gmPowers: "Power"
+  of gmCollections: "Coll"
+  of gmOptions: "Opt"
+  of gmExit: "Exit"
+
+proc emitMenuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+                    textures: MenuIconTex,
+                    dstX, dstY, dstW, dstH: int,
+                    srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## One textured quad, matching hud_view.emitSceneQuad's sprite branch. The
+  ## index only advances when a command was actually written.
+  if index >= maxCommands or dstW <= 0 or dstH <= 0:
+    return
+  if textures.slot < 0 or textures.width <= 0 or textures.height <= 0:
+    return
+  let mapped = spriteUv(srcX, srcY, srcW, srcH,
+                        textures.width, textures.height, Rsx2dUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  var command = table[int(index)]
+  command.kind = Rsx2dTexturedQuadAlpha or
+    (uint32(textures.slot + 1) shl Rsx2dTextureSlotShift)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstW)
+  command.h = int32(dstH)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = (uint32(alpha) shl 24) or 0xFFFFFF'u32
+  table[int(index)] = command
+  inc index
+
+proc menuLabel(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+               x, y: int, text: string, scale: int, argb: uint32) =
+  if index >= maxCommands:
+    return
+  index = uiText(commands, index, maxCommands, cint(x), cint(y),
+                 text.cstring, cint(scale), argb)
+
+proc menuItemSource(item: ItemStack): Option[IconRect] =
+  ## Object rows index Maps/springobjects by their local item id, which equals
+  ## parentSheetIndex for every crop/ore/forage row. Loaded inventory items do
+  ## not carry <parentSheetIndex> yet (save_xml.parseItemNode leaves spriteIndex
+  ## at its 0 default), so spriteIndex must not drive this lookup. Tools,
+  ## weapons and clothing have no cell on that sheet and draw a flat square
+  ## instead of borrowing an unrelated springobjects icon.
+  if item.itemType == "Object":
+    objectSourceRect(item.itemId)
+  else:
+    none(IconRect)
+
+proc drawGameMenu*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+                   view: GameMenuView): cint =
+  ## GameMenu shell: 880x680 cream panel, ten vanilla tabs and the live
+  ## inventory page. Vanilla draws fadeToBlackRect over the viewport at 0.4
+  ## (GameMenu.cs:489); the port dims only the four bands the opaque panel does
+  ## not cover, which is visually identical and avoids a full-screen blend.
+  result = count
+  if not view.open:
+    return
+  let menu = layout.gameMenuRect(view.screenWidth, view.screenHeight)
+  let topH = max(0, menu.y)
+  let bottomY = menu.y + menu.h
+  let bottomH = max(0, view.screenHeight - bottomY)
+  let leftW = max(0, menu.x)
+  let rightX = menu.x + menu.w
+  let rightW = max(0, view.screenWidth - rightX)
+  if topH > 0:
+    result = uiBlend(commands, result, maxCommands, 0, 0,
+                     cint(view.screenWidth), cint(topH), 0x70000000'u32)
+  if bottomH > 0:
+    result = uiBlend(commands, result, maxCommands, 0, cint(bottomY),
+                     cint(view.screenWidth), cint(bottomH), 0x70000000'u32)
+  if leftW > 0:
+    result = uiBlend(commands, result, maxCommands, 0, cint(menu.y),
+                     cint(leftW), cint(menu.h), 0x70000000'u32)
+  if rightW > 0:
+    result = uiBlend(commands, result, maxCommands, cint(rightX),
+                     cint(menu.y), cint(rightW), cint(menu.h), 0x70000000'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32)
+  const Border = 4
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(Border), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x),
+                   cint(menu.y + menu.h - Border), cint(menu.w),
+                   cint(Border), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
+  result = uiBlend(commands, result, maxCommands,
+                   cint(menu.x + menu.w - Border), cint(menu.y),
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
+
+  for i in 0 ..< layout.TabCount:
+    let tab = GameMenuTab(i)
+    let tr = layout.tabRect(menu, i)
+    let selected = tab == view.tab
+    let ty = tr.y + (if selected: 8 else: 0)
+    if selected:
+      result = uiBlend(commands, result, maxCommands, cint(tr.x), cint(ty),
+                       cint(tr.w), cint(tr.h), 0x50FFFFFF'u32)
+    menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
+              tab.gameMenuTabShort, 1,
+              if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
+
+  menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 96,
+            view.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
+  if view.noticeTicks > 0 and view.notice.len > 0:
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 130,
+              view.notice, 1, 0xFF8A2A1A'u32)
+
+  case view.tab
+  of gmInventory:
+    let origin = layout.inventoryOrigin(menu)
+    let inv = view.inventory
+    let selected = view.selected
+    let objectsBound = view.objects.width > 0
+    for i in 0 ..< game_menu.GridCapacity:
+      let cell = layout.inventoryCellRect(origin, i)
+      let isSel = i == selected
+      result = uiBlend(commands, result, maxCommands,
+                       cint(cell.x + 2), cint(cell.y + 2),
+                       cint(cell.w - 4), cint(cell.h - 4),
+                       if isSel: 0x70D8B060'u32 else: 0x28A07040'u32)
+      if i >= inv.slots.len or inv.slots[i].isNone:
+        continue
+      let item = inv.slots[i].get
+      if objectsBound:
+        let src = menuItemSource(item)
+        if src.isSome:
+          let s = src.get
+          emitMenuSprite(commands, result, maxCommands, view.objects,
+                         cell.x, cell.y, 64, 64, s.x, s.y, s.w, s.h)
+        else:
+          result = uiBlend(commands, result, maxCommands,
+                           cint(cell.x + 16), cint(cell.y + 16),
+                           cint(32), cint(32), 0xC09A6A3A'u32)
+      if item.stack > 1:
+        menuLabel(commands, result, maxCommands, cell.x + 36, cell.y + 42,
+                  $item.stack, 1, 0xFFFFFFFF'u32)
+    if view.held.isSome:
+      let src = menuItemSource(view.held.get)
+      if src.isSome:
+        let s = src.get
+        let cell = layout.inventoryCellRect(origin, selected)
+        emitMenuSprite(commands, result, maxCommands, view.objects,
+                       cell.x + 10, cell.y + 10, 44, 44,
+                       s.x, s.y, s.w, s.h, 190)
+    let footerY = origin.y + origin.h + 20
+    if selected < inv.slots.len and inv.slots[selected].isSome:
+      let item = inv.slots[selected].get
+      menuLabel(commands, result, maxCommands, origin.x, footerY,
+                item.name & "  x" & $item.stack, 2, 0xFF3A2410'u32)
+      let kind = if item.objType.len > 0: item.objType else: item.itemType
+      menuLabel(commands, result, maxCommands, origin.x, footerY + 30,
+                kind & "   " & $item.price & "g", 1, 0xFF6A4A28'u32)
+    else:
+      menuLabel(commands, result, maxCommands, origin.x, footerY,
+                "Empty slot", 2, 0xFF6A4A28'u32)
+    var footer = flowHintText(flowGameMenu)
+    when defined(sdvDebug):
+      # -d:sdvDebug keeps Square=save and Triangle=advance-day, so the release
+      # "Square split" hint would be false in a debug build.
+      footer = hintText([hintMove, hintBack, hintSwitchTab])
+    menuLabel(commands, result, maxCommands, origin.x,
+              menu.y + menu.h - 36, footer, 1, 0xFF6A4A28'u32)
+  of gmExit:
+    ## Catadora B's 1.6.15 reference: ExitPage shows "Exit to Title" and
+    ## "Exit to Desktop" and asks nothing. The port has no title screen, so it
+    ## keeps only the Desktop action, labelled "Quit game", and quits on the
+    ## first Cross.
+    let cx = menu.x + menu.w div 2
+    menuLabel(commands, result, maxCommands, cx - 70, menu.y + 260,
+              "Quit game", 3, 0xFF3A2410'u32)
+    menuLabel(commands, result, maxCommands, cx - 90, menu.y + 330,
+              buttonLabel(padCross) & " quit   " & hintText(hintBack),
+              1, 0xFF6A4A28'u32)
+  else:
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 180,
+              "Not implemented yet", 2, 0xFF6A4A28'u32)
+    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 220,
+              hintText(hintPage) & " switches tabs; the inventory page is live.",
+              1, 0xFF6A4A28'u32)
