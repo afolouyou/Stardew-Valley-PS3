@@ -3011,6 +3011,39 @@ suite "shop stock resolution":
     check stock[0].price == 20
     check stock[0].stock == HighValueStock
 
+  test "out-of-season rows are filtered unless the Missing Stock List is owned":
+    ## ShopBuilder.CheckItemCondition (ShopBuilder.cs:115-129): a failed
+    ## condition drops the row; with Pierre's Missing Stock List the season
+    ## clauses are relaxed, the row is flagged isOutOfSeason and GetBasePrice
+    ## applies ×1.5 (:232-235). The resolver, not the UI, owns the filter.
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "SEASON spring", ignoreMods = true)
+    shop.items.add seedItemDef("(O)487", 10, "SEASON summer", ignoreMods = true)
+    let summer = defaultConditionEnv(initGameDate(1, Summer, 1))
+    let filtered = resolveShopStock("SeedShop", shop, content, summer)
+    check filtered.len == 1
+    check filtered[0].item.itemId == "487"
+    check not filtered[0].outOfSeason
+    # Owning PierreStocklist revives the spring row at +50% (10 -> 15).
+    var withList = summer
+    withList.receivedMail["PierreStocklist"] = true
+    let listed = resolveShopStock("SeedShop", shop, content, withList)
+    check listed.len == 2
+    var spring: Option[StockEntry] = none(StockEntry)
+    for entry in listed:
+      if entry.item.itemId == "472":
+        spring = some(entry)
+    check spring.isSome
+    check spring.get.outOfSeason
+    check spring.get.price == 15
+    # The list is SeedShop-only in ShopBuilder.cs:37; another shop keeps the
+    # spring row filtered even when the mail is present.
+    let carpenter = resolveShopStock("Carpenter", shop, content, withList)
+    check carpenter.len == 1
+    check carpenter[0].item.itemId == "487"
+
   test "explicit prices win over the sale-price fallback":
     let content = shopContent()
     var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
@@ -3228,6 +3261,87 @@ suite "shop transactions":
     check resolveShopStock("SeedShop", shop, content, env).len == 1
     env.knownRecipes["Torch"] = true
     check resolveShopStock("SeedShop", shop, content, env).len == 0
+
+  test "purchase-to-hand charges and holds even when the bag is full":
+    ## ShopMenu.tryToPurchaseItem puts the bought stack in the hand
+    ## (ShopMenu.cs:1352-1353) and charges gold/stock (:1364, :1398-1401); it
+    ## never inserts the item in the inventory, so a full bag does not refuse.
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    shop.items[^1].availableStock = 5
+    var state = initGameSave()
+    state.farmer.money = 100
+    state.farmer.inventory = initInventory(1)
+    discard state.farmer.inventory.add(initItemStack("Object", "24", 999))
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    let bought = purchaseToHand(state, stock[0], 3)
+    check bought.outcome == purchaseOk
+    check bought.held.isSome
+    check bought.held.get.itemId == "472"
+    check bought.held.get.stack == 3
+    check state.farmer.money == 70
+    check stock[0].stock == 2
+    # The bag keeps only the unrelated stack it already had.
+    check state.farmer.inventory.slots[0].get.itemId == "24"
+    check state.farmer.inventory.slots[0].get.stack == 999
+    # The legacy inventory path refuses the same request without charging.
+    let legacy = purchase(state, stock[0], 1)
+    check legacy == purchaseInventoryFull
+    check state.farmer.money == 70
+    check stock[0].stock == 2
+
+  test "purchase-to-hand learns recipes with an empty hand":
+    var content = shopContent()
+    let shop = recipeShop(content)
+    var state = initGameSave()
+    state.farmer.money = 1000
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    let bought = purchaseToHand(state, stock[0], 1)
+    check bought.outcome == purchaseOk
+    check bought.held.isNone          # heldItem = null after LearnRecipe (:1371)
+    check state.farmer.money == 500
+    check stock[0].stock == 0
+    check state.farmer.knownRecipes.contains("Torch")
+
+  test "purchase-to-hand refuses short gold and empty stock without holding":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    shop.items[^1].availableStock = 2
+    var state = initGameSave()
+    state.farmer.money = 15
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    let poor = purchaseToHand(state, stock[0], 2)   # 2 * 10 > 15
+    check poor.outcome == purchaseNoMoney
+    check poor.held.isNone
+    check state.farmer.money == 15
+    check stock[0].stock == 2
+    let tooMany = purchaseToHand(state, stock[0], 3)  # 3 > stock 2
+    check tooMany.outcome == purchaseOutOfStock
+    check tooMany.held.isNone
+    check state.farmer.money == 15
+
+  test "legacy purchase never partially deposits a refused stack":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    var state = initGameSave()
+    state.farmer.money = 1000
+    state.farmer.inventory = initInventory(1)
+    # One 995-unit stack of the same seed: only 4 more fit.
+    state.farmer.inventory.slots[0] = some(initItemStack("Object", "472", 995))
+    var stock = resolveShopStock("SeedShop", shop, content,
+                                 defaultConditionEnv(state.date))
+    check purchase(state, stock[0], 5) == purchaseInventoryFull
+    check state.farmer.money == 1000
+    check state.farmer.inventory.slots[0].get.stack == 995
 
 suite "crafting recipes in save XML":
   ## Farmer.craftingRecipes is NetStringDictionary<string,int> serialized as

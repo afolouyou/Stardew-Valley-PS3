@@ -11,6 +11,13 @@
 ##   * buy-back counters and synchronized multiplayer stock;
 ##   * ActionsOnPurchase trigger scripts;
 ##   * trade-item currency shops (every SeedShop row is cash-only).
+##
+## Phase 4b notes for this module (not implemented): purchases must charge the
+## shop's currency balance (ShopDef.currency 0/1/2/4, separate from gold), also
+## consume TradeItemAmount * quantity of tradeItemId (with the (O)858/(O)73
+## exceptions), and buyback lives only in the menu session - the resolver/
+## purchase layer must expose the sale price it paid (sellUnitPrice) so the UI
+## can offer the same stack back for that price until the menu closes.
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data
@@ -389,57 +396,96 @@ proc canAfford*(entry: StockEntry, money: int64): bool =
 
 type
   PurchaseOutcome* = enum
-    purchaseOk             ## gold spent, item added, stock decremented
+    purchaseOk             ## gold spent, item added/held, stock decremented
     purchaseNoMoney        ## not enough gold for even one unit
     purchaseInventoryFull  ## no room for the requested amount
     purchaseOutOfStock     ## stock already exhausted
     purchaseNotSellable    ## the entry resolves to an unknown item
 
-proc purchase*(state: var GameSave, entry: var StockEntry,
-               units: int): PurchaseOutcome =
-  ## Replicates the held_item == null branch of ShopMenu.tryToPurchaseItem:
-  ## clamp to one stack, charge price * units, add the resulting stack to the
-  ## inventory, and decrement finite stock. Money is refunded and stock left
-  ## untouched when the inventory cannot take the whole request.
-  if units <= 0:
+  PurchaseResult* = object
+    ## ShopMenu.tryToPurchaseItem result for the 1.6 held-item flow
+    ## (ShopMenu.cs:1352-1353): the bought stack stays in the hand, so it is
+    ## NOT inserted into the farmer's inventory. Recipes learn and leave the
+    ## hand empty (:1370-1374).
+    outcome*: PurchaseOutcome
+    held*: Option[ItemStack]
+
+proc validatePurchase(state: GameSave, entry: StockEntry,
+                      units: int): PurchaseOutcome =
+  ## Shared ShopMenu.tryToPurchaseItem guards (:1332-1356): visible stock, the
+  ## one-stack clamp and the currency balance. No mutation happens here.
+  if units <= 0 or entry.stock <= 0:
     return purchaseOutOfStock
-  if entry.stock <= 0:
-    return purchaseOutOfStock
-  # ShopMenu.tryToPurchaseItem recipe branch (ShopMenu.cs:1364-1375): the gold
-  # is charged first, then Item.LearnRecipe adds the item's BaseName (= the
-  # object's internal Name) to Farmer.craftingRecipes (Item.cs:598-605). A
-  # recipe never enters the inventory and only ever costs one unit.
   if entry.isRecipe:
+    # A recipe never enters the bag and only ever costs one unit.
     if units > 1:
       return purchaseOutOfStock
-    let cost = int64(entry.price)
-    if state.farmer.money < cost:
+    if state.farmer.money < int64(entry.price):
       return purchaseNoMoney
-    state.farmer.money -= cost
+    return purchaseOk
+  # Vanilla guarantees the menu never submits a request larger than visible
+  # stock or one stack, so an over-request is invalid input: refuse cleanly.
+  if units > entry.maximumStackSize() or units > entry.stock:
+    return purchaseOutOfStock
+  if state.farmer.money < int64(entry.price) * int64(units):
+    return purchaseNoMoney
+  result = purchaseOk
+
+proc chargePurchase(state: var GameSave, entry: var StockEntry, units: int) =
+  ## chargePlayer + HandleSynchedItemPurchase (:1364, :1398-1401). Recipes
+  ## learn Item.BaseName without touching the bag (Item.cs:598-605).
+  if entry.isRecipe:
+    state.farmer.money -= int64(entry.price)
     if entry.stock != HighValueStock:
       entry.stock = max(0, entry.stock - 1)
     state.farmer.knownRecipes.incl(entry.item.name)
-    return purchaseOk
-  # Vanilla guarantees the menu never submits a request larger than visible
-  # stock or one stack, so an over-request is invalid input: refuse cleanly
-  # instead of silently filling a smaller amount. This keeps money untouched
-  # and finite stock intact, exactly like a rejected held-item purchase.
-  if units > entry.maximumStackSize() or units > entry.stock:
-    return purchaseOutOfStock
-  let wanted = units
-  let cost = int64(entry.price) * int64(wanted)
-  if state.farmer.money < cost:
-    return purchaseNoMoney
-  var bundle = entry.item
-  bundle.uid = 0
-  bundle.stack = wanted
-  let leftover = state.farmer.inventory.add(bundle)
-  if leftover > 0:
-    return purchaseInventoryFull
-  state.farmer.money -= cost
+    return
+  state.farmer.money -= int64(entry.price) * int64(units)
   if entry.stock != HighValueStock:
-    entry.stock = max(0, entry.stock - wanted)
-  purchaseOk
+    entry.stock = max(0, entry.stock - units)
+
+proc purchase*(state: var GameSave, entry: var StockEntry,
+               units: int): PurchaseOutcome =
+  ## Legacy inventory-deposit path kept for the old console overlay until it is
+  ## removed: clamp to one stack, charge price * units, add the stack to the
+  ## inventory, decrement finite stock. Money/stock stay untouched when the bag
+  ## cannot take the whole request. Prefer purchaseToHand for the 1.6 flow.
+  result = validatePurchase(state, entry, units)
+  if result != purchaseOk:
+    return
+  if not entry.isRecipe:
+    var bundle = entry.item
+    bundle.uid = 0
+    bundle.stack = units
+    # Probe on a copy first: inventory.add merges what fits, and a partial
+    # deposit must not happen when the request is refused.
+    var probe = state.farmer.inventory
+    if probe.add(bundle) > 0:
+      return purchaseInventoryFull
+    discard state.farmer.inventory.add(bundle)
+  chargePurchase(state, entry, units)
+  result = purchaseOk
+
+proc purchaseToHand*(state: var GameSave, entry: var StockEntry,
+                      units: int): PurchaseResult =
+  ## 1.6 shop purchase: ShopMenu.tryToPurchaseItem charges gold and stock, then
+  ## leaves `heldItem = item.GetSalableInstance(); heldItem.Stack =
+  ## stockToBuy * item.Stack` in the player's hand (ShopMenu.cs:1352-1353,
+  ## :1364, :1398-1401). Nothing is written to the inventory, so a full bag is
+  ## not a refusal; the host later calls ui/shop_page.holdFromPurchase and the
+  ## held stack is deposited through collectOrDrop/InventoryMenu.
+  result.outcome = validatePurchase(state, entry, units)
+  if result.outcome != purchaseOk:
+    return
+  if entry.isRecipe:
+    # Recipe branch (:1369-1374): LearnRecipe then heldItem = null.
+    chargePurchase(state, entry, units)
+    return
+  var held = entry.item
+  held.uid = 0
+  held.stack = units * max(1, entry.item.stack)
+  chargePurchase(state, entry, units)
+  result.held = some(held)
 
 proc sellUnitPrice*(item: ItemStack): int =
   ## ShopMenu sell default: (int)(sellToStorePrice * sellPercentage) with
