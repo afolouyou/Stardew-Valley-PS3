@@ -29,9 +29,12 @@ type
     hintBack           ## Circle back
     hintClose          ## Cross/Circle close (informational overlay)
     hintPage           ## L1/R1 page
+    hintSwitchTab      ## L1/R1 switch tab (GameMenu)
     hintQuantity       ## Left/Right quantity
     hintSwitchPane     ## L1/R1 switch pane
     hintCraft          ## Cross craft
+    hintMove           ## Cross pick up / place an inventory stack
+    hintSplit          ## Square move one item
     hintBuy            ## Cross buy
     hintSell           ## Cross sell
     hintAdvance        ## Cross next (dialogue)
@@ -51,6 +54,7 @@ type
     flowShopBuy
     flowShopSell
     flowCrafting
+    flowGameMenu
     flowDialogue
     flowVolumeHud
     flowStaminaHud     ## Passive feedback: no input, no hint.
@@ -111,9 +115,12 @@ proc hintSpec*(action: HintAction): HintSpec =
   of hintBack: HintSpec(buttons: {padCircle}, verb: "back")
   of hintClose: HintSpec(buttons: {padCross, padCircle}, verb: "close")
   of hintPage: HintSpec(buttons: {padL1, padR1}, verb: "page")
+  of hintSwitchTab: HintSpec(buttons: {padL1, padR1}, verb: "tab")
   of hintQuantity: HintSpec(buttons: HorizontalButtons, verb: "quantity")
   of hintSwitchPane: HintSpec(buttons: {padL1, padR1}, verb: "switch pane")
   of hintCraft: HintSpec(buttons: {padCross}, verb: "craft")
+  of hintMove: HintSpec(buttons: {padCross}, verb: "move")
+  of hintSplit: HintSpec(buttons: {padSquare}, verb: "split")
   of hintBuy: HintSpec(buttons: {padCross}, verb: "buy")
   of hintSell: HintSpec(buttons: {padCross}, verb: "sell")
   of hintAdvance: HintSpec(buttons: {padCross}, verb: "next")
@@ -145,6 +152,7 @@ proc flowHintActions*(flow: UiFlow): seq[HintAction] =
   of flowShopBuy: @[hintBuy, hintQuantity, hintSwitchPane, hintBack]
   of flowShopSell: @[hintSell, hintQuantity, hintSwitchPane, hintBack]
   of flowCrafting: @[hintCraft, hintPage, hintBack]
+  of flowGameMenu: @[hintMove, hintSplit, hintBack, hintPage]
   of flowDialogue: @[hintAdvance]
   of flowVolumeHud: @[hintVolumeChord, hintVolumeDpad, hintVolumeSfx]
   of flowStaminaHud: @[]
