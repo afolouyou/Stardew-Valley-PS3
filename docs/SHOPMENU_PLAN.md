@@ -363,7 +363,9 @@ Fechados com a Arquitetura B (09/Dez), já implementados na UI:
 
 1. **Espaço**: `buyQuantityHeld(entry, money, modifier, held)` substitui o
    clamp de mochila pelo espaço da mão (`heldRoomFor`). Mão vazia aceita um
-   stack; item diferente na mão devolve 0; receita só checa dinheiro/estoque.
+   stack; item diferente na mão devolve 0, e mão do mesmo item sem espaço
+   também devolve 0 — aí o host recusa ou usa o caminho de depósito; receita só
+   checa dinheiro/estoque.
    O sim confirmou que `purchaseToHand` não exige espaço no inventário.
 2. **Merge na mão**: `mergeHeld(state, item): Option[ItemStack]` devolve o que
    não coube. O clamp acontece **antes da cobrança**, como em
