@@ -225,7 +225,7 @@ crafting do GameMenu precisar.
 | painel | centrado, 1080x680 |
 | linha i (vitrine) | `(x+16, y+16+i*106, 1048, 106)`, i 0..3 |
 | painel da mochila | `(x+256, y+424, 824, 252)` |
-| mochila (grid) | origem `(x+280, y+500)` absoluta em 720p — clamp de 8 px |
+| mochila (grid) | origem `(x+280, y+476)` — 496 absoluto em 720p |
 | dinheiro | `(x-36, y+460)` |
 | setas/scroll | 44x48 |
 | tooltip | no cursor/foco, acima ou ao lado da linha |
@@ -236,19 +236,20 @@ Medição fechada pela Catadora B (09/Dez): o painel é **680**, e o bleed é re
 no vanilla — o último slot chega a `y+692` e os bounds do `InventoryMenu` vão
 até `y+704`. **Decisão: o port não reproduz o bleed e mantém 8 px de margem.**
 O painel continua 680, o painel da mochila fica em `(x+256, y+424, 824, 252)` e
-a origem do grid é `min(panelY+496, panelY+680-8-192)`: em 720p resolve para
-`y+500` absoluto (480 relativo ao painel) e a última linha fecha em `y+692`,
-com 8 px de margem dentro do painel; em 480p resolve para `y+310`. O "fechar
-fora" continua usando 680. Desvio documentado no header de `render/menu_layout`
-e coberto por teste de fit nas duas escalas.
+a origem do grid fica em `y+476` (496 absoluto em 720p; 308 em 480p). Com as
+células contíguas de 64 px do port, a última linha fica em `y+604..668`:
+8 px até o fundo do painel da mochila (`y+676`) e 12 px até o menu (`y+680`).
+O "fechar fora" continua usando 680. Desvio documentado no header de
+`render/menu_layout` e coberto por teste de fit nas duas escalas.
 
 Nota de coordenadas (para não reabrir a dúvida do 696): o `y+696` do port é
 ABSOLUTO — 20 (topo do painel) + 676 (fundo do painel da mochila) — e o relativo
 é `y+676`; portanto não há sangria. A grade usa células contíguas de 64 px
 (span 192), não o span de 196 do modelo com gap de 4 px da Catadora; por isso a
-última linha em 720p fica em 500..692, com 8 px até o fundo do menu (700) e 4 px
-até o fundo do painel da mochila (696). Se um dia o gap de 4 px for adotado, os
-números passam a bater com os dela.
+última linha em 720p fica em 604..668 relativo (688 absoluto), com 8 px até o
+fundo do painel da mochila (676 relativo / 696 absoluto) e 12 px até o menu
+(680/700). Se um dia o gap de 4 px for adotado, os números passam a bater com os
+dela.
 
 Nota de hitbox: o port usa `inventoryCellRect` como fonte única de desenho e de
 hitbox, então normalizar a origem move os dois juntos. O aviso da Catadora sobre
