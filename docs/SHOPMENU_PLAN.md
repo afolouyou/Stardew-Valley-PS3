@@ -430,10 +430,17 @@ Respostas da Catadora B (09/Dez), com anchors do `ShopMenu.cs`:
 - **Held item:** a **única** origem é a compra — `tryToPurchaseItem` cria
   `heldItem = item.GetSalableInstance()` com o stack comprado (`:1352-1353`).
   Não existe pegar da mochila; vender exige mão vazia (`:1024`). Comprar de
-  novo o mesmo item soma no held (`:1431-1458`). Depois de comprar, clicar num
-  slot deposita/troca/empilha a mão (`:1094`, `:1641`;
-  `InventoryMenu.cs:309-348`, `:387-455`). `menuButton`/Circle com item na mão é
-  `CollectOrDrop` (`:967-978`); `readyToClose` exige `heldItem == null`
+  novo o mesmo item soma no held (`:1431-1458`).
+  **Depósito na mochila (corrigido pela Catadora B):** não existe swap de item
+  diferente na loja — com a mão ocupada, clicar num slot cujo item não empilha
+  é ignorado (`InventoryMenu.cs:318`; `ShopMenu.cs:852-857`), e o held só
+  deposita em slot vazio ou empilhável. As quantidades diferem por botão:
+  Cross/LMB no slot empilhável deposita **tudo o que couber** e devolve a sobra
+  para a mão (`InventoryMenu.cs:330`, `:344`); Square/RMB move **+1**, com
+  Shift movendo **metade** (`:426-442`). O equivalente de Shift no pad ainda
+  não foi mapeado (L1 já é o modificador de compra); fica aberto para o hook.
+  `menuButton`/Circle é outra coisa: `CollectOrDrop` devolve a **mão inteira**
+  onde couber (`:967-978`). `readyToClose` exige `heldItem == null`
   (`:1255-1262`).
 - **Animação:** linear, por update (não por tempo): `scale = min(scale+0.03,
   1.1)` focado e `max(1, scale-0.03)` fora (`:1706`, `:1711`; base 1 em
@@ -488,7 +495,9 @@ Implicações para o port (fora de `ui/shop_page`, que é 4a):
 3. `ui/shop_page`: buyback por sessão, preço de venda, 1 por clique com
    modificadores, estoque = stack vendido, item igual empilha, item novo anexa
    no fim, **sem teto**, linha some em 0; held só de compra; tooltip com
-   ingredientes e preço para receita.
+   ingredientes e preço para receita; depósito sem swap (slot divergente
+   ignorado), Cross deposita tudo-que-cabe com sobra na mão, Square +1 (Shift
+   metade, binding no pad pendente), Circle CollectOrDrop da mão inteira.
 4. `render/menu_draw`: glifo de buyback (`mouseCursors2` 64,240,16,16), ícone de
    moeda (`mouseCursors` 193+currency*9,373), alpha 25%/50% no requisito de
    trade, linha "Requirements: N <item>" no tooltip (com o preço em ouro quando
