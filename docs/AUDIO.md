@@ -109,13 +109,16 @@ SDV_AUDIO_DIR="$PWD/build/audio" \
 
 `SDV_AUDIO_DIR` can also be omitted when the asset dump has an `audio/`
 subdirectory. The build copies `*.wav`, `music/*.mp3`, and `manifest.json` to
-`build/ps3/run/assets/audio/`. If no audio directory is available, the game
-starts silently instead of failing.
+`build/ps3/run/assets/audio/`. If no audio directory is available, staging
+keeps the existing `assets/audio` files and prints a warning, so a rebuild
+without `SDV_AUDIO_DIR` never deletes tracked clips; the game then starts with
+whatever audio is already staged.
 
 The build requires:
 
 - `MINIAUDIO_PS3_ROOT` (default `../ps3libs/miniaudio-ps3`);
-- `MINIAUDIO_DIR` (default `../sources/miniaudio`).
+- `MINIAUDIO_DIR`, taken from the environment or the first existing of
+  `../sources/miniaudio` and `../../sources/miniaudio`.
 
 The large miniaudio implementation object is cached in
 `build/ps3/audio-obj` and only rebuilt when an audio source changes.

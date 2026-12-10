@@ -69,14 +69,15 @@ Not implemented yet:
 
 ## Requirements
 
-- Linux host with PSL1GHT. By default the build uses the sibling
-  `../sources/ps3dev` GCC 13 PPC64 toolchain; set `$PS3DEV` explicitly to use
-  another compatible install.
+- Linux host with PSL1GHT. The build searches `../sources/ps3dev` and
+  `../../sources/ps3dev` for the GCC 13 PPC64 toolchain and lists both when
+  neither exists; set `$PS3DEV` to use another compatible install.
 - Nim and Nimble.
 - The `ps3_rsx2d` checkout next to this repository, by default
   `../ps3libs/ps3_rsx2d`, built with its `env.sh`.
 - The `miniaudio-ps3` checkout and an upstream miniaudio 0.11.25 checkout,
-  by default `../ps3libs/miniaudio-ps3` and `../sources/miniaudio`.
+  by default `../ps3libs/miniaudio-ps3` and whichever of
+  `../sources/miniaudio` / `../../sources/miniaudio` exists.
 - .NET SDK 8 or newer to run `tools/assetdump`; `ffmpeg` to extract and
   encode the optional audio effects and music.
 - A legally owned Stardew Valley 1.6.15.24356 installation.

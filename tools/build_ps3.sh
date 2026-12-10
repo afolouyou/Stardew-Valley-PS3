@@ -52,7 +52,24 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 RSX2D_ROOT=${RSX2D_ROOT:-"$ROOT/../ps3libs/ps3_rsx2d"}
 RSX2D_BUILD=${RSX2D_BUILD:-}
 MINIAUDIO_PS3_ROOT=${MINIAUDIO_PS3_ROOT:-"$ROOT/../ps3libs/miniaudio-ps3"}
-MINIAUDIO_DIR=${MINIAUDIO_DIR:-"$ROOT/../sources/miniaudio"}
+# The miniaudio source checkout sits beside this repository in some working
+# copies (projects/<repo> + projects/sources) and two levels up in others
+# (container/projects/<repo> + container/sources). Search both before asking
+# the caller for MINIAUDIO_DIR; nothing here assumes one machine's layout.
+if [[ -z "${MINIAUDIO_DIR:-}" ]]; then
+  for candidate in "$ROOT/../sources/miniaudio" "$ROOT/../../sources/miniaudio"; do
+    if [[ -f "$candidate/miniaudio.h" ]]; then
+      MINIAUDIO_DIR="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -z "${MINIAUDIO_DIR:-}" ]]; then
+  echo "build_ps3: miniaudio not found; export MINIAUDIO_DIR. Tried:" >&2
+  echo "  $ROOT/../sources/miniaudio" >&2
+  echo "  $ROOT/../../sources/miniaudio" >&2
+  exit 1
+fi
 NIM=${NIM:-nim}
 NIM_LIB=${NIM_LIB:-/usr/lib/nim/lib}
 BUILD="$ROOT/build/ps3"
@@ -61,14 +78,27 @@ OBJ="$BUILD/obj"
 AUDIO_OBJ="$BUILD/audio-obj"
 RUN="$BUILD/run"
 
-# Prefer the stock PSL1GHT tree kept beside this checkout when the caller has
-# not pinned PS3DEV. It builds 8-byte pointers; the older staged PS3DK lane
-# still works when PS3DEV is exported explicitly.
-if [[ -z "${PS3DEV:-}" &&
-      -x "$ROOT/../sources/ps3dev/ppu/bin/powerpc64-ps3-elf-gcc" ]]; then
-  PS3DEV="$ROOT/../sources/ps3dev"
-  unset PS3DK PSL1GHT
-  export PS3DEV
+# Prefer a stock PSL1GHT tree when the caller has not pinned PS3DEV. Both
+# layouts are common: <projects>/<repo> next to <projects>/sources, and
+# <container>/projects/<repo> next to <container>/sources. It builds 8-byte
+# pointers; the older staged PS3DK lane still works when PS3DEV is exported
+# explicitly. When neither candidate exists, fail with the list instead of
+# letting a later tool check print a bare missing path.
+if [[ -z "${PS3DEV:-}" ]]; then
+  for candidate in "$ROOT/../sources/ps3dev" "$ROOT/../../sources/ps3dev"; do
+    if [[ -x "$candidate/ppu/bin/powerpc64-ps3-elf-gcc" ]]; then
+      PS3DEV="$candidate"
+      unset PS3DK PSL1GHT
+      export PS3DEV
+      break
+    fi
+  done
+fi
+if [[ -z "${PS3DEV:-}" ]]; then
+  echo "build_ps3: no PS3 toolchain found; export PS3DEV. Tried:" >&2
+  echo "  $ROOT/../sources/ps3dev" >&2
+  echo "  $ROOT/../../sources/ps3dev" >&2
+  exit 1
 fi
 
 if [[ ! -f "$RSX2D_ROOT/env.sh" ]]; then
@@ -276,11 +306,12 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
   done
 
   # Audio is local-only.  SDV_AUDIO_DIR points at the extractor output; if it
-  # is unset, an audio/ directory beside the asset dump is used.  Always
-  # remove the previous directory first so stale clips never survive a rebuild.
-  rm -rf "$RUN/assets/audio"
+  # is unset, an audio/ directory beside the asset dump is used. Only clear the
+  # previous directory when a source exists: without audio the tracked files in
+  # build/ps3/run must survive a rebuild instead of being deleted silently.
   AUDIO_ROOT=${SDV_AUDIO_DIR:-"$ASSET_ROOT/audio"}
   if [[ -n "$AUDIO_ROOT" && -d "$AUDIO_ROOT" ]]; then
+    rm -rf "$RUN/assets/audio"
     mkdir -p "$RUN/assets/audio/music"
     cp "$AUDIO_ROOT"/*.wav "$RUN/assets/audio/"
     if [[ -d "$AUDIO_ROOT/music" ]]; then
@@ -290,6 +321,8 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
       cp "$AUDIO_ROOT/manifest.json" "$RUN/assets/audio/"
     fi
     echo "build_ps3: staged audio from $AUDIO_ROOT"
+  else
+    echo "build_ps3: no audio at ${AUDIO_ROOT:-<unset>}; keeping existing assets/audio" >&2
   fi
 fi
 
