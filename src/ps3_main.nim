@@ -1230,7 +1230,7 @@ proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
     when defined(sdvDebug):
       # -d:sdvDebug keeps Square=save and Triangle=advance-day, so the release
       # "Square split" hint would be false in a debug build.
-      footer = hintText([hintMove, hintBack, hintPage])
+      footer = hintText([hintMove, hintBack, hintSwitchTab])
     menuLabel(commands, result, maxCommands, origin.x,
               menu.y + menu.h - 36, footer, 1, 0xFF6A4A28'u32)
   of gmExit:
