@@ -6380,72 +6380,77 @@ suite "title screen":
     check TitleLabels[tiCoop] == "Co-op"
     check TitleLabels[tiExit] == "Exit"
 
-  test "port entrance durations and phase order":
-    check TitlePauseMs == 350
-    check TitlePanMs == 1400
-    check TitleSwipeMs == 700
-    check TitleButtonPopMs == 150
-    check TitleButtonCount == 4
-    check TitleEntranceTotalMs == 350 + 1400 + 700 + 4 * 150
+  test "vanilla entrance durations and phase order":
+    check TitlePauseMs == 3500
+    check TitleRiseUpdates == 570
+    check TitleRiseMs == 9500
+    check TitleSwipeMs == 1000
+    check TitleButtonsMs == 200
+    check TitleEntranceTotalMs == 14200
     var state = initTitle()
     state.openTitle()
     check state.phase == tpRise
     state.stepTitleEntrance(TitlePauseMs)
     check state.phase == tpRise
     check state.entranceViewportY == 0
-    state.stepTitleEntrance(TitlePanMs)
+    state.stepTitleEntrance(TitleRiseMs)
     check state.phase == tpSwipe
     check state.entranceViewportY == -1000
     state.stepTitleEntrance(TitleSwipeMs)
     check state.phase == tpButtons
-    state.stepTitleEntrance(TitleButtonPopMs * TitleButtonCount)
+    state.stepTitleEntrance(TitleButtonsMs)
     check state.phase == tpReady
 
-  test "viewport pans monotonically with ease-in":
+  test "viewport follows the vanilla rise monotonically":
     var state = initTitle()
     state.openTitle()
     state.stepTitleEntrance(TitlePauseMs)
     check state.entranceViewportY == 0
     var previous = 0
     var elapsed = 0
-    while elapsed < TitlePanMs:
-      state.stepTitleEntrance(100)
-      elapsed += 100
+    while elapsed < TitleRiseMs:
+      state.stepTitleEntrance(250)
+      elapsed += 250
       let y = state.entranceViewportY
       check y <= previous
       check y >= -1000
       previous = y
     check previous == -1000
-    # midpoint of a quadratic ease-in is a quarter of the distance
     var mid = initTitle()
     mid.openTitle()
-    mid.stepTitleEntrance(TitlePauseMs + TitlePanMs div 2)
-    check mid.entranceViewportY == -250
-    check abs(mid.entranceLogoOffsetY - 83.3333333) < 1e-5
+    mid.stepTitleEntrance(TitlePauseMs + TitleRiseMs div 2)
+    check mid.entranceViewportY == -257
+    check abs(mid.entranceLogoOffsetY - 85.6666666) < 1e-5
 
-  test "logo pops at the swipe midpoint and never fades":
+  test "logo swipe reports progress and the +5% midpoint pop":
     var state = initTitle()
     state.openTitle()
-    state.stepTitleEntrance(TitlePauseMs + TitlePanMs)
+    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
+    check state.entranceLogoSwipe == 0.0
     check state.entranceLogoScalePct == 100
     state.stepTitleEntrance(TitleSwipeMs div 2)
+    check abs(state.entranceLogoSwipe - 0.5) < 1e-9
     check state.entranceLogoScalePct == 105
     state.stepTitleEntrance(TitleSwipeMs div 2)
+    check state.entranceLogoSwipe == 1.0
     check state.entranceLogoScalePct == 100
 
-  test "buttons pop one by one and only after the swipe":
+  test "buttons pop through buttonsDX and only after the swipe":
     var state = initTitle()
     state.openTitle()
-    state.stepTitleEntrance(TitlePauseMs + TitlePanMs + TitleSwipeMs - 1)
-    check state.entranceButtonsToShow == 0
+    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs + TitleSwipeMs - 1)
+    check state.entranceButtonsDX == 0.0
     state.stepTitleEntrance(1)
-    check state.entranceButtonsToShow == 0
-    for expected in 1 .. TitleButtonCount:
-      state.stepTitleEntrance(TitleButtonPopMs)
-      check state.entranceButtonsToShow == expected
+    check state.entranceButtonsDX == 0.0
+    state.stepTitleEntrance(TitleButtonsMs div 2)
+    check abs(state.entranceButtonsDX - 0.5) < 1e-9
+    check int(state.entranceButtonsDX * 4) == 2 # two of four visible
+    state.stepTitleEntrance(TitleButtonsMs div 2)
+    check state.entranceButtonsDX == 1.0
+    check int(state.entranceButtonsDX * 4) == 4
     check state.phase == tpReady
 
-  test "input is blocked until the fourth pop":
+  test "input is blocked until the buttons finish":
     var state = initTitle()
     state.openTitle()
     state.stepTitleEntrance(TitleEntranceTotalMs - 1)
@@ -6460,9 +6465,9 @@ suite "title screen":
     check state.cursor == normalisedCursor(cursor + 1)
     check state.activate == taCoop
 
-  test "skip jumps straight to ready from any phase":
-    for at in [0, TitlePauseMs div 2, TitlePauseMs + TitlePanMs,
-               TitlePauseMs + TitlePanMs + TitleSwipeMs,
+  test "skip jumps straight to the finished entrance":
+    for at in [0, TitlePauseMs div 2, TitlePauseMs + TitleRiseMs,
+               TitlePauseMs + TitleRiseMs + TitleSwipeMs div 2,
                TitleEntranceTotalMs - 1]:
       var state = initTitle()
       state.openTitle()
@@ -6470,7 +6475,8 @@ suite "title screen":
       state.skipTitleEntrance()
       check state.titleReady
       check state.entranceViewportY == -1000
-      check state.entranceButtonsToShow == TitleButtonCount
+      check state.entranceLogoSwipe == 1.0
+      check state.entranceButtonsDX == 1.0
     var closed = initTitle()
     closed.skipTitleEntrance()
     check not closed.open

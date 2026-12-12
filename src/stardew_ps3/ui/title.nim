@@ -1,22 +1,21 @@
-## Pure state for the port's title screen, matching the vanilla 1.6 menu:
-## four rows in order New, Load, Co-op, Exit, plus the entrance animation that
-## plays between the splash and the interactive menu.
+## Pure state for the port's title screen: four vanilla rows (New, Load,
+## Co-op, Exit) plus the entrance animation between splash and menu.
 ##
-## Vanilla sequence (Catadora B, TitleMenu.cs): splash 5 s, white fade 4 s,
-## 3.5 s pause, accelerating pan of viewportY from 0 to -1000 (~9.5 s), 1000 ms
-## logo swipe with a +5% pop at the middle, then one button pop every 200 ms
-## (Cowboy_gunshot); the whole thing lasts ~23 s. The port keeps the SAME
-## sequence but compacts it so a player is not held for that long:
+## Entrance timeline (Catadora B, TitleMenu.cs). The port keeps the vanilla
+## durations: the skip exists so an impatient player is not held for ~14 s.
 ##
-## - pause: 350 ms (vanilla 3500);
-## - pan: viewportY 0 -> -1000 in 1400 ms with ease-in, matching the vanilla
-##   acceleration; the logo offset is -viewportY / 3;
-## - swipe: 700 ms with the +5% logo pop at the midpoint (no alpha);
-## - buttons: 4 pops, one every 150 ms, drawn while index < buttonsToShow;
-## - titleReady: only after the fourth pop unlocks input.
+## - 3500 ms pause before the viewport rises;
+## - viewportY moves by -0.05 on the first 60 Hz update and -0.006 more on each
+##   following update until -1000 (570 updates = 9500 ms). The logo parallax is
+##   -viewportY / 3;
+## - logo swipe 1000 ms; the renderer pops the logo +5% at the middle, no alpha;
+## - buttons: TitleButtonsMs = 200 ms gives the 0..1 slide; button i appears
+##   when `buttonsDX * 4 >= i + 1` (pop, not a slide). The whole entrance is
+##   14200 ms;
+## - titleReady only after the buttons finish; input is ignored before that.
 ##
-## The port has no fade here (the host owns it). Skip (Cross/Start during any
-## phase) jumps straight to the ready state, like the vanilla click.
+## Skip (Cross/Start during any phase) jumps straight to the finished entrance,
+## like the vanilla click.
 ##
 ## The cursor starts on Load because the port only reaches the title with a
 ## save already loaded; vanilla snaps to Load in that case. Navigation wraps:
@@ -39,9 +38,9 @@ type
     taExit
 
   TitlePhase* = enum
-    tpRise     ## pause plus the viewport pan
-    tpSwipe    ## logo pop after the pan lands
-    tpButtons  ## one button pop every TitleButtonPopMs
+    tpRise     ## pause plus the viewport rise
+    tpSwipe    ## logo swipe / leaf gusts after the viewport lands
+    tpButtons  ## buttons appearing one by one
     tpReady    ## interactive menu
 
   TitleState* = object
@@ -58,30 +57,50 @@ const
   TitleLabels*: array[TitleItem, string] = ["New", "Load", "Co-op", "Exit"]
   TitleDefaultCursor* = ord(tiLoad) ## snap to Load when a save exists
 
-  ## Port timings (vanilla numbers in the module doc).
-  TitlePauseMs* = 350
-  TitlePanMs* = 1400
-  TitleSwipeMs* = 700
-  TitleButtonPopMs* = 150
+  ## Vanilla entrance timings.
+  TitlePauseMs* = 3500
+  TitleSwipeMs* = 1000
+  TitleButtonsMs* = 200
   TitleButtonCount* = 4
   TitleViewportTarget* = -1000.0
-  TitleEntranceTotalMs* = TitlePauseMs + TitlePanMs + TitleSwipeMs +
-                          TitleButtonPopMs * TitleButtonCount
+  TitleFirstViewportDy* = -0.05
+  TitleViewportDyStep* = -0.006
 
-func panViewportY(elapsedMs: int): float =
-  ## Ease-in pan: quadratic progress is the compact equivalent of the vanilla
-  ## per-update acceleration (-0.05, then -0.006 more each update). Monotonic,
-  ## 0 at the pause end and exactly -1000 when the pan completes.
-  if elapsedMs <= TitlePauseMs:
-    return 0.0
-  let p = min(1.0, float(elapsedMs - TitlePauseMs) / float(TitlePanMs))
-  -1000.0 * p * p
+func titleRiseUpdates(): int =
+  ## 60 Hz updates needed by the vanilla -0.05/-0.006 recurrence to reach
+  ## -1000; evaluated at compile time (570).
+  var y = 0.0
+  var dy = 0.0
+  while y > TitleViewportTarget:
+    dy = if dy == 0.0: TitleFirstViewportDy
+         else: dy + TitleViewportDyStep
+    y += dy
+    inc result
+
+const
+  TitleRiseUpdates* = titleRiseUpdates()
+  TitleRiseMs* = TitleRiseUpdates * 1000 div 60
+  TitleEntranceTotalMs* = TitlePauseMs + TitleRiseMs + TitleSwipeMs +
+                          TitleButtonsMs
+
+func viewportYAfter(updates: int): float =
+  ## Replays the vanilla per-update recurrence up to `updates`, clamped at the
+  ## target. Never allocates.
+  var y = 0.0
+  var dy = 0.0
+  var i = 0
+  while i < updates and y > TitleViewportTarget:
+    dy = if dy == 0.0: TitleFirstViewportDy
+         else: dy + TitleViewportDyStep
+    y += dy
+    inc i
+  if y < TitleViewportTarget: TitleViewportTarget else: y
 
 func phaseFor(elapsedMs: int): TitlePhase =
   let t = max(0, elapsedMs)
-  if t < TitlePauseMs + TitlePanMs:
+  if t < TitlePauseMs + TitleRiseMs:
     return tpRise
-  if t < TitlePauseMs + TitlePanMs + TitleSwipeMs:
+  if t < TitlePauseMs + TitleRiseMs + TitleSwipeMs:
     return tpSwipe
   if t < TitleEntranceTotalMs:
     return tpButtons
@@ -134,37 +153,52 @@ proc skipTitleEntrance*(state: var TitleState) =
   state.phase = tpReady
 
 proc titleReady*(state: TitleState): bool =
-  ## Input unlocks only after the fourth button pop.
+  ## Input unlocks only after the buttons have appeared.
   state.open and state.phase == tpReady
 
 proc entranceViewportY*(state: TitleState): int =
-  ## 0 (parked) down to -1000 (landed), following the ease-in pan.
-  if state.entranceMs >= TitlePauseMs + TitlePanMs:
+  ## 0 (parked) down to -1000 (landed).
+  if state.entranceMs >= TitlePauseMs + TitleRiseMs:
     return int(TitleViewportTarget)
-  int(panViewportY(state.entranceMs))
+  if state.entranceMs <= TitlePauseMs:
+    return 0
+  let updates = (state.entranceMs - TitlePauseMs) * 60 div 1000
+  int(viewportYAfter(min(updates, TitleRiseUpdates)))
 
 proc entranceLogoOffsetY*(state: TitleState): float =
-  ## Logo parallax: -viewportY / 3, per the vanilla pan.
+  ## Logo parallax: -viewportY / 3, per the vanilla rise.
   -float(state.entranceViewportY()) / 3.0
 
-proc entranceLogoScalePct*(state: TitleState): int =
-  ## 100% normally, rising to 105% at the swipe midpoint and back to 100%.
-  ## No alpha animation.
-  let swipeStart = TitlePauseMs + TitlePanMs
+proc entranceLogoSwipe*(state: TitleState): float =
+  ## 0..1 swipe progress. The renderer turns the midpoint into the +5% pop;
+  ## there is no alpha animation.
+  let swipeStart = TitlePauseMs + TitleRiseMs
   if state.entranceMs <= swipeStart:
-    return 100
+    return 0.0
   if state.entranceMs >= swipeStart + TitleSwipeMs:
+    return 1.0
+  float(state.entranceMs - swipeStart) / float(TitleSwipeMs)
+
+proc entranceLogoScalePct*(state: TitleState): int =
+  ## Convenience for hosts that prefer percent to the raw swipe: 100% at the
+  ## ends and 105% at the swipe midpoint.
+  let swipeStart = TitlePauseMs + TitleRiseMs
+  if state.entranceMs <= swipeStart or
+     state.entranceMs >= swipeStart + TitleSwipeMs:
     return 100
   let p = float(state.entranceMs - swipeStart) / float(TitleSwipeMs)
+  # sin(pi*p) peaks at 1 in the middle; keep it integer-free here.
   int(round(100.0 + 5.0 * sin(PI * p)))
 
-proc entranceButtonsToShow*(state: TitleState): int =
-  ## 0 during pause/pan/swipe, then 1 every TitleButtonPopMs up to 4.
-  let buttonsStart = TitlePauseMs + TitlePanMs + TitleSwipeMs
-  if state.entranceMs < buttonsStart:
-    return 0
-  min(TitleButtonCount,
-      (state.entranceMs - buttonsStart) div TitleButtonPopMs)
+proc entranceButtonsDX*(state: TitleState): float =
+  ## 0..1 pop progress. Button i is visible when dx*4 >= i+1; the buttons pop,
+  ## they do not slide horizontally.
+  let buttonsStart = TitlePauseMs + TitleRiseMs + TitleSwipeMs
+  if state.entranceMs <= buttonsStart:
+    return 0.0
+  if state.entranceMs >= TitleEntranceTotalMs:
+    return 1.0
+  float(state.entranceMs - buttonsStart) / float(TitleButtonsMs)
 
 proc moveTitleCursor*(state: var TitleState, delta: int) =
   ## D-pad up/down. Ignored while closed or until the entrance is ready.
