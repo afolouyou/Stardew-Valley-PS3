@@ -654,6 +654,11 @@ internal static class Program
         WriteFarmBuildingAtlas(loadedTextures, output);
         WriteNpcAtlas(loadedTextures, output);
         WriteTitleButtonsIntro(loadedTextures, output);
+        // Fonts are extracted but not consumed yet (the text pipeline lands in
+        // C4). SmallFont is the HUD/dialogue-default face, SpriteFont1 the
+        // dialogue face; vanilla overrides both line spacings.
+        WriteSpriteFont(contentRoot, output, "SmallFont", "Fonts/SmallFont", 28);
+        WriteSpriteFont(contentRoot, output, "SpriteFont1", "Fonts/SpriteFont1", 42);
 
         Console.WriteLine($"crops: {crops.Count}, objects: {objects.Count}, output: {output}");
         return 0;
@@ -929,14 +934,18 @@ internal static class Program
         public byte[] Rgba = Array.Empty<byte>();
     }
 
-    private static DecodedTexture LoadTexture(string path)
+    /// <summary>
+    /// Decompressed content payload of an XNB file. Handles the LZX compression
+    /// the game ships (via MonoGame's own decoder) and rejects LZ4. Shared by
+    /// the texture scan and the SpriteFont reader.
+    /// </summary>
+    private static byte[] LoadXnbPayload(string path)
     {
         byte[] file = File.ReadAllBytes(path);
         if (file.Length < 14 || file[0] != 'X' || file[1] != 'N' || file[2] != 'B')
             throw new InvalidDataException($"not an XNB file: {path}");
         int flags = file[5];
         int totalLength = BitConverter.ToInt32(file, 6);
-        byte[] payload;
         if ((flags & 0x80) != 0)
         {
             int decompressedLength = BitConverter.ToInt32(file, 10);
@@ -951,17 +960,20 @@ internal static class Program
                 culture: null)!;
             using var output = new MemoryStream(decompressedLength);
             decoder.CopyTo(output);
-            payload = output.ToArray();
+            return output.ToArray();
         }
-        else if ((flags & 0x40) != 0)
+        if ((flags & 0x40) != 0)
         {
             throw new NotSupportedException($"LZ4-compressed XNB is not supported: {path}");
         }
-        else
-        {
-            payload = new byte[totalLength - 10];
-            Array.Copy(file, 10, payload, 0, payload.Length);
-        }
+        var payload = new byte[totalLength - 10];
+        Array.Copy(file, 10, payload, 0, payload.Length);
+        return payload;
+    }
+
+    private static DecodedTexture LoadTexture(string path)
+    {
+        byte[] payload = LoadXnbPayload(path);
 
         // The texture reader header is preceded by the shared-resource count and
         // primary-object marker. Their encoding differs between XNA and MonoGame
@@ -1016,6 +1028,268 @@ internal static class Program
             };
         }
         throw new InvalidDataException($"no texture header found in {path}");
+    }
+
+    private static int Read7Bit(BinaryReader reader)
+    {
+        int result = 0;
+        int shift = 0;
+        while (true)
+        {
+            byte value = reader.ReadByte();
+            result |= (value & 0x7f) << shift;
+            if ((value & 0x80) == 0)
+                return result;
+            shift += 7;
+        }
+    }
+
+    private static (byte r, byte g, byte b) Decode565(ushort value)
+    {
+        int r = (value >> 11) & 0x1f;
+        int g = (value >> 5) & 0x3f;
+        int b = value & 0x1f;
+        return ((byte)((r << 3) | (r >> 2)), (byte)((g << 2) | (g >> 4)),
+                (byte)((b << 3) | (b >> 2)));
+    }
+
+    /// <summary>
+    /// Decode one DXT3/BC2 surface (the format the game's font XNBs use).
+    /// Each 4x4 block is 8 bytes of 4-bit alpha followed by a 4-colour RGB565
+    /// palette and 16 two-bit indices.
+    /// </summary>
+    private static DecodedTexture DecodeDxt3(byte[] data, int width, int height)
+    {
+        var rgba = new byte[width * height * 4];
+        int blocksX = (width + 3) / 4;
+        int blocksY = (height + 3) / 4;
+        int offset = 0;
+        for (int by = 0; by < blocksY; by++)
+        {
+            for (int bx = 0; bx < blocksX; bx++)
+            {
+                if (offset + 16 > data.Length)
+                    throw new InvalidDataException("truncated DXT3 data");
+                ulong alphaBits = BitConverter.ToUInt64(data, offset);
+                ushort c0 = BitConverter.ToUInt16(data, offset + 8);
+                ushort c1 = BitConverter.ToUInt16(data, offset + 10);
+                uint indices = BitConverter.ToUInt32(data, offset + 12);
+                offset += 16;
+                var p0 = Decode565(c0);
+                var p1 = Decode565(c1);
+                var palette = new (byte r, byte g, byte b)[4];
+                palette[0] = p0;
+                palette[1] = p1;
+                palette[2] = ((byte)((2 * p0.r + p1.r) / 3),
+                              (byte)((2 * p0.g + p1.g) / 3),
+                              (byte)((2 * p0.b + p1.b) / 3));
+                palette[3] = ((byte)((p0.r + 2 * p1.r) / 3),
+                              (byte)((p0.g + 2 * p1.g) / 3),
+                              (byte)((p0.b + 2 * p1.b) / 3));
+                for (int y = 0; y < 4; y++)
+                {
+                    for (int x = 0; x < 4; x++)
+                    {
+                        int px = bx * 4 + x;
+                        int py = by * 4 + y;
+                        if (px >= width || py >= height)
+                            continue;
+                        int cell = y * 4 + x;
+                        int index = (int)((indices >> (2 * cell)) & 0x3);
+                        int alpha = (int)((alphaBits >> (4 * cell)) & 0xf) * 17;
+                        var color = palette[index];
+                        int o = (py * width + px) * 4;
+                        rgba[o] = color.r;
+                        rgba[o + 1] = color.g;
+                        rgba[o + 2] = color.b;
+                        rgba[o + 3] = (byte)alpha;
+                    }
+                }
+            }
+        }
+        return new DecodedTexture
+        {
+            Width = width,
+            Height = height,
+            Format = 5,
+            Rgba = rgba
+        };
+    }
+
+    private static DecodedTexture ReadTextureObject(BinaryReader reader)
+    {
+        // The object starts with its type-reader index (7-bit).
+        _ = Read7Bit(reader);
+        int format = reader.ReadInt32();
+        int width = reader.ReadInt32();
+        int height = reader.ReadInt32();
+        int levels = reader.ReadInt32();
+        var levelData = new List<byte[]>(levels);
+        for (int level = 0; level < levels; level++)
+        {
+            int size = reader.ReadInt32();
+            levelData.Add(reader.ReadBytes(size));
+        }
+        switch (format)
+        {
+        case 0: // SurfaceFormat.Color
+            if (levelData[0].Length != width * height * 4)
+                throw new InvalidDataException(
+                    $"color texture {width}x{height} has {levelData[0].Length} bytes");
+            return new DecodedTexture
+            {
+                Width = width,
+                Height = height,
+                Format = format,
+                Rgba = levelData[0]
+            };
+        case 5: // SurfaceFormat.Dxt3
+            return DecodeDxt3(levelData[0], width, height);
+        default:
+            throw new NotSupportedException($"font texture surface format {format}");
+        }
+    }
+
+    private sealed class SpriteFontData
+    {
+        public string Name = "";
+        public DecodedTexture Texture = new();
+        public int LineSpacing;
+        public float Spacing;
+        public char? DefaultCharacter;
+        public List<(int Id, int X, int Y, int W, int H, int XOffset, int YOffset,
+                     int XAdvance, int LeftBearing, int RightBearing)> Glyphs = new();
+    }
+
+    /// <summary>
+    /// Read a SpriteFont XNB without a GraphicsDevice (ContentManager needs an
+    /// IGraphicsDeviceService, which a headless host does not have). Layout:
+    /// reader table (7-bit length + name + int32 version), shared-resource
+    /// count, primary type index, then the SpriteFont itself: texture object,
+    /// glyph bounds list, cropping list, character list, line spacing, spacing,
+    /// kerning list and an optional default character.
+    /// </summary>
+    private static SpriteFontData LoadSpriteFont(string path)
+    {
+        using var stream = new MemoryStream(LoadXnbPayload(path));
+        using var reader = new BinaryReader(stream);
+        int readers = Read7Bit(reader);
+        for (int i = 0; i < readers; i++)
+        {
+            int length = Read7Bit(reader);
+            reader.ReadBytes(length);      // reader type name
+            reader.ReadInt32();            // reader version (always 0 here)
+        }
+        _ = Read7Bit(reader);              // shared resource count
+        _ = Read7Bit(reader);              // primary type index
+        var font = new SpriteFontData();
+        font.Texture = ReadTextureObject(reader);
+
+        _ = Read7Bit(reader);              // glyph bounds list type index
+        int glyphCount = reader.ReadInt32();
+        var bounds = new (int X, int Y, int W, int H)[glyphCount];
+        for (int i = 0; i < glyphCount; i++)
+            bounds[i] = (reader.ReadInt32(), reader.ReadInt32(),
+                         reader.ReadInt32(), reader.ReadInt32());
+
+        _ = Read7Bit(reader);              // cropping list type index
+        int cropCount = reader.ReadInt32();
+        var cropping = new (int X, int Y, int W, int H)[cropCount];
+        for (int i = 0; i < cropCount; i++)
+            cropping[i] = (reader.ReadInt32(), reader.ReadInt32(),
+                           reader.ReadInt32(), reader.ReadInt32());
+
+        _ = Read7Bit(reader);              // character list type index
+        int charCount = reader.ReadInt32();
+        var characters = new char[charCount];
+        for (int i = 0; i < charCount; i++)
+            characters[i] = reader.ReadChar();   // UTF-8 via BinaryReader
+
+        font.LineSpacing = reader.ReadInt32();
+        font.Spacing = reader.ReadSingle();
+
+        _ = Read7Bit(reader);              // kerning list type index
+        int kerningCount = reader.ReadInt32();
+        var kerning = new (float X, float Y, float Z)[kerningCount];
+        for (int i = 0; i < kerningCount; i++)
+            kerning[i] = (reader.ReadSingle(), reader.ReadSingle(),
+                          reader.ReadSingle());
+
+        if (reader.ReadBoolean())
+            font.DefaultCharacter = reader.ReadChar();
+
+        if (glyphCount != charCount || cropCount != charCount ||
+            kerningCount != charCount)
+            throw new InvalidDataException(
+                $"font {path}: mismatched glyph/crop/char/kerning counts " +
+                $"{glyphCount}/{cropCount}/{charCount}/{kerningCount}");
+        for (int i = 0; i < charCount; i++)
+        {
+            // MonoGame's Glyph maps the serialized Vector3 to
+            // (LeftSideBearing, Width, RightSideBearing), so the pen advance is
+            // left + width + right + spacing (the WidthIncludingBearings field
+            // the font itself exposes). Using only kerning.Z would advance by
+            // the right bearing alone (1px for 'A').
+            font.Glyphs.Add((
+                Id: (int)characters[i],
+                X: bounds[i].X, Y: bounds[i].Y, W: bounds[i].W, H: bounds[i].H,
+                XOffset: cropping[i].X, YOffset: cropping[i].Y,
+                XAdvance: (int)Math.Round(
+                    kerning[i].X + kerning[i].Y + kerning[i].Z + font.Spacing),
+                LeftBearing: (int)kerning[i].X,
+                RightBearing: (int)kerning[i].Z));
+        }
+        return font;
+    }
+
+    /// <summary>
+    /// Emit one font: the SDVTEX1 atlas (Fonts_&lt;Name&gt;.rgba) and
+    /// fonts/&lt;Name&gt;.json with the effective line spacing and every glyph.
+    /// Nothing consumes these yet; the text pipeline is a later slice.
+    /// </summary>
+    private static void WriteSpriteFont(string contentRoot, string output,
+                                        string name, string asset, int lineSpacing)
+    {
+        string path = Path.Combine(contentRoot, asset.Replace('/', Path.DirectorySeparatorChar) + ".xnb");
+        if (!File.Exists(path))
+        {
+            Console.WriteLine($"font missing: {asset}");
+            return;
+        }
+        var font = LoadSpriteFont(path);
+        font.Name = name;
+        WriteTexture(font.Texture, Path.Combine(output, "textures", "Fonts_" + name));
+        string directory = Path.Combine(output, "fonts");
+        Directory.CreateDirectory(directory);
+        var json = new
+        {
+            name,
+            texture = "Fonts_" + name,
+            width = font.Texture.Width,
+            height = font.Texture.Height,
+            lineSpacing,
+            spacing = font.Spacing,
+            defaultCharacter = font.DefaultCharacter?.ToString(),
+            glyphs = font.Glyphs.Select(g => new
+            {
+                id = g.Id,
+                x = g.X,
+                y = g.Y,
+                w = g.W,
+                h = g.H,
+                xOffset = g.XOffset,
+                yOffset = g.YOffset,
+                xAdvance = g.XAdvance,
+                leftBearing = g.LeftBearing,
+                rightBearing = g.RightBearing
+            })
+        };
+        File.WriteAllText(Path.Combine(directory, name + ".json"),
+            JsonSerializer.Serialize(json, Indented));
+        Console.WriteLine(
+            $"font {asset}: {font.Texture.Width}x{font.Texture.Height}, " +
+            $"{font.Glyphs.Count} glyphs, lineSpacing {lineSpacing} " +
+            $"(xnb {font.LineSpacing})");
     }
 
     private static void WriteTexture(DecodedTexture texture, string basePath)

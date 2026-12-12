@@ -156,6 +156,7 @@ echo "build_ps3: generating C (debug=$DEBUG, cpu=$NIM_CPU)"
 NIM_FLAGS=(
   --os:linux --cpu:"$NIM_CPU" --mm:arc -d:useMalloc --noMain:on
   --compileOnly:on --checks:off --hints:off --path:"$ROOT/src"
+  --path:"$BONES_RHI_ROOT/src"
   --nimcache:"$NIMCACHE"
 )
 if [[ "$DEBUG" == 1 ]]; then
@@ -264,10 +265,15 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
     exit 2
   fi
   echo "build_ps3: staging assets from $ASSET_ROOT"
-  mkdir -p "$RUN/assets/data" "$RUN/assets/maps" "$RUN/assets/textures"
-  rm -f "$RUN/assets/data/"*.json "$RUN/assets/maps/"*.json "$RUN/assets/textures/"*
+  mkdir -p "$RUN/assets/data" "$RUN/assets/maps" "$RUN/assets/textures" \
+    "$RUN/assets/fonts"
+  rm -f "$RUN/assets/data/"*.json "$RUN/assets/maps/"*.json \
+    "$RUN/assets/textures/"* "$RUN/assets/fonts/"*.json
   cp "$ASSET_ROOT"/data/*.json "$RUN/assets/data/"
   cp "$ASSET_ROOT"/maps/*.json "$RUN/assets/maps/"
+  if [[ -d "$ASSET_ROOT/fonts" ]]; then
+    cp "$ASSET_ROOT"/fonts/*.json "$RUN/assets/fonts/"
+  fi
   # Map sheets include the spring/summer/fall/winter variants used by the
   # outdoor locations. Copy every Maps_* sheet so switching season or
   # location never depends on a hard-coded per-map list.
@@ -282,7 +288,8 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
     TerrainFeatures_hoeDirt \
     Buildings_farm_atlas LooseSprites_Cursors \
     LooseSprites_logo Minigames_TitleButtons_intro \
-    Minigames_TitleButtons Minigames_Clouds; do
+    Minigames_TitleButtons Minigames_Clouds \
+    Fonts_SmallFont Fonts_SpriteFont1; do
     source="$ASSET_ROOT/textures/$name.rgba"
     if [[ -f "$source" ]]; then
       cp "$source" "$RUN/assets/textures/"
