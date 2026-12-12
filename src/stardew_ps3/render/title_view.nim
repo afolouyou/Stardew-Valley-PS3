@@ -289,11 +289,12 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                srcX, srcY, TitleButtonCellW, TitleButtonCellH,
                dstX, buttonY, dstW, dstH)
 
-  # Leaf gusts at the end of the swipe (18000..18700 ms): the same head/leaf
-  # pair vanilla adds when logoSwipeTimer reaches zero (:1234-1271). Frames are
-  # stacked below the source row and scaled by num.
+  # Leaf gusts at the end of the swipe (18000..19200 ms = three complete
+  # ping-pong loops): the same head/leaf pair vanilla adds when logoSwipeTimer
+  # reaches zero (:1234-1271), born together with the button pops. Frames
+  # advance horizontally and are scaled by num.
   let phase = view.cloudPhaseMs
-  if phase >= 18000 and phase < 18700:
+  if phase >= 18000 and phase < 19200:
     let t = phase - 18000
     let frame = leafGustFrame(t)
     let rightX = view.screenWidth div 2 - 200 * num + 327 * num
