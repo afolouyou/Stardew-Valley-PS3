@@ -109,6 +109,10 @@ if [[ -z "${PS3DEV:-}" ]]; then
     fi
   done
 fi
+# The CFLAGS/link steps below use $PS3DK. A stock PSL1GHT tree only sets
+# PS3DEV (the staged lane exports both), so default PS3DK to PS3DEV: with
+# `set -u` the old code died on "PS3DK: unbound variable".
+PS3DK="${PS3DK:-$PS3DEV}"
 if [[ -z "${PS3DEV:-}" ]]; then
   echo "build_ps3: no PS3 toolchain found; export PS3DEV. Tried:" >&2
   echo "  $ROOT/../sources/ps3dev" >&2
