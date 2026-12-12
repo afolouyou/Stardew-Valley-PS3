@@ -105,6 +105,14 @@ focos; o custo é inconsistência com o GameMenu e risco de fechar por engano.
   quando está na mochila. É a única exceção ao "sem rodapé", ancorada no cursor.
 - Segurar L1/R1 não repete a compra: a compra é por borda de Cross. Modificador
   é lido no instante do Cross.
+
+- **Fidelidade dos modificadores (Catadora B, 11/Dez):** no vanilla 1.6.15 eles
+  são **estado do teclado**, não ações de gamepad. Metade só existe com
+  `Game1.oldKBState.IsKeyDown(Keys.LeftShift)` (`InventoryMenu.cs:414-417`,
+  `:428-435`); 5/25/999 vêm de Shift/Ctrl no `ShopMenu.cs:1105`, `:1657`. No
+  controle o vanilla compra 1 e vende 1 — não há como alcançar 5/25/999 nem
+  metade. L1/R1 (e qualquer metade no pad) são **decisão consciente do port**,
+  não fidelidade; a metade segue sem binding aprovado.
 - 999 é o equivalente funcional de Shift+Ctrl+1; não existe "999 fixo" sem
   modificador.
 - Recipe (`StockEntry.isRecipe`) compra sempre 1 e ignora modificador, porque
