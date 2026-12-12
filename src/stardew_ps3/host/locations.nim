@@ -47,6 +47,9 @@ type
     sfxGunshot       # Cowboy_gunshot: title button pop
     sfxBigSelect     # bigDeSelect: Exit/back
     sfxMouseClick    # mouseClick: logo clicks during the splash
+    sfxDuck          # Duck: splash easter egg
+    sfxFishSlap      # fishSlap: splash easter egg
+    sfxMossCut       # moss_cut: splash easter egg special
 
   WarpEntry* = object
     sourceX, sourceY*: int

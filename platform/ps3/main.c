@@ -51,6 +51,7 @@ extern void sdv_tick(int up, int down, int left, int right, int use,
                      int menu, int craft_tab, int secondary,
                      int audio_modifier);
 extern int sdv_exit_requested(void);
+extern int sdv_intro_active(void);
 extern int sdv_frame(ps3_rsx2d_cmd *commands, int max_commands);
 extern void sdv_music_refresh(void);
 extern void sdv_shutdown(void);
@@ -440,7 +441,10 @@ int main(void)
       break;
 
     {
-      int volume_chord = input.l2_held || input.select_held;
+      /* L2+Cross during the splash is the logo poke, not a volume chord: let
+       * the press through to sdv_tick and leave the mixer alone. */
+      int intro_poke = sdv_intro_active() && input.l2_held && input.use;
+      int volume_chord = (input.l2_held || input.select_held) && !intro_poke;
       int volume_changed = 0;
 
       if (volume_chord) {

@@ -28,6 +28,9 @@ typedef enum sdv_sfx_e {
     SDV_SFX_GUNSHOT,
     SDV_SFX_BIG_SELECT,
     SDV_SFX_MOUSE_CLICK,
+    SDV_SFX_DUCK,
+    SDV_SFX_FISH_SLAP,
+    SDV_SFX_MOSS_CUT,
     SDV_SFX_COUNT
 } sdv_sfx;
 

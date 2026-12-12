@@ -165,6 +165,11 @@ var
   # move, and the splash's three logo clicks (elapsed 1.0/2.5/3.0 s).
   gTitleShownButtons = 0
   gIntroClickIdx = 0
+  # Splash easter egg roll. A private generator seeded lazily from the poke
+  # time, deliberately separate from the save/game RNG so a poke never shifts
+  # world outcomes and every session does not open on the same 2% special.
+  gIntroRng: CompatRandom
+  gIntroRngReady = false
   ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
   ## launch that dies before the first visible frame still shows how far it
   ## got. Each flag keeps the log to one line per phase.
@@ -259,6 +264,11 @@ proc closeTitleToWorld() =
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gWorld.isNil:
     refreshMusic()
+
+proc sdvIntroActive*(): cint {.exportc: "sdv_intro_active", cdecl.} =
+  ## Lets the pad shim keep L2+Cross for the splash poke instead of treating
+  ## it as the audio volume chord.
+  (if gIntroActive: 1 else: 0)
 
 const
   ## Vanilla walk animations advance every 200 ms scaled by intervalModifier
@@ -1869,8 +1879,27 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if gIntroActive:
     # The splash runs on the fixed step; Cross or Start ends it early
     # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
-    # addition). The press is consumed here and never reaches the world.
-    if use != 0 or menu != 0:
+    # addition). L2+Cross pokes the logo instead (the vanilla easter egg).
+    # The press is consumed here and never reaches the world.
+    if use != 0:
+      if audioModifier != 0:
+        # Easter egg (TitleMenu.cs:912-945): L2+Cross pokes the logo instead of
+        # skipping. The roll picks Duck, fishSlap or the 2% special.
+        if not gIntroRngReady:
+          gIntroRngReady = true
+          gIntroRng = initCompatRandom(int32(gIntro.elapsedMs * 7919 + 0x5D5A1))
+        case gIntro.introPoke(gIntroRng.nextDouble())
+        of ipDuck:
+          playSfx(sfxDuck)
+        of ipFishSlap:
+          playSfx(sfxFishSlap)
+        of ipSpecial:
+          playSfx(sfxMossCut)
+        of ipNone:
+          discard
+      else:
+        introSkip(gIntro)
+    elif menu != 0:
       introSkip(gIntro)
     introStep(gIntro, int(FixedStepSeconds * 1000.0))
     # The logo ticks at 1.0/2.5/3.0 s; a skipped splash plays none of them.
@@ -1942,7 +1971,10 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     var introCount = 0
     let quads = buildIntroScene(gView.bank, IntroSlot, gIntro,
                                 gScreenWidth, gScreenHeight,
-                                shades = gIntroShades)
+                                shades = gIntroShades,
+                                surprisedMs = gIntro.surprisedMs,
+                                special = gIntro.special,
+                                leavesSlot = CursorsSlot)
     for quad in quads:
       if introCount >= int(maxCommands):
         break
@@ -2002,7 +2034,8 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
           positionY: npcPositionY(gNpcHandle, i),
           facing: npcFacing(gNpcHandle, i),
           srcX: npcSrcX(gNpcHandle, i),
-          srcY: npcSrcY(gNpcHandle, i))
+          srcY: npcSrcY(gNpcHandle, i),
+          sheet: npcAtlasSheet(gNpcHandle, i))
   var machineList: seq[MachineDrawInfo] = @[]
   if gLocation == locationFarm:
     # Big craftables are placed only on the Farm in this slice. machineFrame

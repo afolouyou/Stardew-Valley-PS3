@@ -55,6 +55,11 @@ CUES = [
     "Cowboy_Footstep",
     "bigDeSelect",
     "mouseClick",
+    # Splash easter egg (TitleMenu poke): duck, fish slap, special moss cut.
+    "Duck",
+    "fishSlap",
+    "moss_cut",
+    "drumkit6",
 ]
 
 # Music is streamed as MP3 so a full seasonal soundtrack does not have to fit

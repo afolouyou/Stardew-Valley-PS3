@@ -80,6 +80,9 @@ static const CueDefinition g_cue_defs[SDV_SFX_COUNT] = {
     [SDV_SFX_GUNSHOT] = {"Cowboy_gunshot", 1, 0.55f},
     [SDV_SFX_BIG_SELECT] = {"bigDeSelect", 1, 0.80f},
     [SDV_SFX_MOUSE_CLICK] = {"mouseClick", 1, 0.55f},
+    [SDV_SFX_DUCK] = {"Duck", 1, 0.62f},
+    [SDV_SFX_FISH_SLAP] = {"fishSlap", 1, 0.62f},
+    [SDV_SFX_MOSS_CUT] = {"moss_cut", 1, 0.60f},
 };
 
 static AudioCue g_cues[SDV_SFX_COUNT];
