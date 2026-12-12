@@ -292,7 +292,7 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
   for name in \
     Characters_Farmer_farmer_base Characters_Farmer_pants \
     Characters_Farmer_shirts Characters_Farmer_hairstyles \
-    Characters_NPCs_atlas \
+    Characters_NPCs_atlas_0 Characters_NPCs_atlas_1 \
     TileSheets_crops TileSheets_furniture TileSheets_craftables \
     TerrainFeatures_hoeDirt \
     Buildings_farm_atlas LooseSprites_Cursors \

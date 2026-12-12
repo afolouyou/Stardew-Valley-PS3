@@ -5076,26 +5076,32 @@ suite "NPC atlas two-column layout":
     check chars.len == 30
     var maxY = 0
     var secondColumn = false
+    var sheetOne = false
     for i, c in chars:
       check c.hasExplicitAtlas
+      check c.atlasSheet == 0 or c.atlasSheet == 1
       check c.atlasX == 0 or c.atlasX == 64
       check c.atlasX + 64 <= 128
       let bottom = c.atlasY + max(1, c.atlasRows) * 32
-      check bottom <= 8192
+      # The split atlas keeps every sheet inside the RSX 4096 limit.
+      check bottom <= 4096
       if bottom > maxY:
         maxY = bottom
       if c.atlasX == 64:
         secondColumn = true
         let (ox, _) = atlasOrigin(chars, i)
         check ox == 64
+      if c.atlasSheet == 1:
+        sheetOne = true
     check secondColumn
-    check maxY <= 8192
-    # Same-column rectangles must not overlap; different columns may share Y.
+    check sheetOne
+    check maxY <= 4096
+    # Same-sheet/column rectangles must not overlap; sheets are independent.
     for i in 0 ..< chars.len:
       for j in 0 ..< i:
         let a = chars[i]
         let b = chars[j]
-        if a.atlasX == b.atlasX:
+        if a.atlasX == b.atlasX and a.atlasSheet == b.atlasSheet:
           let aBottom = a.atlasY + max(1, a.atlasRows) * 32
           let bBottom = b.atlasY + max(1, b.atlasRows) * 32
           check aBottom <= b.atlasY or bBottom <= a.atlasY
