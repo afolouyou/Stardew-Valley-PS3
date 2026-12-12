@@ -195,6 +195,12 @@ assets/
   textures/
 ```
 
+Two documents describe the current state of the port: `docs/LINUX.md` covers the
+desktop build (tasks, run modes, keys, save contract, troubleshooting) and
+`docs/RHI_MIGRATION.md` maps the old `ps3_rsx2d`/`audio_bridge` semantics onto
+`bones_rhi`/`bones_audio`, including the traps of reading the old notes as the
+current contract.
+
 `save.xml` is a normal Stardew Valley save file. Back it up before testing;
 the port writes it when the in-game save action is used and on shutdown.
 
