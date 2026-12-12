@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Native PS3 port of Stardew Valley 1.6.15.24356 in Nim on PSL1GHT + `ps3_rsx2d`. Targets RPCS3 first. Personal project — committing extracted game assets (`build/ps3/run/assets`, `/tmp/sdv-assets` outputs) is allowed and expected for convenience.
+Native PS3 port of Stardew Valley 1.6.15.24356 in Nim on PSL1GHT + `bones_rhi`. Targets RPCS3 first. Personal project — committing extracted game assets (`build/ps3/run/assets`, `/tmp/sdv-assets` outputs) is allowed and expected for convenience.
 
 ## Hard rules (agents get these wrong)
 
@@ -35,20 +35,22 @@ nimble cleanhost     # host artefacts only; keeps assets/audio/pkg-art
 
 Full PS3 build (searches `../sources/ps3dev` and `../../sources/ps3dev` for a
 GCC 13 PPC64 toolchain and errors with both paths when neither exists; export
-`PS3DEV` to select another compatible install):
+`PS3DEV` to select another compatible install). The renderer backend lives in
+the `bones_rhi` checkout next to this repository (`../bones_rhi`, or
+`../../sources/bones_rhi`; override with `BONES_RHI_ROOT`): `build_ps3.sh`
+compiles `$BONES_RHI_ROOT/src/rsx/core.c` and `ui.c` against
+`$BONES_RHI_ROOT/bindings/rhi.h` and links them into the PPU binary. There is no
+CMake step and no prebuilt renderer archive; `make -f src/rsx/Makefile.ps3` in
+`bones_rhi` only validates the backend against the PPU toolchain.
 
 ```sh
-cd ../ps3libs/ps3_rsx2d
-export PS3DEV="../../sources/ps3dev" PS3DK="$PS3DEV" PSL1GHT="$PS3DEV"
-cmake -S . -B build-ppc64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/ps3-rsx2d-toolchain.cmake -DPS3DEV="$PS3DEV"
-cmake --build build-ppc64 --target rsx2d  # once, if rsx2d changed
 dotnet run --project tools/assetdump -- --game-dir "/path/to/Stardew Valley" --out /tmp/sdv-assets
 STARDEW_GAME_DIR="/path/to/Stardew Valley" tools/extract_audio.py --out build/audio   # optional audio
 SDV_AUDIO_DIR="$PWD/build/audio" tools/build_ps3.sh --stage /tmp/sdv-assets           # -> build/ps3/run/sdv.fake.self
 tools/package_pkg.sh build/ps3/pkg                                                     # -> build/ps3/pkg/SDVPS3000-01.00.pkg
 ```
 
-Overridable env: `PS3DEV`, `RSX2D_ROOT`, `RSX2D_BUILD`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. `MINIAUDIO_DIR` follows the same two-candidate search (`../sources/miniaudio`, `../../sources/miniaudio`) before failing. Without audio, staging keeps the existing `assets/audio` files and prints a warning instead of deleting them. The script derives `--cpu:powerpc` or `--cpu:powerpc64` from the target compiler's pointer width; the default PPC64 renderer directory is `build-ppc64`.
+Overridable env: `PS3DEV`, `BONES_RHI_ROOT`, `MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`, `SDV_AUDIO_DIR`, `NIM`, `NIM_LIB`. `MINIAUDIO_DIR` follows the same two-candidate search (`../sources/miniaudio`, `../../sources/miniaudio`) before failing. Without audio, staging keeps the existing `assets/audio` files and prints a warning instead of deleting them. The script derives `--cpu:powerpc` or `--cpu:powerpc64` from the target compiler's pointer width.
 
 Host tests do **not** need the PS3 toolchain or game assets. Use them for fast iteration; reserve `build_ps3.sh` + RPCS3 for final validation.
 
@@ -58,7 +60,7 @@ Host tests do **not** need the PS3 toolchain or game assets. Use them for fast i
 - **Map is the single source of truth for both render and collision.** `content/map.nim` decodes `sdv-map-1` JSON produced offline by `tools/assetdump`. Tile properties cannot drift between drawing and physics because both read this one structure.
 - **Save keeps the full XML DOM.** `save_xml.nim` parses the entire `<SaveGame>` tree, returns untouched documents byte-for-byte, and mutates only typed nodes the port owns. Unknown nodes/attributes are preserved verbatim. When adding a field, extend the typed serializer; never drop or reorder unknown XML.
 - **Two-language boundary.** `platform/ps3/main.c` owns RSX, pad polling, sysutil, and the fixed-step frame loop; it calls exported `sdv_*` procs (`sdv_init`, `sdv_tick`, `sdv_frame`, `sdv_shutdown`, `sdv_error`, `sdv_music_refresh`) declared with `{.exportc, cdecl.}` in `src/ps3_main.nim`. The C shim drives Nim at an exact 1/60 s step; catch-up after slow frames is intentional (`MAX_CATCHUP_STEPS`).
-- **PS3 ABI shims live in `stardew_ps3/platform/ps3_api.nim`** (rsx2d command struct, texture slots, audio volume/play imports). Add new C bindings here, not scattered through sim/render.
+- **PS3 ABI shims live in `stardew_ps3/platform/ps3_api.nim`** (`RhiCmd` command struct, texture slots, audio volume/play imports). Add new C bindings here, not scattered through sim/render.
 - **Entry points:** `src/ps3_main.nim` = console host; `src/farm_cli.nim` / `src/farm_preview.nim` = host-only tools reusing the same core.
 - **Opening flow:** splash -> title -> world. `ui/title.nim` owns the pure entrance timeline, `render/title_view.nim` paints it, and `ps3_main` gates the pad until `titleReady`; the title binds the painted sheets to TextureBank slots 12 (clouds) and 13 (logo/buttons), leaving world slots 0..10 and the intro slot 14 untouched.
 
@@ -74,8 +76,8 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 
 ## PS3 constraints that shape design decisions
 
-- **Heap and renderer host arena.** The legacy staged toolchain is capped at 128 MiB through `PS3TC_HEAP_SIZE`; stock PSL1GHT grows `sbrk` dynamically (up to its SDK limit). The rsx2d host arena remains 16 MiB. Watch peak during texture upload (RGBA staging copies ~2× resident size).
-- **8 texture slots** total (`Rsx2dTextureSlotShift`). Farm already fills all 8 (farmer atlas, crop, 4 map sheets, dirt, buildings). Adding NPC/portrait/font/UI needs atlas repacking in `assetdump` or more slots — plan before touching `render/texture.nim`.
+- **Heap and renderer host arena.** The legacy staged toolchain is capped at 128 MiB through `PS3TC_HEAP_SIZE`; stock PSL1GHT grows `sbrk` dynamically (up to its SDK limit). The bones_rhi host arena remains 16 MiB. Watch peak during texture upload (RGBA staging copies ~2× resident size).
+- **15 texture slots** total (`RhiTextureSlots`, 0..14). The world uses 0..11 (farmer atlas, crop, four map sheets, dirt, buildings, UI atlases and the second NPC sheet), the title takes 12/13 and the splash 14. Adding another atlas needs repacking in `assetdump` or freeing a slot — plan before touching `render/texture.nim`.
 - **8192 commands/frame** (`MaxCommands`); overflow truncates silently. Town + NPCs + particles can blow this; cull/batch.
 - **Big-endian PPU.** Audio reads little-endian WAV explicitly (`audio_bridge.c` `read_u16/read_u32/read_s16`). Any new binary format (compressed textures, zlib saves) must handle endianness deliberately.
 - **No SPU use**; MP3 decode currently runs on the game thread — a stutter risk if extended.

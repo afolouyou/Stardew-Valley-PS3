@@ -1,7 +1,7 @@
 # Stardew Valley PS3
 
 A native PS3 port of Stardew Valley 1.6.15.24356, written in Nim on top of
-PSL1GHT and the `ps3_rsx2d` sprite renderer. The project targets RPCS3 first
+PSL1GHT and the `bones_rhi` renderer. The project targets RPCS3 first
 and real PS3 hardware when it is available.
 
 This repository contains source code and build tools only. It does not
@@ -83,8 +83,9 @@ Not implemented yet:
   `../../sources/ps3dev` for the GCC 13 PPC64 toolchain and lists both when
   neither exists; set `$PS3DEV` to use another compatible install.
 - Nim and Nimble.
-- The `ps3_rsx2d` checkout next to this repository, by default
-  `../ps3libs/ps3_rsx2d`, built with its `env.sh`.
+- The `bones_rhi` checkout next to this repository, by default
+  `../bones_rhi` (or `../../sources/bones_rhi`; override with
+  `BONES_RHI_ROOT`). Its RSX backend is compiled directly into the game build.
 - The `miniaudio-ps3` checkout and an upstream miniaudio 0.11.25 checkout,
   by default `../ps3libs/miniaudio-ps3` and whichever of
   `../sources/miniaudio` / `../../sources/miniaudio` exists.
@@ -95,19 +96,9 @@ Not implemented yet:
 
 ## Build
 
-Build `ps3_rsx2d` once for the default PPC64 toolchain (or whenever its
-sources change):
-
-```sh
-cd ../ps3libs/ps3_rsx2d
-export PS3DEV="../../sources/ps3dev"
-export PS3DK="$PS3DEV"
-export PSL1GHT="$PS3DEV"
-cmake -S . -B build-ppc64 -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=cmake/ps3-rsx2d-toolchain.cmake \
-  -DPS3DEV="$PS3DEV"
-cmake --build build-ppc64 --target rsx2d
-```
+The renderer backend is part of `bones_rhi` (`bindings/rhi.h` plus
+`src/rsx/core.c` and `ui.c`); `tools/build_ps3.sh` compiles it into the game
+binary, so there is no separate renderer build step.
 
 Extract the runtime data from your own game installation:
 
