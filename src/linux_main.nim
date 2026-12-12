@@ -19,12 +19,11 @@ import bones_rhi
 import bones_audio
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[hud_view, menu_view, scene]
-import stardew_ps3/host/[locations, services]
+import stardew_ps3/render/[hud_view, scene]
+import stardew_ps3/host/services
 import stardew_ps3/platform/linux
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, model, types, world]
-import stardew_ps3/ui/game_menu
 
 const
   DefaultFrames = 600
@@ -32,7 +31,7 @@ const
   HostHeight = 720
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--screenshot FILE.ppm] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -45,11 +44,9 @@ proc fnv1a64(s: string): uint64 =
     result = result xor uint64(ord(ch))
     result = result * 0x100000001b3'u64
 
-proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
-                        save, assets, ppm, screenshot: string,
+proc parseArgs(): tuple[frames, renderFrames: int, save, assets, ppm: string,
                         expect, window: bool] =
-  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "",
-            false, false)
+  result = (DefaultFrames, 0, "", "", "build/linux/frame.ppm", false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -92,19 +89,6 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       result.expect = true
     of "--window":
       result.window = true
-    of "--menu-at":
-      if i + 1 > paramCount():
-        usage(); quit 2
-      inc i
-      try:
-        result.menuAt = parseInt(paramStr(i))
-      except ValueError:
-        usage(); quit 2
-    of "--screenshot":
-      if i + 1 > paramCount():
-        usage(); quit 2
-      inc i
-      result.screenshot = paramStr(i)
     of "-h", "--help":
       usage(); quit 0
     else:
@@ -130,6 +114,7 @@ proc writePpmRgba(path: string, rgba: seq[uint8], width, height: int) =
   writeFile(path, data)
 
 when defined(bonesRhiVulkan):
+  const BvkDeviceArenaBytes = 4 * 1024 * 1024
   proc sdvX11Open(width, height: cint, title: cstring,
                   outWindow: ptr culong): pointer
     {.importc: "sdv_x11_open", cdecl.}
@@ -137,10 +122,13 @@ when defined(bonesRhiVulkan):
     {.importc: "sdv_x11_poll", cdecl.}
   proc sdvX11Close(display: pointer, window: culong)
     {.importc: "sdv_x11_close", cdecl.}
-  proc sdvX11Keys(): cint
-    {.importc: "sdv_x11_keys", cdecl.}
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
+  proc bvkStreamInit(width, height: cint, arena: pointer,
+                     arenaSize: csize_t): cint
+    {.importc: "bvk_stream_init", cdecl.}
+  proc bvkStreamBeginFrame()
+    {.importc: "bvk_stream_begin_frame", cdecl.}
 
 when isMainModule:
   let args = parseArgs()
@@ -200,13 +188,6 @@ when isMainModule:
   let summary = document.summary()
   let seed = int32(summary.uniqueIDForThisGame and 0x7fff_ffff'u64)
   let farmWorld = newFarmWorld(farmMap, document.state, content, seed)
-  if farmWorld.state.farmer.positionX == 0 and
-     farmWorld.state.farmer.positionY == 0:
-    # A fixture without a Position node would sit on the Farm corner; use the
-    # same safe default spawn the console host applies on location entry.
-    let spawn = safeSpawn(farmMap, 64 * 64, 16 * 64, 64 * 64, 16 * 64)
-    farmWorld.state.farmer.positionX = float32(spawn.x)
-    farmWorld.state.farmer.positionY = float32(spawn.y)
   var clock = newGameClock()
   let useRender = args.renderFrames > 0 or args.window
   var view: FarmView
@@ -227,6 +208,14 @@ when isMainModule:
           rhiShutdown()
           quit 1
       view.bank[slot].rgba = @[]
+    when defined(bonesRhiVulkan):
+      let streamArena = cast[pointer](cast[uint](arena) +
+                                      BvkDeviceArenaBytes)
+      if bvkStreamInit(cint(HostWidth), cint(HostHeight), streamArena,
+                       csize_t(arenaSize - BvkDeviceArenaBytes)) == 0:
+        stderr.writeLine "bvk_stream_init failed (arena split)"
+        rhiShutdown()
+        quit 1
     if not rhiAddFramebuffer(0, HostWidth, HostHeight):
       stderr.writeLine "rhi framebuffer allocation failed"
       rhiShutdown()
@@ -250,45 +239,25 @@ when isMainModule:
 
   var commands = newSeq[RhiCmd](RhiMaxCommands)
   var presentIntervals: seq[int64]
-  var menuState: GameMenuState
-  var hudCache: HudClockCache
-  var previousKeys = 0
   let started = platformMonotonicMillis()
   var lastPresent = started
-  for frame in 0 ..< totalFrames:
-    var frameInput = platformPollInput()
+  for _ in 0 ..< totalFrames:
     if args.window:
       when defined(bonesRhiVulkan):
         if sdvX11Poll(display, windowId) != 0:
           break
-        let keys = int(sdvX11Keys())
-        let crossEdge = (keys and 0x10) != 0 and (previousKeys and 0x10) == 0
-        let circleEdge = (keys and 0x20) != 0 and (previousKeys and 0x20) == 0
-        previousKeys = keys
-        if crossEdge:
-          if menuState.open:
-            discard menuState.closeMenu(farmWorld.state.farmer.inventory)
-          else:
-            menuState.openMenu()
-        elif circleEdge and menuState.open:
-          discard menuState.closeMenu(farmWorld.state.farmer.inventory)
-        frameInput = PlayerInput(
-          up: (keys and 0x01) != 0,
-          down: (keys and 0x02) != 0,
-          left: (keys and 0x04) != 0,
-          right: (keys and 0x08) != 0,
-          use: crossEdge and not menuState.open,
-          running: false)
-    if args.menuAt >= 0 and frame == args.menuAt and not menuState.open:
-      menuState.openMenu()
-    if not menuState.open:
-      discard farmWorld.step(frameInput)
-      discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+    # No pad in this gate: the platform's empty poll still drives the same
+    # fixed-step movement/NPC path, and the clock dispatch ticks machines once
+    # per ten-minute boundary.
+    discard farmWorld.step(platformPollInput())
+    discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
     if useRender:
       view.buildFarmScene(farmWorld, HostWidth, HostHeight,
                           showFarmFeatures = true,
                           showBuildings = true,
                           showFurniture = false)
+      when defined(bonesRhiVulkan):
+        bvkStreamBeginFrame()
       rhiBeginFrame()
       rhiBindFramebuffer(0)
       rhiClear(0x00101418'u32)
@@ -298,38 +267,6 @@ when isMainModule:
           break
         emitSceneQuad(addr commands[0], count, quad)
         inc count
-      let hudState = HudViewState(
-        screenWidth: HostWidth, screenHeight: HostHeight,
-        cursorsSlot: CursorsSlot,
-        cursorsTexW: view.bank[CursorsSlot].width,
-        cursorsTexH: view.bank[CursorsSlot].height,
-        timeOfDay: clock.timeOfDay,
-        day: farmWorld.state.date.day,
-        season: ord(farmWorld.state.date.season),
-        money: farmWorld.state.farmer.money,
-        stamina: farmWorld.state.farmer.stamina,
-        maxStamina: farmWorld.state.farmer.maxStamina,
-        raining: farmWorld.state.isRaining,
-        timePassing: not menuState.open,
-        machinePrompt: "", machineNoticeTicks: 0,
-        volumeHudTicks: 0,
-        volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
-      count = int(drawHud(addr commands[0], cint(count),
-                          cint(commands.len), hudState, hudCache))
-      if menuState.open:
-        let inventory = farmWorld.state.farmer.inventory
-        let objects = view.bank[ObjectsSlot]
-        count = int(menu_view.drawGameMenu(
-          addr commands[0], cint(count), cint(commands.len),
-          menu_view.GameMenuView(
-            open: true, screenWidth: HostWidth, screenHeight: HostHeight,
-            tab: menuState.tab,
-            selected: menuState.cursorClamp(inventory),
-            notice: menuState.notice, noticeTicks: menuState.noticeTicks,
-            inventory: inventory, held: menuState.held,
-            objects: menu_view.MenuIconTex(
-              slot: ObjectsSlot, width: objects.width,
-              height: objects.height))))
       discard rhiDraw(addr commands[0], count)
       if not rhiPresent(0):
         stderr.writeLine "rhi present failed"
@@ -339,14 +276,6 @@ when isMainModule:
         let now = platformMonotonicMillis()
         presentIntervals.add(now - lastPresent)
         lastPresent = now
-      if args.screenshot.len > 0 and frame == totalFrames - 1:
-        when defined(bonesRhiVulkan):
-          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
-          var readW, readH: cint
-          if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
-            ensureParentDir(args.screenshot)
-            writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
-            echo "screenshot: ", args.screenshot
 
   if useRender:
     let stats = rhiStats()
@@ -411,8 +340,6 @@ when isMainModule:
     stderr.writeLine "saveNow failed: " & savePath
     rhiShutdown()
     quit 1
-  echo "farmer: x=", farmWorld.state.farmer.positionX,
-       " y=", farmWorld.state.farmer.positionY
   echo "save bytes: ", written.len
   echo "save hash: 0x", toHex(fnv1a64(written), 16)
   echo "save roundtrip: ", (if identical: "identical" else: "changed")
