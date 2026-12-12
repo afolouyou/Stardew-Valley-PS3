@@ -5104,6 +5104,55 @@ suite "NPC atlas two-column layout":
           let bBottom = b.atlasY + max(1, b.atlasRows) * 32
           check aBottom <= b.atlasY or bBottom <= a.atlasY
 
+suite "UI font atlas":
+  ## Fonts_UiFont stacks SpriteFont1 (512x272) over SmallFont (256x260) so the
+  ## HUD and dialogue share texture slot 11 without a rebind per frame.
+  assetTest "staged UiFont atlas stacks both fonts without overlap",
+            "build/ps3/run/assets/fonts/UiFont.json":
+    let path = "build/ps3/run/assets/fonts/UiFont.json"
+    check fileExists(path)
+    let root = parseJson(readFile(path))
+    check root["texture"].getStr == "Fonts_UiFont"
+    check root["width"].getInt == 512
+    check root["height"].getInt == 532
+    let fonts = root["fonts"]
+    check fonts.len == 2
+    var regions: Table[string, tuple[x, y, w, h: int]]
+    for font in fonts:
+      regions[font["name"].getStr] =
+        (font["atlasX"].getInt, font["atlasY"].getInt,
+         font["atlasW"].getInt, font["atlasH"].getInt)
+      check font["effectiveLineSpacing"].getInt in [28, 42]
+      check font["ascent"].getInt > 0
+      check font["ascent"].getInt <= font["effectiveLineSpacing"].getInt
+    check regions["SpriteFont1"] == (0, 0, 512, 272)
+    check regions["SmallFont"] == (0, 272, 256, 260)
+    check regions["SpriteFont1"].y + regions["SpriteFont1"].h <=
+      regions["SmallFont"].y
+    check regions["SmallFont"].y + regions["SmallFont"].h == 532
+    # Every glyph stays inside its own font's slice of the sheet.
+    var perFont: Table[string, int]
+    for glyph in root["glyphs"]:
+      let font = glyph["font"].getStr
+      let region = regions[font]
+      check glyph["x"].getInt >= region.x
+      check glyph["y"].getInt >= region.y
+      check glyph["x"].getInt + glyph["w"].getInt <= region.x + region.w
+      check glyph["y"].getInt + glyph["h"].getInt <= region.y + region.h
+      perFont[font] = perFont.getOrDefault(font) + 1
+    check perFont["SpriteFont1"] == 266
+    check perFont["SmallFont"] == 266
+    # SDVTEX1 header matches the JSON dimensions.
+    let raw = readFile("build/ps3/run/assets/textures/Fonts_UiFont.rgba")
+    check raw.len == 15 + 512 * 532 * 4
+    check raw[0 ..< 7] == "SDVTEX1"
+    proc le32(data: string, offset: int): int =
+      int(uint8(data[offset])) or (int(uint8(data[offset + 1])) shl 8) or
+        (int(uint8(data[offset + 2])) shl 16) or
+        (int(uint8(data[offset + 3])) shl 24)
+    check le32(raw, 7) == 512
+    check le32(raw, 11) == 532
+
 suite "bed sleep confirmation":
   ## Vanilla asks before sleeping (GameLocation.cs:3786) and only Sleep_Yes
   ## reaches startSleep (:12380). These checks pin the pure routing the PS3

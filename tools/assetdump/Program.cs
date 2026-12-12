@@ -657,8 +657,10 @@ internal static class Program
         // Fonts are extracted but not consumed yet (the text pipeline lands in
         // C4). SmallFont is the HUD/dialogue-default face, SpriteFont1 the
         // dialogue face; vanilla overrides both line spacings.
-        WriteSpriteFont(contentRoot, output, "SmallFont", "Fonts/SmallFont", 28);
-        WriteSpriteFont(contentRoot, output, "SpriteFont1", "Fonts/SpriteFont1", 42);
+        var smallFont = WriteSpriteFont(contentRoot, output, "SmallFont", "Fonts/SmallFont", 28);
+        var dialogueFont = WriteSpriteFont(contentRoot, output, "SpriteFont1", "Fonts/SpriteFont1", 42);
+        if (smallFont != null && dialogueFont != null)
+            WriteUiFontAtlas(output, dialogueFont, smallFont);
 
         Console.WriteLine($"crops: {crops.Count}, objects: {objects.Count}, output: {output}");
         return 0;
@@ -1247,14 +1249,14 @@ internal static class Program
     /// fonts/&lt;Name&gt;.json with the effective line spacing and every glyph.
     /// Nothing consumes these yet; the text pipeline is a later slice.
     /// </summary>
-    private static void WriteSpriteFont(string contentRoot, string output,
-                                        string name, string asset, int lineSpacing)
+    private static SpriteFontData? WriteSpriteFont(string contentRoot, string output,
+                                                   string name, string asset, int lineSpacing)
     {
         string path = Path.Combine(contentRoot, asset.Replace('/', Path.DirectorySeparatorChar) + ".xnb");
         if (!File.Exists(path))
         {
             Console.WriteLine($"font missing: {asset}");
-            return;
+            return null;
         }
         var font = LoadSpriteFont(path);
         font.Name = name;
@@ -1290,6 +1292,104 @@ internal static class Program
             $"font {asset}: {font.Texture.Width}x{font.Texture.Height}, " +
             $"{font.Glyphs.Count} glyphs, lineSpacing {lineSpacing} " +
             $"(xnb {font.LineSpacing})");
+        font.LineSpacing = lineSpacing;   // effective value the UI uses
+        return font;
+    }
+
+    /// <summary>Baseline metrics derived from the glyph extents. `ascent` is the
+    /// distance from the line top to the baseline (lineSpacing minus the
+    /// descender ink), so a renderer can place glyphs with yOffset from the line
+    /// top and know where the baseline sits.</summary>
+    private static (int Ascent, int Descent) FontMetrics(SpriteFontData font)
+    {
+        // 1x1 placeholder cells (space and the other blank characters) sit at
+        // the bottom of the texture with a large cropping offset; they carry no
+        // ink and would otherwise push the ascent negative.
+        int maxInk = 0;
+        foreach (var glyph in font.Glyphs)
+        {
+            if (glyph.W <= 1 && glyph.H <= 1)
+                continue;
+            maxInk = Math.Max(maxInk, glyph.YOffset + glyph.H);
+        }
+        int descent = Math.Max(0, maxInk - font.LineSpacing);
+        return (font.LineSpacing - descent, descent);
+    }
+
+    /// <summary>
+    /// One 512x532 UI font atlas for texture slot 11, so HUD and dialogue text
+    /// never rebind between frames: SpriteFont1 (512x272) on top and SmallFont
+    /// (256x260) under it at y = 272. UiFont.json carries a flat glyph array
+    /// with SmallFont shifted by that offset plus per-font metadata
+    /// (effective line spacing and ascent). The separate per-font atlases stay
+    /// for the C4 runtime until the combined sheet is adopted.
+    /// </summary>
+    private static void WriteUiFontAtlas(string output,
+                                         SpriteFontData top, SpriteFontData bottom)
+    {
+        int bottomY = top.Texture.Height;
+        int width = Math.Max(top.Texture.Width, bottom.Texture.Width);
+        int height = top.Texture.Height + bottom.Texture.Height;
+        var atlas = new DecodedTexture
+        {
+            Width = width,
+            Height = height,
+            Rgba = new byte[width * height * 4]
+        };
+        Blit(atlas, 0, 0, top.Texture.Width, top.Texture.Height, top.Texture, 0, 0);
+        Blit(atlas, 0, bottomY, bottom.Texture.Width, bottom.Texture.Height,
+             bottom.Texture, 0, 0);
+        WriteTexture(atlas, Path.Combine(output, "textures", "Fonts_UiFont"));
+
+        var fonts = new List<object>();
+        var glyphs = new List<object>();
+        foreach (var (font, offsetY) in new[] { (top, 0), (bottom, bottomY) })
+        {
+            var (ascent, descent) = FontMetrics(font);
+            fonts.Add(new
+            {
+                name = font.Name,
+                atlasX = 0,
+                atlasY = offsetY,
+                atlasW = font.Texture.Width,
+                atlasH = font.Texture.Height,
+                effectiveLineSpacing = font.LineSpacing,
+                ascent,
+                descent,
+                spacing = font.Spacing,
+                defaultCharacter = font.DefaultCharacter?.ToString()
+            });
+            foreach (var g in font.Glyphs)
+            {
+                glyphs.Add(new
+                {
+                    font = font.Name,
+                    id = g.Id,
+                    x = g.X,
+                    y = g.Y + offsetY,
+                    w = g.W,
+                    h = g.H,
+                    xOffset = g.XOffset,
+                    yOffset = g.YOffset,
+                    xAdvance = g.XAdvance,
+                    leftBearing = g.LeftBearing,
+                    rightBearing = g.RightBearing
+                });
+            }
+        }
+        var json = new
+        {
+            texture = "Fonts_UiFont",
+            width,
+            height,
+            fonts,
+            glyphs
+        };
+        File.WriteAllText(Path.Combine(output, "fonts", "UiFont.json"),
+            JsonSerializer.Serialize(json, Indented));
+        Console.WriteLine(
+            $"ui font atlas: {width}x{height} ({top.Name} 0..{bottomY}, " +
+            $"{bottom.Name} {bottomY}..{height}, {glyphs.Count} glyphs)");
     }
 
     private static void WriteTexture(DecodedTexture texture, string basePath)

@@ -289,7 +289,7 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
     Buildings_farm_atlas LooseSprites_Cursors \
     LooseSprites_logo Minigames_TitleButtons_intro \
     Minigames_TitleButtons Minigames_Clouds \
-    Fonts_SmallFont Fonts_SpriteFont1; do
+    Fonts_SmallFont Fonts_SpriteFont1 Fonts_UiFont; do
     source="$ASSET_ROOT/textures/$name.rgba"
     if [[ -f "$source" ]]; then
       cp "$source" "$RUN/assets/textures/"
