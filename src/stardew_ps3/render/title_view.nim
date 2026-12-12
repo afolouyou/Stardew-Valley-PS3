@@ -110,24 +110,31 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
 
 proc scenePan(view: TitleView): int =
   ## Distance travelled by the viewport rise: 0 at the start, 1000 when
-  ## viewportY reaches -1000 (TitleMenu.cs:1400-1413). Each layer multiplies it
-  ## by the vanilla parallax factor; the final painted composition is the one
-  ## at pan == 1000.
+  ## viewportY reaches -1000 (TitleMenu.cs:1400-1413). The final painted
+  ## composition is the one at pan == 1000.
   -(view.viewportY)
+
+proc sceneShift(view: TitleView): int =
+  ## One parallax offset for the whole painted group (sky stays fixed). Vanilla
+  ## gives each layer its own factor (0.66 ground band, 1/2 clouds, 1 and 2 for
+  ## the foreground), but the port collapses them into this single shift: the
+  ## extra motion is not worth the extra fields/state. Restore the per-layer
+  ## gains here if that changes.
+  (scenePan(view) - 1000) div 3
 
 proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                   view: TitleView): cint =
   ## Sky, parallax bands, ground and the two foreground plants, in vanilla's
   ## submission order so the later layers cover the earlier ones.
   const Zoom = 3
-  let pan = scenePan(view)
+  let shift = sceneShift(view)
   result = count
   result = uiFill(commands, result, maxCommands, 0, 0,
                   cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
 
   # Stretched 1x264 gradient: vanilla covers the viewport from -300*zoom with
   # a 1260 px tall rectangle at 720p (:1834).
-  let hillsY = -300 * Zoom - (1000 - pan) * 66 div 100
+  let hillsY = -300 * Zoom + shift
   let hillsH = 300 * Zoom + view.screenHeight - 120 * Zoom
   emitSprite(commands, result, maxCommands, view.cursors,
              703, 1912, 1, 264, 0, hillsY, view.screenWidth, hillsH)
@@ -135,7 +142,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   # Distant hill band, tiled at its 4x width (:1837-1840 uses a 638 px step).
   let bandW = 638 * Zoom
   let bandH = 195 * Zoom
-  let bandY = view.screenHeight - 780 - (1000 - pan) * 66 div 100
+  let bandY = view.screenHeight - 780 + shift
   var bandX = 0
   while bandX < view.screenWidth:
     emitSprite(commands, result, maxCommands, view.cursors,
@@ -146,7 +153,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
              view.screenWidth * 3 div 4,
-             view.screenHeight - 250 * Zoom - (1000 - pan) div 2,
+             view.screenHeight - 250 * Zoom + shift,
              512 * Zoom, 337 * Zoom)
 
   # Upper ground layer (:1846-1847), two tiles because the art is 639 px wide.
@@ -167,7 +174,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
       else: (410, 467, 63, 37)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
-               140 + i * 360, 30 + i * 46 - (1000 - pan) div 2,
+               140 + i * 360, 30 + i * 46 + shift,
                src[2] * Zoom, src[3] * Zoom)
 
   # Lower ground layer (:1852-1853).
@@ -201,8 +208,8 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   let scale = titleLogoScale(view.screenHeight)
   let baseW = LogoCellW * scale
   let baseH = LogoCellH * scale
-  # Final top at LogoTopY; the rise starts it 333 px higher (-viewportY/3).
-  let baseTop = LogoTopY * view.screenHeight div 720 - 333 + scenePan(view) div 3
+  # Final top at LogoTopY; the same single shift slides the sign in.
+  let baseTop = LogoTopY * view.screenHeight div 720 + sceneShift(view)
   # Swipe pop: vanilla scales around the sign centre by up to +5% (:1914).
   let pct = max(50, view.logoScalePct)
   let logoW = baseW * pct div 100
