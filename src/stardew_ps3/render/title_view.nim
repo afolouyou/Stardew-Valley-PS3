@@ -308,9 +308,10 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
 
   # Two birds crossing the sky (:290-312): scale 3, 4-frame ping-pong, -60 px/s
   # horizontal drift (vanilla moves -1 px per update) with a wrap to keep the
-  # scene alive. Vanilla also shifts their Y with the viewport pan; the port
-  # keeps the start Y so they remain in the sky once the pan parks at -1000
-  # (following the pan literally would push them offscreen).
+  # scene alive. They follow the pan: vanilla applies
+  # `position.Y -= viewportDY * 2f` every update (:1709), which integrates to
+  # y = startY - 2*viewportY. They therefore dive out of frame as the title
+  # settles and only appear during the rise, exactly like vanilla.
   for bird in 0 ..< 2:
     let delay = bird * 100
     let frame = birdFrame(phase - delay)
@@ -323,7 +324,7 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
         x += period
     emitSprite(commands, result, maxCommands, view.titleButtons,
                296 + frame * 26, 227, 26, 21,
-               px(x), startY, 26 * 3, 21 * 3)
+               px(x), px(float(startY) - 2.0 * vy), 26 * 3, 21 * 3)
 
   # Footer hint above the button row, only once input is released.
   if view.ready:
