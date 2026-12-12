@@ -13,7 +13,7 @@ import std/options
 import bones_rhi
 import ../sim/items
 import ../ui/[game_menu, layout, ux_hints]
-import ./[scene, uv]
+import ./[font, scene, uv]
 
 type
   MenuIconTex* = object
@@ -92,10 +92,15 @@ proc emitMenuSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                x, y: int, text: string, scale: int, argb: uint32) =
+  ## One line of GameMenu text. Every label in the shell is UI text, so it uses
+  ## SpriteFont1; `scale` is the legacy baked-font scale and vanillaScale maps
+  ## it (1/2 -> 1, 3 -> 2) onto the vanilla size. The y is the top of the line
+  ## box, matching the baked font's cell top.
   if index >= maxCommands:
     return
-  index = cint(uiText(commands,int(index),int(maxCommands), cint(x), cint(y),
-                 text.cstring,int(scale), argb))
+  let size = vanillaScale(fontSprite, scale)
+  index = textCmds(commands, index, maxCommands, fontSprite,
+                   cint(x), cint(y), text, cint(size), argb)
 
 proc menuItemSource(item: ItemStack): Option[IconRect] =
   ## Object rows index Maps/springobjects by their local item id, which equals
@@ -118,6 +123,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = count
   if not view.open:
     return
+  discard beginText(fontSprite)
   let menu = layout.gameMenuRect(view.screenWidth, view.screenHeight)
   let topH = max(0, menu.y)
   let bottomY = menu.y + menu.h

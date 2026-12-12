@@ -114,6 +114,44 @@ proc drawMenuScene(view: GameMenuView): seq[RhiCmd] =
   let count = int(drawGameMenu(addr buffer[0], 0, cint(buffer.len), view))
   recordScene(buffer, count)
 
+proc fontQuads(cmds: seq[RhiCmd]): int =
+  ## Commands that sample the SpriteFont atlas: one per glyph of every label.
+  for c in cmds:
+    if rhiKind(c.kind) == RhiKindTexturedQuadAlpha and
+       rhiCmdSlot(c.kind) == FontSlot:
+      inc result
+
+proc bakedTextRects(cmds: seq[RhiCmd], tints: openArray[uint32]): int =
+  ## Text drawn by the backend's baked font shows up as solid blend rects in a
+  ## text tint. After the migration this must stay at zero.
+  for c in cmds:
+    if rhiKind(c.kind) == RhiKindBlendRect and c.color in tints:
+      inc result
+
+suite "rhi golden: no baked text path":
+  test "title hint is laid out by the SpriteFont":
+    let cmds = drawTitleScene(RhiMaxCommands)
+    let hint = titleHint()
+    # Shadow pass plus lit pass, one quad per glyph.
+    check fontQuads(cmds) == 2 * hint.len
+    check bakedTextRects(cmds, [HintColor]) == 0
+
+  test "hud clock text is laid out by the SpriteFont":
+    var cache = HudClockCache()
+    let state = hudState()
+    let cmds = drawHudScene(state, cache)
+    let glyphs = formatDate(state.day).len + formatClock(state.timeOfDay).len
+    check fontQuads(cmds) == 2 * glyphs
+    check bakedTextRects(cmds, [TextColor, TextShadowColor,
+                                dimmedTextColor(TextColor)]) == 0
+
+  test "game menu labels are laid out by the SpriteFont":
+    let cmds = drawMenuScene(menuView())
+    # Tabs, page title, stack label and footer: all text, all quads.
+    check fontQuads(cmds) > 40
+    check bakedTextRects(cmds, [0xFF3A2410'u32, 0xFF6A4A28'u32,
+                                0xFF8A2A1A'u32, 0xFFFFFFFF'u32]) == 0
+
 suite "rhi golden: title at rest":
   test "command count and layer order":
     let cmds = drawTitleScene(RhiMaxCommands)

@@ -29,20 +29,7 @@ when defined(bonesRhiNull):
   proc rhiClearTextureSlot*(slot: cint) =
     bones_rhi.rhiClearTextureSlot(int(slot))
 
-  proc uiFill*(commands: ptr RhiCmd, index, maxCommands: cint,
-               x, y, w, h: cint, rgb: uint32): cint =
-    cint(bones_rhi.uiFill(commands, int(index), int(maxCommands),
-                          int32(x), int32(y), int32(w), int32(h), rgb))
-  proc uiBlend*(commands: ptr RhiCmd, index, maxCommands: cint,
-                x, y, w, h: cint, argb: uint32): cint =
-    cint(bones_rhi.uiBlend(commands, int(index), int(maxCommands),
-                          int32(x), int32(y), int32(w), int32(h), argb))
-  proc uiText*(commands: ptr RhiCmd, index, maxCommands: cint,
-               x, y: cint, text: cstring, scale: cint,
-               argb: uint32): cint =
-    cint(bones_rhi.uiText(commands, int(index), int(maxCommands),
-                          int32(x), int32(y), text, int(scale), argb))
-  proc uiTextWidth*(text: cstring, scale: cint): cint =
-    cint(bones_rhi.uiTextWidth(text, int(scale)))
-  proc uiTextHeight*(scale: cint): cint =
-    cint(bones_rhi.uiTextHeight(int(scale)))
+  # The text helpers are gone: every label in the game is laid out by
+  # render/font.nim through rhiTextFont, so there is no baked-font path left to
+  # shim. What remains here is the texture-slot wrapper the render modules use
+  # under this define.

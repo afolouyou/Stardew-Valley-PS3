@@ -12,7 +12,7 @@
 import std/[options, strutils]
 import bones_rhi
 import ../ui/layout
-import ./[menu_layout, uv]
+import ./[font, menu_layout, uv]
 
 type
   MenuIcon* = object
@@ -103,6 +103,14 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   let pad = scaleBy(12, pct)
   let textScale = if pct >= 100: 2 else: 1
   let smallScale = 1
+  # Text roles: names, money and "Sold out" are UI text (SpriteFont1); prices,
+  # stock, counts, arrows and the tooltip are details (SmallFont). Both fonts
+  # share the one uploaded atlas, so a single bind covers the whole page.
+  let nameFont = fontSprite
+  let nameSize = vanillaScale(nameFont, textScale)
+  let detailFont = fontSmall
+  let detailSize = vanillaScale(detailFont, smallScale)
+  discard beginText(nameFont)
 
   result = cint(uiBlend(commands,int(result),int(maxCommands),
                    cint(l.panel.x), cint(l.panel.y),
@@ -133,31 +141,35 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
       emitIcon(commands, result, maxCommands, icon, iconX, iconY,
                drawn, drawn)
       textX = rect.x + pad + iconBox + pad
-    let nameY = rect.y + rect.h div 2 - int(uiTextHeight(textScale)) div 2
-    result = cint(uiText(commands,int(result),int(maxCommands), cint(textX), cint(nameY),
-                    row.name.cstring,int(textScale), TextColor))
+    # Centre the line box (lineHeight), not the glyph ink: every row of the
+    # list keeps one baseline no matter which letters it carries.
+    let nameY = rect.y + rect.h div 2 - lineHeight(nameFont, nameSize) div 2
+    result = textCmds(commands, result, maxCommands, nameFont,
+                      cint(textX), cint(nameY), row.name, cint(nameSize),
+                      TextColor)
     if row.priceText.len > 0:
-      let priceW = int(uiTextWidth(row.priceText.cstring, smallScale))
-      result = cint(uiText(commands,int(result),int(maxCommands),
-                      cint(rect.x + rect.w - pad - priceW),
-                      cint(nameY), row.priceText.cstring,int(smallScale),
-                      PriceColor))
+      let priceW = textWidth(detailFont, row.priceText, detailSize)
+      result = textCmds(commands, result, maxCommands, detailFont,
+                        cint(rect.x + rect.w - pad - priceW),
+                        cint(nameY), row.priceText, cint(detailSize),
+                        PriceColor)
     if row.stockText.len > 0:
-      let stockW = int(uiTextWidth(row.stockText.cstring, smallScale))
-      result = cint(uiText(commands,int(result),int(maxCommands),
-                      cint(rect.x + rect.w - pad - stockW),
-                      cint(nameY - int(uiTextHeight(smallScale))),
-                      row.stockText.cstring,int(smallScale), DimTextColor))
+      let stockW = textWidth(detailFont, row.stockText, detailSize)
+      result = textCmds(commands, result, maxCommands, detailFont,
+                        cint(rect.x + rect.w - pad - stockW),
+                        cint(nameY - lineHeight(detailFont, detailSize)),
+                        row.stockText, cint(detailSize), DimTextColor)
 
   if view.empty and view.rows.len == 0:
     # Vanilla only prints "Sold out" when the whole list is empty
     # (ShopMenu.cs:1964-1968); rows never carry a per-line sold-out label.
     let label = "Sold out"
-    let labelW = int(uiTextWidth(label.cstring, textScale))
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    cint(l.panel.x + (l.panel.w - labelW) div 2),
-                    cint(l.panel.y + l.panel.h div 2),
-                    label.cstring,int(textScale), SoldOutColor))
+    let labelW = textWidth(nameFont, label, nameSize)
+    result = textCmds(commands, result, maxCommands, nameFont,
+                      cint(l.panel.x + (l.panel.w - labelW) div 2),
+                      cint(l.panel.y + l.panel.h div 2 - lineHeight(nameFont,
+                                                                   nameSize) div 2),
+                      label, cint(nameSize), SoldOutColor)
 
   # Backpack panel and grid, always visible (no buy/sell pane in 1.6). The
   # panel rect comes from menu_layout and is sized so the grid fits inside the
@@ -189,43 +201,47 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                cell.w - inset * 2, cell.h - inset * 2)
     if slot.count > 1:
       let countText = $slot.count
-      let countW = int(uiTextWidth(countText.cstring, smallScale))
-      result = cint(uiText(commands,int(result),int(maxCommands),
-                      cint(cell.x + cell.w - countW - scaleBy(4, pct)),
-                      cint(cell.y + cell.h - int(uiTextHeight(smallScale)) -
-                           scaleBy(4, pct)),
-                      countText.cstring,int(smallScale), TextColor))
+      let countW = textWidth(detailFont, countText, detailSize)
+      result = textCmds(commands, result, maxCommands, detailFont,
+                        cint(cell.x + cell.w - countW - scaleBy(4, pct)),
+                        cint(cell.y + cell.h -
+                             lineHeight(detailFont, detailSize) -
+                             scaleBy(4, pct)),
+                        countText, cint(detailSize), TextColor)
 
   # Money and currency sit outside the panel's left edge in 1.6.
-  let moneyY = l.money.y + (l.money.h - int(uiTextHeight(textScale))) div 2
-  result = cint(uiText(commands,int(result),int(maxCommands), cint(l.money.x),
-                  cint(moneyY), view.moneyText.cstring,int(textScale),
-                  TextColor))
+  let moneyY = l.money.y + (l.money.h - lineHeight(nameFont, nameSize)) div 2
+  result = textCmds(commands, result, maxCommands, nameFont,
+                    cint(l.money.x), cint(moneyY), view.moneyText,
+                    cint(nameSize), TextColor)
   if view.currencyText.len > 0:
-    let currencyW = int(uiTextWidth(view.currencyText.cstring,
-                                    cint(smallScale)))
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    cint(l.money.x + l.money.w - currencyW),
-                    cint(l.money.y + l.money.h + scaleBy(2, pct)),
-                    view.currencyText.cstring,int(smallScale), DimTextColor))
+    let currencyW = textWidth(detailFont, view.currencyText, detailSize)
+    result = textCmds(commands, result, maxCommands, detailFont,
+                      cint(l.money.x + l.money.w - currencyW),
+                      cint(l.money.y + l.money.h + scaleBy(2, pct)),
+                      view.currencyText, cint(detailSize), DimTextColor)
 
   # Scroll arrows only when there is something off-window.
   if view.hasPrev:
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(l.upArrow.x), cint(l.upArrow.y),
                      cint(l.upArrow.w), cint(l.upArrow.h), RowBlend))
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    cint(l.upArrow.x + l.upArrow.w div 2 - 4),
-                    cint(l.upArrow.y + l.upArrow.h div 2 - 8),
-                    "^".cstring,int(smallScale), DimTextColor))
+    let upW = textWidth(detailFont, "^", detailSize)
+    let upH = lineHeight(detailFont, detailSize)
+    result = textCmds(commands, result, maxCommands, detailFont,
+                      cint(l.upArrow.x + (l.upArrow.w - upW) div 2),
+                      cint(l.upArrow.y + (l.upArrow.h - upH) div 2),
+                      "^", cint(detailSize), DimTextColor)
   if view.hasNext:
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(l.downArrow.x), cint(l.downArrow.y),
                      cint(l.downArrow.w), cint(l.downArrow.h), RowBlend))
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    cint(l.downArrow.x + l.downArrow.w div 2 - 4),
-                    cint(l.downArrow.y + l.downArrow.h div 2 - 8),
-                    "v".cstring,int(smallScale), DimTextColor))
+    let downW = textWidth(detailFont, "v", detailSize)
+    let downH = lineHeight(detailFont, detailSize)
+    result = textCmds(commands, result, maxCommands, detailFont,
+                      cint(l.downArrow.x + (l.downArrow.w - downW) div 2),
+                      cint(l.downArrow.y + (l.downArrow.h - downH) div 2),
+                      "v", cint(detailSize), DimTextColor)
 
   # Tooltip last so nothing paints over it.
   if view.tooltip.isSome:
@@ -235,9 +251,9 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     let lines = tooltip.split('\n')
     var maxW = 0
     for line in lines:
-      maxW = max(maxW, int(uiTextWidth(line.cstring, smallScale)))
+      maxW = max(maxW, textWidth(detailFont, line, detailSize))
     let boxW = maxW + pad * 2
-    let lineH = int(uiTextHeight(smallScale)) + scaleBy(4, pct)
+    let lineH = lineHeight(detailFont, detailSize) + scaleBy(4, pct)
     let boxH = lineH * lines.len + pad
     let anchor = l.tooltipAnchor(max(0, view.focusedRow))
     let boxX = max(l.panel.x + scaleBy(4, pct),
@@ -254,6 +270,7 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                     0xFFC8A060'u32))
     var lineY = boxY + pad div 2
     for line in lines:
-      result = cint(uiText(commands,int(result),int(maxCommands),
-                      cint(boxX + pad), cint(lineY), line.cstring,int(smallScale), 0xFFFFE0A0'u32))
+      result = textCmds(commands, result, maxCommands, detailFont,
+                        cint(boxX + pad), cint(lineY), line,
+                        cint(detailSize), 0xFFFFE0A0'u32)
       lineY += lineH

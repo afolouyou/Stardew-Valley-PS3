@@ -33,6 +33,7 @@ var
   fonts*: array[FontKind, RhiFont]
   atlasTexture: Texture
   atlasBound = false
+  missingFontLogged = false
 
 proc kindForName(name: string, kind: var FontKind): bool =
   ## SpriteFont name in the JSON -> FontKind; false when unknown.
@@ -101,8 +102,15 @@ proc installFont*(kind: FontKind, font: RhiFont, texture: Texture) =
 proc beginText*(kind: FontKind): bool =
   ## Uploads the combined atlas once per frame. The kind keeps the call sites
   ## self-documenting and lets a future split atlas rebind per pass.
+  ##
+  ## With no SpriteFont loaded (missing assets, or a host that never called
+  ## loadFonts) the pass draws nothing, so report it once: a blank HUD is then
+  ## a logged asset problem, not a mystery.
   if fonts[kind].glyphs.len == 0:
-    return false
+    if fontLogHook != nil and not missingFontLogged:
+      missingFontLogged = true
+      fontLogHook("no glyphs for " & $kind & "; text passes draw nothing")
+    return true
   if atlasBound:
     return true
   if atlasTexture.width <= 0 or atlasTexture.height <= 0:
@@ -133,7 +141,29 @@ proc beginText*(kind: FontKind): bool =
 proc fontOf*(kind: FontKind): RhiFont =
   fonts[kind]
 
+proc vanillaScale*(kind: FontKind, legacyScale: int): int =
+  ## Maps the integer scale a call site used with the old baked backend font
+  ## onto the vanilla font that now draws that element.
+  ##
+  ## The baked font was a 15x14 placeholder, so its scale meant "small /
+  ## normal / heading" rather than a pixel size (14, 28, 42 px cells). The
+  ## vanilla fonts are much larger per unit: SmallFont is a 28 px line and
+  ## SpriteFont1 a 42 px line at scale 1.
+  ##
+  ## - fontSmall keeps the legacy factor: 1 stays the small-detail size and 2
+  ##   is the HUD clock, which is already validated on device at scale 2.
+  ## - fontSprite collapses 1 and 2 onto scale 1 (vanilla menu text size) and
+  ##   keeps 3 as a heading at scale 2. Anything above 3 is clamped to 2 so a
+  ##   heading cannot overflow its row.
+  if kind == fontSmall:
+    return max(1, legacyScale)
+  case max(1, legacyScale)
+  of 1, 2: 1
+  of 3: 2
+  else: 2
+
 proc textWidth*(kind: FontKind, s: string, scale = 1): int =
+  ## Measured with the same layout the draw pass uses.
   rhiTextWidth(fonts[kind], s, scale)
 
 proc lineHeight*(kind: FontKind, scale = 1): int =
@@ -141,7 +171,7 @@ proc lineHeight*(kind: FontKind, scale = 1): int =
 
 proc textHeight*(kind: FontKind, s: string, scale = 1): int =
   ## Tallest glyph box in the text (source height * scale), used for vertical
-  ## centring. Zero when the font is unavailable or the text maps nothing.
+  ## centring. Zero when the text maps nothing.
   if scale <= 0:
     return 0
   let f = fonts[kind]
@@ -153,6 +183,7 @@ proc textHeight*(kind: FontKind, s: string, scale = 1): int =
 proc textCmds*(cmds: ptr RhiCmd, index, maxCommands: cint, kind: FontKind,
                x, y: cint, s: string, scale: cint, tint: uint32): cint =
   ## Emits the SpriteFont layout; the atlas is shared, so no binding is needed
-  ## here beyond beginText at the start of the pass.
+  ## here beyond beginText at the start of the pass. This is the only text path
+  ## in the game: the backend's baked font is no longer used.
   cint(rhiTextFont(cmds, int(index), int(maxCommands), fonts[kind],
                    int32(x), int32(y), s, int(scale), tint))

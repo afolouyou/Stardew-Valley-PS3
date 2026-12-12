@@ -390,7 +390,7 @@ proc installHostCallbacks() =
     pump: platformPump,
     playSfx: proc(cue: int) = playSfx(Sfx(cue)),
     textWidth: proc(text: string, scale: int): int =
-      int(uiTextWidth(text.cstring, scale))))
+      textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
 
 proc saveNow() =
   if gSaveDocument.isNil or gWorld.isNil:
@@ -592,14 +592,22 @@ proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                   0xFFC8A050'u32))
   result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
                   panelW, cint(4), 0xFFC8A050'u32))
+  # Panel chrome is UI text (SpriteFont1); the dense stock rows are details
+  # (SmallFont) because the 40 px row pitch is tighter than SpriteFont1's
+  # 42 px line. Both fonts share the uploaded atlas.
+  discard beginText(fontSprite)
+  let titleSize = vanillaScale(fontSprite, 2)
+  let rowSize = vanillaScale(fontSmall, 2)
   let title =
     if gShopMode == shopBrowse: "Pierre's General Store - Buy"
     else: "Pierre's General Store - Sell"
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), py + cint(16),
-                  title.cstring,int(2), 0xFFFFE0A0'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), px + panelW - cint(300), py + cint(16),
-                  ("$" & $gWorld.state.farmer.money).cstring,int(2),
-                  0xFFFFFFFF'u32))
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(16), title, cint(titleSize),
+                    0xFFFFE0A0'u32)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + panelW - cint(300), py + cint(16),
+                    "$" & $gWorld.state.farmer.money, cint(titleSize),
+                    0xFFFFFFFF'u32)
   if gShopMode == shopBrowse:
     let last = min(gShopScroll + ShopVisibleRows, gShopEntries.len)
     for i in gShopScroll ..< last:
@@ -614,17 +622,18 @@ proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
         label.add "  [" & $entry.stock & "]"
       if entry.outOfSeason:
         label.add "  (out of season)"
-      result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), y,
-                      label.cstring,int(2),
-                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32))
-      result = cint(uiText(commands,int(result),int(maxCommands), px + panelW - cint(190), y,
-                      ($entry.price & "g").cstring,int(2), 0xFF80E080'u32))
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        px + cint(24), y, label, cint(rowSize),
+                        if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        px + panelW - cint(190), y, $entry.price & "g",
+                        cint(rowSize), 0xFF80E080'u32)
     let sel = selectedEntry()
     let qtyLine = "Qty x" & $gShopQuantity & "   Total " &
       $(sel.price * gShopQuantity) & "g"
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                    py + panelH - cint(60), qtyLine.cstring,int(2),
-                    0xFFFFE0A0'u32))
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(24), py + panelH - cint(60), qtyLine,
+                      cint(titleSize), 0xFFFFE0A0'u32)
   else:
     let slots = gWorld.state.farmer.inventory.slots
     # Read-only clamp so a stale cursor/scroll from the buy pane (or a large
@@ -646,18 +655,21 @@ proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       if slots[i].isSome:
         label = slots[i].get.name & " x" & $slots[i].get.stack
         price = sellUnitPrice(slots[i].get)
-      result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), y,
-                      label.cstring,int(2),
-                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32))
-      result = cint(uiText(commands,int(result),int(maxCommands), px + panelW - cint(190), y,
-                      ($price & "g").cstring,int(2), 0xFF80E080'u32))
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        px + cint(24), y, label, cint(rowSize),
+                        if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        px + panelW - cint(190), y, $price & "g",
+                        cint(rowSize), 0xFF80E080'u32)
     let qtyLine = "Qty x" & $gShopQuantity
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                    py + panelH - cint(60), qtyLine.cstring,int(2),
-                    0xFFFFE0A0'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                  py + panelH - cint(32),
-                  flowHintText(if gShopMode == shopSell: flowShopSell else: flowShopBuy).cstring,int(1), 0xFFB0A898'u32))
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(24), py + panelH - cint(60), qtyLine,
+                      cint(titleSize), 0xFFFFE0A0'u32)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(32),
+                    flowHintText(if gShopMode == shopSell: flowShopSell
+                                 else: flowShopBuy),
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 const
   CraftVisibleRows = 7
@@ -768,9 +780,13 @@ proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                   0xFFC8A050'u32))
   result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
                   panelW, cint(4), 0xFFC8A050'u32))
+  discard beginText(fontSprite)
+  let titleSize = vanillaScale(fontSprite, 2)
+  let rowSize = vanillaScale(fontSmall, 2)
   let title = "Crafting  (" & $gCraftRecipes.len & " recipes)"
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), py + cint(16),
-                  title.cstring,int(2), 0xFFFFE0A0'u32))
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(16), title, cint(titleSize),
+                    0xFFFFE0A0'u32)
   let last = min(gCraftScroll + CraftVisibleRows, gCraftRecipes.len)
   for i in gCraftScroll ..< last:
     let name = gCraftRecipes[i]
@@ -785,13 +801,14 @@ proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       let produced = gContent.craftingRecipes[name].outputs[0].count
       if produced > 1:
         label.add "  x" & $produced
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), y,
-                    label.cstring,int(2),
-                    if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + cint(24), y, label, cint(rowSize),
+                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
     let ready = gCraftReady[i]
-    result = cint(uiText(commands,int(result),int(maxCommands), px + panelW - cint(140), y,
-                    (if ready: "Ready" else: "Missing").cstring,int(2),
-                    if ready: 0xFF80E080'u32 else: 0xFFE08080'u32))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + panelW - cint(140), y,
+                      if ready: "Ready" else: "Missing", cint(rowSize),
+                      if ready: 0xFF80E080'u32 else: 0xFFE08080'u32)
   # Divider between the list and the selected recipe's ingredient detail.
   result = cint(uiFill(commands,int(result),int(maxCommands), px + cint(16),
                   py + cint(330), panelW - cint(32), cint(2),
@@ -799,23 +816,26 @@ proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   if gCraftCursor >= 0 and gCraftCursor < gCraftRecipes.len:
     let name = gCraftRecipes[gCraftCursor]
     if gContent.craftingRecipes.hasKey(name):
-      result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                      py + cint(340), ("Ingredients: " & name).cstring,int(2), 0xFFFFE0A0'u32))
+      result = textCmds(commands, result, maxCommands, fontSprite,
+                        px + cint(24), py + cint(340), "Ingredients: " & name,
+                        cint(titleSize), 0xFFFFE0A0'u32)
       let recipe = gContent.craftingRecipes[name]
+      let ingStep = lineHeight(fontSmall, rowSize)
       var lineY = py + cint(368)
       for ing in recipe.ingredients:
         let owned = countMatching(gWorld.state.farmer.inventory, ing.itemId,
                                   gContent)
         let line = ingredientLabel(ing.itemId, gContent) & "   " &
           $owned & "/" & $ing.count
-        result = cint(uiText(commands,int(result),int(maxCommands), px + cint(32), lineY,
-                        line.cstring,int(2),
-                        if owned >= ing.count: 0xFF80E080'u32
-                        else: 0xFFE08080'u32))
-        lineY += cint(26)
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                  py + panelH - cint(32),
-                  flowHintText(flowCrafting).cstring,int(1), 0xFFB0A898'u32))
+        result = textCmds(commands, result, maxCommands, fontSmall,
+                          px + cint(32), lineY, line, cint(rowSize),
+                          if owned >= ing.count: 0xFF80E080'u32
+                          else: 0xFFE08080'u32)
+        lineY += cint(ingStep)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(32),
+                    flowHintText(flowCrafting),
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
@@ -852,8 +872,14 @@ proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   # Size the box to the full page, not the revealed prefix, so it does not
   # jump while typing. paginatePages already capped the page to DialogueMaxLines,
   # so the computed height always fits between the min and max.
+  # Dialogue is vanilla's dialogueFont (SpriteFont1), so the line step is the
+  # font's own line height instead of the old 34 px baked cell: SpriteFont1 is
+  # a 42 px line and the box has to grow with it or lines would overlap.
+  discard beginText(fontSprite)
+  let bodySize = vanillaScale(fontSprite, 2)
+  let bodyStep = lineHeight(fontSprite, bodySize)
   let neededH = DialogueHeaderH +
-                gDialoguePageLines.len * DialogueLineH + DialogueHintH
+                gDialoguePageLines.len * bodyStep + DialogueHintH
   let panelH = cint(clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH))
   let px = cint((gScreenWidth - int(panelW)) div 2)
   let py = cint(max(8, gScreenHeight - int(panelH) - DialoguePanelBottom))
@@ -870,8 +896,9 @@ proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   if int(gNpcHandle) != -1 and gDialogueNpcIndex >= 0:
     speaker = npcName(gNpcHandle, gDialogueNpcIndex)
   if speaker.len > 0:
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(DialoguePadX),
-                    py + cint(10), speaker.cstring,int(2), 0xFFFFE0A0'u32))
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(DialoguePadX), py + cint(10), speaker,
+                      cint(bodySize), 0xFFFFE0A0'u32)
   # Body text: paginatePages pre-wrapped the page, so the typewriter only
   # reveals whole lines plus a prefix of the line it is currently typing. That
   # keeps the line breaks stable and avoids re-wrapping every frame; only the
@@ -883,11 +910,11 @@ proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       break
     let visible = min(line.len, remaining)
     let text = if visible >= line.len: line else: line[0 ..< visible]
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    px + cint(DialoguePadX), y, text.cstring,int(2),
-                    0xFFFFFFFF'u32))
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(DialoguePadX), y, text, cint(bodySize),
+                      0xFFFFFFFF'u32)
     remaining -= line.len + 1
-    y += cint(DialogueLineH)
+    y += cint(bodyStep)
   # Advance hint appears once every glyph is on screen; show the page counter
   # when the line split into more than one page.
   if gDialogueCharsShown >= gDialoguePageChars:
@@ -896,9 +923,9 @@ proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
         $(gDialoguePageIndex + 1) & "/" & $gDialoguePages.len & "  Cross >>"
       else:
         "Cross >>"
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    px + panelW - cint(160), py + panelH - cint(32),
-                    hint.cstring,int(1), 0xFFB0A898'u32))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + panelW - cint(160), py + panelH - cint(32), hint,
+                      cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
@@ -915,8 +942,11 @@ proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                   0xFFC8A060'u32))
   result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
                   panelW, cint(4), 0xFFC8A060'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), py + cint(20),
-                  "Go to sleep?".cstring,int(2), 0xFFFFFFFF'u32))
+  discard beginText(fontSprite)
+  let promptSize = vanillaScale(fontSprite, 2)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(20), "Go to sleep?",
+                    cint(promptSize), 0xFFFFFFFF'u32)
   let yesX = px + cint(90)
   let noX = px + cint(280)
   let choiceY = py + cint(100)
@@ -926,14 +956,14 @@ proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   else:
     result = cint(uiBlend(commands,int(result),int(maxCommands), noX - cint(14),
                      choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), yesX, choiceY,
-                  "Yes".cstring,int(2), 0xFFFFFFFF'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), noX, choiceY,
-                  "No".cstring,int(2), 0xFFFFFFFF'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                  py + panelH - cint(34),
-                  "Cross confirm   Circle cancel".cstring,int(1),
-                  0xFFB0A898'u32))
+  result = textCmds(commands, result, maxCommands, fontSprite, yesX, choiceY,
+                    "Yes", cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSprite, noX, choiceY,
+                    "No", cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(34),
+                    "Cross confirm   Circle cancel",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 proc drawShippingSummary(commands: ptr RhiCmd, count,
                          maxCommands: cint): cint =
@@ -951,8 +981,12 @@ proc drawShippingSummary(commands: ptr RhiCmd, count,
                   0xFFC8A060'u32))
   result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
                   panelW, cint(4), 0xFFC8A060'u32))
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24), py + cint(16),
-                  "Shipping".cstring,int(2), 0xFFFFE0A0'u32))
+  discard beginText(fontSprite)
+  let shipTitleSize = vanillaScale(fontSprite, 2)
+  let shipRowSize = vanillaScale(fontSmall, 2)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(16), "Shipping",
+                    cint(shipTitleSize), 0xFFFFE0A0'u32)
   let pageIndex =
     if gShippingPages.len == 0: 0
     else: min(max(0, gShippingOpen.page), gShippingPages.len - 1)
@@ -969,25 +1003,28 @@ proc drawShippingSummary(commands: ptr RhiCmd, count,
       of shippingItemRow: 0xFFFFFFFF'u32
       of shippingCategoryRow: 0xFFFFE0A0'u32
       of shippingTotalRow: 0xFF80E080'u32
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(28), y,
-                    label.cstring,int(2), color))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + cint(28), y, label, cint(shipRowSize), color)
     if row.kind == shippingItemRow:
-      result = cint(uiText(commands,int(result),int(maxCommands), px + cint(370), y,
-                      ("x" & $row.count).cstring,int(2), color))
-    result = cint(uiText(commands,int(result),int(maxCommands), px + cint(480), y,
-                    (formatMoney(row.value) & "g").cstring,int(2), color))
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        px + cint(370), y, "x" & $row.count,
+                        cint(shipRowSize), color)
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + cint(480), y, formatMoney(row.value) & "g",
+                      cint(shipRowSize), color)
     y += cint(30)
-  result = cint(uiText(commands,int(result),int(maxCommands), px + cint(24),
-                  py + panelH - cint(34),
-                  "L1/R1 page   Cross/Circle close".cstring,int(1),
-                  0xFFB0A898'u32))
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(34),
+                    "L1/R1 page   Cross/Circle close",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
   if gShippingPages.len > 1:
     let pageText = $(pageIndex + 1) & "/" & $gShippingPages.len
-    result = cint(uiText(commands,int(result),int(maxCommands),
-                    px + panelW - cint(24 + uiTextWidth(pageText.cstring,
-                                                        cint(1))),
-                    py + panelH - cint(34), pageText.cstring,int(1),
-                    0xFFB0A898'u32))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + panelW -
+                        cint(24 + textWidth(fontSmall, pageText,
+                                            vanillaScale(fontSmall, 1))),
+                      py + panelH - cint(34), pageText,
+                      cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
