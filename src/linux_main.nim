@@ -19,7 +19,7 @@ import bones_rhi
 import bones_audio
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[hud_view, menu_view, scene]
+import stardew_ps3/render/[font, hud_view, menu_view, scene]
 import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/linux
 import stardew_ps3/platform/services as platform_services
@@ -198,6 +198,9 @@ when isMainModule:
     stderr.writeLine "audio: SKIP (no output device); continuing muted"
 
   let assetRoot = platformAssetRoot()
+  fontLogHook = proc(message: string) = platformLog("[font] " & message)
+  let fontCount = loadFonts(assetRoot & "/textures", assetRoot & "/fonts")
+  echo "fonts loaded: ", fontCount
   let content = loadContent(assetRoot / "data")
   let farmMap = loadMap(assetRoot / "maps" / "Farm.json")
   let document = loadSaveXml(originalXml)
