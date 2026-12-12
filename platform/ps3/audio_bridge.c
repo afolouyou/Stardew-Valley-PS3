@@ -76,6 +76,10 @@ static const CueDefinition g_cue_defs[SDV_SFX_COUNT] = {
     [SDV_SFX_GRASS_STEP] = {"grassyStep", 1, 0.42f},
     [SDV_SFX_WOOD_STEP] = {"woodyStep", 1, 0.44f},
     [SDV_SFX_STONE_STEP] = {"stoneStep", 1, 0.42f},
+    [SDV_SFX_FOOTSTEP] = {"Cowboy_Footstep", 1, 0.40f},
+    [SDV_SFX_GUNSHOT] = {"Cowboy_gunshot", 1, 0.55f},
+    [SDV_SFX_BIG_SELECT] = {"bigDeSelect", 1, 0.80f},
+    [SDV_SFX_MOUSE_CLICK] = {"mouseClick", 1, 0.55f},
 };
 
 static AudioCue g_cues[SDV_SFX_COUNT];

@@ -43,6 +43,10 @@ type
     sfxGrassStep
     sfxWoodStep
     sfxStoneStep
+    sfxFootstep      # Cowboy_Footstep: title button hover
+    sfxGunshot       # Cowboy_gunshot: title button pop
+    sfxBigSelect     # bigDeSelect: Exit/back
+    sfxMouseClick    # mouseClick: logo clicks during the splash
 
   WarpEntry* = object
     sourceX, sourceY*: int

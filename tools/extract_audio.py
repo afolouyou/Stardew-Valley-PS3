@@ -49,6 +49,12 @@ CUES = [
     "stoneStep",
     "sandyStep",
     "thudStep",
+    # Title-screen UI (Catadora A, XACT bank 0): button pop, button hover,
+    # Exit/back and the logo clicks during the splash.
+    "Cowboy_gunshot",
+    "Cowboy_Footstep",
+    "bigDeSelect",
+    "mouseClick",
 ]
 
 # Music is streamed as MP3 so a full seasonal soundtrack does not have to fit

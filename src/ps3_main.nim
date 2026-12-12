@@ -161,6 +161,10 @@ var
   gTitlePending: TitlePending
   gTitleFade = 0
   gTitleMusicSwapped = false
+  # Title UI audio: one gunshot per button that pops, one footstep per cursor
+  # move, and the splash's three logo clicks (elapsed 1.0/2.5/3.0 s).
+  gTitleShownButtons = 0
+  gIntroClickIdx = 0
   ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
   ## launch that dies before the first visible frame still shows how far it
   ## got. Each flag keeps the log to one line per phase.
@@ -1207,6 +1211,11 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     if not gTitleMusicSwapped and gTitle.entranceLogoSwipe() >= 1.0:
       gTitleMusicSwapped = true
       titleTheme()
+    # Buttons pop one at a time; each new cell gets the vanilla gunshot.
+    let shownButtons = int(gTitle.entranceButtonsDX() * 4.0)
+    if shownButtons > gTitleShownButtons:
+      gTitleShownButtons = shownButtons
+      playSfx(sfxGunshot)
     if not gTitle.titleReady():
       # P1.1: Circle (craft/back) skips the entrance too; the press is eaten.
       if use or menu or openCraft:
@@ -1222,10 +1231,13 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         else:
           gExitRequested = true
       return
+    let cursorBefore = gTitle.cursor
     if upPressed or leftPressed:      # P1.2: L/R work like up/down.
       gTitle.moveTitleCursor(-1)
     elif downPressed or rightPressed:
       gTitle.moveTitleCursor(1)
+    if gTitle.cursor != cursorBefore:
+      playSfx(sfxFootstep)
     if use or menu:
       case gTitle.activate()
       of taNew, taCoop:
@@ -1236,8 +1248,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         gTitlePending = tpendLoad
         playSfx(sfxSelect)
       of taExit:
-        # No bigDeSelect cue in the extracted set; cancel is the closest.
-        playSfx(sfxCancel)
+        playSfx(sfxBigSelect)
         gTitlePending = tpendExit
       of taNone:
         discard
@@ -1862,6 +1873,13 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     if use != 0 or menu != 0:
       introSkip(gIntro)
     introStep(gIntro, int(FixedStepSeconds * 1000.0))
+    # The logo ticks at 1.0/2.5/3.0 s; a skipped splash plays none of them.
+    if gIntro.skipped:
+      gIntroClickIdx = 3
+    while gIntroClickIdx < 3 and
+        gIntro.elapsedMs >= [1000, 2500, 3000][gIntroClickIdx]:
+      playSfx(sfxMouseClick)
+      inc gIntroClickIdx
     if introDone(gIntro):
       gIntroActive = false
       sdvLog("intro finished")
@@ -1878,6 +1896,7 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       gTitle.openTitle()
       gTitleActive = true
       gTitleMusicSwapped = false
+      gTitleShownButtons = 0
       titleAmbient()
       sdvLog("title screen")
     return
