@@ -5,6 +5,29 @@
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
+#include <X11/XKBlib.h>
+
+/* Held-key bitmask shared with linux_main. Bits match the PlayerInput/menu
+ * mapping documented there. */
+static int g_keys;
+
+static int key_bit(KeySym sym) {
+    switch (sym) {
+    case XK_Up: return 1 << 0;
+    case XK_Down: return 1 << 1;
+    case XK_Left: return 1 << 2;
+    case XK_Right: return 1 << 3;
+    case XK_x: return 1 << 4;
+    case XK_c: return 1 << 5;
+    case XK_z: return 1 << 6;
+    case XK_v: return 1 << 7;
+    case XK_q: return 1 << 8;
+    case XK_e: return 1 << 9;
+    case XK_Return: return 1 << 10;
+    case XK_space: return 1 << 11;
+    default: return 0;
+    }
+}
 
 void *sdv_x11_open(int width, int height, const char *title,
                    unsigned long *out_window) {
@@ -18,6 +41,9 @@ void *sdv_x11_open(int width, int height, const char *title,
         BlackPixel(display, screen), BlackPixel(display, screen));
     XStoreName(display, window, title);
     XSelectInput(display, window, KeyPressMask | StructureNotifyMask);
+    Bool supported = False;
+    XkbSetDetectableAutoRepeat(display, True, &supported);
+    g_keys = 0;
     XMapWindow(display, window);
     XFlush(display);
     if (out_window != NULL)
@@ -37,6 +63,15 @@ int sdv_x11_poll(void *display_ptr, unsigned long window_id) {
         if (event.type == KeyPress &&
             XLookupKeysym(&event.xkey, 0) == XK_Escape)
             return 1;
+        if (event.type == KeyPress || event.type == KeyRelease) {
+            int bit = key_bit(XLookupKeysym(&event.xkey, 0));
+            if (bit != 0) {
+                if (event.type == KeyPress)
+                    g_keys |= bit;
+                else
+                    g_keys &= ~bit;
+            }
+        }
     }
     (void)window_id;
     return 0;
@@ -48,4 +83,8 @@ void sdv_x11_close(void *display_ptr, unsigned long window_id) {
         return;
     XDestroyWindow(display, (Window)window_id);
     XCloseDisplay(display);
+}
+
+int sdv_x11_keys(void) {
+    return g_keys;
 }
