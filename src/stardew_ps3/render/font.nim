@@ -150,13 +150,12 @@ proc vanillaScale*(kind: FontKind, legacyScale: int): int =
   ## vanilla fonts are much larger per unit: SmallFont is a 28 px line and
   ## SpriteFont1 a 42 px line at scale 1.
   ##
-  ## - fontSmall keeps the legacy factor: 1 stays the small-detail size and 2
-  ##   is the HUD clock, which is already validated on device at scale 2.
+  ## - fontSmall: the old scale 2 was a 28 px cell and SmallFont is a 28 px
+  ##   line, so both 1 and 2 land on scale 1 -- the pixel-equivalent size. 3
+  ##   keeps a heading at scale 2.
   ## - fontSprite collapses 1 and 2 onto scale 1 (vanilla menu text size) and
   ##   keeps 3 as a heading at scale 2. Anything above 3 is clamped to 2 so a
   ##   heading cannot overflow its row.
-  if kind == fontSmall:
-    return max(1, legacyScale)
   case max(1, legacyScale)
   of 1, 2: 1
   of 3: 2

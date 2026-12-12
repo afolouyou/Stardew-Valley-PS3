@@ -329,13 +329,15 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   if view.ready:
     discard beginText(fontSmall)
     let hint = TitleHint
-    let hintW = textWidth(fontSmall, hint, 2)
+    let hintSize = vanillaScale(fontSmall, 2)
+    let hintW = textWidth(fontSmall, hint, hintSize)
     let hintX = (view.screenWidth - hintW) div 2
     let hintY = buttonY - 34
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(hintX + 1), cint(hintY + 1), hint, 2, TextShadow)
+                      cint(hintX + 1), cint(hintY + 1), hint,
+                      cint(hintSize), TextShadow)
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(hintX), cint(hintY), hint, 2, HintColor)
+                      cint(hintX), cint(hintY), hint, cint(hintSize), HintColor)
 
   # White fade from the splash: painted last so it covers the backdrop, sign,
   # buttons and hint during the opening frames.

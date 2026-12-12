@@ -245,7 +245,10 @@ suite "rhi golden: hud clock and stamina":
 suite "rhi golden: game menu inventory":
   test "shell bands, ten tabs and the first item cell":
     let cmds = drawMenuScene(menuView())
-    check cmds.len == 167
+    # 167 -> 159 when the tab strip moved to SmallFont: "Social", "Animal",
+    # "Power" and "Craft" lost one to three characters so every label fits its
+    # 64 px cell.
+    check cmds.len == 159
     check cmds.len < RhiMaxCommands
     # The four dim bands around the opaque panel, in draw order:
     # top, bottom, left, right (GameMenu.cs:489 equivalent).
@@ -259,13 +262,13 @@ suite "rhi golden: game menu inventory":
     check (cmds[9].x, cmds[9].y, cmds[9].w, cmds[9].h) ==
       (264'i32, 44'i32, 64'i32, 64'i32)
     # First item icon: objects atlas, 24-column grid cell for parsnip (24).
-    check rhiCmdSlot(cmds[64].kind) == ObjectsSlot
-    check (cmds[64].x, cmds[64].y, cmds[64].w, cmds[64].h) ==
+    check rhiCmdSlot(cmds[56].kind) == ObjectsSlot
+    check (cmds[56].x, cmds[56].y, cmds[56].w, cmds[56].h) ==
       (256'i32, 156'i32, 64'i32, 64'i32)
-    check (cmds[64].u0, cmds[64].v0, cmds[64].u1, cmds[64].v1) ==
+    check (cmds[56].u0, cmds[56].v0, cmds[56].u1, cmds[56].v1) ==
       (85'i32, 1732'i32, 2645'i32, 3308'i32)
     # Stack count rides the same cell in white.
-    check cmds[65].color == 0xFFFFFFFF'u32
+    check cmds[57].color == 0xFFFFFFFF'u32
 
   test "a closed menu emits nothing":
     var view = menuView()

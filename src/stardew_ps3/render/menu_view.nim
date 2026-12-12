@@ -49,14 +49,16 @@ proc gameMenuTabShort(tab: GameMenuTab): string =
   ## Compact tab-strip label. Vanilla draws a Cursors icon per tab; the port
   ## labels the strip until the menu atlas lands, because binding that slot
   ## together with the panel stalls RPCS3's texture pass (see the module doc).
+  ## Four characters keep the label inside the 64 px cell at SmallFont scale 1
+  ## (roughly 12 px per character plus the 6 px left inset).
   case tab
   of gmInventory: "Inv"
-  of gmSkills: "Skill"
-  of gmSocial: "Social"
+  of gmSkills: "Skil"
+  of gmSocial: "Soc"
   of gmMap: "Map"
-  of gmCrafting: "Craft"
-  of gmAnimals: "Animal"
-  of gmPowers: "Power"
+  of gmCrafting: "Craf"
+  of gmAnimals: "Anim"
+  of gmPowers: "Powr"
   of gmCollections: "Coll"
   of gmOptions: "Opt"
   of gmExit: "Exit"
@@ -92,14 +94,15 @@ proc emitMenuSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                x, y: int, text: string, scale: int, argb: uint32) =
-  ## One line of GameMenu text. Every label in the shell is UI text, so it uses
-  ## SpriteFont1; `scale` is the legacy baked-font scale and vanillaScale maps
-  ## it (1/2 -> 1, 3 -> 2) onto the vanilla size. The y is the top of the line
-  ## box, matching the baked font's cell top.
+  ## One line of GameMenu text. `scale` is the legacy baked-font scale: 1 is
+  ## the tab strip and the footer hints, which are SmallFont details sized to
+  ## the 64 px tab cells, and 2/3 are page titles and item names in
+  ## SpriteFont1. The y is the top of the line box, matching the baked cell top.
   if index >= maxCommands:
     return
-  let size = vanillaScale(fontSprite, scale)
-  index = textCmds(commands, index, maxCommands, fontSprite,
+  let kind = if scale <= 1: fontSmall else: fontSprite
+  let size = vanillaScale(kind, scale)
+  index = textCmds(commands, index, maxCommands, kind,
                    cint(x), cint(y), text, cint(size), argb)
 
 proc menuItemSource(item: ItemStack): Option[IconRect] =
@@ -218,7 +221,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
       menuLabel(commands, result, maxCommands, origin.x, footerY,
                 item.name & "  x" & $item.stack, 2, 0xFF3A2410'u32)
       let kind = if item.objType.len > 0: item.objType else: item.itemType
-      menuLabel(commands, result, maxCommands, origin.x, footerY + 30,
+      menuLabel(commands, result, maxCommands, origin.x,
+                footerY + lineHeight(fontSprite, vanillaScale(fontSprite, 2)),
                 kind & "   " & $item.price & "g", 1, 0xFF6A4A28'u32)
     else:
       menuLabel(commands, result, maxCommands, origin.x, footerY,
