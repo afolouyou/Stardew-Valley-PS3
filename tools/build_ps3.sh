@@ -103,8 +103,11 @@ if [[ -z "${PS3DEV:-}" ]]; then
   for candidate in "$ROOT/../sources/ps3dev" "$ROOT/../../sources/ps3dev"; do
     if [[ -x "$candidate/ppu/bin/powerpc64-ps3-elf-gcc" ]]; then
       PS3DEV="$candidate"
-      unset PS3DK PSL1GHT
-      export PS3DEV
+      # The PPU driver reads PSL1GHT from its spec file, so point it at the
+      # tree we just found instead of leaving it unset (or stale).
+      PSL1GHT="$candidate"
+      unset PS3DK
+      export PS3DEV PSL1GHT
       break
     fi
   done
@@ -120,6 +123,8 @@ fi
 # `set -u` the old code died on "PS3DK: unbound variable". This runs after
 # the toolchain guard so a missing PS3DEV still reports the friendly error.
 PS3DK="${PS3DK:-$PS3DEV}"
+PSL1GHT="${PSL1GHT:-$PS3DEV}"
+export PS3DK PSL1GHT
 
 if [[ -z "$BONES_RHI_ROOT" || ! -f "$BONES_RHI_ROOT/bindings/rhi.h" ]]; then
   echo "build_ps3: bones_rhi not found; set BONES_RHI_ROOT. Tried:" >&2

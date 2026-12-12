@@ -75,7 +75,11 @@ proc loadFonts*(textureDir, fontDir: string): int =
       continue
     fonts[kind].glyphs.add RhiGlyph(
       codepoint: int32(g["id"].getInt),
-      x: int32(g["x"].getInt), y: int32(g["y"].getInt),
+      # UiFont.json stores atlas-absolute y (the combined sheet stacks
+      # SpriteFont1 on top and SmallFont below), while RhiGlyph.y is relative
+      # to the font block and rhiTextFont adds font.atlasY. Subtract the block
+      # offset here or the second block samples 272 rows too low.
+      x: int32(g["x"].getInt), y: int32(g["y"].getInt) - int32(fonts[kind].atlasY),
       w: int32(g["w"].getInt), h: int32(g["h"].getInt),
       xOffset: int32(g["xOffset"].getInt),
       yOffset: int32(g["yOffset"].getInt),
