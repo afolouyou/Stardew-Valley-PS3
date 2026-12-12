@@ -1556,6 +1556,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     sdvLog(("install root: " & gInstallRoot).cstring)
     textureFailureHook = proc(path, reason: string) =
       sdvLog(("tex fail: " & path & " " & reason).cstring)
+    fontLogHook = proc(message: string) =
+      sdvLog(("[font] " & message).cstring)
     installLocationHooks()
     installHostCallbacks()
     if width > 0 and height > 0:

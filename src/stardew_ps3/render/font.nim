@@ -27,6 +27,9 @@ const
   FontJsonName* = "UiFont.json"
 
 var
+  fontLogHook*: proc(message: string) {.nimcall.} = nil
+    ## Diagnostics: the PS3 host installs this so the font atlas upload reports
+    ## its result into the boot log (the render layer stays platform-free).
   fonts*: array[FontKind, RhiFont]
   atlasTexture: Texture
   atlasBound = false
@@ -117,7 +120,13 @@ proc beginText*(kind: FontKind): bool =
     words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
   if not rhiSetTextureSlot(FontSlot, atlasTexture.width,
                            atlasTexture.height, addr words[0]):
+    if fontLogHook != nil:
+      fontLogHook("slot " & $FontSlot & " upload FAILED, err=" &
+                  $ord(rhiLastError()))
     return false
+  if fontLogHook != nil:
+    fontLogHook("slot " & $FontSlot & " atlas " & $atlasTexture.width & "x" &
+                $atlasTexture.height & " uploaded")
   atlasBound = true
   true
 
