@@ -6558,3 +6558,94 @@ suite "title screen":
     check state.entranceMs == TitleEntranceTotalMs
     check state.phase == tpReady
     check state.titleReady
+
+suite "intro logo poke":
+  test "a poke starts the 1500 ms surprise and picks the sound":
+    var s = initIntro()
+    check s.introPoke(0.5) == ipDuck
+    check s.introSurprised
+    check s.surprisedMs == 1500
+    check s.pokes == 1
+    check not s.introSpecial
+    var fish = initIntro()
+    check fish.introPoke(0.99) == ipFishSlap
+    check fish.surprisedMs == 1500
+    var special = initIntro()
+    check special.introPoke(0.01) == ipSpecial
+    check special.introSpecial
+    check special.surprisedMs == 1500
+
+  test "the 2% boundary belongs to Duck, not the special":
+    var atSpecial = initIntro()
+    check atSpecial.introPoke(0.02) == ipDuck
+    check not atSpecial.introSpecial
+    var atFish = initIntro()
+    check atFish.introPoke(0.51) == ipFishSlap
+    check not atFish.introSpecial
+
+  test "pokes after the splash ended do nothing":
+    var s = initIntro()
+    introStep(s, IntroDurationMs)
+    check introDone(s)
+    check s.introPoke(0.5) == ipNone
+    check s.pokes == 0
+    check not s.introSurprised
+    var skipped = initIntro()
+    introSkip(skipped)
+    check skipped.introPoke(0.01) == ipNone
+    check skipped.pokes == 0
+
+  test "the surprise clock decrements and expires":
+    var s = initIntro()
+    discard s.introPoke(0.5)
+    check s.introSurprisedFrame == 0 # 1500 > 800
+    introStep(s, 700)
+    check s.surprisedMs == 800
+    check s.introSurprisedFrame == 0 # holding between thresholds
+    introStep(s, 401)
+    check s.surprisedMs == 399
+    check s.introSurprisedFrame == 1 # below 400
+    introStep(s, 399)
+    check s.surprisedMs == 0
+    check not s.introSurprised
+
+  test "repeated pokes subtract 500 ms with a floor of 1":
+    var s = initIntro()
+    discard s.introPoke(0.5)
+    check s.surprisedMs == 1500
+    discard s.introPoke(0.5)
+    check s.surprisedMs == 1000
+    discard s.introPoke(0.5)
+    check s.surprisedMs == 500
+    discard s.introPoke(0.5)
+    check s.surprisedMs == 1
+    discard s.introPoke(0.5)
+    check s.surprisedMs == 1
+    check s.pokes == 5
+
+  test "the special surprise latches for the rest of the splash":
+    var s = initIntro()
+    check s.introPoke(0.01) == ipSpecial
+    check s.introSpecial
+    check s.introPoke(0.9) == ipFishSlap
+    check s.introSpecial # still the green/leaf surprise
+    introStep(s, IntroDurationMs)
+    check not s.introSpecial
+
+  test "reaching the end clears an active surprise":
+    var s = initIntro()
+    introStep(s, 4000)
+    check s.introPoke(0.01) == ipSpecial
+    check s.introSurprised
+    introStep(s, 1000)
+    check introDone(s)
+    check not s.introSurprised
+    check not s.introSpecial
+
+  test "skipping the splash clears the surprise":
+    var s = initIntro()
+    discard s.introPoke(0.01)
+    check s.introSurprised
+    introSkip(s)
+    check not s.introSurprised
+    check not s.introSpecial
