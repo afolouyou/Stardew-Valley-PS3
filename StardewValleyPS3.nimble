@@ -24,12 +24,26 @@ proc bonesRhiSrc(): string =
       return candidate & "/src"
   "../bones_rhi/src"
 
+proc bonesAudioSrc(): string =
+  ## Audio source for host builds, mirroring build_ps3.sh's lookup:
+  ## BONES_AUDIO_ROOT first, then the two checkout candidates. The usual local
+  ## setup has BONES_AUDIO_ROOT=../bones_audio. Host builds always use the
+  ## headless backend (-d:bonesAudioNull) because no audio device exists there.
+  let env = getEnv("BONES_AUDIO_ROOT")
+  if env.len > 0:
+    return env & "/src"
+  for candidate in ["../bones_audio", "../../sources/bones_audio"]:
+    if dirExists(candidate & "/src"):
+      return candidate & "/src"
+  "../bones_audio/src"
+
 task test, "Run the host regression suite into build/tests/all":
   exec "mkdir -p build/tests"
   # Render modules import bones_rhi, so the host suite uses its headless
   # backend (-d:bonesRhiNull) against the checkout found by bonesRhiSrc().
   exec "nim c -r --hints:off --warnings:off --path:src " &
-       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
+       "--path:" & bonesRhiSrc() & " " &
+       "--path:" & bonesAudioSrc() & " -d:bonesRhiNull -d:bonesAudioNull " &
        "--nimcache:build/nimcache-host -o:build/tests/all tests/all.nim"
   # Render-view golden command lists against bones_rhi's headless backend.
   exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
@@ -40,7 +54,8 @@ task test, "Run the host regression suite into build/tests/all":
 task testfast, "Run the host suite optimised; runtime checks stay on":
   exec "mkdir -p build/tests"
   exec "nim c -r --hints:off --warnings:off --path:src " &
-       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
+       "--path:" & bonesRhiSrc() & " " &
+       "--path:" & bonesAudioSrc() & " -d:bonesRhiNull -d:bonesAudioNull " &
        "-d:release --opt:speed --nimcache:build/nimcache-host " &
        "-o:build/tests/all tests/all.nim"
   # Same golden command lists in the optimised lane.
@@ -54,9 +69,11 @@ task testfast, "Run the host suite optimised; runtime checks stay on":
 # checks. `check` stays listed for future Nimble versions.
 proc checkHost() =
   exec "nim check --hints:off --warnings:off --path:src " &
-       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull src/ps3_main.nim"
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiNull -d:bonesAudioNull src/ps3_main.nim"
   exec "nim check --hints:off --warnings:off --path:src " &
-       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull tests/all.nim"
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiNull -d:bonesAudioNull tests/all.nim"
 
 task check, "Type-check the console host and the host suite":
   checkHost()

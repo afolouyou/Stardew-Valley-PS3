@@ -4,30 +4,15 @@
 ## Render modules import bones_rhi (src/bones_rhi.nim) directly for RhiCmd,
 ## the command kinds and the UI helpers; this module no longer re-declares the
 ## RSX ABI. What stays here: logging, sysutil pumping while the Nim side is
-## busy loading, the audio bridge, and - under -d:bonesRhiNull - the
-## compatibility wrappers UX A added so a host test can reach the null backend
-## through this module with the old cint signatures.
+## busy loading, and - under -d:bonesRhiNull - the compatibility wrappers UX A
+## added so a host test can reach the null backend through this module with the
+## old cint signatures. Audio moved to platform/audio.nim (bones_audio).
 
 proc sdvLog*(message: cstring) {.importc: "sdv_log".}
 
 ## Services sysutil events while the Nim side is busy loading (init runs for
 ## several seconds before the frame loop starts pumping).
 proc sdvPump*() {.importc: "sdv_pump".}
-
-proc sdvAudioPlay*(cue: cint) {.importc: "sdv_audio_play", cdecl.}
-proc sdvAudioMusic*(name: cstring) {.importc: "sdv_audio_music", cdecl.}
-proc sdvAudioSetMasterVolume*(volume: cfloat)
-  {.importc: "sdv_audio_set_master_volume", cdecl.}
-proc sdvAudioSetSfxVolume*(volume: cfloat)
-  {.importc: "sdv_audio_set_sfx_volume", cdecl.}
-proc sdvAudioSetMusicVolume*(volume: cfloat)
-  {.importc: "sdv_audio_set_music_volume", cdecl.}
-proc sdvAudioGetMasterVolume*(): cfloat
-  {.importc: "sdv_audio_get_master_volume", cdecl.}
-proc sdvAudioGetSfxVolume*(): cfloat
-  {.importc: "sdv_audio_get_sfx_volume", cdecl.}
-proc sdvAudioGetMusicVolume*(): cfloat
-  {.importc: "sdv_audio_get_music_volume", cdecl.}
 
 when defined(bonesRhiNull):
   # Host tests link bones_rhi's pure-Nim headless backend instead of the C

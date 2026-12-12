@@ -9,14 +9,12 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[hud_view, intro_view, menu_view, scene, texture, title_view, uv]
+import stardew_ps3/render/[font, hud_view, intro_view, menu_view, scene, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
-from stardew_ps3/platform/ps3_api import sdvLog, sdvPump, sdvAudioPlay,
-  sdvAudioMusic, sdvAudioSetMasterVolume, sdvAudioSetSfxVolume,
-  sdvAudioSetMusicVolume, sdvAudioGetMasterVolume, sdvAudioGetSfxVolume,
-  sdvAudioGetMusicVolume
+from stardew_ps3/platform/ps3_api import sdvLog, sdvPump
+import stardew_ps3/platform/audio
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, title, ux_hints, ux_machine]
 
 type
@@ -209,7 +207,7 @@ proc setStatus(message: string) =
 
 proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
-    sdvAudioPlay(cint(ord(sfx)))
+    audioPlayCue(sfx)
 
 proc seasonTrack(prefix: string): string =
   let index = ((gWorld.state.date.day - 1) mod 3) + 1
@@ -233,23 +231,20 @@ proc musicForLocation(): string =
 
 proc refreshMusic() =
   let track = musicForLocation()
-  if track.len == 0:
-    sdvAudioMusic(nil)
-  else:
-    sdvAudioMusic(track.cstring)
+  audioMusic(track)
 
 proc titleAmbient() =
   ## Opening loop while the valley rises. spring_day_ambient is the vanilla
   ## outdoor day loop; fall back to spring1 when the cue was not extracted.
   if fileExists(AssetRoot & "/audio/music/spring_day_ambient.mp3"):
-    sdvAudioMusic("spring_day_ambient".cstring)
+    audioMusic("spring_day_ambient")
   elif fileExists(AssetRoot & "/audio/music/spring1.mp3"):
-    sdvAudioMusic("spring1".cstring)
+    audioMusic("spring1")
 
 proc titleTheme() =
   ## The MainTheme takes over once the logo swipe ends (P1.4).
   if fileExists(AssetRoot & "/audio/music/MainTheme.mp3"):
-    sdvAudioMusic("MainTheme".cstring)
+    audioMusic("MainTheme")
 
 proc closeTitleToWorld() =
   ## P0.2: the title has faded to black; drop the atlases, resume the world at
@@ -268,6 +263,17 @@ proc closeTitleToWorld() =
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gWorld.isNil:
     refreshMusic()
+
+proc sdvAudioBoot*(root: cstring): cint {.exportc: "sdv_audio_boot", cdecl.} =
+  ## Called by platform/ps3/main.c once the runtime asset root is known. Starts
+  ## bones_audio and registers the cue table generated from the manifest.
+  ## Returns 1 on success; the game keeps running silently otherwise.
+  if audioBoot($root): 1 else: 0
+
+proc sdvCueSelect*(): cint {.exportc: "sdv_cue_select", cdecl.} =
+  ## The C volume chord needs the select cue id without duplicating the Sfx
+  ## enum in main.c.
+  cint(audioCueIndex(sfxSelect))
 
 proc sdvIntroActive*(): cint {.exportc: "sdv_intro_active", cdecl.} =
   ## Lets the pad shim keep L2+Cross for the splash poke instead of treating
@@ -1847,6 +1853,10 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gErrorStage = 2
       return 0
     sdvLog("textures uploaded")
+    # SpriteFont metrics and atlas pixels. The atlas itself is uploaded to the
+    # shared font slot on the first text pass (beginText).
+    let fontCount = loadFonts(AssetRoot & "/textures", AssetRoot & "/fonts")
+    sdvLog(("fonts loaded: " & $fontCount).cstring)
     var texBytes = 0
     var texCount = 0
     for texture in gView.bank:
@@ -2089,9 +2099,9 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
   var musicPercent = 0
   var sfxPercent = 0
   if gVolumeHudTicks > 0:
-    masterPercent = int(float64(sdvAudioGetMasterVolume()) * 100.0 + 0.5)
-    musicPercent = int(float64(sdvAudioGetMusicVolume()) * 100.0 + 0.5)
-    sfxPercent = int(float64(sdvAudioGetSfxVolume()) * 100.0 + 0.5)
+    masterPercent = int(float64(audioGetMasterVolume()) * 100.0 + 0.5)
+    musicPercent = int(float64(audioGetMusicVolume()) * 100.0 + 0.5)
+    sfxPercent = int(float64(audioGetSfxVolume()) * 100.0 + 0.5)
   let hudState = HudViewState(
     screenWidth: gScreenWidth, screenHeight: gScreenHeight,
     cursorsSlot: CursorsSlot,

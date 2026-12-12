@@ -57,6 +57,15 @@ if [[ -z "$BONES_RHI_ROOT" ]]; then
     fi
   done
 fi
+BONES_AUDIO_ROOT=${BONES_AUDIO_ROOT:-}
+if [[ -z "$BONES_AUDIO_ROOT" ]]; then
+  for candidate in "$ROOT/../bones_audio" "$ROOT/../../sources/bones_audio"; do
+    if [[ -f "$candidate/bindings/audio.h" ]]; then
+      BONES_AUDIO_ROOT="$candidate"
+      break
+    fi
+  done
+fi
 MINIAUDIO_PS3_ROOT=${MINIAUDIO_PS3_ROOT:-"$ROOT/../ps3libs/miniaudio-ps3"}
 # The miniaudio source checkout sits beside this repository in some working
 # copies (projects/<repo> + projects/sources) and two levels up in others
@@ -113,6 +122,12 @@ if [[ -z "$BONES_RHI_ROOT" || ! -f "$BONES_RHI_ROOT/bindings/rhi.h" ]]; then
   echo "  $ROOT/../../sources/bones_rhi" >&2
   exit 1
 fi
+if [[ -z "$BONES_AUDIO_ROOT" || ! -f "$BONES_AUDIO_ROOT/bindings/audio.h" ]]; then
+  echo "build_ps3: bones_audio not found; set BONES_AUDIO_ROOT. Tried:" >&2
+  echo "  $ROOT/../bones_audio" >&2
+  echo "  $ROOT/../../sources/bones_audio" >&2
+  exit 1
+fi
 if [[ ! -f "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" ]]; then
   echo "build_ps3: miniaudio-ps3 not found at $MINIAUDIO_PS3_ROOT" >&2
   exit 1
@@ -157,6 +172,7 @@ NIM_FLAGS=(
   --os:linux --cpu:"$NIM_CPU" --mm:arc -d:useMalloc --noMain:on
   --compileOnly:on --checks:off --hints:off --path:"$ROOT/src"
   --path:"$BONES_RHI_ROOT/src"
+  --path:"$BONES_AUDIO_ROOT/src"
   --nimcache:"$NIMCACHE"
 )
 if [[ "$DEBUG" == 1 ]]; then
@@ -172,6 +188,7 @@ CFLAGS=(
   -I"$ROOT/src"
   -I"$BONES_RHI_ROOT/bindings"
   -I"$BONES_RHI_ROOT/src/rsx"
+  -I"$BONES_AUDIO_ROOT/bindings"
 )
 if [[ "$DEBUG" == 1 ]]; then
   CFLAGS+=(-DSDV_DEBUG)
@@ -197,6 +214,7 @@ MA_CFLAGS=(
   "${CFLAGS[@]}"
   -I"$MINIAUDIO_PS3_ROOT/include"
   -I"$MINIAUDIO_DIR"
+  -I"$BONES_AUDIO_ROOT/src/ps3"
   -DMA_USE_STDINT
   -DMA_NO_RUNTIME_LINKING
   -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS
@@ -216,8 +234,8 @@ else
     "$MINIAUDIO_PS3_ROOT/src/ma_ps3_sched.c" \
     "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" \
     "$MINIAUDIO_DIR/miniaudio.h" \
-    "$ROOT/platform/ps3/audio_bridge.c" \
-    "$ROOT/platform/ps3/audio_bridge.h"; do
+    "$BONES_AUDIO_ROOT/src/ps3/audio.c" \
+    "$BONES_AUDIO_ROOT/src/ps3/audio.h"; do
     if [[ "$source" -nt "$AUDIO_STAMP" ]]; then
       AUDIO_NEEDS_BUILD=1
       break
@@ -239,8 +257,8 @@ if [[ "$AUDIO_NEEDS_BUILD" == 1 ]]; then
     "$MINIAUDIO_PS3_ROOT/src/ma_ps3_sched.c" \
     -o "$AUDIO_OBJ/ma_ps3_sched.o"
   "$CC" "${MA_CFLAGS[@]}" -O2 -c \
-    "$ROOT/platform/ps3/audio_bridge.c" \
-    -o "$AUDIO_OBJ/audio_bridge.o"
+    "$BONES_AUDIO_ROOT/src/ps3/audio.c" \
+    -o "$AUDIO_OBJ/audio.o"
   printf '%s\n' "$AUDIO_FINGERPRINT" > "$AUDIO_STAMP"
 else
   echo "build_ps3: audio backend unchanged"

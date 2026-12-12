@@ -21,7 +21,7 @@
 #include <sys/process.h>
 
 #include "rhi.h"
-#include "audio_bridge.h"
+#include "audio.h"
 
 #define MAX_BUFFERS 2
 #define MAX_COMMANDS 8192
@@ -54,6 +54,8 @@ extern int sdv_exit_requested(void);
 extern int sdv_intro_active(void);
 extern int sdv_frame(RhiCmd *commands, int max_commands);
 extern void sdv_music_refresh(void);
+extern int sdv_audio_boot(const char *root);
+extern int sdv_cue_select(void);
 extern void sdv_shutdown(void);
 
 void sdv_log(const char *message)
@@ -408,7 +410,7 @@ int main(void)
     }
   }
   if (audio_enabled) {
-    if (sdv_audio_init(audio_root) == 0) {
+    if (sdv_audio_boot(audio_root) == 0) {
       fprintf(stderr, "sdv: audio init failed; continuing silent\n");
     } else {
       sdv_music_refresh();
@@ -449,43 +451,43 @@ int main(void)
 
       if (volume_chord) {
         if (input.up_pressed) {
-          sdv_audio_set_master_volume(
-            sdv_audio_get_master_volume() + 0.05f);
+          ba_set_master_volume(
+            ba_get_master_volume() + 0.05f);
           volume_changed = 1;
         }
         if (input.down_pressed) {
-          sdv_audio_set_master_volume(
-            sdv_audio_get_master_volume() - 0.05f);
+          ba_set_master_volume(
+            ba_get_master_volume() - 0.05f);
           volume_changed = 1;
         }
         if (input.right_pressed) {
-          sdv_audio_set_music_volume(
-            sdv_audio_get_music_volume() + 0.05f);
+          ba_set_music_volume(
+            ba_get_music_volume() + 0.05f);
           volume_changed = 1;
         }
         if (input.left_pressed) {
-          sdv_audio_set_music_volume(
-            sdv_audio_get_music_volume() - 0.05f);
+          ba_set_music_volume(
+            ba_get_music_volume() - 0.05f);
           volume_changed = 1;
         }
         if (input.use) {
-          sdv_audio_set_sfx_volume(
-            sdv_audio_get_sfx_volume() + 0.05f);
+          ba_set_sfx_volume(
+            ba_get_sfx_volume() + 0.05f);
           volume_changed = 1;
         }
         if (input.advance_day) {
-          sdv_audio_set_sfx_volume(
-            sdv_audio_get_sfx_volume() - 0.05f);
+          ba_set_sfx_volume(
+            ba_get_sfx_volume() - 0.05f);
           volume_changed = 1;
         }
         if (volume_changed) {
           select_chord_used = 1;
-          sdv_audio_play(SDV_SFX_SELECT);
+          ba_play(sdv_cue_select());
           fprintf(stderr,
                   "[sdv-audio] volume master=%d%% music=%d%% sfx=%d%%\n",
-                  (int)(sdv_audio_get_master_volume() * 100.0f + 0.5f),
-                  (int)(sdv_audio_get_music_volume() * 100.0f + 0.5f),
-                  (int)(sdv_audio_get_sfx_volume() * 100.0f + 0.5f));
+                  (int)(ba_get_master_volume() * 100.0f + 0.5f),
+                  (int)(ba_get_music_volume() * 100.0f + 0.5f),
+                  (int)(ba_get_sfx_volume() * 100.0f + 0.5f));
         }
 
         /* The modifier freezes gameplay and consumes its buttons. */
@@ -560,7 +562,7 @@ int main(void)
     }
 
     if (audio_enabled)
-      sdv_audio_update();
+      ba_update();
 
     rhi_begin_frame();
     rhi_bind_framebuffer(current);
@@ -607,7 +609,7 @@ int main(void)
     }
   }
 
-  sdv_audio_shutdown();
+  ba_shutdown();
   sdv_shutdown();
   ioPadEnd();
   sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);
