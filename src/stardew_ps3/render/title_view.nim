@@ -43,9 +43,8 @@ type
     ## Entrance animation. ui/title owns the timeline; these are the fields
     ## the host forwards once its API lands (names may still change).
     viewportY*: int             ## 0 at the start, -1000 when the rise is done
-    logoAlpha*: int             ## 0..255 during the sign swipe
-    logoOffsetY*: int           ## extra swipe offset for the sign
-    buttonsDX*: float           ## 0.0 = row fully offscreen right, 1.0 = final
+    logoScalePct*: int          ## 100 normal, 105 at the middle of the swipe
+    buttonsToShow*: int         ## 0..4, one button pops every 150 ms
     ready*: bool                ## titleInPosition: input/hint enabled
 
 const
@@ -84,8 +83,7 @@ let TitleHint = titleHint()
 proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
                 atlas: TitleAtlas,
                 srcX, srcY, srcW, srcH: int,
-                dstX, dstY, dstW, dstH: int,
-                alpha: uint8 = 255) =
+                dstX, dstY, dstW, dstH: int) =
   ## One alpha-cutout atlas sprite with texel-centre UVs. Out-of-range slots,
   ## empty rects and a full buffer are silent no-ops, so missing art degrades to
   ## the fill layers.
@@ -106,30 +104,30 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   command.v0 = mapped.v0
   command.u1 = mapped.u1
   command.v1 = mapped.v1
-  command.color = (uint32(alpha) shl 24) or 0x00FFFFFF'u32
+  command.color = 0xFFFFFFFF'u32
   table[int(index)] = command
   inc index
 
-proc sceneShift(view: TitleView): int =
-  ## Vertical slide of the painted backdrop and sign during the viewport rise.
-  ## viewportY runs 0 -> -1000 (TitleMenu.cs:1400-1413); the final composition
-  ## is the one at -1000, so the scene starts 333 px above and slides down into
-  ## place, matching vanilla's `- viewportY / 3f` term on the sign (:1911).
-  -(view.viewportY + 1000) div 3
+proc scenePan(view: TitleView): int =
+  ## Distance travelled by the viewport rise: 0 at the start, 1000 when
+  ## viewportY reaches -1000 (TitleMenu.cs:1400-1413). Each layer multiplies it
+  ## by the vanilla parallax factor; the final painted composition is the one
+  ## at pan == 1000.
+  -(view.viewportY)
 
 proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                   view: TitleView): cint =
   ## Sky, parallax bands, ground and the two foreground plants, in vanilla's
   ## submission order so the later layers cover the earlier ones.
   const Zoom = 3
-  let shift = sceneShift(view)
+  let pan = scenePan(view)
   result = count
   result = uiFill(commands, result, maxCommands, 0, 0,
                   cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
 
   # Stretched 1x264 gradient: vanilla covers the viewport from -300*zoom with
   # a 1260 px tall rectangle at 720p (:1834).
-  let hillsY = -300 * Zoom + shift
+  let hillsY = -300 * Zoom - (1000 - pan) * 66 div 100
   let hillsH = 300 * Zoom + view.screenHeight - 120 * Zoom
   emitSprite(commands, result, maxCommands, view.cursors,
              703, 1912, 1, 264, 0, hillsY, view.screenWidth, hillsH)
@@ -137,7 +135,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   # Distant hill band, tiled at its 4x width (:1837-1840 uses a 638 px step).
   let bandW = 638 * Zoom
   let bandH = 195 * Zoom
-  let bandY = view.screenHeight - 780 + shift
+  let bandY = view.screenHeight - 780 - (1000 - pan) * 66 div 100
   var bandX = 0
   while bandX < view.screenWidth:
     emitSprite(commands, result, maxCommands, view.cursors,
@@ -148,7 +146,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
              view.screenWidth * 3 div 4,
-             view.screenHeight - 250 * Zoom + shift,
+             view.screenHeight - 250 * Zoom - (1000 - pan) div 2,
              512 * Zoom, 337 * Zoom)
 
   # Upper ground layer (:1846-1847), two tiles because the art is 639 px wide.
@@ -169,7 +167,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
       else: (410, 467, 63, 37)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
-               140 + i * 360, 30 + i * 46 + shift,
+               140 + i * 360, 30 + i * 46 - (1000 - pan) div 2,
                src[2] * Zoom, src[3] * Zoom)
 
   # Lower ground layer (:1852-1853).
@@ -201,26 +199,29 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
 
   # Wooden sign, centred: x = width/2 - 200*scale, top 66 at 720p (:1911).
   let scale = titleLogoScale(view.screenHeight)
-  let logoW = LogoCellW * scale
-  let logoH = LogoCellH * scale
+  let baseW = LogoCellW * scale
+  let baseH = LogoCellH * scale
+  # Final top at LogoTopY; the rise starts it 333 px higher (-viewportY/3).
+  let baseTop = LogoTopY * view.screenHeight div 720 - 333 + scenePan(view) div 3
+  # Swipe pop: vanilla scales around the sign centre by up to +5% (:1914).
+  let pct = max(50, view.logoScalePct)
+  let logoW = baseW * pct div 100
+  let logoH = baseH * pct div 100
   let logoX = (view.screenWidth - logoW) div 2
-  let logoY = LogoTopY * view.screenHeight div 720 + sceneShift(view) +
-    view.logoOffsetY
-  let alpha = uint8(max(0, min(255, view.logoAlpha)))
+  let logoY = baseTop + (baseH - logoH) div 2
   emitSprite(commands, result, maxCommands, view.titleButtons,
-             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH, alpha)
+             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH)
 
   # Button row: 4 cells at 246 px pitch, y = height - 198 (:471-500).
   let buttonY = view.screenHeight - TitleButtonRowHeight
   let rowX = view.screenWidth div 2 - (TitleButtonCount * TitleButtonCellW *
                                         TitleButtonZoom + 24 * TitleButtonZoom) div 2
-  let progress = max(0.0, min(1.0, view.buttonsDX))
-  let buttonShift = int((1.0 - progress) * float(view.screenWidth))
-  for i in 0 ..< TitleButtonCount:
+  let visible = max(0, min(TitleButtonCount, view.buttonsToShow))
+  for i in 0 ..< visible:
     let selected = view.ready and i == view.selected
     let srcY = if selected: TitleButtonHoverY else: TitleButtonRowY
     let srcX = i * TitleButtonCellW
-    let dstX = rowX + i * TitleButtonPitch + buttonShift
+    let dstX = rowX + i * TitleButtonPitch
     # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794).
     let dstW = if selected: TitleButtonCellW * 13 div 4
                else: TitleButtonCellW * TitleButtonZoom
