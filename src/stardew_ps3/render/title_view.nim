@@ -30,7 +30,9 @@
 ##     they appear one by one as buttonsDX*4 reaches i+1 (no sliding).
 ##
 ## The footer hint comes from the shared pad catalog (ui/ux_hints) and only
-## shows once the title releases input.
+## shows once the title releases input. The white fade (whiteAlpha) is painted
+## afterwards, over everything, matching the splash hand-off; clouds drift from
+## cloudPhaseMs (see drawBackdrop) instead of per-frame randomness.
 
 import std/math
 import ../platform/ps3_api
@@ -55,6 +57,8 @@ type
     logoSwipe*: float           ## 0..1 progress; pop peaks at 0.5
     buttonsDX*: float           ## 0..1; button i shows when dx*4 >= i+1
     ready*: bool                ## titleInPosition: input/hint enabled
+    whiteAlpha*: int            ## 0..255 fade from white over the whole title
+    cloudPhaseMs*: int          ## entranceCloudPhaseMs: cloud drift clock
 
 const
   TitleButtonCount* = 4
@@ -152,6 +156,12 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   result = uiFill(commands, result, maxCommands, 0, 0,
                   cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
 
+  # Cloud drift: vanilla advances the big cloud -0.1 px and the small ones
+  # -0.3 px per 60 Hz update (TitleMenu.cs:1844-1851, cloud motion at
+  # :1690/:1699), i.e. 6 and 18 px per second. cloudPhaseMs is the entrance
+  # clock, so the drift stays deterministic and testable without a tick count.
+  let phaseS = float(view.cloudPhaseMs) / 1000.0
+
   # Gradient strip, stretched over the viewport.
   emitSprite(commands, result, maxCommands, view.cursors,
              703, 1912, 1, 264,
@@ -163,10 +173,15 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     emitSprite(commands, result, maxCommands, view.cursors,
                0, 1453, 638, 195, tile * 3, bandY, 2552, 780)
 
-  # Big cloud.
+  # Big cloud, wrapping once it clears its own 1536 px width on the left.
+  const BigCloudW = 512 * Zoom
+  var bigX = 960.0 - 6.0 * phaseS
+  if view.screenWidth + BigCloudW > 0:
+    while bigX < -float(BigCloudW):
+      bigX += float(view.screenWidth + BigCloudW)
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
-             960, px(-30.0 - 0.5 * vy), 512 * Zoom, 337 * Zoom)
+             px(bigX), px(-30.0 - 0.5 * vy), BigCloudW, 337 * Zoom)
 
   # Upper ground: two tiles, second one from the 640-wide cell.
   let upperY = px(246.0 - 0.66 * vy)
@@ -182,9 +197,14 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
       of 0: (152, 447, 123, 55)
       of 1: (0, 471, 149, 66)
       else: (410, 467, 63, 37)
+    const SmallCloudMaxW = 447     # 149 * 3, the widest small cell
+    var cloudX = float(smallCloudX(view.screenWidth, j)) - 18.0 * phaseS
+    if view.screenWidth + SmallCloudMaxW > 0:
+      while cloudX < -float(SmallCloudMaxW):
+        cloudX += float(view.screenWidth + SmallCloudMaxW)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
-               smallCloudX(view.screenWidth, j),
+               px(cloudX),
                px(-180.0 - 36.0 * float(j) - 0.5 * vy),
                src[2] * Zoom, src[3] * Zoom)
 
@@ -264,3 +284,11 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                     cint(hintY + 1), hint.cstring, cint(2), TextShadow)
     result = uiText(commands, result, maxCommands, cint(hintX), cint(hintY),
                     hint.cstring, cint(2), HintColor)
+
+  # White fade from the splash: painted last so it covers the backdrop, sign,
+  # buttons and hint during the opening frames.
+  let white = max(0, min(255, view.whiteAlpha))
+  if white > 0:
+    result = uiBlend(commands, result, maxCommands, 0, 0,
+                     cint(view.screenWidth), cint(view.screenHeight),
+                     (uint32(white) shl 24) or 0x00FFFFFF'u32)
