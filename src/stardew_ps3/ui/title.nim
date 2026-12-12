@@ -163,11 +163,16 @@ proc titleReady*(state: TitleState): bool =
   state.open and state.phase == tpReady
 
 proc entranceWhiteAlpha*(state: TitleState): int =
-  ## 255 at the start of the white fade, down to 0 when the fade ends; 0 for
-  ## every later phase.
-  if state.entranceMs >= TitleWhiteFadeMs:
+  ## Vanilla alpha = fadeFromWhiteTimer / 2000 saturating at 1.0
+  ## (TitleMenu.cs:1974): fully opaque for the first 2000 ms, then a linear
+  ## fall from 255 to 0 over the remaining 2000 ms, and 0 afterwards.
+  let t = max(0, state.entranceMs)
+  if t >= TitleWhiteFadeMs:
     return 0
-  255 - (255 * max(0, state.entranceMs) div TitleWhiteFadeMs)
+  if t <= TitleWhiteFadeMs div 2:
+    return 255
+  int(round(255.0 * float(TitleWhiteFadeMs - t) /
+            float(TitleWhiteFadeMs div 2)))
 
 proc entranceCloudPhaseMs*(state: TitleState): int =
   ## Milliseconds since the entrance started. The view animates the big cloud

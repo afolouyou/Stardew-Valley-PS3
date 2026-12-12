@@ -6403,13 +6403,15 @@ suite "title screen":
     state.stepTitleEntrance(TitleButtonsMs)
     check state.phase == tpReady
 
-  test "white fade alpha goes 255 -> 0 and then stays 0":
+  test "white fade holds 255 then falls linearly over the last 2 s":
     var state = initTitle()
     state.openTitle()
     check state.entranceWhiteAlpha == 255
-    state.stepTitleEntrance(TitleWhiteFadeMs div 2)
-    check state.entranceWhiteAlpha == 128
-    state.stepTitleEntrance(TitleWhiteFadeMs div 2)
+    state.stepTitleEntrance(2000)
+    check state.entranceWhiteAlpha == 255 # saturates at 1.0
+    state.stepTitleEntrance(1000)
+    check state.entranceWhiteAlpha == 128 # 255 * (4000-3000)/2000
+    state.stepTitleEntrance(1000)
     check state.entranceWhiteAlpha == 0
     check state.phase == tpRise
     state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
