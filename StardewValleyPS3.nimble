@@ -92,6 +92,14 @@ task cli, "Build the host save inspector/simulator":
   exec "nim c --hints:off --warnings:off --path:src " &
        "-o:build/farm_cli src/farm_cli.nim"
 
+task buildlinux, "Build the headless Linux host (null RHI + null audio)":
+  exec "mkdir -p build/linux"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiNull -d:bonesAudioNull " &
+       "--nimcache:build/nimcache-linux -o:build/linux/sdv_linux " &
+       "src/linux_main.nim"
+
 # Extra arguments are forwarded verbatim, so
 #   nimble ps3 -- --debug --stage /tmp/sdv-dump
 # runs tools/build_ps3.sh --debug --stage /tmp/sdv-dump. Nimble 0.26.2 puts
