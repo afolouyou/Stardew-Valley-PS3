@@ -7,6 +7,12 @@ type
   SpriteUv* = object
     u0*, v0*, u1*, v1*: int32
 
+const
+  RhiUvScale* = 65536
+    ## Fixed-point UV denominator, RHI_UV_SCALE in bones_rhi/bindings/rhi.h
+    ## (:35-36). bones_rhi's Nim API exposes the geometry but not this
+    ## constant, so the UV module that already owns the mapping is its home.
+
 proc spriteUv*(srcX, srcY, srcW, srcH, texW, texH, scale: int,
                flipX = false): SpriteUv =
   ## Map a source rectangle to the fixed-point UV corners of one quad.

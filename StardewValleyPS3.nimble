@@ -13,8 +13,9 @@ requires "nim >= 2.2.0"
 import std/os
 
 proc bonesRhiSrc(): string =
-  ## Renderer source for the headless golden tests, mirroring build_ps3.sh's
-  ## lookup: BONES_RHI_ROOT first, then the two checkout candidates.
+  ## Renderer source for host builds, mirroring build_ps3.sh's lookup:
+  ## BONES_RHI_ROOT first, then the two checkout candidates. The usual local
+  ## setup has BONES_RHI_ROOT=../bones_rhi.
   let env = getEnv("BONES_RHI_ROOT")
   if env.len > 0:
     return env & "/src"
@@ -25,7 +26,10 @@ proc bonesRhiSrc(): string =
 
 task test, "Run the host regression suite into build/tests/all":
   exec "mkdir -p build/tests"
+  # Render modules import bones_rhi, so the host suite uses its headless
+  # backend (-d:bonesRhiNull) against the checkout found by bonesRhiSrc().
   exec "nim c -r --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
        "--nimcache:build/nimcache-host -o:build/tests/all tests/all.nim"
   # Render-view golden command lists against bones_rhi's headless backend
   # (-d:bonesRhiNull keeps ps3_api on the pure-Nim ABI).
@@ -37,6 +41,7 @@ task test, "Run the host regression suite into build/tests/all":
 task testfast, "Run the host suite optimised; runtime checks stay on":
   exec "mkdir -p build/tests"
   exec "nim c -r --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
        "-d:release --opt:speed --nimcache:build/nimcache-host " &
        "-o:build/tests/all tests/all.nim"
 
@@ -44,8 +49,10 @@ task testfast, "Run the host suite optimised; runtime checks stay on":
 # same-named task, so `checkhost` is the spelling that runs the compiler
 # checks. `check` stays listed for future Nimble versions.
 proc checkHost() =
-  exec "nim check --hints:off --warnings:off --path:src src/ps3_main.nim"
-  exec "nim check --hints:off --warnings:off --path:src tests/all.nim"
+  exec "nim check --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull src/ps3_main.nim"
+  exec "nim check --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull tests/all.nim"
 
 task check, "Type-check the console host and the host suite":
   checkHost()
@@ -56,6 +63,7 @@ task checkhost, "Same as check; use this with Nimble 0.26.2":
 task preview, "Build the host map preview renderer":
   exec "mkdir -p build"
   exec "nim c --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
        "-o:build/farm_preview src/farm_preview.nim"
 
 task cli, "Build the host save inspector/simulator":

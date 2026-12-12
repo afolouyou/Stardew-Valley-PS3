@@ -10,7 +10,7 @@
 ## in the tooltip, matching 1.6.
 
 import std/[options, strutils]
-import ../platform/ps3_api
+import bones_rhi
 import ../ui/layout
 import ./[menu_layout, uv]
 
@@ -70,8 +70,7 @@ proc emitIcon(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     return
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = RhiTexturedQuadAlpha or
-    (uint32(icon.slot + 1) shl RhiTextureSlotShift)
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, icon.slot)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -105,24 +104,24 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   let textScale = if pct >= 100: 2 else: 1
   let smallScale = 1
 
-  result = uiBlend(commands, result, maxCommands,
+  result = cint(uiBlend(commands,int(result),int(maxCommands),
                    cint(l.panel.x), cint(l.panel.y),
-                   cint(l.panel.w), cint(l.panel.h), PanelColor)
-  result = uiFill(commands, result, maxCommands,
+                   cint(l.panel.w), cint(l.panel.h), PanelColor))
+  result = cint(uiFill(commands,int(result),int(maxCommands),
                   cint(l.panel.x), cint(l.panel.y),
-                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor)
-  result = uiFill(commands, result, maxCommands,
+                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor))
+  result = cint(uiFill(commands,int(result),int(maxCommands),
                   cint(l.panel.x), cint(l.panel.y + l.panel.h - scaleBy(4, pct)),
-                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor)
+                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor))
 
   # Stock rows, already sliced to the visible window by the host.
   for i in 0 ..< min(view.rows.len, ShopVisibleRows):
     let row = view.rows[i]
     let rect = scaledRect(l.stockRowRect(i), row.scale)
     let focused = not view.focusInventory and i == view.focusedRow
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(rect.x), cint(rect.y), cint(rect.w), cint(rect.h),
-                     if focused: RowFocusBlend else: RowBlend)
+                     if focused: RowFocusBlend else: RowBlend))
     let iconBox = max(scaleBy(48, pct), scaleBy(16, pct))
     var textX = rect.x + pad
     if row.icon.isSome:
@@ -134,54 +133,54 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
       emitIcon(commands, result, maxCommands, icon, iconX, iconY,
                drawn, drawn)
       textX = rect.x + pad + iconBox + pad
-    let nameY = rect.y + rect.h div 2 - int(uiTextHeight(cint(textScale))) div 2
-    result = uiText(commands, result, maxCommands, cint(textX), cint(nameY),
-                    row.name.cstring, cint(textScale), TextColor)
+    let nameY = rect.y + rect.h div 2 - int(uiTextHeight(textScale)) div 2
+    result = cint(uiText(commands,int(result),int(maxCommands), cint(textX), cint(nameY),
+                    row.name.cstring,int(textScale), TextColor))
     if row.priceText.len > 0:
-      let priceW = int(uiTextWidth(row.priceText.cstring, cint(smallScale)))
-      result = uiText(commands, result, maxCommands,
+      let priceW = int(uiTextWidth(row.priceText.cstring, smallScale))
+      result = cint(uiText(commands,int(result),int(maxCommands),
                       cint(rect.x + rect.w - pad - priceW),
-                      cint(nameY), row.priceText.cstring, cint(smallScale),
-                      PriceColor)
+                      cint(nameY), row.priceText.cstring,int(smallScale),
+                      PriceColor))
     if row.stockText.len > 0:
-      let stockW = int(uiTextWidth(row.stockText.cstring, cint(smallScale)))
-      result = uiText(commands, result, maxCommands,
+      let stockW = int(uiTextWidth(row.stockText.cstring, smallScale))
+      result = cint(uiText(commands,int(result),int(maxCommands),
                       cint(rect.x + rect.w - pad - stockW),
-                      cint(nameY - int(uiTextHeight(cint(smallScale)))),
-                      row.stockText.cstring, cint(smallScale), DimTextColor)
+                      cint(nameY - int(uiTextHeight(smallScale))),
+                      row.stockText.cstring,int(smallScale), DimTextColor))
 
   if view.empty and view.rows.len == 0:
     # Vanilla only prints "Sold out" when the whole list is empty
     # (ShopMenu.cs:1964-1968); rows never carry a per-line sold-out label.
     let label = "Sold out"
-    let labelW = int(uiTextWidth(label.cstring, cint(textScale)))
-    result = uiText(commands, result, maxCommands,
+    let labelW = int(uiTextWidth(label.cstring, textScale))
+    result = cint(uiText(commands,int(result),int(maxCommands),
                     cint(l.panel.x + (l.panel.w - labelW) div 2),
                     cint(l.panel.y + l.panel.h div 2),
-                    label.cstring, cint(textScale), SoldOutColor)
+                    label.cstring,int(textScale), SoldOutColor))
 
   # Backpack panel and grid, always visible (no buy/sell pane in 1.6). The
   # panel rect comes from menu_layout and is sized so the grid fits inside the
   # 680 menu; vanilla's 12 px bleed is deliberately not reproduced.
   let invPanel = l.inventoryPanel
   if invPanel.w > 0 and invPanel.h > 0:
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(invPanel.x), cint(invPanel.y),
-                     cint(invPanel.w), cint(invPanel.h), 0x30A07040'u32)
-    result = uiBlend(commands, result, maxCommands,
+                     cint(invPanel.w), cint(invPanel.h), 0x30A07040'u32))
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(invPanel.x), cint(invPanel.y),
-                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32)
-    result = uiBlend(commands, result, maxCommands,
+                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32))
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(invPanel.x), cint(invPanel.y + invPanel.h -
                                             scaleBy(2, pct)),
-                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32)
+                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32))
   for i in 0 ..< min(view.slots.len, ShopInventoryCols * ShopInventoryRows):
     let cell = l.inventoryCellRect(i)
     let focused = view.focusInventory and i == view.focusedSlot
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(cell.x + scaleBy(2, pct)), cint(cell.y + scaleBy(2, pct)),
                      cint(cell.w - scaleBy(4, pct)), cint(cell.h - scaleBy(4, pct)),
-                     if focused: RowFocusBlend else: RowBlend)
+                     if focused: RowFocusBlend else: RowBlend))
     let slot = view.slots[i]
     if slot.icon.isSome:
       let inset = scaleBy(6, pct)
@@ -190,43 +189,43 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                cell.w - inset * 2, cell.h - inset * 2)
     if slot.count > 1:
       let countText = $slot.count
-      let countW = int(uiTextWidth(countText.cstring, cint(smallScale)))
-      result = uiText(commands, result, maxCommands,
+      let countW = int(uiTextWidth(countText.cstring, smallScale))
+      result = cint(uiText(commands,int(result),int(maxCommands),
                       cint(cell.x + cell.w - countW - scaleBy(4, pct)),
-                      cint(cell.y + cell.h - int(uiTextHeight(cint(smallScale))) -
+                      cint(cell.y + cell.h - int(uiTextHeight(smallScale)) -
                            scaleBy(4, pct)),
-                      countText.cstring, cint(smallScale), TextColor)
+                      countText.cstring,int(smallScale), TextColor))
 
   # Money and currency sit outside the panel's left edge in 1.6.
-  let moneyY = l.money.y + (l.money.h - int(uiTextHeight(cint(textScale)))) div 2
-  result = uiText(commands, result, maxCommands, cint(l.money.x),
-                  cint(moneyY), view.moneyText.cstring, cint(textScale),
-                  TextColor)
+  let moneyY = l.money.y + (l.money.h - int(uiTextHeight(textScale))) div 2
+  result = cint(uiText(commands,int(result),int(maxCommands), cint(l.money.x),
+                  cint(moneyY), view.moneyText.cstring,int(textScale),
+                  TextColor))
   if view.currencyText.len > 0:
     let currencyW = int(uiTextWidth(view.currencyText.cstring,
                                     cint(smallScale)))
-    result = uiText(commands, result, maxCommands,
+    result = cint(uiText(commands,int(result),int(maxCommands),
                     cint(l.money.x + l.money.w - currencyW),
                     cint(l.money.y + l.money.h + scaleBy(2, pct)),
-                    view.currencyText.cstring, cint(smallScale), DimTextColor)
+                    view.currencyText.cstring,int(smallScale), DimTextColor))
 
   # Scroll arrows only when there is something off-window.
   if view.hasPrev:
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(l.upArrow.x), cint(l.upArrow.y),
-                     cint(l.upArrow.w), cint(l.upArrow.h), RowBlend)
-    result = uiText(commands, result, maxCommands,
+                     cint(l.upArrow.w), cint(l.upArrow.h), RowBlend))
+    result = cint(uiText(commands,int(result),int(maxCommands),
                     cint(l.upArrow.x + l.upArrow.w div 2 - 4),
                     cint(l.upArrow.y + l.upArrow.h div 2 - 8),
-                    "^".cstring, cint(smallScale), DimTextColor)
+                    "^".cstring,int(smallScale), DimTextColor))
   if view.hasNext:
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(l.downArrow.x), cint(l.downArrow.y),
-                     cint(l.downArrow.w), cint(l.downArrow.h), RowBlend)
-    result = uiText(commands, result, maxCommands,
+                     cint(l.downArrow.w), cint(l.downArrow.h), RowBlend))
+    result = cint(uiText(commands,int(result),int(maxCommands),
                     cint(l.downArrow.x + l.downArrow.w div 2 - 4),
                     cint(l.downArrow.y + l.downArrow.h div 2 - 8),
-                    "v".cstring, cint(smallScale), DimTextColor)
+                    "v".cstring,int(smallScale), DimTextColor))
 
   # Tooltip last so nothing paints over it.
   if view.tooltip.isSome:
@@ -236,9 +235,9 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     let lines = tooltip.split('\n')
     var maxW = 0
     for line in lines:
-      maxW = max(maxW, int(uiTextWidth(line.cstring, cint(smallScale))))
+      maxW = max(maxW, int(uiTextWidth(line.cstring, smallScale)))
     let boxW = maxW + pad * 2
-    let lineH = int(uiTextHeight(cint(smallScale))) + scaleBy(4, pct)
+    let lineH = int(uiTextHeight(smallScale)) + scaleBy(4, pct)
     let boxH = lineH * lines.len + pad
     let anchor = l.tooltipAnchor(max(0, view.focusedRow))
     let boxX = max(l.panel.x + scaleBy(4, pct),
@@ -247,15 +246,14 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     let boxY = max(l.panel.y + scaleBy(4, pct),
                    min(anchor.y, l.panel.y + l.panel.h - boxH -
                        scaleBy(4, pct)))
-    result = uiBlend(commands, result, maxCommands,
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(boxX), cint(boxY), cint(boxW), cint(boxH),
-                     0xF0201810'u32)
-    result = uiFill(commands, result, maxCommands,
+                     0xF0201810'u32))
+    result = cint(uiFill(commands,int(result),int(maxCommands),
                     cint(boxX), cint(boxY), cint(boxW), cint(scaleBy(2, pct)),
-                    0xFFC8A060'u32)
+                    0xFFC8A060'u32))
     var lineY = boxY + pad div 2
     for line in lines:
-      result = uiText(commands, result, maxCommands,
-                      cint(boxX + pad), cint(lineY), line.cstring,
-                      cint(smallScale), 0xFFFFE0A0'u32)
+      result = cint(uiText(commands,int(result),int(maxCommands),
+                      cint(boxX + pad), cint(lineY), line.cstring,int(smallScale), 0xFFFFE0A0'u32))
       lineY += lineH

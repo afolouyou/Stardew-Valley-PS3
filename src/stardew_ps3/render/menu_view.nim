@@ -10,7 +10,7 @@
 ## nals. Dedupe later if the host pass grows a shared emitter.
 
 import std/options
-import ../platform/ps3_api
+import bones_rhi
 import ../sim/items
 import ../ui/[game_menu, layout, ux_hints]
 import ./[scene, uv]
@@ -77,8 +77,7 @@ proc emitMenuSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     return
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = RhiTexturedQuadAlpha or
-    (uint32(textures.slot + 1) shl RhiTextureSlotShift)
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, textures.slot)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -95,8 +94,8 @@ proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                x, y: int, text: string, scale: int, argb: uint32) =
   if index >= maxCommands:
     return
-  index = uiText(commands, index, maxCommands, cint(x), cint(y),
-                 text.cstring, cint(scale), argb)
+  index = cint(uiText(commands,int(index),int(maxCommands), cint(x), cint(y),
+                 text.cstring,int(scale), argb))
 
 proc menuItemSource(item: ItemStack): Option[IconRect] =
   ## Object rows index Maps/springobjects by their local item id, which equals
@@ -127,30 +126,30 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   let rightX = menu.x + menu.w
   let rightW = max(0, view.screenWidth - rightX)
   if topH > 0:
-    result = uiBlend(commands, result, maxCommands, 0, 0,
-                     cint(view.screenWidth), cint(topH), 0x70000000'u32)
+    result = cint(uiBlend(commands,int(result),int(maxCommands), 0, 0,
+                     cint(view.screenWidth), cint(topH), 0x70000000'u32))
   if bottomH > 0:
-    result = uiBlend(commands, result, maxCommands, 0, cint(bottomY),
-                     cint(view.screenWidth), cint(bottomH), 0x70000000'u32)
+    result = cint(uiBlend(commands,int(result),int(maxCommands), 0, cint(bottomY),
+                     cint(view.screenWidth), cint(bottomH), 0x70000000'u32))
   if leftW > 0:
-    result = uiBlend(commands, result, maxCommands, 0, cint(menu.y),
-                     cint(leftW), cint(menu.h), 0x70000000'u32)
+    result = cint(uiBlend(commands,int(result),int(maxCommands), 0, cint(menu.y),
+                     cint(leftW), cint(menu.h), 0x70000000'u32))
   if rightW > 0:
-    result = uiBlend(commands, result, maxCommands, cint(rightX),
-                     cint(menu.y), cint(rightW), cint(menu.h), 0x70000000'u32)
-  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
-                   cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32)
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(rightX),
+                     cint(menu.y), cint(rightW), cint(menu.h), 0x70000000'u32))
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32))
   const Border = 4
-  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
-                   cint(menu.w), cint(Border), 0xFF7A4E2D'u32)
-  result = uiBlend(commands, result, maxCommands, cint(menu.x),
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                   cint(menu.w), cint(Border), 0xFF7A4E2D'u32))
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x),
                    cint(menu.y + menu.h - Border), cint(menu.w),
-                   cint(Border), 0xFF7A4E2D'u32)
-  result = uiBlend(commands, result, maxCommands, cint(menu.x), cint(menu.y),
-                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
-  result = uiBlend(commands, result, maxCommands,
+                   cint(Border), 0xFF7A4E2D'u32))
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
+  result = cint(uiBlend(commands,int(result),int(maxCommands),
                    cint(menu.x + menu.w - Border), cint(menu.y),
-                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32)
+                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
 
   for i in 0 ..< layout.TabCount:
     let tab = GameMenuTab(i)
@@ -158,8 +157,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
     let selected = tab == view.tab
     let ty = tr.y + (if selected: 8 else: 0)
     if selected:
-      result = uiBlend(commands, result, maxCommands, cint(tr.x), cint(ty),
-                       cint(tr.w), cint(tr.h), 0x50FFFFFF'u32)
+      result = cint(uiBlend(commands,int(result),int(maxCommands), cint(tr.x), cint(ty),
+                       cint(tr.w), cint(tr.h), 0x50FFFFFF'u32))
     menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
               tab.gameMenuTabShort, 1,
               if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
@@ -179,10 +178,10 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
     for i in 0 ..< game_menu.GridCapacity:
       let cell = layout.inventoryCellRect(origin, i)
       let isSel = i == selected
-      result = uiBlend(commands, result, maxCommands,
+      result = cint(uiBlend(commands,int(result),int(maxCommands),
                        cint(cell.x + 2), cint(cell.y + 2),
                        cint(cell.w - 4), cint(cell.h - 4),
-                       if isSel: 0x70D8B060'u32 else: 0x28A07040'u32)
+                       if isSel: 0x70D8B060'u32 else: 0x28A07040'u32))
       if i >= inv.slots.len or inv.slots[i].isNone:
         continue
       let item = inv.slots[i].get
@@ -193,9 +192,9 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
           emitMenuSprite(commands, result, maxCommands, view.objects,
                          cell.x, cell.y, 64, 64, s.x, s.y, s.w, s.h)
         else:
-          result = uiBlend(commands, result, maxCommands,
+          result = cint(uiBlend(commands,int(result),int(maxCommands),
                            cint(cell.x + 16), cint(cell.y + 16),
-                           cint(32), cint(32), 0xC09A6A3A'u32)
+                           cint(32), cint(32), 0xC09A6A3A'u32))
       if item.stack > 1:
         menuLabel(commands, result, maxCommands, cell.x + 36, cell.y + 42,
                   $item.stack, 1, 0xFFFFFFFF'u32)

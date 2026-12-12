@@ -12,7 +12,6 @@ import std/[options, sequtils, unittest]
 
 import bones_rhi
 
-import stardew_ps3/platform/ps3_api
 import stardew_ps3/render/[hud_view, menu_view, title_view]
 import stardew_ps3/render/uv
 import stardew_ps3/sim/items
@@ -51,21 +50,21 @@ template runView(expr: untyped): seq[RhiCmd] =
     rhiRecordedCommands()
 
 proc kindOf(c: RhiCmd): uint32 =
-  c.kind and RhiCommandKindMask
+  c.kind and 0xFF'u32
 
 proc slotOf(c: RhiCmd): int =
-  int(c.kind shr RhiTextureSlotShift) - 1
+  int(c.kind shr RhiSlotShift) - 1
 
 proc isTextured(c: RhiCmd): bool =
-  kindOf(c) in [RhiTexturedQuad, RhiTexturedQuadUi, RhiTexturedQuadAlpha]
+  kindOf(c) in [RhiKindTexturedQuad, RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha]
 
 proc checkStream(cmds: seq[RhiCmd]) =
   ## Invariants every view stream must keep: known kinds, legal slots and
   ## monotone fixed-point UVs inside [0, scale].
   check cmds.len <= MaxCmds
   for c in cmds:
-    check kindOf(c) in [RhiFillRect, RhiBlendRect, RhiTexturedQuad,
-                        RhiTexturedQuadUi, RhiTexturedQuadAlpha]
+    check kindOf(c) in [RhiKindFillRect, RhiKindBlendRect, RhiKindTexturedQuad,
+                        RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha]
     if isTextured(c):
       check slotOf(c) in 0 .. RhiTextureSlots - 1
       check 0 <= c.u0 and c.u0 <= c.u1 and c.u1 <= RhiUvScale
@@ -95,7 +94,7 @@ suite "title view":
     checkStream(cmds)
     check cmds.len > 0
     # The painted sky is the first command and covers the whole frame.
-    check kindOf(cmds[0]) == RhiFillRect
+    check kindOf(cmds[0]) == RhiKindFillRect
     check (cmds[0].x, cmds[0].y, cmds[0].w, cmds[0].h) ==
       (0'i32, 0'i32, int32(ScreenW), int32(ScreenH))
     check cmds[0].color == SkyRgb
@@ -117,14 +116,14 @@ suite "title view":
                TitleTexW, TitleTexH, RhiUvScale).v0)
     check signIdx >= 0 and buttonIdx > signIdx
     # Ready draws the footer hint once per glyph (shadow + text).
-    check cmds.countIt(kindOf(it) == RhiBlendRect and it.color == HintColor) ==
+    check cmds.countIt(kindOf(it) == RhiKindBlendRect and it.color == HintColor) ==
       titleHint().len
 
   test "not ready: no hint and no hover row":
     let view = restTitle(ready = false)
     let cmds = runView(drawTitle(buffer, 0, cint(MaxCmds), view))
     checkStream(cmds)
-    check cmds.countIt(kindOf(it) == RhiBlendRect and it.color == HintColor) == 0
+    check cmds.countIt(kindOf(it) == RhiKindBlendRect and it.color == HintColor) == 0
     let hoverUv = spriteUv(view.selected * TitleButtonCellW, TitleButtonHoverY,
                           TitleButtonCellW, TitleButtonCellH,
                           TitleTexW, TitleTexH, RhiUvScale)
@@ -135,7 +134,7 @@ suite "title view":
     checkStream(cmds)
     check cmds.len > 0
     let last = cmds[^1]
-    check kindOf(last) == RhiBlendRect
+    check kindOf(last) == RhiKindBlendRect
     check (last.x, last.y, last.w, last.h) ==
       (0'i32, 0'i32, int32(ScreenW), int32(ScreenH))
     check last.color == 0xFFFFFFFF'u32
@@ -165,10 +164,10 @@ suite "hud view":
     # Date and time are drawn twice (shadow + text).
     let dateText = formatDate(state.day)
     let timeText = formatClock(state.timeOfDay)
-    check cmds.countIt(kindOf(it) == RhiBlendRect and
+    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
                        it.color == TextColor) ==
       dateText.len + timeText.len
-    check cmds.countIt(kindOf(it) == RhiBlendRect and
+    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
                        it.color == TextShadowColor) ==
       dateText.len + timeText.len
     # Only Cursors sprites: face, two icons, money box plus one per digit.
@@ -176,7 +175,7 @@ suite "hud view":
     check cmds.filterIt(it.isTextured).allIt(slotOf(it) == 9)
     # Stamina bar chrome.
     # uiFill stores RGB only (the null backend masks the alpha byte).
-    check cmds.anyIt(kindOf(it) == RhiFillRect and it.color == 0x00C8A060'u32)
+    check cmds.anyIt(kindOf(it) == RhiKindFillRect and it.color == 0x00C8A060'u32)
 
   test "notice: one panel plus shadow and text":
     let notice = "Saved"
@@ -184,7 +183,7 @@ suite "hud view":
                                   ScreenW, ScreenH))
     checkStream(cmds)
     check cmds.len == 1 + notice.len
-    check kindOf(cmds[0]) == RhiBlendRect
+    check kindOf(cmds[0]) == RhiKindBlendRect
 
 suite "game menu view":
   test "open inventory: dim bands, cream panel and 12 grid cells":
@@ -198,15 +197,15 @@ suite "game menu view":
     checkStream(cmds)
     let menu = layout.gameMenuRect(ScreenW, ScreenH)
     # The bands outside the panel dim first.
-    check kindOf(cmds[0]) == RhiBlendRect
+    check kindOf(cmds[0]) == RhiKindBlendRect
     check cmds[0].color == 0x70000000'u32
     # Opaque cream panel at the layout rect.
-    check cmds.anyIt(kindOf(it) == RhiBlendRect and
+    check cmds.anyIt(kindOf(it) == RhiKindBlendRect and
                      it.color == 0xFFF3E6C8'u32 and
                      it.x == int32(menu.x) and it.y == int32(menu.y) and
                      it.w == int32(menu.w) and it.h == int32(menu.h))
     # Every inventory cell is a blend, selected or not.
-    check cmds.countIt(kindOf(it) == RhiBlendRect and
+    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
                        (it.color == 0x70D8B060'u32 or
                         it.color == 0x28A07040'u32)) == game_menu.GridCapacity
     # Only the Objects atlas is sampled.

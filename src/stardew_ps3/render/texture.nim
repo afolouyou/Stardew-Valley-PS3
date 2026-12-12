@@ -3,6 +3,7 @@
 ## on the PS3; no image codec or platform graphics API is involved here.
 
 import std/[streams, strutils]
+import bones_rhi
 
 type
   Texture* = object
@@ -10,7 +11,7 @@ type
     height*: int
     rgba*: seq[uint8]
 
-  TextureBank* = array[15, Texture]
+  TextureBank* = array[RhiTextureSlots, Texture]
   ## Fifteen slots (0..14), matching RHI_TEXTURE_SLOTS in bindings/rhi.h. The first nine are the Farm scene (player, crops, four map
   ## sheets, dirt, buildings/furniture, springobjects); slots 9+ hold UI
   ## atlases (Cursors, MenuTiles) and later NPC portraits/fonts. Each bound

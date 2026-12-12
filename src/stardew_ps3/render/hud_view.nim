@@ -9,7 +9,7 @@
 ## clock cache (DayTimeMoneyBox), whose keys and rebuilt command list live in
 ## HudClockCache and are passed in by the caller.
 
-import ../platform/ps3_api
+import bones_rhi
 import ../ui/[hud, stamina_hud]
 import ./[scene, uv]
 
@@ -57,14 +57,13 @@ proc emitSceneQuad*(commands: ptr RhiCmd, index: int, quad: SceneQuad) =
   command.v1 = int32(RhiUvScale)
   case quad.kind
   of quadFill:
-    command.kind = RhiFillRect
+    command.kind = RhiKindFillRect
     command.color = quad.color and 0x00FFFFFF'u32
   of quadBlend:
-    command.kind = RhiBlendRect
+    command.kind = RhiKindBlendRect
     command.color = quad.color
   of quadSprite:
-    command.kind = RhiTexturedQuadAlpha or
-      (uint32(quad.slot + 1) shl RhiTextureSlotShift)
+    command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, quad.slot)
     command.color = (uint32(quad.alpha) shl 24) or
       (quad.color and 0x00FFFFFF'u32)
     # Point sampling must not touch the neighbouring atlas cell. render/uv maps
@@ -114,15 +113,14 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
   let dateText = formatDate(state.day)
-  let dateW = uiTextWidth(dateText.cstring, cint(2))
-  let dateH = uiTextHeight(cint(2))
+  let dateW = uiTextWidth(dateText.cstring, 2)
+  let dateH = uiTextHeight(2)
   let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
   let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
-  result = uiText(commands, result, maxCommands,
-                  cint(dateX + 3), cint(dateY + 3), dateText.cstring,
-                  cint(2), TextShadowColor)
-  result = uiText(commands, result, maxCommands, cint(dateX), cint(dateY),
-                  dateText.cstring, cint(2), TextColor)
+  result = cint(uiText(commands,int(result),int(maxCommands),
+                  cint(dateX + 3), cint(dateY + 3), dateText.cstring,int(2), TextShadowColor))
+  result = cint(uiText(commands,int(result),int(maxCommands), cint(dateX), cint(dateY),
+                  dateText.cstring,int(2), TextColor))
 
   # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397). The save
   # retains today's sky only as isRaining (applyWeatherForNewDay,
@@ -138,18 +136,17 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
   let timeText = formatClock(state.timeOfDay)
-  let timeW = uiTextWidth(timeText.cstring, cint(2))
-  let timeH = uiTextHeight(cint(2))
+  let timeW = uiTextWidth(timeText.cstring, 2)
+  let timeH = uiTextHeight(2)
   let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
   let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
   let timeColor =
     if state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
-  result = uiText(commands, result, maxCommands,
-                  cint(timeX + 3), cint(timeY + 3), timeText.cstring,
-                  cint(2), TextShadowColor)
-  result = uiText(commands, result, maxCommands, cint(timeX), cint(timeY),
-                  timeText.cstring, cint(2), timeColor)
+  result = cint(uiText(commands,int(result),int(maxCommands),
+                  cint(timeX + 3), cint(timeY + 3), timeText.cstring,int(2), TextShadowColor))
+  result = cint(uiText(commands,int(result),int(maxCommands), cint(timeX), cint(timeY),
+                  timeText.cstring,int(2), timeColor))
 
   # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
@@ -180,35 +177,35 @@ proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
   let fraction = staminaFraction(stamina, maxStamina)
   let exhausted = staminaExhausted(stamina)
   let border = if exhausted: 0xFFFF4040'u32 else: 0xFFC8A060'u32
-  result = uiBlend(commands, result, maxCommands, cint(barX), cint(barY),
-                   cint(barW), cint(barH), 0xC0201810'u32)
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(barX), cint(barY),
+                   cint(barW), cint(barH), 0xC0201810'u32))
   # 2px border so the bar survives a 640x480 output.
-  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
-                  cint(barW), cint(2), border)
-  result = uiFill(commands, result, maxCommands, cint(barX),
-                  cint(barY + barH - 2), cint(barW), cint(2), border)
-  result = uiFill(commands, result, maxCommands, cint(barX), cint(barY),
-                  cint(2), cint(barH), border)
-  result = uiFill(commands, result, maxCommands, cint(barX + barW - 2),
-                  cint(barY), cint(2), cint(barH), border)
+  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
+                  cint(barW), cint(2), border))
+  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX),
+                  cint(barY + barH - 2), cint(barW), cint(2), border))
+  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
+                  cint(2), cint(barH), border))
+  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX + barW - 2),
+                  cint(barY), cint(2), cint(barH), border))
   let color = staminaColor(fraction)
   let fillW = max(if exhausted: 3 else: 0,
                   int(float(barW - 4) * fraction))
   if fillW > 0:
-    result = uiBlend(commands, result, maxCommands, cint(barX + 2),
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(barX + 2),
                      cint(barY + 2), cint(fillW), cint(barH - 4),
                      0xFF000000'u32 or (uint32(color.r) shl 16) or
-                       (uint32(color.g) shl 8) or uint32(color.b))
+                       (uint32(color.g) shl 8) or uint32(color.b)))
   if exhausted:
     let label = "EXHAUSTED"
-    let labelW = int(uiTextWidth(label.cstring, cint(1)))
+    let labelW = int(uiTextWidth(label.cstring, 1))
     let labelX = barX + (barW - labelW) div 2
     let labelY = barY - 14
-    result = uiText(commands, result, maxCommands, cint(labelX + 1),
-                    cint(labelY + 1), label.cstring, cint(1),
-                    0xC0000000'u32)
-    result = uiText(commands, result, maxCommands, cint(labelX),
-                    cint(labelY), label.cstring, cint(1), 0xFFFF6060'u32)
+    result = cint(uiText(commands,int(result),int(maxCommands), cint(labelX + 1),
+                    cint(labelY + 1), label.cstring,int(1),
+                    0xC0000000'u32))
+    result = cint(uiText(commands,int(result),int(maxCommands), cint(labelX),
+                    cint(labelY), label.cstring,int(1), 0xFFFF6060'u32))
 
 proc emitMachinePrompt(commands: ptr RhiCmd, count,
                        maxCommands: cint, state: HudViewState): cint =
@@ -220,21 +217,21 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
   if state.machinePrompt.len == 0:
     return
   var scale = 2
-  var width = int(uiTextWidth(state.machinePrompt.cstring, cint(scale)))
+  var width = int(uiTextWidth(state.machinePrompt.cstring, scale))
   if width > state.screenWidth - 48:
     scale = 1
-    width = int(uiTextWidth(state.machinePrompt.cstring, cint(scale)))
+    width = int(uiTextWidth(state.machinePrompt.cstring, scale))
   let x = (state.screenWidth - width) div 2
   let y = max(8, state.screenHeight - 210)
   let color =
     if state.machineNoticeTicks > 0: 0xFFFF8080'u32
     else: 0xFFFFFFC0'u32
-  result = uiBlend(commands, result, maxCommands, cint(x - 12), cint(y - 6),
-                   cint(width + 24), cint(30), 0xB0202010'u32)
-  result = uiText(commands, result, maxCommands, cint(x + 1), cint(y + 1),
-                  state.machinePrompt.cstring, cint(scale), 0xC0000000'u32)
-  result = uiText(commands, result, maxCommands, cint(x), cint(y),
-                  state.machinePrompt.cstring, cint(scale), color)
+  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(x - 12), cint(y - 6),
+                   cint(width + 24), cint(30), 0xB0202010'u32))
+  result = cint(uiText(commands,int(result),int(maxCommands), cint(x + 1), cint(y + 1),
+                  state.machinePrompt.cstring,int(scale), 0xC0000000'u32))
+  result = cint(uiText(commands,int(result),int(maxCommands), cint(x), cint(y),
+                  state.machinePrompt.cstring,int(scale), color))
 
 proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
               state: HudViewState, cache: var HudClockCache): cint =
@@ -277,20 +274,20 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let master = state.volumeMasterPercent
     let music = state.volumeMusicPercent
     let sfx = state.volumeSfxPercent
-    result = uiBlend(commands, result, maxCommands, 12, 92, 430, 142,
-                     0xC0202010'u32)
-    result = uiText(commands, result, maxCommands, 24, 102,
-                    ("Master  " & $master & "%").cstring, 2,
-                    0xFFFFFFFF'u32)
-    result = uiText(commands, result, maxCommands, 24, 130,
-                    ("Music   " & $music & "%").cstring, 2,
-                    0xFFFFE0A0'u32)
-    result = uiText(commands, result, maxCommands, 24, 158,
-                    ("SFX     " & $sfx & "%").cstring, 2,
-                    0xFFA0E0FF'u32)
-    result = uiText(commands, result, maxCommands, 24, 194,
-                    "Select/L2 + arrows, X/V".cstring, 1,
-                    0xFFC0C0C0'u32)
+    result = cint(uiBlend(commands,int(result),int(maxCommands), 12, 92, 430, 142,
+                     0xC0202010'u32))
+    result = cint(uiText(commands,int(result),int(maxCommands), 24, 102,
+                    ("Master  " & $master & "%").cstring,int(2),
+                    0xFFFFFFFF'u32))
+    result = cint(uiText(commands,int(result),int(maxCommands), 24, 130,
+                    ("Music   " & $music & "%").cstring,int(2),
+                    0xFFFFE0A0'u32))
+    result = cint(uiText(commands,int(result),int(maxCommands), 24, 158,
+                    ("SFX     " & $sfx & "%").cstring,int(2),
+                    0xFFA0E0FF'u32))
+    result = cint(uiText(commands, int(result), int(maxCommands), 24, 194,
+                         "Select/L2 + arrows, X/V".cstring, 1,
+                         0xFFC0C0C0'u32))
 
   result = emitStaminaBar(commands, result, maxCommands, state)
   result = emitMachinePrompt(commands, result, maxCommands, state)
@@ -312,12 +309,12 @@ proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
     return
   # cint casts are load-bearing here too: the selective std/tables import no
   # longer guarantees implicit int->cint coercion at these call sites.
-  let width = cint(uiTextWidth(notice.cstring, cint(2)))
-  result = uiBlend(commands, result, maxCommands,
+  let width = cint(uiTextWidth(notice.cstring, 2))
+  result = cint(uiBlend(commands,int(result),int(maxCommands),
                    cint((screenWidth - int(width)) div 2 - 12),
                    cint(screenHeight - 170), width + cint(24), cint(30),
-                   0xB0202010'u32)
-  result = uiText(commands, result, maxCommands,
+                   0xB0202010'u32))
+  result = cint(uiText(commands,int(result),int(maxCommands),
                   cint((screenWidth - int(width)) div 2),
-                  cint(screenHeight - 164), notice.cstring, cint(2),
-                  0xFFFFFFC0'u32)
+                  cint(screenHeight - 164), notice.cstring,int(2),
+                  0xFFFFFFC0'u32))

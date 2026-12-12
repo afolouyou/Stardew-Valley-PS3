@@ -39,7 +39,7 @@
 ## per-frame randomness, so the scene is deterministic.
 
 import std/math
-import ../platform/ps3_api
+import bones_rhi
 import ../ui/ux_hints
 import ./uv
 
@@ -116,8 +116,7 @@ proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                         atlas.width, atlas.height, RhiUvScale)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = RhiTexturedQuadAlpha or
-    (uint32(atlas.slot + 1) shl RhiTextureSlotShift)
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, atlas.slot)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -168,8 +167,8 @@ proc drawBackdrop(commands: ptr RhiCmd, count, maxCommands: cint,
   const Zoom = 3
   let vy = float(view.viewportY)
   result = count
-  result = uiFill(commands, result, maxCommands, 0, 0,
-                  cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
+  result = cint(uiFill(commands,int(result),int(maxCommands), 0, 0,
+                  cint(view.screenWidth), cint(view.screenHeight), SkyRgb))
 
   # Cloud drift: vanilla advances the big cloud -0.1 px and the small ones
   # -0.3 px per 60 Hz update (TitleMenu.cs:1844-1851, cloud motion at
@@ -329,18 +328,18 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   # Footer hint above the button row, only once input is released.
   if view.ready:
     let hint = TitleHint
-    let hintW = int(uiTextWidth(hint.cstring, cint(2)))
+    let hintW = int(uiTextWidth(hint.cstring, 2))
     let hintX = (view.screenWidth - hintW) div 2
     let hintY = buttonY - 34
-    result = uiText(commands, result, maxCommands, cint(hintX + 1),
-                    cint(hintY + 1), hint.cstring, cint(2), TextShadow)
-    result = uiText(commands, result, maxCommands, cint(hintX), cint(hintY),
-                    hint.cstring, cint(2), HintColor)
+    result = cint(uiText(commands,int(result),int(maxCommands), cint(hintX + 1),
+                    cint(hintY + 1), hint.cstring,int(2), TextShadow))
+    result = cint(uiText(commands,int(result),int(maxCommands), cint(hintX), cint(hintY),
+                    hint.cstring,int(2), HintColor))
 
   # White fade from the splash: painted last so it covers the backdrop, sign,
   # buttons and hint during the opening frames.
   let white = max(0, min(255, view.whiteAlpha))
   if white > 0:
-    result = uiBlend(commands, result, maxCommands, 0, 0,
+    result = cint(uiBlend(commands,int(result),int(maxCommands), 0, 0,
                      cint(view.screenWidth), cint(view.screenHeight),
-                     (uint32(white) shl 24) or 0x00FFFFFF'u32)
+                     (uint32(white) shl 24) or 0x00FFFFFF'u32))
