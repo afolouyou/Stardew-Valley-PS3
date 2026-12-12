@@ -58,10 +58,12 @@ type
     presentView*: proc(view: var FarmView)
 
 const
-  AssetRoot* = "/app_home/assets"
   FadeStep* = 16
 
 var
+  ## Resolved by the host in sdvInit: HEN does not mount /app_home for a
+  ## fake-package title, so this becomes the absolute USRDIR/assets path.
+  AssetRoot* = "/app_home/assets"
   gLocation* = locationFarm
   gWarps*: array[LocationKind, seq[MapWarp]]
   gFarmMap*: GameMap

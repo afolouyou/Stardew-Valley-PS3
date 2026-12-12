@@ -23,11 +23,11 @@ const
   ## Spare texture-bank slot that holds the splash atlas while the intro runs
   ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
   IntroSlot = 14
-  SavePath = "/app_home/save.xml"
-  ## Seed save shipped inside the package. It is copied to SavePath only when no
-  ## player save exists, so reinstalling or updating the package never
-  ## overwrites a save that already lives on the console.
-  DefaultSavePath = "/app_home/save_default.xml"
+  ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
+  ## while the installed content is readable by absolute path. Resolve the
+  ## roots once in sdvInit so saves, assets and debug_start work on hardware.
+  AppHomeRoot = "/app_home"
+  InstalledRoot = "/dev_hdd0/game/SDVPS3000/USRDIR"
   DefaultScreenWidth = 1280
   DefaultScreenHeight = 720
   MaxCommands = 8192
@@ -68,9 +68,17 @@ var
   # (LocationWeather.cs:158-170) without changing any other behavior.
   gFestivals: seq[FestivalInfo]
   gPassiveFestivals: Table[string, PassiveFestivalInfo]
+  gError = ""
   ## Init failure stage for hardware diagnosis: 1 = save unreadable,
-  ## 2 = asset/view error, 3 = exception. main.c paints the failure colour.
+  ## 2 = asset/view error, 3 = exception, 4 = Defect. main.c paints the colour.
   gErrorStage = 0
+  ## Roots resolved in sdvInit. /app_home is not mounted for a fake-package
+  ## title on this HEN, while the installed USRDIR is readable by absolute
+  ## path, so both save and assets hang off the resolved root.
+  gInstallRoot = AppHomeRoot
+  AssetRoot = AppHomeRoot & "/assets"
+  SavePath = AppHomeRoot & "/save.xml"
+  DefaultSavePath = AppHomeRoot & "/save_default.xml"
   gStatus = ""
   gStatusTicks = 0
   gNoticeTicks = 0
@@ -137,6 +145,7 @@ var
   gLoggedFirstFrame = false
   gLoggedFirstWorldTick = false
   gFrameCount = 0
+  gTickCount = 0
   ## Diagnostic stage fill: after the splash the frame loop paints the screen
   ## solid blue for 1.5 s before the world is drawn. Seeing the blue proves the
   ## intro finished and the crash is in the world draw; no blue means the app
@@ -1376,9 +1385,24 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     discard tryMapWarp(gWorld, PlayerInput(up: up, down: down, left: left,
                                           right: right, running: gAutoRun))
 
+proc resolveInstallRoot(): string =
+  if pathExists(AppHomeRoot & "/assets/data/shops.json"):
+    return AppHomeRoot
+  if pathExists(InstalledRoot & "/assets/data/shops.json"):
+    return InstalledRoot
+  AppHomeRoot
+
 proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
   try:
     sdvLog("sdv_init begin")
+    gInstallRoot = resolveInstallRoot()
+    AssetRoot = gInstallRoot & "/assets"
+    locations.AssetRoot = AssetRoot
+    SavePath = gInstallRoot & "/save.xml"
+    DefaultSavePath = gInstallRoot & "/save_default.xml"
+    sdvLog(("install root: " & gInstallRoot).cstring)
+    textureFailureHook = proc(path, reason: string) =
+      sdvLog(("tex fail: " & path & " " & reason).cstring)
     installLocationHooks()
     if width > 0 and height > 0:
       gScreenWidth = int(width)
@@ -1485,7 +1509,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gWarps[locationTown] = warps.parseWarps(gTownMap)
     gClock = newGameClock()
 
-    let debugStart = readTextFile("/app_home/debug_start.txt").strip
+    let debugStart = readTextFile(gInstallRoot & "/debug_start.txt").strip
     sdvLog(("debug start " & debugStart).cstring)
     let debugShipping = debugStart == "shipping"
     let debugDoor = debugStart == "door"
@@ -1731,6 +1755,9 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     return
   if gStageFillTicks > 0:
     dec gStageFillTicks
+  inc gTickCount
+  if gTickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
+    sdvLog(("tick " & $gTickCount).cstring)
   if not gLoggedFirstWorldTick:
     gLoggedFirstWorldTick = true
     sdvLog("first world tick")
@@ -1762,8 +1789,7 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
     gLoggedFirstFrame = true
     sdvLog("first frame")
   inc gFrameCount
-  if gFrameCount == 60 or gFrameCount == 180 or gFrameCount == 600 or
-     gFrameCount == 1200:
+  if gFrameCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
     sdvLog(("frame " & $gFrameCount).cstring)
   if gIntroActive:
     # The splash owns the whole screen until introDone: no world, HUD or modal

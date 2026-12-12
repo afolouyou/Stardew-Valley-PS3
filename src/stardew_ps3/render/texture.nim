@@ -21,6 +21,14 @@ type
 const
   Magic = "SDVTEX1"
 
+var textureFailureHook*: proc(path, reason: string) {.nimcall.} = nil
+  ## Diagnostics: the PS3 host installs a hook so a failed atlas load records
+  ## the path and the stage (open/read/magic/size) instead of failing mute.
+
+proc noteTextureFailure(path, reason: string) =
+  if textureFailureHook != nil:
+    textureFailureHook(path, reason)
+
 proc readU32Le(data: string, offset: int): uint32 =
   if offset + 4 > data.len:
     return 0
@@ -34,17 +42,21 @@ proc loadTexture*(path: string): Texture =
   ## should treat width/height 0 as "slot not bound" and skip those quads.
   let stream = newFileStream(path, fmRead)
   if stream.isNil:
+    noteTextureFailure(path, "open")
     return
   defer: stream.close()
   let data = stream.readAll()
   if data.len < 15 or data[0 ..< Magic.len] != Magic:
+    noteTextureFailure(path, "magic/short len=" & $data.len)
     return
   let width = int(readU32Le(data, 7))
   let height = int(readU32Le(data, 11))
   if width <= 0 or height <= 0 or width > 8192 or height > 8192:
+    noteTextureFailure(path, "dims " & $width & "x" & $height)
     return
   let bytes = width * height * 4
   if data.len < 15 + bytes:
+    noteTextureFailure(path, "truncated len=" & $data.len & " want=" & $(15 + bytes))
     return
   # The RSX takes the texture pitch straight from the width (ps3_rsx2d.c
   # `tex.pitch = tw * 4`) and a linear surface pitch has to be 64-byte

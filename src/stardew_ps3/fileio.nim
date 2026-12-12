@@ -27,6 +27,11 @@ proc c_unlink(filename: cstring): cint {.importc: "unlink", header: "<unistd.h>"
 proc c_rename(oldname, newname: cstring): cint
   {.importc: "rename", header: "<stdio.h>".}
 
+proc pathExists*(path: string): bool =
+  ## Same check readTextFile uses; exposed so the runtime can pick the
+  ## install root before opening the save.
+  fileExists(path)
+
 proc readTextFile*(path: string): string =
   ## Returns "" when the file is absent or unreadable, matching the old
   ## newFileStream-nil contract that ps3_main's save loader relies on.

@@ -8,6 +8,8 @@
 #include <stdio.h>
 
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <malloc.h>
 #include <unistd.h>
@@ -57,11 +59,88 @@ void sdv_log(const char *message)
 {
   fprintf(stderr, "[sdv] %s\n", message);
   fflush(stderr);
+  static FILE *tmp_log = NULL;
+  static int opened = 0;
+  if (!opened) {
+    opened = 1;
+    tmp_log = fopen("/dev_hdd0/tmp/sdv-boot.log", "w");
+  }
+  if (tmp_log != NULL) {
+    fprintf(tmp_log, "[sdv] %s\n", message);
+    fflush(tmp_log);
+  }
 }
 
 /* Let the main thread service sysutil events while Nim is still loading
  * (save parse, content, texture upload). The system expects the callback to
  * be pumped regularly; RPCS3 only queues events, the console does not. */
+
+/* Boot path probe: the packaged build reported "cannot read /app_home/save.xml"
+ * even with both seed files installed, so print which paths the game process
+ * can actually see as coloured bars before the game init runs.
+ *   1 /app_home/save.xml                      5 /app_home/assets/data/shops.json
+ *   2 /dev_hdd0/game/SDVPS3000/USRDIR/save.xml
+ *   3 /dev_hdd0/tmp (write test)               4 ./save.xml (relative)
+ * green = works, red = fails. */
+static int probe_readable(const char *path)
+{
+  FILE *f = fopen(path, "rb");
+  if (f == NULL)
+    return 0;
+  fclose(f);
+  return 1;
+}
+
+static int probe_writable(const char *path)
+{
+  FILE *f = fopen(path, "wb");
+  if (f == NULL)
+    return 0;
+  fclose(f);
+  remove(path);
+  return 1;
+}
+
+static void probe_one(FILE *log, const char *path)
+{
+  struct stat st;
+  errno = 0;
+  int sr = stat(path, &st);
+  int serr = errno;
+  errno = 0;
+  FILE *f = fopen(path, "rb");
+  int ferr = errno;
+  fprintf(log, "%s\n  stat=%d errno=%d size=%lld fread=%s errno=%d\n",
+          path, sr, serr, sr == 0 ? (long long)st.st_size : -1LL,
+          f != NULL ? "ok" : "fail", ferr);
+  if (f != NULL)
+    fclose(f);
+}
+
+static void show_path_probe(ps3_rsx2d_fb *fb, ps3_rsx2d_cmd *cmds,
+                            int width, int height)
+{
+  FILE *log = fopen("/dev_hdd0/tmp/sdv-probe.log", "w");
+  if (log != NULL) {
+    char cwd[512];
+    fprintf(log, "cwd=%s\n", getcwd(cwd, sizeof(cwd)) ? cwd : "?");
+    probe_one(log, "/app_home/save.xml");
+    probe_one(log, "/app_home/assets/data/shops.json");
+    probe_one(log, "/app_home/EBOOT.BIN");
+    probe_one(log, "/dev_hdd0/game/SDVPS3000/USRDIR/save.xml");
+    probe_one(log, "/dev_hdd0/game/SDVPS3000/USRDIR/assets/data/shops.json");
+    probe_one(log, "/dev_hdd0/game/SDVPS3000/PARAM.SFO");
+    probe_one(log, "/dev_hdd0/game/SDVPS3000/USRDIR/EBOOT.BIN");
+    probe_one(log, "save.xml");
+    FILE *tmp = fopen("/dev_hdd0/tmp/sdv-probe.tmp", "wb");
+    fprintf(log, "/dev_hdd0/tmp write=%s\n", tmp != NULL ? "ok" : "fail");
+    if (tmp != NULL) fclose(tmp);
+    fflush(log);
+    fclose(log);
+  }
+  (void)fb; (void)cmds; (void)width; (void)height;
+}
+
 void sdv_pump(void)
 {
   sysUtilCheckCallback();
@@ -253,6 +332,8 @@ int main(void)
   ps3_rsx2d_flip(MAX_BUFFERS - 1);
   sdv_log("initial flip issued");
 
+  show_path_probe(&framebuffers[0], commands, width, height);
+
   if (!sdv_init(width, height)) {
     fprintf(stderr, "sdv: init failed: %s\n", sdv_error());
     {
@@ -300,10 +381,38 @@ int main(void)
 
   /* Keep the initial map/texture load free of the SFX heap.  After the view
      exists, start audio and ask Nim to select the first music track. */
-  if (sdv_audio_init("/app_home/assets/audio") == 0) {
-    fprintf(stderr, "sdv: audio init failed; continuing silent\n");
-  } else {
-    sdv_music_refresh();
+  char audio_root[512] = "/app_home/assets/audio";
+  {
+    const char *roots[2] = {"/app_home", "/dev_hdd0/game/SDVPS3000/USRDIR"};
+    for (int i = 0; i < 2; i++) {
+      char candidate[512];
+      snprintf(candidate, sizeof(candidate), "%s/assets/audio", roots[i]);
+      FILE *probe = fopen(candidate, "rb");
+      if (probe != NULL) {
+        fclose(probe);
+        snprintf(audio_root, sizeof(audio_root), "%s", candidate);
+        break;
+      }
+    }
+  }
+  /* Diagnosis switch: a file at /dev_hdd0/tmp/sdv-noaudio boots without the
+     audio backend. The miniaudio cellAudio path can stall the main thread on
+     real hardware (freezing the XMB button too) while RPCS3 never does. */
+  static int audio_enabled = 1;
+  {
+    FILE *noaudio = fopen("/dev_hdd0/tmp/sdv-noaudio", "rb");
+    if (noaudio != NULL) {
+      fclose(noaudio);
+      audio_enabled = 0;
+      sdv_log("audio disabled by sdv-noaudio");
+    }
+  }
+  if (audio_enabled) {
+    if (sdv_audio_init(audio_root) == 0) {
+      fprintf(stderr, "sdv: audio init failed; continuing silent\n");
+    } else {
+      sdv_music_refresh();
+    }
   }
 
   if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
@@ -434,7 +543,8 @@ int main(void)
       steps++;
     }
 
-    sdv_audio_update();
+    if (audio_enabled)
+      sdv_audio_update();
 
     ps3_rsx2d_begin_frame();
     ps3_rsx2d_bind_framebuffer(&framebuffers[current]);
