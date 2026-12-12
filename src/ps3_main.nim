@@ -8,11 +8,11 @@ import stardew_ps3/host/[clock, dialogue, locations]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[hud_view, intro_view, menu_view, scene, texture, uv]
+import stardew_ps3/render/[hud_view, intro_view, menu_view, scene, texture, title_view, uv]
 import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
-import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, ux_hints, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, title, ux_hints, ux_machine]
 
 type
   ShopMenuMode = enum
@@ -23,6 +23,11 @@ const
   ## Spare texture-bank slot that holds the splash atlas while the intro runs
   ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
   IntroSlot = 14
+  ## Title screen atlases, loaded only after the splash so the boot heap peak
+  ## stays low (hardware is fragile there). 11..13 are free: the world uses
+  ## 0..10 and the intro atlas sits in 14.
+  TitleSlot = 13
+  CloudsSlot = 12
   ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
   ## while the installed content is readable by absolute path. Resolve the
   ## roots once in sdvInit so saves, assets and debug_start work on hardware.
@@ -139,6 +144,12 @@ var
   gIntroActive = true
   gIntroBound = false
   gIntroShades = false
+  # Title screen (after the splash, before the world). render/title_view paints
+  # the opaque valley and the four buttons; this is only the selection and
+  # whether the title currently owns the pad.
+  gTitle = initTitle()
+  gTitleActive = false
+  gTitleBound = false
   ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
   ## launch that dies before the first visible frame still shows how far it
   ## got. Each flag keeps the log to one line per phase.
@@ -273,6 +284,22 @@ proc uploadTextureSlot(bank: var TextureBank, slot: int) =
   if rsx2dSetTextureSlot(cint(slot), cint(texture.width),
                          cint(texture.height), addr words[0]) == 0:
     setStatus("texture slot " & $slot & " failed")
+
+proc bindTitleAtlases(): bool =
+  ## Load the painted title sheets once the splash is over: TitleButtons (sign
+  ## and the four buttons) into slot 13 and Clouds into slot 12. Deferring them
+  ## keeps the boot heap peak low. Cursors (slot 9) is already resident from
+  ## the farm view. Returns false and leaves the title on its flat sky when a
+  ## sheet is missing.
+  gView.bank[TitleSlot] =
+    loadTexture(AssetRoot & "/textures/Minigames_TitleButtons.rgba")
+  gView.bank[CloudsSlot] =
+    loadTexture(AssetRoot & "/textures/Minigames_Clouds.rgba")
+  if gView.bank[TitleSlot].width <= 0 or gView.bank[CloudsSlot].width <= 0:
+    return false
+  uploadTextureSlot(gView.bank, TitleSlot)
+  uploadTextureSlot(gView.bank, CloudsSlot)
+  true
 
 proc uploadTextureBank(bank: var TextureBank) =
   for slot in 0 ..< bank.len:
@@ -1127,6 +1154,35 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
   if gVolumeHudTicks > 0:
     dec gVolumeHudTicks
 
+  if gTitleActive:
+    # Title screen owns the pad. New/Co-op explain that they are out of scope
+    # without closing; Load closes and hands the frame to the world; Exit asks
+    # the C shim to quit through sdv_exit_requested. Circle is consumed with no
+    # action (there is no previous screen). Time stays frozen because
+    # shouldTimePass treats the title as an open modal.
+    if upPressed:
+      gTitle.moveTitleCursor(-1)
+    elif downPressed:
+      gTitle.moveTitleCursor(1)
+    if use or menu:
+      case gTitle.activate()
+      of taNew, taCoop:
+        gWorld.notice = "Not available in this build"
+        gNoticeTicks = 150
+        playSfx(sfxCancel)
+      of taLoad:
+        gTitleActive = false
+        gTitle.closeTitle()
+        gView.bank[TitleSlot] = default(Texture)
+        gView.bank[CloudsSlot] = default(Texture)
+        gTitleBound = false
+        playSfx(sfxSelect)
+      of taExit:
+        gExitRequested = true
+      of taNone:
+        discard
+    return
+
   if gDialogueNpcIndex >= 0:
     # The dialogue modal owns the pad. Only Cross advances or dismisses it;
     # movement, tool-use and slot switching never leak through underneath.
@@ -1622,7 +1678,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockHooks.refreshMusic = proc() = refreshMusic()
     clockHooks.setStatus = proc(message: string) = setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
-      gShopOpen or gCraftOpen or gGameMenu.open or
+      gTitleActive or gShopOpen or gCraftOpen or gGameMenu.open or
         machineUxBlocksTime(gMachineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
@@ -1752,6 +1808,14 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         # referenced by anything after this point.
         gView.bank[IntroSlot] = default(Texture)
         gIntroBound = false
+      # The title is the next screen; load its sheets now that the splash is
+      # done and hand it the pad.
+      if bindTitleAtlases():
+        gTitleBound = true
+        sdvLog("title atlases bound")
+      gTitle.openTitle()
+      gTitleActive = true
+      sdvLog("title screen")
     return
   if gStageFillTicks > 0:
     dec gStageFillTicks
@@ -1810,6 +1874,31 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
                              w: int32(gScreenWidth), h: int32(gScreenHeight),
                              color: 0xFF2C6BD6'u32)
     return 1
+  if gTitleActive:
+    # The title is opaque (painted valley), so the world frame is not built at
+    # all: fewer commands and the still-under-debug world path stays out.
+    let titleView = TitleView(
+      screenWidth: gScreenWidth,
+      screenHeight: gScreenHeight,
+      selected: gTitle.cursor,
+      titleButtons: TitleAtlas(slot: TitleSlot,
+        width: gView.bank[TitleSlot].width,
+        height: gView.bank[TitleSlot].height),
+      clouds: TitleAtlas(slot: CloudsSlot,
+        width: gView.bank[CloudsSlot].width,
+        height: gView.bank[CloudsSlot].height),
+      cursors: TitleAtlas(slot: CursorsSlot,
+        width: gView.bank[CursorsSlot].width,
+        height: gView.bank[CursorsSlot].height))
+    var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
+    titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
+                                gStatus, gWorld.notice,
+                                gScreenWidth, gScreenHeight))
+    if gFade > 0:
+      titleCount = int(uiBlend(commands, cint(titleCount), maxCommands,
+                               cint(0), cint(0), cint(gScreenWidth),
+                               cint(gScreenHeight), uint32(gFade) shl 24))
+    return cint(titleCount)
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var count = 0
   table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
