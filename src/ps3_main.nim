@@ -821,7 +821,10 @@ proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                         cint(titleSize), 0xFFFFE0A0'u32)
       let recipe = gContent.craftingRecipes[name]
       let ingStep = lineHeight(fontSmall, rowSize)
-      var lineY = py + cint(368)
+      # Start below the "Ingredients" line box: SpriteFont1 is 42 px tall, so
+      # the old fixed 368 put the first ingredient row on top of the title.
+      var lineY = py + cint(340) + cint(lineHeight(fontSprite, titleSize)) +
+                  cint(2)
       for ing in recipe.ingredients:
         let owned = countMatching(gWorld.state.farmer.inventory, ing.itemId,
                                   gContent)
