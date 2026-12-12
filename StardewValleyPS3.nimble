@@ -103,6 +103,34 @@ task buildlinux, "Build the headless Linux host (null RHI + null audio)":
 proc bonesRhiRoot(): string =
   parentDir(bonesRhiSrc())
 
+proc bonesAudioRoot(): string =
+  parentDir(bonesAudioSrc())
+
+proc miniaudioDir(): string =
+  let env = getEnv("MINIAUDIO_DIR")
+  if env.len > 0:
+    return env
+  for candidate in ["../sources/miniaudio", "../../sources/miniaudio"]:
+    if dirExists(candidate):
+      return candidate
+  "../sources/miniaudio"
+
+task buildlinuxaudio, "Build the Linux host with the bones_audio desktop backend":
+  let audio = bonesAudioRoot()
+  let mini = miniaudioDir()
+  exec "mkdir -p build/linux"
+  exec "cc -O2 -g -Wall -Wextra -Werror -I" & audio & "/src/desktop -I" &
+       audio & "/bindings -I" & mini & " -c " & audio &
+       "/src/desktop/audio.c -o build/linux/desktop_audio.o"
+  exec "cc -O2 -w -I" & mini & " -c " & audio &
+       "/src/desktop/miniaudio_impl.c -o build/linux/miniaudio_impl.o"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiNull -d:bonesAudioDesktop " &
+       "--nimcache:build/nimcache-linuxaudio -o:build/linux/sdv_linuxaudio " &
+       "--passL:\"build/linux/desktop_audio.o build/linux/miniaudio_impl.o -ldl -lpthread -lm\" " &
+       "src/linux_main.nim"
+
 task buildlinuxvk, "Build the Linux host with the Vulkan offscreen backend":
   let rhi = bonesRhiRoot()
   exec "mkdir -p build/linux"
