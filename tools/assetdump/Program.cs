@@ -660,15 +660,16 @@ internal static class Program
     }
 
     /// <summary>
-    /// Pack every Town NPC's full sprite sheet into 128px-wide atlases
-    /// (Characters_NPCs_atlas_0/_1), each at most 4096px tall because that is
-    /// the RSX texture dimension limit. Sheets are balanced across two 64px
-    /// columns and a new atlas starts only at a character boundary. Each
-    /// character's atlasSheet/atlasX/atlasY origin (atlasY relative to its
-    /// sheet) and atlasRows for the legacy fallback are written back into
-    /// data/characters.json.
+    /// Pack every Town NPC's full sprite sheet into ONE 256px-wide atlas
+    /// (Characters_NPCs_atlas), at most 4096px tall because that is the RSX
+    /// texture dimension limit. That is four 64px columns (two 128-wide column
+    /// groups), which is what keeps ~9536px of Town sheets under 4096 with room
+    /// to spare; two columns alone would need ~4768px. Blocks stay whole per
+    /// character and are balanced across the four columns. Each character's
+    /// atlasX/atlasY origin and atlasRows for the legacy fallback are written
+    /// back into data/characters.json. Keeping everything on one sheet frees
+    /// texture slot 11 for the font atlas.
     ///
-    /// Sheets are assigned in roster order to the currently shorter column.
     /// Missing textures are skipped with a warning and get atlasX/Y = -1;
     /// the runtime emits no quads for absent art via the width-0 guard.
     /// </summary>
@@ -693,11 +694,11 @@ internal static class Program
         }
 
         const int SheetWidth = 64;   // 4 directions x 16px cells (CharacterData.Size.X=16).
-        const int AtlasWidth = SheetWidth * 2;
+        const int Columns = 4;       // 256 / 64: two 128-wide groups of two columns.
+        const int AtlasWidth = SheetWidth * Columns;
         // RSX only accepts 4096 px per texture dimension; RPCS3 tolerates more,
         // so 8192 looked fine in the emulator while a real PS3 could corrupt or
-        // hang when the atlas was bound. Split into multiple 128-wide sheets at
-        // character boundaries, each inside the hardware limit.
+        // hang when the atlas was bound.
         const int MaxAtlasHeight = 4096;
         var blocks = new List<(string Name, DecodedTexture Sheet)>();
         foreach (var entry in doc.RootElement.EnumerateArray())
@@ -729,76 +730,50 @@ internal static class Program
             return;
         }
 
-        // Balance character sheets across two 64px columns per atlas and start
-        // a new atlas at a character boundary when the shorter column cannot
-        // take the next sheet without crossing 4096. Vanilla has ~9536 px of
-        // Town sheets, so this produces two 128-wide sheets, both inside the
-        // RSX dimension limit. JSON stores atlasSheet plus a sheet-relative
-        // atlasY, keeping every sprite block intact.
-        var placements = new List<(string Name, DecodedTexture Texture, int Sheet, int X, int Y, int Rows)>();
-        int sheetIndex = 0;
-        int column0Height = 0;
-        int column1Height = 0;
+        // Balance whole character sheets across the four columns. The column
+        // with the smallest height that still fits takes the next block; if
+        // none fits the atlas would exceed the RSX limit and the build fails
+        // loudly instead of shipping a texture the hardware cannot bind.
+        var columnHeights = new int[Columns];
+        var placements = new List<(string Name, DecodedTexture Texture, int X, int Y, int Rows)>();
         foreach (var (name, sheet) in blocks)
         {
-            if (sheet.Height > MaxAtlasHeight)
+            int column = -1;
+            for (int i = 0; i < Columns; i++)
             {
-                Console.WriteLine(
-                    $"npc atlas: {name} is {sheet.Height}px tall, over the {MaxAtlasHeight}px limit; skipping");
-                continue;
+                if (columnHeights[i] + sheet.Height > MaxAtlasHeight)
+                    continue;
+                if (column < 0 || columnHeights[i] < columnHeights[column])
+                    column = i;
             }
-            int column = column1Height <= column0Height ? 1 : 0;
-            int columnHeight = column == 1 ? column1Height : column0Height;
-            if (columnHeight + sheet.Height > MaxAtlasHeight)
-            {
-                int other = 1 - column;
-                int otherHeight = other == 1 ? column1Height : column0Height;
-                if (otherHeight + sheet.Height <= MaxAtlasHeight)
-                {
-                    column = other;
-                }
-                else
-                {
-                    sheetIndex++;
-                    column0Height = 0;
-                    column1Height = 0;
-                    column = 0;
-                }
-            }
-            int y = column == 1 ? column1Height : column0Height;
-            if (column == 1)
-                column1Height += sheet.Height;
-            else
-                column0Height += sheet.Height;
-            placements.Add((name, sheet, sheetIndex, column * SheetWidth, y, sheet.Height / 32));
+            if (column < 0)
+                throw new InvalidOperationException(
+                    $"npc atlas: no column can take {name} ({sheet.Height}px) under {MaxAtlasHeight}px");
+            int y = columnHeights[column];
+            columnHeights[column] += sheet.Height;
+            placements.Add((name, sheet, column * SheetWidth, y, sheet.Height / 32));
         }
 
-        int sheetCount = placements.Count == 0 ? 0 : placements.Max(p => p.Sheet) + 1;
-        for (int sheet = 0; sheet < sheetCount; sheet++)
+        int atlasHeight = columnHeights.Max();
+        var atlas = new DecodedTexture
         {
-            int atlasHeight = placements.Where(p => p.Sheet == sheet)
-                .Max(p => p.Y + p.Texture.Height);
-            var atlas = new DecodedTexture
-            {
-                Width = AtlasWidth,
-                Height = atlasHeight,
-                Rgba = new byte[AtlasWidth * atlasHeight * 4]
-            };
-            foreach (var placement in placements.Where(p => p.Sheet == sheet))
-            {
-                Blit(atlas, placement.X, placement.Y, SheetWidth, placement.Texture.Height,
-                     placement.Texture, 0, 0);
-                Console.WriteLine(
-                    $"npc atlas block: {placement.Name} rows={placement.Rows} " +
-                    $"sheet={placement.Sheet} x={placement.X} " +
-                    $"y={placement.Y}..{placement.Y + placement.Texture.Height}");
-            }
-            WriteTexture(atlas, Path.Combine(output, "textures", $"Characters_NPCs_atlas_{sheet}"));
-            Console.WriteLine($"npc atlas: sheet {sheet} {AtlasWidth}x{atlasHeight}");
+            Width = AtlasWidth,
+            Height = atlasHeight,
+            Rgba = new byte[AtlasWidth * atlasHeight * 4]
+        };
+        foreach (var placement in placements)
+        {
+            Blit(atlas, placement.X, placement.Y, SheetWidth, placement.Texture.Height,
+                 placement.Texture, 0, 0);
+            Console.WriteLine(
+                $"npc atlas block: {placement.Name} rows={placement.Rows} " +
+                $"x={placement.X} y={placement.Y}..{placement.Y + placement.Texture.Height}");
         }
+        WriteTexture(atlas, Path.Combine(output, "textures", "Characters_NPCs_atlas"));
         RewriteCharacterAtlasOffsets(jsonPath, placements);
         Console.WriteLine(
-            $"npc atlas: {blocks.Count} characters over {sheetCount} sheet(s) in {jsonPath}");
+            $"npc atlas: {AtlasWidth}x{atlasHeight} ({blocks.Count} characters, " +
+            $"columns {string.Join("/", columnHeights)})");
     }
 
     /// <summary>
@@ -846,17 +821,17 @@ internal static class Program
     /// Patch data/characters.json with the exact atlas origin and row count of
     /// every packed character. atlasRows stays for the legacy single-column
     /// fallback and for fixtures that predate explicit offsets; atlasX/atlasY
-    /// are the authoritative two-column origins (-1 when the sheet was
-    /// skipped). System.Text.Json does not mutate parsed elements in place, so
-    /// rebuild each object preserving the existing field set.
+    /// are the authoritative origins in the 256-wide sheet (-1 when the sheet
+    /// was skipped). System.Text.Json does not mutate parsed elements in
+    /// place, so rebuild each object preserving the existing field set.
     /// </summary>
     private static void RewriteCharacterAtlasOffsets(
         string jsonPath,
-        List<(string Name, DecodedTexture Texture, int Sheet, int X, int Y, int Rows)> placements)
+        List<(string Name, DecodedTexture Texture, int X, int Y, int Rows)> placements)
     {
         var offsetByName = placements.ToDictionary(
             p => p.Name.Replace('\\', '/'),
-            p => (Sheet: p.Sheet, X: p.X, Y: p.Y, Rows: p.Rows),
+            p => (X: p.X, Y: p.Y, Rows: p.Rows),
             StringComparer.Ordinal);
         using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
         var patched = new List<object>();
@@ -885,14 +860,13 @@ internal static class Program
                 schedules = entry.TryGetProperty("schedules", out var scP) && scP.ValueKind == JsonValueKind.Object
                     ? scP.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
                     : new Dictionary<string, string>(),
-                atlasSheet = packed ? offset.Sheet : 0,
                 atlasX = packed ? offset.X : -1,
                 atlasY = packed ? offset.Y : -1,
                 atlasRows = packed ? offset.Rows : 1
             });
         }
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(patched, Indented));
-        Console.WriteLine($"npc atlas: rewrote atlasSheet/atlasX/atlasY for {offsetByName.Count} characters in {jsonPath}");
+        Console.WriteLine($"npc atlas: rewrote atlasX/atlasY for {offsetByName.Count} characters in {jsonPath}");
     }
 
     /// <summary>

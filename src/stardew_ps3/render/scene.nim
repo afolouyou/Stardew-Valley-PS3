@@ -39,10 +39,11 @@ type
     positionX*, positionY*: float32
     facing*: int        ## 0=up 1=right 2=down 3=left, same encoding as Farmer.
     srcX*, srcY*: int   ## Atlas origin of this character's 64x(rows*32) sheet.
-                        ## srcX is the 64px column (0 or 64) and srcY the top
-                        ## row inside the sheet selected by `sheet`; the
-                        ## direction cell is srcX + baseX at draw time.
-    sheet*: int         ## 0/1: which Characters_NPCs_atlas_<sheet> to sample
+                        ## srcX is the 64px column (0/64/128/192) and srcY the
+                        ## top row; the direction cell is srcX + baseX at draw
+                        ## time.
+    sheet*: int         ## Legacy field from the split atlas; ignored now that
+                        ## every character lives on Characters_NPCs_atlas.
 
   MachineDrawInfo* = object
     ## One placed big craftable. ps3_main builds this from machine_adapter /
@@ -69,10 +70,8 @@ type
                          ## TileSheets_craftables.rgba leaves width 0 and
                          ## addSprite skips every machine quad.
     npcSlot*: int       ## Slot 7 when Town, -1 elsewhere. Holds
-                        ## Characters_NPCs_atlas_0.rgba; unbound slots emit zero
+                        ## Characters_NPCs_atlas.rgba; unbound slots emit zero
                         ## quads, so missing art is non-fatal.
-    npcSheet1Slot*: int ## Slot 11 for Characters_NPCs_atlas_1.rgba when the
-                        ## split atlas has a second sheet; -1 otherwise.
     hasPants*: bool
     hasShirt*: bool
     hasHair*: bool
@@ -128,8 +127,6 @@ const NpcSlot = 7   ## Reuses the furniture/building slot only when that role
                     ## Farm occupies slots 0-8 fully; binding an NPC atlas there
                     ## would evict dirt or buildings, so npcSlot stays -1 on any
                     ## location where loadFarmTextures is true.
-const NpcSheet1Slot = 11  ## Second NPC atlas sheet. Slots 9/10 hold Cursors
-                          ## and the craftables sheet; 12/13 are title-only.
 
 proc loadFarmView*(assetDirectory: string, map: GameMap,
                    indoor = false, farmer = FarmerState(),
@@ -149,7 +146,6 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # addSprite already skips zero-width slots, so absent art emits zero quads.
   result.npcSlot =
     if not loadFarmTextures and not indoor: NpcSlot else: -1
-  result.npcSheet1Slot = -1
   result.mapSlots = newSeq[int](map.tileSheets.len)
   for i in 0 ..< result.mapSlots.len:
     result.mapSlots[i] = -1
@@ -197,20 +193,11 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # outdoor maps). Missing file leaves width 0; addSprite already skips
   # zero-width slots, so absent art emits zero quads and Town still renders.
   if result.npcSlot >= 0:
-    let sheet0Name =
+    let atlasName =
       if npcAtlas.len > 0: npcAtlas
-      else: "Characters_NPCs_atlas_0"
-    if not result.bank.bindTexture(result.npcSlot,
-        textureDirectory & sheet0Name & ".rgba"):
-      # Pre-split dumps only shipped one atlas; keep those previews working.
-      discard result.bank.bindTexture(result.npcSlot,
-          textureDirectory & "Characters_NPCs_atlas.rgba")
-    let sheet1Name =
-      if npcAtlas.len > 0: npcAtlas & "_1"
-      else: "Characters_NPCs_atlas_1"
-    if result.bank.bindTexture(NpcSheet1Slot,
-        textureDirectory & sheet1Name & ".rgba"):
-      result.npcSheet1Slot = NpcSheet1Slot
+      else: "Characters_NPCs_atlas"
+    discard result.bank.bindTexture(result.npcSlot,
+        textureDirectory & atlasName & ".rgba")
 
   for i in 0 ..< map.tileSheets.len:
     let slot = mapSlotStart + i
@@ -549,8 +536,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       # two-column atlas; legacy fixtures keep x=0 and a cumulative Y.
       let srcX = npc.srcX + baseX
       let srcY = npc.srcY
-      let slot = if npc.sheet == 1: view.npcSheet1Slot else: view.npcSlot
-      view.addSprite(slot,
+      # One 256-wide sheet: atlasX/atlasY already point at the right column.
+      view.addSprite(view.npcSlot,
                      int(npc.positionX) - camX,
                      int(npc.positionY) - 128 - camY,
                      64, 128, srcX, srcY, 16, 32, flipX = flip)

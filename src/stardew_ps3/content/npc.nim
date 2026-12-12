@@ -54,9 +54,8 @@ type
     ## single-column fallback. atlasRows remains the sheet height / 32.
     atlasRows*: int
     atlasExplicit*: bool
-    atlasSheet*: int   ## 0/1: which Characters_NPCs_atlas_<sheet> holds it
-    atlasX*: int       ## column inside that sheet (0 or 64)
-    atlasY*: int       ## row inside that sheet (relative, not global)
+    atlasX*: int       ## 64px column in the 256-wide NPC atlas (0/64/128/192)
+    atlasY*: int       ## absolute row in the NPC atlas
 
   ParsedSchedule* = object
     entries*: seq[ScheduleEntry]
@@ -283,10 +282,6 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
                          explicitX >= 0 and explicitY >= 0
   result.atlasX = if result.atlasExplicit: explicitX else: -1
   result.atlasY = if result.atlasExplicit: explicitY else: -1
-  # Sheet index only exists on the split atlas; older dumps/legacy fixtures
-  # carry a single atlas and default to sheet 0.
-  result.atlasSheet =
-    if result.atlasExplicit: max(0, node{"atlasSheet"}.getInt(0)) else: 0
   result.scheduleRaw = initTable[string, string]()
   let sched = node{"schedules"}
   if not sched.isNil and sched.kind == JObject:

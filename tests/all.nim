@@ -5035,14 +5035,14 @@ suite "sprite atlas UV mapping":
     check uvLastTexel(flipped.u0, flipped.u1, 400, Scale) == 64
 
   test "NPC atlas second column addresses its real texel":
-    ## The repacked atlas is 128 wide (two 64px columns) and 4864 tall, below
-    ## the 8192 texture limit. A second-column character has atlasX=64; idle-up
+    ## The repacked atlas is one 256-wide sheet (four 64px columns) under the
+    ## RSX 4096 height limit. A second-column character has atlasX=64; idle-up
     ## samples x=64..79 and the first/last rows stay inside 448..479.
-    let mapped = spriteUv(64, 448, 16, 32, 128, 4864, Scale)
-    check uvFirstTexel(mapped.u0, mapped.u1, 128, Scale, dst = 64) == 64
-    check uvLastTexel(mapped.u0, mapped.u1, 128, Scale, dst = 64) == 79
-    check uvFirstTexel(mapped.v0, mapped.v1, 4864, Scale, dst = 128) == 448
-    check uvLastTexel(mapped.v0, mapped.v1, 4864, Scale, dst = 128) == 479
+    let mapped = spriteUv(64, 448, 16, 32, 256, 2560, Scale)
+    check uvFirstTexel(mapped.u0, mapped.u1, 256, Scale, dst = 64) == 64
+    check uvLastTexel(mapped.u0, mapped.u1, 256, Scale, dst = 64) == 79
+    check uvFirstTexel(mapped.v0, mapped.v1, 2560, Scale, dst = 128) == 448
+    check uvLastTexel(mapped.v0, mapped.v1, 2560, Scale, dst = 128) == 479
 
 suite "NPC atlas two-column layout":
   ## The assetdump packs sheets into two 64px columns and writes explicit
@@ -5068,40 +5068,38 @@ suite "NPC atlas two-column layout":
     check atlasOrigin(roster, 1) == (0, 64)
     check atlasOrigin(roster, 2) == (64, 0)
 
-  assetTest "staged 30-NPC atlas fits two columns without overlap",
+  assetTest "staged 30-NPC atlas is one sheet inside the RSX limit",
             "build/ps3/run/assets/data/characters.json":
     let path = "build/ps3/run/assets/data/characters.json"
     check fileExists(path)
     let chars = loadCharactersJson(parseJson(readFile(path)))
     check chars.len == 30
     var maxY = 0
-    var secondColumn = false
-    var sheetOne = false
+    var columns: array[4, bool]
     for i, c in chars:
       check c.hasExplicitAtlas
-      check c.atlasSheet == 0 or c.atlasSheet == 1
-      check c.atlasX == 0 or c.atlasX == 64
-      check c.atlasX + 64 <= 128
+      # 256-wide sheet: four 64px columns at 0/64/128/192.
+      check c.atlasX in [0, 64, 128, 192]
+      check c.atlasX + 64 <= 256
+      columns[c.atlasX div 64] = true
       let bottom = c.atlasY + max(1, c.atlasRows) * 32
-      # The split atlas keeps every sheet inside the RSX 4096 limit.
+      # One sheet, so every block must stay inside the RSX 4096 limit.
       check bottom <= 4096
       if bottom > maxY:
         maxY = bottom
-      if c.atlasX == 64:
-        secondColumn = true
-        let (ox, _) = atlasOrigin(chars, i)
-        check ox == 64
-      if c.atlasSheet == 1:
-        sheetOne = true
-    check secondColumn
-    check sheetOne
+      let (ox, oy) = atlasOrigin(chars, i)
+      check ox == c.atlasX and oy == c.atlasY
+    var columnCount = 0
+    for used in columns:
+      if used: inc columnCount
+    check columnCount >= 3
     check maxY <= 4096
-    # Same-sheet/column rectangles must not overlap; sheets are independent.
+    # Same-column rectangles must not overlap.
     for i in 0 ..< chars.len:
       for j in 0 ..< i:
         let a = chars[i]
         let b = chars[j]
-        if a.atlasX == b.atlasX and a.atlasSheet == b.atlasSheet:
+        if a.atlasX == b.atlasX:
           let aBottom = a.atlasY + max(1, a.atlasRows) * 32
           let bBottom = b.atlasY + max(1, b.atlasRows) * 32
           check aBottom <= b.atlasY or bBottom <= a.atlasY

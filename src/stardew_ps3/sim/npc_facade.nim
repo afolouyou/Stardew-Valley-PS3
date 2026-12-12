@@ -242,14 +242,11 @@ proc npcSrcX*(handle: NpcHandle, index: int): int =
     0
 
 proc npcAtlasSheet*(handle: NpcHandle, index: int): int =
-  ## 0/1 sheet index from characters.json; legacy single-atlas data is sheet 0.
-  let runtime = resolve(handle)
-  if runtime.isNil:
-    return 0
-  let found = runtime.npcAt(index)
-  if found.isNone or not npcdoc.hasExplicitAtlas(found.get.data):
-    return 0
-  max(0, found.get.data.atlasSheet)
+  ## Legacy accessor kept for the console host. The NPC art is back on one
+  ## 256-wide sheet, so every character is sheet 0.
+  discard handle
+  discard index
+  0
 
 proc npcSrcY*(handle: NpcHandle, index: int): int =
   ## Top edge of this NPC's sheet. Explicit atlasY wins; legacy fixtures that
