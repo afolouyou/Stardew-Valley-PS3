@@ -6,21 +6,20 @@
 ## sim/dialogue and sim/festival; this module only feeds them the live world
 ## and stores the display state.
 ##
-## Host code only: it imports sim, ui, platform (for uiTextWidth) and the clock
-## module (the in-flight dialogue flag and the clock time). Sim modules never
-## import this file.
+## Host code only: it imports sim, ui and the clock module (the in-flight
+## dialogue flag and the clock time). The platform text-width/log/pump
+## callbacks come from host/services. Sim modules never import this file.
 
 import std/[math, options, tables]
 import ../sim/[calendar, dialogue, festival, npc_facade, types, world]
 import ../ui/dialogue
-import ../platform/ps3_api
-import ./[clock, locations]
+import ./[clock, locations, services]
 
 type
   DialogueHooks* = object
-    ## Glue that stays in ps3_main: the select cue and the HUD notice used when
-    ## a villager has no authored line. Set once from sdvInit.
-    playSfx*: proc(sfx: Sfx)
+    ## Glue that stays in ps3_main: the HUD notice used when a villager has no
+    ## authored line. Set once from sdvInit. The select cue goes through the
+    ## shared host/services playSfx callback.
     notice*: proc(message: string)
 
   DialogueEnv* = object
@@ -74,11 +73,11 @@ proc dialogueMeasure(s: string): int =
   ## ui/dialogue.wrapText so the pure wrapper stays free of the ps3_rsx2d_ui
   ## ABI. A plain proc (no captures) so passing it does not allocate a closure
   ## per frame.
-  int(uiTextWidth(s.cstring, cint(2)))
+  hostTextWidth(s, 2)
 
 proc emitSfx(sfx: Sfx) =
-  if sfx != sfxNone and not dialogueHooks.playSfx.isNil:
-    dialogueHooks.playSfx(sfx)
+  if sfx != sfxNone:
+    hostPlaySfx(ord(sfx))
 
 proc notify(message: string) =
   if not dialogueHooks.notice.isNil:

@@ -5,7 +5,7 @@
 import std/[options, sets, strformat, strutils, tables]
 from std/private/oscommon import fileExists
 import stardew_ps3/fileio
-import stardew_ps3/host/[clock, dialogue, locations]
+import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
@@ -370,6 +370,16 @@ proc installLocationHooks() =
     playSfx: playSfx,
     refreshMusic: refreshMusic,
     presentView: presentLocationView)
+
+proc installHostCallbacks() =
+  ## Adapters from the platform ABI into host/services, so host/* keeps zero
+  ## ps3_api imports. Sfx cues cross as ints (Sfx is declared in locations).
+  services.installHostServices(HostServices(
+    log: proc(message: string) = sdvLog(message.cstring),
+    pump: sdvPump,
+    playSfx: proc(cue: int) = playSfx(Sfx(cue)),
+    textWidth: proc(text: string, scale: int): int =
+      int(uiTextWidth(text.cstring, cint(scale)))))
 
 proc saveNow() =
   if gSaveDocument.isNil or gWorld.isNil:
@@ -1541,6 +1551,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     textureFailureHook = proc(path, reason: string) =
       sdvLog(("tex fail: " & path & " " & reason).cstring)
     installLocationHooks()
+    installHostCallbacks()
     if width > 0 and height > 0:
       gScreenWidth = int(width)
       gScreenHeight = int(height)
@@ -1800,7 +1811,6 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     dialogueEnv.rainyLines = gRainyLines
     dialogueEnv.festivals = gFestivals
     dialogueEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
-    dialogueHooks.playSfx = proc(sfx: Sfx) = playSfx(sfx)
     dialogueHooks.notice = proc(message: string) = showActionNotice(message)
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the

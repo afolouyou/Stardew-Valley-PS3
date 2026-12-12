@@ -7,15 +7,16 @@
 ## owns the farmer and the map collision, this module only swaps `world.map`,
 ## the spawn point and the renderer view.
 ##
-## Everything here is host code. It may import render/scene and platform/ps3_api
-## (log/pump); sim modules never import this file.
+## Everything here is host code. It may import render/scene; the platform
+## log/pump callbacks come from host/services so this file never imports the
+## PS3 ABI. Sim modules never import this file.
 
 import std/options
 import ../content/[map, warps]
 import ../render/scene
 import ../sim/[calendar, collision, resources, types, world]
 from ../sim/movement import warpLookahead
-import ../platform/ps3_api
+import ./services
 
 type
   LocationKind* = enum
@@ -122,7 +123,7 @@ proc ensureLocationMap*(location: LocationKind) =
   if location == locationSeedShop and gSeedShopMap.width == 0:
     gSeedShopMap = loadMap(AssetRoot & "/maps/SeedShop.json")
     gWarps[locationSeedShop] = warps.parseWarps(gSeedShopMap)
-    sdvLog("seed shop map parsed")
+    hostLog("seed shop map parsed")
 
 proc safeSpawn*(map: GameMap, x, y, fallbackX, fallbackY: int):
     tuple[x, y: int] =
@@ -160,8 +161,8 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                   initial = false) =
   ensureLocationMap(location)
   gLocation = location
-  sdvPump()
-  sdvLog(("location " & locationName(location)).cstring)
+  hostPump()
+  hostLog("location " & locationName(location))
   world.map = mapFor(location)
   # GameLocation.loadObjects only runs from the map constructor, never when a
   # location is restored from XML (GameLocation.cs:1549-1566). The port mirrors
@@ -171,8 +172,7 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
     world.state.farm.objects = spawnPathsLitter(
       world.map, world.state.date.season, world.rng)
     world.state.farm.objectsLoaded = true
-    sdvLog(("farm litter spawned: " &
-            $world.state.farm.objects.len).cstring)
+    hostLog("farm litter spawned: " & $world.state.farm.objects.len)
   let fallback = defaultSpawn(location)
   let spawn = safeSpawn(world.map, spawnX, spawnY,
                         fallback.x, fallback.y)
