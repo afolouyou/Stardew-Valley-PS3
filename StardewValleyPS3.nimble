@@ -31,8 +31,7 @@ task test, "Run the host regression suite into build/tests/all":
   exec "nim c -r --hints:off --warnings:off --path:src " &
        "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
        "--nimcache:build/nimcache-host -o:build/tests/all tests/all.nim"
-  # Render-view golden command lists against bones_rhi's headless backend
-  # (-d:bonesRhiNull keeps ps3_api on the pure-Nim ABI).
+  # Render-view golden command lists against bones_rhi's headless backend.
   exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
        "--path:src --path:" & bonesRhiSrc() & " " &
        "--nimcache:build/nimcache-golden -o:build/tests/rhi_golden " &
@@ -44,6 +43,11 @@ task testfast, "Run the host suite optimised; runtime checks stay on":
        "--path:" & bonesRhiSrc() & " -d:bonesRhiNull " &
        "-d:release --opt:speed --nimcache:build/nimcache-host " &
        "-o:build/tests/all tests/all.nim"
+  # Same golden command lists in the optimised lane.
+  exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
+       "--path:src --path:" & bonesRhiSrc() & " " &
+       "--nimcache:build/nimcache-golden -o:build/tests/rhi_golden " &
+       "tests/rhi_golden.nim"
 
 # Nimble 0.26.2 reserves `check` for package validation and ignores a
 # same-named task, so `checkhost` is the spelling that runs the compiler

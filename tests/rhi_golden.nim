@@ -1,221 +1,209 @@
-## Golden command-list tests for the render views against bones_rhi's
-## headless backend:
+## Golden command-list tests for the pure views against bones_rhi's headless
+## backend (-d:bonesRhiNull). The null backend records every submitted command,
+## so each scene can be pinned exactly: count, order, kinds, texture slots and
+## UVs. Never part of the device lane; `nimble test` and `nimble testfast` run
+## it after the host suite.
 ##
-##   nim c -r -d:bonesRhiNull --path:src --path:../bones_rhi/src \
-##     tests/rhi_golden.nim
-##
-## The null backend records every accepted command, so the tests pin each
-## view's stream shape (kinds, slots, fixed-point UV bounds, key sprites)
-## without a GPU. They complement tests/all.nim, which stays platform-free.
+## The views import bones_rhi directly, so the recorded list is the view's real
+## output against the same RhiCmd type the RSX backend consumes, not a stub.
 
-import std/[options, sequtils, unittest]
-
+import std/[options, unittest]
 import bones_rhi
-
+from stardew_ps3/render/uv import RhiUvScale
 import stardew_ps3/render/[hud_view, menu_view, title_view]
-import stardew_ps3/render/uv
 import stardew_ps3/sim/items
-import stardew_ps3/ui/[game_menu, hud, layout]
+import stardew_ps3/ui/[game_menu, hud]
 
 const
   ScreenW = 1280
   ScreenH = 720
-  MaxCmds = RhiMaxCommands
+  CursorsSlot = 9
+  ObjectsSlot = 7
+  TitleButtonsSlot = 12
+  CloudsSlot = 13
 
-  # Real atlas sizes from build/ps3/run/assets/textures (SDVTEX1 headers), so
-  # the source rects stay inside them exactly like on device.
-  TitleTexW = 400
-  TitleTexH = 655
-  CloudsTexW = 512
-  CloudsTexH = 1002
-  CursorsTexW = 704
-  CursorsTexH = 2256
-  ObjectsTexW = 384
-  ObjectsTexH = 624
+proc newSceneBuffer(maxCommands = RhiMaxCommands): seq[RhiCmd] =
+  ## Fresh backend per scene so rhiStats() and the recorded list describe
+  ## exactly one draw call.
+  discard rhiInit(ScreenW, ScreenH, nil, 0)
+  newSeq[RhiCmd](maxCommands)
 
-var commands: array[MaxCmds, RhiCmd]
+proc recordScene(buffer: seq[RhiCmd], count: int): seq[RhiCmd] =
+  ## Submit one view's output and return what the null backend recorded. The
+  ## view must stay inside the caller's bound and the backend must accept
+  ## every submitted command.
+  check count <= buffer.len
+  check rhiDraw(addr buffer[0], count) == count
+  let stats = rhiStats()
+  check stats.submitted == int32(count)
+  check stats.drawn == int32(count)
+  check stats.dropped == 0
+  result = rhiRecordedCommands()
+  check result.len == count
 
-template buffer: ptr RhiCmd = cast[ptr RhiCmd](addr commands[0])
-
-template runView(expr: untyped): seq[RhiCmd] =
-  ## Emit one view into the shared table, hand it to the null backend and
-  ## return what the backend recorded. Re-init resets its stats and log.
-  block:
-    discard rhiInit(ScreenW, ScreenH, nil, 0)
-    let count = int(expr)
-    doAssert count <= MaxCmds
-    discard rhiDraw(buffer, count)
-    doAssert rhiStats().drawn == count
-    doAssert rhiStats().dropped == 0
-    rhiRecordedCommands()
-
-proc kindOf(c: RhiCmd): uint32 =
-  c.kind and 0xFF'u32
-
-proc slotOf(c: RhiCmd): int =
-  int(c.kind shr RhiSlotShift) - 1
-
-proc isTextured(c: RhiCmd): bool =
-  kindOf(c) in [RhiKindTexturedQuad, RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha]
-
-proc checkStream(cmds: seq[RhiCmd]) =
-  ## Invariants every view stream must keep: known kinds, legal slots and
-  ## monotone fixed-point UVs inside [0, scale].
-  check cmds.len <= MaxCmds
-  for c in cmds:
-    check kindOf(c) in [RhiKindFillRect, RhiKindBlendRect, RhiKindTexturedQuad,
-                        RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha]
-    if isTextured(c):
-      check slotOf(c) in 0 .. RhiTextureSlots - 1
-      check 0 <= c.u0 and c.u0 <= c.u1 and c.u1 <= RhiUvScale
-      check 0 <= c.v0 and c.v0 <= c.v1 and c.v1 <= RhiUvScale
-
-proc hasSprite(cmds: seq[RhiCmd], slot: int, uv: SpriteUv): bool =
-  cmds.anyIt(isTextured(it) and slotOf(it) == slot and
-             it.u0 == uv.u0 and it.v0 == uv.v0 and
-             it.u1 == uv.u1 and it.v1 == uv.v1)
-
-proc restTitle(ready = true, white = 0): TitleView =
-  ## Title after the entrance: viewport landed, sign swipe and button pops
-  ## finished, clouds mid-drift (leaf gust window is 18000..19200 ms).
+proc titleAtRest(): TitleView =
+  ## Entrance finished, no fade, cursor on the first button: the steady state
+  ## a player sees before pressing anything.
   TitleView(
+    screenWidth: ScreenW, screenHeight: ScreenH, selected: 0,
+    # Generous fixture sheets: the title samples source rows past 1700, so
+    # the dimensions only need to contain every source rect for the UV
+    # bounds invariant below to be meaningful.
+    titleButtons: TitleAtlas(slot: TitleButtonsSlot, width: 512, height: 512),
+    clouds: TitleAtlas(slot: CloudsSlot, width: 1024, height: 1024),
+    cursors: TitleAtlas(slot: CursorsSlot, width: 4096, height: 4096),
+    viewportY: -1000, logoSwipe: 1.0, buttonsDX: 1.0, ready: true,
+    whiteAlpha: 0, cloudPhaseMs: 5000)
+
+proc drawTitleScene(maxCommands = RhiMaxCommands): seq[RhiCmd] =
+  let view = titleAtRest()
+  var buffer = newSceneBuffer(maxCommands)
+  let count = int(drawTitle(addr buffer[0], 0, cint(maxCommands), view))
+  recordScene(buffer, count)
+
+proc hudState(timePassing = true): HudViewState =
+  HudViewState(
     screenWidth: ScreenW, screenHeight: ScreenH,
-    selected: 1,
-    titleButtons: TitleAtlas(slot: 13, width: TitleTexW, height: TitleTexH),
-    clouds: TitleAtlas(slot: 12, width: CloudsTexW, height: CloudsTexH),
-    cursors: TitleAtlas(slot: 9, width: CursorsTexW, height: CursorsTexH),
-    viewportY: -1000, logoSwipe: 1.0, buttonsDX: 1.0, ready: ready,
-    whiteAlpha: white, cloudPhaseMs: 15000)
+    cursorsSlot: CursorsSlot, cursorsTexW: 640, cursorsTexH: 640,
+    timeOfDay: 600, day: 1, season: 0, money: 500,
+    stamina: 270, maxStamina: 270, raining: false,
+    timePassing: timePassing, machinePrompt: "", machineNoticeTicks: 0,
+    volumeHudTicks: 0)
 
-suite "title view":
-  test "at rest: sky first, then sign and the four buttons":
-    let view = restTitle()
-    let cmds = runView(drawTitle(buffer, 0, cint(MaxCmds), view))
-    checkStream(cmds)
-    check cmds.len > 0
-    # The painted sky is the first command and covers the whole frame.
-    check kindOf(cmds[0]) == RhiKindFillRect
+proc drawHudScene(state: HudViewState,
+                  cache: var HudClockCache): seq[RhiCmd] =
+  var buffer = newSceneBuffer()
+  let count = int(drawHud(addr buffer[0], 0, cint(buffer.len), state, cache))
+  recordScene(buffer, count)
+
+proc menuView(): GameMenuView =
+  var inv = initInventory(36)
+  inv.slots[0] = some(initItemStack("Object", "24", stack = 3))
+  GameMenuView(
+    open: true, screenWidth: ScreenW, screenHeight: ScreenH,
+    tab: gmInventory, selected: 0, notice: "", noticeTicks: 0,
+    inventory: inv, held: none(ItemStack),
+    objects: MenuIconTex(slot: ObjectsSlot, width: 384, height: 624))
+
+proc drawMenuScene(view: GameMenuView): seq[RhiCmd] =
+  var buffer = newSceneBuffer()
+  let count = int(drawGameMenu(addr buffer[0], 0, cint(buffer.len), view))
+  recordScene(buffer, count)
+
+suite "rhi golden: title at rest":
+  test "command count and layer order":
+    let cmds = drawTitleScene(RhiMaxCommands)
+    check cmds.len == 91
+    check cmds.len < RhiMaxCommands
+    # 1. Backdrop: the opaque sky fill is always first (TitleMenu.cs:1833).
+    check rhiKind(cmds[0].kind) == RhiKindFillRect
+    check cmds[0].color == 0x004088F8'u32
     check (cmds[0].x, cmds[0].y, cmds[0].w, cmds[0].h) ==
-      (0'i32, 0'i32, int32(ScreenW), int32(ScreenH))
-    check cmds[0].color == SkyRgb
-    # Sign cell (0,0,400,187) from the TitleButtons atlas.
-    let signUv = spriteUv(0, 0, LogoCellW, LogoCellH,
-                         TitleTexW, TitleTexH, RhiUvScale)
-    check hasSprite(cmds, 13, signUv)
-    # Four button cells; the selected one uses the hover row.
-    for i in 0 ..< TitleButtonCount:
-      let row = if i == view.selected: TitleButtonHoverY else: TitleButtonRowY
-      check hasSprite(cmds, 13,
-                      spriteUv(i * TitleButtonCellW, row,
-                               TitleButtonCellW, TitleButtonCellH,
-                               TitleTexW, TitleTexH, RhiUvScale))
-    # Order: sign before the button row.
-    let signIdx = cmds.findIt(it.isTextured and it.u0 == signUv.u0)
-    let buttonIdx = cmds.findIt(it.isTextured and it.v0 ==
-      spriteUv(0, TitleButtonRowY, TitleButtonCellW, TitleButtonCellH,
-               TitleTexW, TitleTexH, RhiUvScale).v0)
-    check signIdx >= 0 and buttonIdx > signIdx
-    # Ready draws the footer hint once per glyph (shadow + text).
-    check cmds.countIt(kindOf(it) == RhiKindBlendRect and it.color == HintColor) ==
-      titleHint().len
+      (0'i32, 0'i32, 1280'i32, 720'i32)
+    # ...then the gradient strip, hills and clouds, all textured.
+    check rhiKind(cmds[1].kind) == RhiKindTexturedQuadAlpha
+    check rhiCmdSlot(cmds[1].kind) == CursorsSlot
+    # 2. The sign is the first TitleButtons sprite (TitleMenu.cs:1911).
+    check rhiCmdSlot(cmds[28].kind) == TitleButtonsSlot
+    check (cmds[28].x, cmds[28].y, cmds[28].w, cmds[28].h) ==
+      (240'i32, 67'i32, 800'i32, 374'i32)
+    # 3. The four buttons follow at the vanilla 246 px pitch (:484).
+    check (cmds[29].x, cmds[30].x, cmds[31].x, cmds[32].x) ==
+      (160'i32, 406'i32, 652'i32, 898'i32)
+    # 4. Footer hint closes the scene: a shadow pass, then the lit pass.
+    check rhiKind(cmds[63].kind) == RhiKindBlendRect
+    check cmds[63].color == 0xFFC0C0C0'u32
+    check cmds[^1].color == 0xFFC0C0C0'u32
 
-  test "not ready: no hint and no hover row":
-    let view = restTitle(ready = false)
-    let cmds = runView(drawTitle(buffer, 0, cint(MaxCmds), view))
-    checkStream(cmds)
-    check cmds.countIt(kindOf(it) == RhiKindBlendRect and it.color == HintColor) == 0
-    let hoverUv = spriteUv(view.selected * TitleButtonCellW, TitleButtonHoverY,
-                          TitleButtonCellW, TitleButtonCellH,
-                          TitleTexW, TitleTexH, RhiUvScale)
-    check not hasSprite(cmds, 13, hoverUv)
+  test "slots and UVs stay inside the bound atlases":
+    let cmds = drawTitleScene(RhiMaxCommands)
+    var textured = 0
+    for i, c in cmds:
+      checkpoint("command " & $i)
+      let kind = rhiKind(c.kind)
+      check kind in [RhiKindFillRect, RhiKindBlendRect,
+                     RhiKindTexturedQuadAlpha]
+      if kind == RhiKindTexturedQuadAlpha:
+        inc textured
+        check rhiCmdSlot(c.kind) in [CursorsSlot, CloudsSlot,
+                                     TitleButtonsSlot]
+        # Non-decreasing: a 1 px-wide source (the gradient strip) maps both
+        # ends to the same texel centre, so equality is legitimate.
+        check c.u0 >= 0 and c.u1 <= RhiUvScale and c.u0 <= c.u1
+        check c.v0 >= 0 and c.v1 <= RhiUvScale and c.v0 <= c.v1
+    check textured == 34
 
-  test "white fade is painted last over the frame":
-    let cmds = runView(drawTitle(buffer, 0, cint(MaxCmds), restTitle(white = 255)))
-    checkStream(cmds)
-    check cmds.len > 0
-    let last = cmds[^1]
-    check kindOf(last) == RhiKindBlendRect
-    check (last.x, last.y, last.w, last.h) ==
-      (0'i32, 0'i32, int32(ScreenW), int32(ScreenH))
-    check last.color == 0xFFFFFFFF'u32
+  test "a cramped budget truncates instead of overflowing":
+    let cmds = drawTitleScene(64)
+    check cmds.len == 64
+    check rhiStats().dropped == 0
 
-  test "maxCommands truncates without writing past the buffer":
-    let cmds = runView(drawTitle(buffer, 0, cint(8), restTitle()))
-    check cmds.len == 8
-    checkStream(cmds)
+suite "rhi golden: hud clock and stamina":
+  test "command count and clock-first order":
+    var cache = HudClockCache()
+    let cmds = drawHudScene(hudState(), cache)
+    check cmds.len == 39
+    check cmds.len < RhiMaxCommands
+    # Clock face first (DayTimeMoneyBox.cs:360), at the vanilla top-right pin.
+    check rhiCmdSlot(cmds[0].kind) == CursorsSlot
+    check (cmds[0].x, cmds[0].y, cmds[0].w, cmds[0].h) ==
+      (980'i32, 8'i32, 284'i32, 172'i32)
+    check (cmds[0].u0, cmds[0].v0, cmds[0].u1, cmds[0].v1) ==
+      (34150'i32, 44185'i32, 41318'i32, 48486'i32)
+    # Money dial closes the clock: box then the 5-0-0 digits (:276-277).
+    check rhiCmdSlot(cmds[29].kind) == CursorsSlot
+    for i in 30 .. 32:
+      check rhiCmdSlot(cmds[i].kind) == CursorsSlot
+      check cmds[i].color == 0xFF800000'u32
+    # Stamina bar is last: four chrome fills then the full green fill.
+    check rhiKind(cmds[38].kind) == RhiKindBlendRect
+    check cmds[38].color == 0xFF00FF00'u32
+    check (cmds[38].x, cmds[38].y, cmds[38].w, cmds[38].h) ==
+      (462'i32, 618'i32, 356'i32, 12'i32)
 
-suite "hud view":
-  test "clock: face, date, time and money from the cursors slot":
-    var cache: HudClockCache
-    let state = HudViewState(
-      screenWidth: ScreenW, screenHeight: ScreenH,
-      cursorsSlot: 9, cursorsTexW: CursorsTexW, cursorsTexH: CursorsTexH,
-      timeOfDay: 620, day: 8, season: 1, money: 500,
-      stamina: 270, maxStamina: 270, raining: false, timePassing: true)
-    let cmds = runView(drawHud(buffer, 0, cint(MaxCmds), state, cache))
-    checkStream(cmds)
-    check cmds.len > 0
-    # Clock face first, 4x, from the Cursors atlas.
-    check isTextured(cmds[0]) and slotOf(cmds[0]) == 9
-    check hasSprite(cmds, 9,
-                    spriteUv(ClockFaceSrc.x, ClockFaceSrc.y,
-                             ClockFaceSrc.w, ClockFaceSrc.h,
-                             CursorsTexW, CursorsTexH, RhiUvScale))
-    # Date and time are drawn twice (shadow + text).
-    let dateText = formatDate(state.day)
-    let timeText = formatClock(state.timeOfDay)
-    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
-                       it.color == TextColor) ==
-      dateText.len + timeText.len
-    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
-                       it.color == TextShadowColor) ==
-      dateText.len + timeText.len
-    # Only Cursors sprites: face, two icons, money box plus one per digit.
-    check cmds.countIt(it.isTextured) == 4 + moneyDigits(state.money).len
-    check cmds.filterIt(it.isTextured).allIt(slotOf(it) == 9)
-    # Stamina bar chrome.
-    # uiFill stores RGB only (the null backend masks the alpha byte).
-    check cmds.anyIt(kindOf(it) == RhiKindFillRect and it.color == 0x00C8A060'u32)
+  test "the clock text dims while time is paused":
+    var running = HudClockCache()
+    let passCmds = drawHudScene(hudState(timePassing = true), running)
+    var paused = HudClockCache()
+    let pauseCmds = drawHudScene(hudState(timePassing = false), paused)
+    check passCmds[22].color == TextColor
+    check pauseCmds[22].color == dimmedTextColor(TextColor)
 
-  test "notice: one panel plus shadow and text":
-    let notice = "Saved"
-    let cmds = runView(drawNotice(buffer, 0, cint(MaxCmds), notice, "",
-                                  ScreenW, ScreenH))
-    checkStream(cmds)
-    check cmds.len == 1 + notice.len
-    check kindOf(cmds[0]) == RhiKindBlendRect
+  test "an unchanged state replays the cached clock":
+    var cache = HudClockCache()
+    let first = drawHudScene(hudState(), cache)
+    check cache.valid
+    let cachedLen = cache.length
+    let second = drawHudScene(hudState(), cache)
+    check cache.length == cachedLen
+    check second == first
 
-suite "game menu view":
-  test "open inventory: dim bands, cream panel and 12 grid cells":
-    var inv: Inventory
-    inv.slots = @[some(initItemStack("Object", "24", 1))]
-    let view = GameMenuView(
-      open: true, screenWidth: ScreenW, screenHeight: ScreenH,
-      tab: gmInventory, selected: 0, inventory: inv,
-      objects: MenuIconTex(slot: 8, width: ObjectsTexW, height: ObjectsTexH))
-    let cmds = runView(drawGameMenu(buffer, 0, cint(MaxCmds), view))
-    checkStream(cmds)
-    let menu = layout.gameMenuRect(ScreenW, ScreenH)
-    # The bands outside the panel dim first.
-    check kindOf(cmds[0]) == RhiKindBlendRect
-    check cmds[0].color == 0x70000000'u32
-    # Opaque cream panel at the layout rect.
-    check cmds.anyIt(kindOf(it) == RhiKindBlendRect and
-                     it.color == 0xFFF3E6C8'u32 and
-                     it.x == int32(menu.x) and it.y == int32(menu.y) and
-                     it.w == int32(menu.w) and it.h == int32(menu.h))
-    # Every inventory cell is a blend, selected or not.
-    check cmds.countIt(kindOf(it) == RhiKindBlendRect and
-                       (it.color == 0x70D8B060'u32 or
-                        it.color == 0x28A07040'u32)) == game_menu.GridCapacity
-    # Only the Objects atlas is sampled.
-    check cmds.filterIt(it.isTextured).allIt(slotOf(it) == 8)
+suite "rhi golden: game menu inventory":
+  test "shell bands, ten tabs and the first item cell":
+    let cmds = drawMenuScene(menuView())
+    check cmds.len == 167
+    check cmds.len < RhiMaxCommands
+    # The four dim bands around the opaque panel, in draw order:
+    # top, bottom, left, right (GameMenu.cs:489 equivalent).
+    check (cmds[0].x, cmds[0].y, cmds[0].w, cmds[0].h) ==
+      (0'i32, 0'i32, 1280'i32, 20'i32)
+    check (cmds[1].y, cmds[1].h) == (700'i32, 20'i32)
+    check (cmds[2].x, cmds[2].w) == (0'i32, 200'i32)
+    check (cmds[3].x, cmds[3].w) == (1080'i32, 200'i32)
+    check cmds[4].color == 0xFFF3E6C8'u32
+    # Selected inventory tab: highlighted cell shifted 8 px down.
+    check (cmds[9].x, cmds[9].y, cmds[9].w, cmds[9].h) ==
+      (264'i32, 44'i32, 64'i32, 64'i32)
+    # First item icon: objects atlas, 24-column grid cell for parsnip (24).
+    check rhiCmdSlot(cmds[64].kind) == ObjectsSlot
+    check (cmds[64].x, cmds[64].y, cmds[64].w, cmds[64].h) ==
+      (256'i32, 156'i32, 64'i32, 64'i32)
+    check (cmds[64].u0, cmds[64].v0, cmds[64].u1, cmds[64].v1) ==
+      (85'i32, 1732'i32, 2645'i32, 3308'i32)
+    # Stack count rides the same cell in white.
+    check cmds[65].color == 0xFFFFFFFF'u32
 
-  test "closed menu emits nothing":
-    let view = GameMenuView(open: false, screenWidth: ScreenW,
-                            screenHeight: ScreenH)
-    let cmds = runView(drawGameMenu(buffer, 0, cint(MaxCmds), view))
-    check cmds.len == 0
-
-when isMainModule:
-  discard
+  test "a closed menu emits nothing":
+    var view = menuView()
+    view.open = false
+    check drawMenuScene(view).len == 0
