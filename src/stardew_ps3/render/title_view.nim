@@ -41,7 +41,7 @@
 import std/math
 import bones_rhi
 import ../ui/ux_hints
-import ./uv
+import ./[font, uv]
 
 type
   TitleAtlas* = object
@@ -327,14 +327,15 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
 
   # Footer hint above the button row, only once input is released.
   if view.ready:
+    discard beginText(fontSmall)
     let hint = TitleHint
-    let hintW = int(uiTextWidth(hint.cstring, 2))
+    let hintW = textWidth(fontSmall, hint, 2)
     let hintX = (view.screenWidth - hintW) div 2
     let hintY = buttonY - 34
-    result = cint(uiText(commands,int(result),int(maxCommands), cint(hintX + 1),
-                    cint(hintY + 1), hint.cstring,int(2), TextShadow))
-    result = cint(uiText(commands,int(result),int(maxCommands), cint(hintX), cint(hintY),
-                    hint.cstring,int(2), HintColor))
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(hintX + 1), cint(hintY + 1), hint, 2, TextShadow)
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(hintX), cint(hintY), hint, 2, HintColor)
 
   # White fade from the splash: painted last so it covers the backdrop, sign,
   # buttons and hint during the opening frames.

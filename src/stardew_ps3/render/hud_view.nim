@@ -11,7 +11,7 @@
 
 import bones_rhi
 import ../ui/[hud, stamina_hud]
-import ./[scene, uv]
+import ./[font, scene, uv]
 
 type
   HudViewState* = object
@@ -113,14 +113,15 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
   let dateText = formatDate(state.day)
-  let dateW = uiTextWidth(dateText.cstring, 2)
-  let dateH = uiTextHeight(2)
+  let dateW = textWidth(fontSmall, dateText, 2)
+  let dateH = textHeight(fontSmall, dateText, 2)
   let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
   let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
-  result = cint(uiText(commands,int(result),int(maxCommands),
-                  cint(dateX + 3), cint(dateY + 3), dateText.cstring,int(2), TextShadowColor))
-  result = cint(uiText(commands,int(result),int(maxCommands), cint(dateX), cint(dateY),
-                  dateText.cstring,int(2), TextColor))
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    cint(dateX + 3), cint(dateY + 3), dateText, 2,
+                    TextShadowColor)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    cint(dateX), cint(dateY), dateText, 2, TextColor)
 
   # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397). The save
   # retains today's sky only as isRaining (applyWeatherForNewDay,
@@ -136,17 +137,18 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
   let timeText = formatClock(state.timeOfDay)
-  let timeW = uiTextWidth(timeText.cstring, 2)
-  let timeH = uiTextHeight(2)
+  let timeW = textWidth(fontSmall, timeText, 2)
+  let timeH = textHeight(fontSmall, timeText, 2)
   let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
   let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
   let timeColor =
     if state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
-  result = cint(uiText(commands,int(result),int(maxCommands),
-                  cint(timeX + 3), cint(timeY + 3), timeText.cstring,int(2), TextShadowColor))
-  result = cint(uiText(commands,int(result),int(maxCommands), cint(timeX), cint(timeY),
-                  timeText.cstring,int(2), timeColor))
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    cint(timeX + 3), cint(timeY + 3), timeText, 2,
+                    TextShadowColor)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    cint(timeX), cint(timeY), timeText, 2, timeColor)
 
   # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
@@ -236,6 +238,9 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
 proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
               state: HudViewState, cache: var HudClockCache): cint =
   result = count
+  # One atlas slot is shared by every font, so bind SmallFont for this pass
+  # even when the clock cache below is replayed instead of rebuilt.
+  discard beginText(fontSmall)
   # Rebuild the cached clock only when one of its inputs changes, then replay
   # the cached commands. This removes the per-frame string building and
   # per-glyph blend emission from the hot path (the clock only visibly changes

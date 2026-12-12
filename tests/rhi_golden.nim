@@ -9,8 +9,9 @@
 
 import std/[options, unittest]
 import bones_rhi
+import text
 from stardew_ps3/render/uv import RhiUvScale
-import stardew_ps3/render/[hud_view, menu_view, title_view]
+import stardew_ps3/render/[font, hud_view, menu_view, title_view, texture]
 import stardew_ps3/sim/items
 import stardew_ps3/ui/[game_menu, hud]
 
@@ -21,6 +22,29 @@ const
   ObjectsSlot = 7
   TitleButtonsSlot = 12
   CloudsSlot = 13
+
+proc fixtureFont(atlasY: int): RhiFont =
+  ## Every printable ASCII codepoint in an 8x10 cell with an 8 px advance.
+  ## A deterministic stand-in for the real SmallFont/SpriteFont1 metrics: the
+  ## golden counts then depend on layout, not on the extracted font data.
+  ## atlasY mirrors the combined atlas blocks (SpriteFont1 top, SmallFont below).
+  result = RhiFont(atlasSlot: FontSlot, atlasWidth: 128, atlasHeight: 400,
+                   atlasY: atlasY, lineHeight: 12, ascent: 10)
+  for cp in 32 .. 126:
+    result.glyphs.add RhiGlyph(
+      codepoint: int32(cp),
+      x: int32(((cp - 32) mod 16) * 8), y: int32(((cp - 32) div 16) * 10),
+      w: 8, h: 10, xOffset: 0, yOffset: 2, xAdvance: 8)
+
+proc installFixtureFonts() =
+  ## The views bind a font before a text pass; give both kinds a valid atlas
+  ## so beginText succeeds and every ASCII glyph maps to one command.
+  let atlas = Texture(width: 128, height: 400,
+                      rgba: newSeq[uint8](128 * 400 * 4))
+  installFont(fontSmall, fixtureFont(atlasY = 272), atlas)
+  installFont(fontSprite, fixtureFont(atlasY = 0), atlas)
+
+installFixtureFonts()
 
 proc newSceneBuffer(maxCommands = RhiMaxCommands): seq[RhiCmd] =
   ## Fresh backend per scene so rhiStats() and the recorded list describe
@@ -110,8 +134,9 @@ suite "rhi golden: title at rest":
     # 3. The four buttons follow at the vanilla 246 px pitch (:484).
     check (cmds[29].x, cmds[30].x, cmds[31].x, cmds[32].x) ==
       (160'i32, 406'i32, 652'i32, 898'i32)
-    # 4. Footer hint closes the scene: a shadow pass, then the lit pass.
-    check rhiKind(cmds[63].kind) == RhiKindBlendRect
+    # 4. Footer hint closes the scene: a shadow pass, then the lit pass, both
+    #    as SpriteFont glyph quads.
+    check rhiKind(cmds[63].kind) == RhiKindTexturedQuadAlpha
     check cmds[63].color == 0xFFC0C0C0'u32
     check cmds[^1].color == 0xFFC0C0C0'u32
 
@@ -126,12 +151,13 @@ suite "rhi golden: title at rest":
       if kind == RhiKindTexturedQuadAlpha:
         inc textured
         check rhiCmdSlot(c.kind) in [CursorsSlot, CloudsSlot,
-                                     TitleButtonsSlot]
+                                     TitleButtonsSlot, FontSlot]
         # Non-decreasing: a 1 px-wide source (the gradient strip) maps both
         # ends to the same texel centre, so equality is legitimate.
         check c.u0 >= 0 and c.u1 <= RhiUvScale and c.u0 <= c.u1
         check c.v0 >= 0 and c.v1 <= RhiUvScale and c.v0 <= c.v1
-    check textured == 34
+    # 34 backdrop/sign/button cells plus the hint's two passes of 28 glyphs.
+    check textured == 34 + 2 * 28
 
   test "a cramped budget truncates instead of overflowing":
     let cmds = drawTitleScene(64)

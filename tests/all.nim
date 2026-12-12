@@ -6405,6 +6405,7 @@ suite "shop menu layout":
                  "src/stardew_ps3/render/menu_layout.nim",
                  "src/stardew_ps3/render/menu_draw.nim"]:
       check padHintLiterals(readFile(repoRoot / path)).len == 0
+
 import stardew_ps3/ui/title
 
 proc readyTitle(): TitleState =
