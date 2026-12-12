@@ -615,6 +615,9 @@ internal static class Program
         // buttons (TitleMenu.cs:256). The runtime only binds the cropped intro
         // atlas; the full sheet is dumped for later title-menu work.
         textureNames.Add("Minigames/TitleButtons");
+        // Cloud layer of the painted title backdrop (TitleMenu draws it behind
+        // the sign). Dumped as Minigames_Clouds.rgba for render/title_view.
+        textureNames.Add("Minigames/Clouds");
         var loadedTextures = new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase);
         foreach (string textureName in textureNames.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
