@@ -13,7 +13,8 @@ import stardew_ps3/render/[font, hud_view, intro_view, menu_view, scene, texture
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
-from stardew_ps3/platform/ps3_api import sdvLog, sdvPump
+import stardew_ps3/platform/ps3
+import stardew_ps3/platform/services as platform_services
 import stardew_ps3/platform/audio
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, title, ux_hints, ux_machine]
 
@@ -321,7 +322,7 @@ proc updateFootsteps(oldX, oldY: float32) =
       playSfx(sfxGrassStep)
 
 proc uploadTextureSlot(bank: var TextureBank, slot: int) =
-  sdvPump()
+  platformPump()
   if slot < 0 or slot >= bank.len:
     return
   let texture = bank[slot]
@@ -385,8 +386,8 @@ proc installHostCallbacks() =
   ## Adapters from the platform ABI into host/services, so host/* keeps zero
   ## ps3_api imports. Sfx cues cross as ints (Sfx is declared in locations).
   services.installHostServices(HostServices(
-    log: proc(message: string) = sdvLog(message.cstring),
-    pump: sdvPump,
+    log: proc(message: string) = platformLog(message),
+    pump: platformPump,
     playSfx: proc(cue: int) = playSfx(Sfx(cue)),
     textWidth: proc(text: string, scale: int): int =
       int(uiTextWidth(text.cstring, scale))))
@@ -397,9 +398,9 @@ proc saveNow() =
   gSaveDocument.setGameState(gWorld.state)
   # Hardware freeze probe: stamp the write so a suspend that invalidates the
   # app_home mount shows up as "saveNow start" with no matching end.
-  sdvLog("saveNow start")
+  platformLog("saveNow start")
   let saved = writeTextFile(SavePath, gSaveDocument.toXml())
-  sdvLog("saveNow end")
+  platformLog("saveNow end")
   if saved:
     setStatus("Saved")
   else:
@@ -1547,25 +1548,27 @@ proc resolveInstallRoot(): string =
 
 proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
   try:
-    sdvLog("sdv_init begin")
+    installPs3PlatformServices()
+    platformLog("sdv_init begin")
     gInstallRoot = resolveInstallRoot()
     AssetRoot = gInstallRoot & "/assets"
     locations.AssetRoot = AssetRoot
     SavePath = gInstallRoot & "/save.xml"
     DefaultSavePath = gInstallRoot & "/save_default.xml"
-    sdvLog(("install root: " & gInstallRoot).cstring)
+    setPs3Paths(AssetRoot, SavePath)
+    platformLog(("install root: " & gInstallRoot).cstring)
     textureFailureHook = proc(path, reason: string) =
-      sdvLog(("tex fail: " & path & " " & reason).cstring)
+      platformLog(("tex fail: " & path & " " & reason).cstring)
     fontLogHook = proc(message: string) =
-      sdvLog(("[font] " & message).cstring)
+      platformLog(("[font] " & message).cstring)
     installLocationHooks()
     installHostCallbacks()
     if width > 0 and height > 0:
       gScreenWidth = int(width)
       gScreenHeight = int(height)
-    sdvLog("reading save")
-    sdvPump()
-    sdvLog("save read start")
+    platformLog("reading save")
+    platformPump()
+    platformLog("save read start")
     var saveXml = readTextFile(SavePath)
     if saveXml.len == 0:
       # A packaged build has no writable save until the first launch. Adopt the
@@ -1577,31 +1580,31 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         # Do not write here: the installed app home is not a save location on
         # hardware (writes can fail or block before the first frame). The seed
         # is adopted in memory; saving goes through the regular save action.
-        sdvLog("adopted save_default.xml in memory")
+        platformLog("adopted save_default.xml in memory")
     if saveXml.len == 0:
-      sdvLog("save read end: 0 bytes")
+      platformLog("save read end: 0 bytes")
       gError = "cannot read " & SavePath
       gErrorStage = 1
       return 0
-    sdvLog(("save read end: " & $saveXml.len & " bytes").cstring)
-    sdvPump()
+    platformLog(("save read end: " & $saveXml.len & " bytes").cstring)
+    platformPump()
     gSaveDocument = loadSaveXml(saveXml)
     saveXml = ""            # free the 3.7 MB XML string; the DOM owns the state
-    sdvLog("save parsed")
-    sdvPump()
-    sdvLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
-    sdvLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
+    platformLog("save parsed")
+    platformPump()
+    platformLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
+    platformLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
             " gameId: " & $gSaveDocument.state.uniqueIdForThisGame).cstring)
-    sdvLog(("farm litter loaded: " &
+    platformLog(("farm litter loaded: " &
             $gSaveDocument.state.farm.objects.len).cstring)
-    sdvPump()
+    platformPump()
     gContent = loadContent(AssetRoot & "/data")
-    sdvPump()
+    platformPump()
     gMachineRules = machine_content.loadMachineRuleSet(
       AssetRoot & "/data/machines.json")
-    sdvLog("content parsed")
-    sdvLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
-    sdvLog(("big craftables loaded: " & $gContent.bigCraftables.len).cstring)
+    platformLog("content parsed")
+    platformLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
+    platformLog(("big craftables loaded: " & $gContent.bigCraftables.len).cstring)
     # Wave 2 social core: try loading real dialogue from dialogues.json first;
     # fall back to hand-authored placeholders when the asset dump has not been
     # run yet (or produced an empty table). Either way gDialogues ends up as
@@ -1610,7 +1613,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let loadedDialogues = loadDialogues(AssetRoot & "/data/dialogues.json")
     if loadedDialogues.len > 0:
       gDialogues = loadedDialogues
-      sdvLog(("dialogues loaded: " & $loadedDialogues.len & " NPCs").cstring)
+      platformLog(("dialogues loaded: " & $loadedDialogues.len & " NPCs").cstring)
     else:
       # Hand-authored placeholders so Town still speaks before the dump runs.
       gDialogues["Lewis"] = {
@@ -1627,12 +1630,12 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         "$neutral": "Hello dear. The animals send their regards.",
         "Town_Wed": "If you find a duck wandering loose, bring her home."
       }.toTable
-      sdvLog("dialogues: using built-in placeholders")
+      platformLog("dialogues: using built-in placeholders")
     # Wave 3 weather seam: load the flat rainy payload. Optional like every
     # other dump artifact; an empty table disables the override entirely,
     # matching a missing Characters/Dialogue/rainy XNB in vanilla.
     gRainyLines = loadRainyDialogue(AssetRoot & "/data/rainy.json")
-    sdvLog(("rainy dialogue loaded: " & $gRainyLines.len & " NPCs").cstring)
+    platformLog(("rainy dialogue loaded: " & $gRainyLines.len & " NPCs").cstring)
     # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table.
     # Optional like every other dump artifact; an empty table keeps the
     # anchor-only roll in sim/model.nim's applyWeatherForNewDay so a pre-dump
@@ -1643,7 +1646,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     var condTotal = 0
     for _, lc in gLocationContexts:
       inc condTotal, lc.conditions.len
-    sdvLog(("location contexts loaded: " & $gLocationContexts.len & " contexts, " &
+    platformLog(("location contexts loaded: " & $gLocationContexts.len & " contexts, " &
             $condTotal & " conditions").cstring)
     # Wave 3 festivals + birthdays: the two tables feeding the short-circuits
     # that run BEFORE WeatherConditions in vanilla's daily roll
@@ -1652,16 +1655,16 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # which is why pre-dump installs still get correct early-game skies.
     gFestivals = loadFestivals(AssetRoot & "/data/festivals.json")
     gPassiveFestivals = loadPassiveFestivals(AssetRoot & "/data/passive_festivals.json")
-    sdvLog(("festivals loaded: " & $gFestivals.len & " dates, " &
+    platformLog(("festivals loaded: " & $gFestivals.len & " dates, " &
             $gPassiveFestivals.len & " passives").cstring)
     gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
-    sdvLog("farm map parsed")
+    platformLog("farm map parsed")
     gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
-    sdvLog("house map parsed")
+    platformLog("house map parsed")
     gBusMap = loadMap(AssetRoot & "/maps/BusStop.json")
-    sdvLog("bus stop map parsed")
+    platformLog("bus stop map parsed")
     gTownMap = loadMap(AssetRoot & "/maps/Town.json")
-    sdvLog("town map parsed")
+    platformLog("town map parsed")
     gWarps[locationFarm] = warps.parseWarps(gFarmMap)
     gWarps[locationFarmHouse] = warps.parseWarps(gHouseMap)
     gWarps[locationBusStop] = warps.parseWarps(gBusMap)
@@ -1669,7 +1672,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gClock = newGameClock()
 
     let debugStart = readTextFile(gInstallRoot & "/debug_start.txt").strip
-    sdvLog(("debug start " & debugStart).cstring)
+    platformLog(("debug start " & debugStart).cstring)
     let debugShipping = debugStart == "shipping"
     let debugDoor = debugStart == "door"
     let debugTown = debugStart == "town"
@@ -1787,7 +1790,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.
     gWorld.maxPassOutCost = gLocationContexts.getOrDefault("Default").maxPassOutCost
-    sdvLog("world built")
+    platformLog("world built")
     # Vanilla ApplyWakeUpPosition (BedFurniture.cs): a FarmHouse resume places
     # the farmer on ShiftPositionForBed, not raw lastSleepPoint * 64. Reuse the
     # persisted bed and the same bedside predicate as sleep; a missing bed or
@@ -1810,7 +1813,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let npcLive = npcSpawnCharacters(gNpcHandle,
       AssetRoot & "/data/characters.json",
       ord(gWorld.state.date.season))
-    sdvLog(("npcs spawned: " & $npcLive).cstring)
+    platformLog(("npcs spawned: " & $npcLive).cstring)
     # Host dialogue layer and the clock's NPC handle (created above).
     clockEnv.npcHandle = gNpcHandle
     dialogueEnv.world = gWorld
@@ -1841,7 +1844,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     if debugTownPierre:
       gClock.timeOfDay = 900
     useLocation(gWorld, startLocation, finalX, finalY, initial = true)
-    sdvLog("view built")
+    platformLog("view built")
     if gIntroActive:
       # The intro owns the first frames; load its atlas into the spare slot and
       # upload just that one. A missing dump leaves the white splash only.
@@ -1849,25 +1852,25 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       if bindIntroTexture(gView.bank, IntroSlot, AssetRoot & "/textures/"):
         gIntroBound = true
         uploadTextureSlot(gView.bank, IntroSlot)
-        sdvLog("intro atlas bound")
+        platformLog("intro atlas bound")
     if gView.error.len > 0:
       gError = gView.error
       gErrorStage = 2
       return 0
-    sdvLog("textures uploaded")
+    platformLog("textures uploaded")
     # SpriteFont metrics and atlas pixels. The atlas itself is uploaded to the
     # shared font slot on the first text pass (beginText).
     let fontCount = loadFonts(AssetRoot & "/textures", AssetRoot & "/fonts")
-    sdvLog(("fonts loaded: " & $fontCount).cstring)
+    platformLog(("fonts loaded: " & $fontCount).cstring)
     var texBytes = 0
     var texCount = 0
     for texture in gView.bank:
       if texture.width > 0 and texture.height > 0:
         inc texCount
         texBytes += texture.width * texture.height * 4
-    sdvLog(("textures: " & $texCount & " slots, " &
+    platformLog(("textures: " & $texCount & " slots, " &
             $(texBytes div 1024) & " KiB").cstring)
-    sdvLog("init complete")
+    platformLog("init complete")
     setStatus("Loaded " & locationName(startLocation))
     if debugCraftMenu:
       # RPCS3 smoke affordance: open the crafting page at boot so the recipe
@@ -1877,7 +1880,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       for ready in gCraftReady:
         if ready:
           inc readyCount
-      sdvLog(("craft menu built: " & $gCraftRecipes.len & " recipes, " &
+      platformLog(("craft menu built: " & $gCraftRecipes.len & " recipes, " &
               $readyCount & " craftable").cstring)
     return 1
   except CatchableError as error:
@@ -1933,7 +1936,7 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       inc gIntroClickIdx
     if introDone(gIntro):
       gIntroActive = false
-      sdvLog("intro finished")
+      platformLog("intro finished")
       if gIntroBound:
         # Release the CPU-side atlas; the RSX slot stays allocated but is not
         # referenced by anything after this point.
@@ -1943,20 +1946,20 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       # done and hand it the pad.
       if bindTitleAtlases():
         gTitleBound = true
-        sdvLog("title atlases bound")
+        platformLog("title atlases bound")
       gTitle.openTitle()
       gTitleActive = true
       gTitleMusicSwapped = false
       gTitleShownButtons = 0
       titleAmbient()
-      sdvLog("title screen")
+      platformLog("title screen")
     return
   inc gTickCount
   if gTickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
-    sdvLog(("tick " & $gTickCount).cstring)
+    platformLog(("tick " & $gTickCount).cstring)
   if not gLoggedFirstWorldTick:
     gLoggedFirstWorldTick = true
-    sdvLog("first world tick")
+    platformLog("first world tick")
   if audioModifier != 0:
     gVolumeHudTicks = 180
     return
@@ -1983,10 +1986,10 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     return 0
   if not gLoggedFirstFrame:
     gLoggedFirstFrame = true
-    sdvLog("first frame")
+    platformLog("first frame")
   inc gFrameCount
   if gFrameCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
-    sdvLog(("frame " & $gFrameCount).cstring)
+    platformLog(("frame " & $gFrameCount).cstring)
   if gIntroActive:
     # The splash owns the whole screen until introDone: no world, HUD or modal
     # is drawn underneath it (TitleMenu is a full screen in vanilla, :1974).
@@ -2151,12 +2154,12 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
   cint(count)
 
 proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
-  sdvLog("shutdown requested")
+  platformLog("shutdown requested")
   # Kill switch for gates (same pattern as sdv-noaudio): a file at
   # /dev_hdd0/tmp/sdv-nosave keeps the runtime from overwriting the packaged
   # baseline save with the test session.
   if fileExists("/dev_hdd0/tmp/sdv-nosave"):
-    sdvLog("save skipped by sdv-nosave")
+    platformLog("save skipped by sdv-nosave")
   else:
     saveNow()
   gView = default(FarmView)

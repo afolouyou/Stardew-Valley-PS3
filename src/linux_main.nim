@@ -21,6 +21,7 @@ import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
 import stardew_ps3/host/services
 import stardew_ps3/platform/linux
+import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, model, types, world]
 
 const
@@ -94,12 +95,15 @@ when isMainModule:
     stderr.writeLine "save is unreadable or empty: " & savePath
     quit 1
 
-  # Install the headless platform services before any host module uses them.
+  # Install the shared platform services before any host module uses them,
+  # then point host/services at the same log/pump callbacks.
+  installLinuxPlatformServices(assets, savePath)
   installHostServices(HostServices(
-    log: linuxLog,
-    pump: linuxPump,
+    log: proc(message: string) = platformLog(message),
+    pump: platformPump,
     playSfx: proc(cue: int) = discard,
     textWidth: proc(text: string, scale: int): int = 0))
+  platformPresentHint(60)
 
   if not rhiInit(HostWidth, HostHeight, nil, 0):
     stderr.writeLine "bones_rhi null backend failed to init"
@@ -108,8 +112,9 @@ when isMainModule:
     stderr.writeLine "bones_audio null backend failed to init"
     quit 1
 
-  let content = loadContent(assets / "data")
-  let farmMap = loadMap(assets / "maps" / "Farm.json")
+  let assetRoot = platformAssetRoot()
+  let content = loadContent(assetRoot / "data")
+  let farmMap = loadMap(assetRoot / "maps" / "Farm.json")
   let document = loadSaveXml(originalXml)
   let summary = document.summary()
   let seed = int32(summary.uniqueIDForThisGame and 0x7fff_ffff'u64)
@@ -120,11 +125,12 @@ when isMainModule:
   echo "linux host: save=", savePath
   echo "linux host: frames=", args.frames
 
+  let started = platformMonotonicMillis()
   for _ in 0 ..< args.frames:
-    # No pad in this gate: the empty input still drives the same fixed-step
-    # movement/NPC path, and the clock dispatch ticks machines once per
-    # ten-minute boundary.
-    discard farmWorld.step(PlayerInput())
+    # No pad in this gate: the platform's empty poll still drives the same
+    # fixed-step movement/NPC path, and the clock dispatch ticks machines once
+    # per ten-minute boundary.
+    discard farmWorld.step(platformPollInput())
     discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
 
   document.setGameState(farmWorld.state)
@@ -133,6 +139,7 @@ when isMainModule:
 
   echo "game date: ", seasonTitle(farmWorld.state.date)
   echo "game time: ", clock.timeString(), " (", clock.timeOfDay, ")"
+  echo "loop millis: ", platformMonotonicMillis() - started
 
   ensureParentDir(savePath)
   if not writeAtomic(savePath, written):

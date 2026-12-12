@@ -10,6 +10,8 @@
 ## Host-only: sim modules never import this file.
 
 import std/[monotimes, os]
+import ./services
+import ../sim/types
 
 const AppDirName* = "stardew-ps3"
 
@@ -74,3 +76,14 @@ proc ensureParentDir*(path: string) =
   let parent = parentDir(path)
   if parent.len > 0 and not dirExists(parent):
     createDir(parent)
+
+proc installLinuxPlatformServices*(assetRoot, saveRoot: string) =
+  ## Fill the shared platform interface with the headless Linux behaviour.
+  installPlatformServices(PlatformServices(
+    monotonicMillis: monotonicMillis,
+    log: linuxLog,
+    pump: linuxPump,
+    assetRoot: proc(): string = assetRoot,
+    saveRoot: proc(): string = saveRoot,
+    pollInput: proc(): PlayerInput = PlayerInput(),
+    presentHint: proc(hz: int) = discard))
