@@ -421,6 +421,12 @@ int main(void)
 
   last_time = sysGetSystemTime();
 
+  /* Hardware freeze instrumentation. The console hangs in ways RPCS3 never
+   * reproduces, so keep a low-cost trail in sdv-boot.log: one compact line
+   * every 60 frames (fps + heap top) plus the two pathological cases. */
+  u64 frame_count = 0;
+  u64 fps_start = sysGetSystemTime();
+
   while (!quit) {
     int steps = 0;
     int count;
@@ -522,6 +528,12 @@ int main(void)
       u64 now = sysGetSystemTime();
       elapsed = (double)(now - last_time) / 1000000.0;
       last_time = now;
+      if (elapsed > 1.0) {
+        /* Watchdog: a frozen thread leaves this as the last timestamp. */
+        char stall[64];
+        snprintf(stall, sizeof(stall), "stall %dms", (int)(elapsed * 1000.0));
+        sdv_log(stall);
+      }
     }
     if (elapsed < 0.0)
       elapsed = 0.0;
@@ -555,11 +567,37 @@ int main(void)
       count = MAX_COMMANDS;
     ps3_rsx2d_clear(0x800080);
     ps3_rsx2d_draw(commands, count);
-    if (!ps3_rsx2d_present(framebuffers[current].id)) {
-      fprintf(stderr, "sdv: present failed\n");
-      break;
+    {
+      /* Vblank/flip hypothesis: a slow or stuck present is the freeze. */
+      u64 present_start = sysGetSystemTime();
+      int presented = ps3_rsx2d_present(framebuffers[current].id);
+      u64 present_ms = (sysGetSystemTime() - present_start) / 1000;
+      if (!presented) {
+        fprintf(stderr, "sdv: present failed\n");
+        break;
+      }
+      if (present_ms > 200) {
+        char slow[64];
+        snprintf(slow, sizeof(slow), "present slow %dms", (int)present_ms);
+        sdv_log(slow);
+      }
     }
     current = (current + 1) % MAX_BUFFERS;
+
+    frame_count++;
+    if (frame_count % 60 == 0) {
+      u64 now = sysGetSystemTime();
+      double secs = (double)(now - fps_start) / 1000000.0;
+      int fps10 = secs > 0.0 ? (int)(600.0 / secs + 0.5) : 0;
+      char line[128];
+      /* sbrk(0) is the heap top: if it climbs with the freeze, it is the heap
+       * colliding with the RSX host arena, not presentation. */
+      snprintf(line, sizeof(line), "frame %llu fps %d.%d heap top: %p",
+               (unsigned long long)frame_count, fps10 / 10, fps10 % 10,
+               sbrk(0));
+      sdv_log(line);
+      fps_start = now;
+    }
   }
 
   sdv_audio_shutdown();

@@ -330,7 +330,12 @@ proc saveNow() =
   if gSaveDocument.isNil or gWorld.isNil:
     return
   gSaveDocument.setGameState(gWorld.state)
-  if writeTextFile(SavePath, gSaveDocument.toXml()):
+  # Hardware freeze probe: stamp the write so a suspend that invalidates the
+  # app_home mount shows up as "saveNow start" with no matching end.
+  sdvLog("saveNow start")
+  let saved = writeTextFile(SavePath, gSaveDocument.toXml())
+  sdvLog("saveNow end")
+  if saved:
     setStatus("Saved")
   else:
     setStatus("Save failed")
@@ -1476,6 +1481,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gScreenHeight = int(height)
     sdvLog("reading save")
     sdvPump()
+    sdvLog("save read start")
     var saveXml = readTextFile(SavePath)
     if saveXml.len == 0:
       # A packaged build has no writable save until the first launch. Adopt the
@@ -1489,9 +1495,11 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         # is adopted in memory; saving goes through the regular save action.
         sdvLog("adopted save_default.xml in memory")
     if saveXml.len == 0:
+      sdvLog("save read end: 0 bytes")
       gError = "cannot read " & SavePath
       gErrorStage = 1
       return 0
+    sdvLog(("save read end: " & $saveXml.len & " bytes").cstring)
     sdvPump()
     gSaveDocument = loadSaveXml(saveXml)
     saveXml = ""            # free the 3.7 MB XML string; the DOM owns the state
