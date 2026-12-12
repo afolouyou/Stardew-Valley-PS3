@@ -1,72 +1,95 @@
-## Drawing for the title screen slice: the loaded world dimmed behind the
-## Stardew Valley sign and a three-row menu.
+## Drawing for the vanilla title screen: painted valley backdrop, the wooden
+## sign and the four TitleButtons cells.
 ##
-## Emission only. The host keeps the world, the selection and the resolved
-## labels; this module turns one flat `TitleView` into rsx2d commands and never
-## touches globals, the simulation or the platform shim.
+## Emission only. The host owns the selection and binds the three atlases; this
+## module turns one flat `TitleView` into rsx2d commands and never touches
+## globals, the simulation or the platform shim.
 ##
-## Anchors:
-##   * the sign is LooseSprites/logo, drawn centred in the upper third at the
-##     vanilla logo scale. TitleMenu uses `pixelZoom` 3 (:58) but shrinks it to
-##     2 whenever the viewport is 850 px or shorter (ShouldShrinkLogo,
-##     TitleMenu.cs:1266-1269), which is the 720p case this port targets; the
-##     draw itself is at :1912.
-##   * vanilla's title buttons are sprite buttons from Minigames/TitleButtons.
-##     This slice keeps the same vertical menu idea with text rows until that
-##     sheet is staged; labels arrive already localised from the host.
-##   * the footer is the shared pad catalog (ui/ux_hints), never a literal.
+## Anchors (TitleMenu.cs, 720p):
+##   * background draw order at :1833-1859: sky fill (64,136,248), the Cursors
+##     gradient strip (703,1912,1,264) stretched over the viewport, the hill
+##     band (0,1453,638,195), Clouds big (0,0,512,337) and small
+##     (152,447,123,55)/(0,471,149,66)/(410,467,63,37) cells, two ground
+##     layers (0,886,639,148)/(0,737,639,148), the left tree (0,554,165,142)
+##     and the right bush (390,543,122,153).
+##   * sign: titleButtonsTexture (0,0,400,187), scale 2 below 850 px
+##     (ShouldShrinkLogo, :1266-1269) drawn at :1911; 480p shrinks to 1.
+##   * buttons: TitleButtons cells (0/74/148/222,187,74,58), scale 3, row at
+##     height-198, centred with a 246 px pitch (:471-500); the hovered cell is
+##     the y=245 row plus the 0.25 scale bump (:1784-1794).
+##   * the footer hint comes from the shared pad catalog (ui/ux_hints).
+##
+## Background layers use the fixed title-screen camera (no viewport motion):
+## the cloud speeds (-0.1/-0.3 px per update with wrap) and the parallax are
+## left for the host loop, which can add a phase field later. Positions here
+## are deterministic first-frame values.
 
 import ../platform/ps3_api
 import ../ui/ux_hints
 import ./uv
 
 type
-  TitleIconTex* = object
-    ## Bound logo atlas. width == 0 means the slot is not bound; the sign is
-    ## skipped and only the dimmed world and menu remain.
+  TitleAtlas* = object
+    ## One bound SDVTEX1 atlas. width == 0 means the slot is not bound and the
+    ## layers that sample it are skipped.
     slot*, width*, height*: int
 
   TitleView* = object
     screenWidth*, screenHeight*: int
-    selected*: int              ## index into items (host clamps)
-    items*: seq[string]         ## resolved labels, e.g. "Continue", "Options", "Quit"
-    logo*: TitleIconTex
+    selected*: int              ## 0..3, host-clamped; outside the row = none
+    titleButtons*: TitleAtlas   ## Minigames/TitleButtons (sign + 4 buttons)
+    clouds*: TitleAtlas         ## Minigames/Clouds (clouds, tree, bush)
+    cursors*: TitleAtlas        ## LooseSprites/Cursors (hills, band, ground)
 
 const
-  TitleLogoWidth* = 400       ## LooseSprites/logo source width
-  TitleLogoHeight* = 220      ## LooseSprites/logo source height
-  TitleZoom* = 3              ## TitleMenu.pixelZoom (:58)
-  TitleShrinkHeight* = 850    ## ShouldShrinkLogo threshold (TitleMenu.cs:1266)
-  DimAlpha* = 0xA0'u32        ## full-screen darkening over the loaded world
-  SelectedPanel* = 0x60C8A060'u32
-  SelectedColor* = 0xFFFFF0A0'u32
-  ItemColor* = 0xFFFFFFFF'u32
-  TextShadow* = 0xC0000000'u32
-  HintColor* = 0xFFC0C0C0'u32
+  TitleButtonCount* = 4
+  TitleButtonLabels* = ["New", "Load", "Co-op", "Exit"]
+  TitleButtonCellW* = 74
+  TitleButtonCellH* = 58
+  TitleButtonZoom* = 3          ## pixelZoom (TitleMenu.cs:58)
+  TitleButtonRowY* = 187        ## normal source row (:478-500)
+  TitleButtonHoverY* = 245      ## hover source row (:1788)
+  TitleButtonPitch* = 246       ## (74 + 8) * 3 (:484)
+  TitleButtonRowHeight* = 198   ## 58 * 3 + 8 * 3 (:478)
 
-## Footer hint resolved once from the catalog so drawing allocates nothing.
-let TitleHint = hintText([hintChoose, hintConfirm])
+  LogoCellW* = 400
+  LogoCellH* = 187
+  LogoTopY* = 66                ## 720p sign top after the swipe (:1911)
+
+  SkyRgb* = 0x4088F8'u32        ## new Color(64, 136, 248) (:1833)
+  HintColor* = 0xFFC0C0C0'u32
+  TextShadow* = 0xC0000000'u32
 
 proc titleLogoScale*(screenHeight: int): int =
-  ## TitleMenu.ShouldShrinkLogo (TitleMenu.cs:1266-1269): 2 at 850 px or less,
-  ## otherwise the full pixelZoom 3. At 1280x720 this yields an 800x440 sign
-  ## that fits above the menu; 3 would be 660 px tall and run off the top.
-  if screenHeight <= TitleShrinkHeight: 2 else: TitleZoom
+  ## Sign scale: vanilla shrinks to 2 at 850 px or less and uses pixelZoom 3
+  ## above (:1266-1269); the 480p lane steps down to 1 so the sign still fits
+  ## above the button row.
+  if screenHeight <= 480: 1
+  elif screenHeight <= 850: 2
+  else: 3
 
-proc emitLogoSprite(commands: ptr Rsx2dCmd, index: var cint,
-                    maxCommands: cint, logo: TitleIconTex,
-                    dstX, dstY, dstW, dstH: int) =
-  ## One textured quad for the full 400x220 logo source, using the same
-  ## texel-centre UV mapping as the scene so point sampling cannot bleed the
-  ## atlas edge.
-  if index >= maxCommands or logo.slot < 0 or logo.width <= 0 or logo.height <= 0:
+proc titleHint*(): string =
+  ## Footer wording from the catalog, resolved once.
+  hintText([hintChoose, hintConfirm])
+
+let TitleHint = titleHint()
+
+proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+                atlas: TitleAtlas,
+                srcX, srcY, srcW, srcH: int,
+                dstX, dstY, dstW, dstH: int) =
+  ## One alpha-cutout atlas sprite with texel-centre UVs. Out-of-range slots,
+  ## empty rects and a full buffer are silent no-ops, so missing art degrades to
+  ## the fill layers.
+  if index >= maxCommands or atlas.slot < 0 or atlas.width <= 0 or
+     atlas.height <= 0 or srcW <= 0 or srcH <= 0 or dstW <= 0 or dstH <= 0:
     return
-  let mapped = spriteUv(0, 0, TitleLogoWidth, TitleLogoHeight,
-                        logo.width, logo.height, Rsx2dUvScale)
+  let mapped = spriteUv(srcX, srcY, srcW, srcH,
+                        atlas.width, atlas.height, Rsx2dUvScale)
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var command = table[int(index)]
   command.kind = Rsx2dTexturedQuadAlpha or
-    (uint32(logo.slot + 1) shl Rsx2dTextureSlotShift)
+    (uint32(atlas.slot + 1) shl Rsx2dTextureSlotShift)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -79,58 +102,118 @@ proc emitLogoSprite(commands: ptr Rsx2dCmd, index: var cint,
   table[int(index)] = command
   inc index
 
+proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+                  view: TitleView): cint =
+  ## Sky, parallax bands, ground and the two foreground plants, in vanilla's
+  ## submission order so the later layers cover the earlier ones.
+  const Zoom = 3
+  result = count
+  result = uiFill(commands, result, maxCommands, 0, 0,
+                  cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
+
+  # Stretched 1x264 gradient: vanilla covers the viewport from -300*zoom with
+  # a 1260 px tall rectangle at 720p (:1834).
+  let hillsY = -300 * Zoom
+  let hillsH = 300 * Zoom + view.screenHeight - 120 * Zoom
+  emitSprite(commands, result, maxCommands, view.cursors,
+             703, 1912, 1, 264, 0, hillsY, view.screenWidth, hillsH)
+
+  # Distant hill band, tiled at its 4x width (:1837-1840 uses a 638 px step).
+  let bandW = 638 * Zoom
+  let bandH = 195 * Zoom
+  let bandY = view.screenHeight - 780
+  var bandX = 0
+  while bandX < view.screenWidth:
+    emitSprite(commands, result, maxCommands, view.cursors,
+               0, 1453, 638, 195, bandX, bandY, bandW, bandH)
+    bandX += bandW
+
+  # One big cloud at the vanilla anchor (:1842-1845).
+  emitSprite(commands, result, maxCommands, view.clouds,
+             0, 0, 512, 337,
+             view.screenWidth * 3 div 4, view.screenHeight - 250 * Zoom,
+             512 * Zoom, 337 * Zoom)
+
+  # Upper ground layer (:1846-1847), two tiles because the art is 639 px wide.
+  let groundY = view.screenHeight - 158 * Zoom
+  emitSprite(commands, result, maxCommands, view.cursors,
+             0, 886, 639, 148, -30 * Zoom, groundY, 639 * Zoom, 148 * Zoom)
+  emitSprite(commands, result, maxCommands, view.cursors,
+             0, 886, 640, 148, -30 * Zoom + 639 * Zoom, groundY,
+             640 * Zoom, 148 * Zoom)
+
+  # Deterministic first-frame small clouds (three cells cycling by index);
+  # vanilla moves these at -0.1/-0.3 px per update (:1848-1851).
+  for i in 0 ..< 3:
+    let src =
+      case i mod 3
+      of 0: (152, 447, 123, 55)
+      of 1: (0, 471, 149, 66)
+      else: (410, 467, 63, 37)
+    emitSprite(commands, result, maxCommands, view.clouds,
+               src[0], src[1], src[2], src[3],
+               140 + i * 360, 30 + i * 46,
+               src[2] * Zoom, src[3] * Zoom)
+
+  # Lower ground layer (:1852-1853).
+  let lowerY = view.screenHeight - 148 * Zoom
+  emitSprite(commands, result, maxCommands, view.cursors,
+             0, 737, 639, 148, -30 * Zoom, lowerY, 639 * Zoom, 148 * Zoom)
+  emitSprite(commands, result, maxCommands, view.cursors,
+             0, 737, 640, 148, -30 * Zoom + 639 * Zoom, lowerY,
+             640 * Zoom, 148 * Zoom)
+
+  # Foreground tree and bush (:1858-1859).
+  emitSprite(commands, result, maxCommands, view.clouds,
+             0, 554, 165, 142, 0, view.screenHeight - 142 * Zoom,
+             165 * Zoom, 142 * Zoom)
+  emitSprite(commands, result, maxCommands, view.clouds,
+             390, 543, 122, 153,
+             view.screenWidth - 122 * Zoom, view.screenHeight - 153 * Zoom,
+             122 * Zoom, 153 * Zoom)
+
 proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                 view: TitleView): cint =
-  ## Darken the loaded world, draw the sign and the text menu, then the footer
-  ## hint. Commands are appended in that order; the caller draws the world
-  ## first, so the world remains the backdrop.
+  ## Backdrop, sign and buttons. The caller draws the title after the splash
+  ## and before the world, so the world is not visible here.
   result = count
   if view.screenWidth <= 0 or view.screenHeight <= 0 or commands.isNil:
     return
 
-  # Dim the world so text stays legible over any farm/season.
-  result = uiBlend(commands, result, maxCommands, 0, 0,
-                   cint(view.screenWidth), cint(view.screenHeight),
-                   DimAlpha shl 24)
+  result = drawBackdrop(commands, result, maxCommands, view)
 
-  # Sign: centred horizontally, centred in the upper third vertically.
+  # Wooden sign, centred: x = width/2 - 200*scale, top 66 at 720p (:1911).
   let scale = titleLogoScale(view.screenHeight)
-  let logoW = TitleLogoWidth * scale
-  let logoH = TitleLogoHeight * scale
+  let logoW = LogoCellW * scale
+  let logoH = LogoCellH * scale
   let logoX = (view.screenWidth - logoW) div 2
-  let logoY = view.screenHeight div 3 - logoH div 2
-  emitLogoSprite(commands, result, maxCommands, view.logo,
-                 logoX, logoY, logoW, logoH)
+  let logoY = LogoTopY * view.screenHeight div 720
+  emitSprite(commands, result, maxCommands, view.titleButtons,
+             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH)
 
-  # Menu rows below the sign. Row height and text scale are fixed so the
-  # 720p and 1080p layouts share one geometry; only the vertical origin moves.
-  let itemScale = 2
-  let rowHeight = 44
-  let itemsTop = max(logoY + logoH + 24, view.screenHeight div 2 + 16)
-  let selected = view.selected
-  var rowY = itemsTop
-  for i in 0 ..< view.items.len:
-    let label = view.items[i]
-    let textW = int(uiTextWidth(label.cstring, cint(itemScale)))
-    let textX = (view.screenWidth - textW) div 2
-    if i == selected:
-      result = uiBlend(commands, result, maxCommands,
-                       cint(textX - 16), cint(rowY - 4),
-                       cint(textW + 32), cint(rowHeight - 4), SelectedPanel)
-    result = uiText(commands, result, maxCommands,
-                    cint(textX + 2), cint(rowY + 2), label.cstring,
-                    cint(itemScale), TextShadow)
-    result = uiText(commands, result, maxCommands,
-                    cint(textX), cint(rowY), label.cstring,
-                    cint(itemScale),
-                    (if i == selected: SelectedColor else: ItemColor))
-    rowY += rowHeight
+  # Button row: 4 cells at 246 px pitch, y = height - 198 (:471-500).
+  let buttonY = view.screenHeight - TitleButtonRowHeight
+  let rowX = view.screenWidth div 2 - (TitleButtonCount * TitleButtonCellW *
+                                        TitleButtonZoom + 24 * TitleButtonZoom) div 2
+  for i in 0 ..< TitleButtonCount:
+    let srcY = if i == view.selected: TitleButtonHoverY else: TitleButtonRowY
+    let srcX = i * TitleButtonCellW
+    let dstX = rowX + i * TitleButtonPitch
+    let selected = i == view.selected
+    # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794).
+    let dstW = if selected: TitleButtonCellW * 13 div 4
+               else: TitleButtonCellW * TitleButtonZoom
+    let dstH = if selected: TitleButtonCellH * 13 div 4
+               else: TitleButtonCellH * TitleButtonZoom
+    emitSprite(commands, result, maxCommands, view.titleButtons,
+               srcX, srcY, TitleButtonCellW, TitleButtonCellH,
+               dstX, buttonY, dstW, dstH)
 
-  # Footer: the shared catalog renders "D-pad select   Cross confirm".
+  # Footer hint above the button row (vanilla has no footer; the port does).
   let hint = TitleHint
   let hintW = int(uiTextWidth(hint.cstring, cint(2)))
   let hintX = (view.screenWidth - hintW) div 2
-  let hintY = view.screenHeight - 40
+  let hintY = buttonY - 34
   result = uiText(commands, result, maxCommands, cint(hintX + 1),
                   cint(hintY + 1), hint.cstring, cint(2), TextShadow)
   result = uiText(commands, result, maxCommands, cint(hintX), cint(hintY),
