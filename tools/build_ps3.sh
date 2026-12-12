@@ -109,16 +109,17 @@ if [[ -z "${PS3DEV:-}" ]]; then
     fi
   done
 fi
-# The CFLAGS/link steps below use $PS3DK. A stock PSL1GHT tree only sets
-# PS3DEV (the staged lane exports both), so default PS3DK to PS3DEV: with
-# `set -u` the old code died on "PS3DK: unbound variable".
-PS3DK="${PS3DK:-$PS3DEV}"
 if [[ -z "${PS3DEV:-}" ]]; then
   echo "build_ps3: no PS3 toolchain found; export PS3DEV. Tried:" >&2
   echo "  $ROOT/../sources/ps3dev" >&2
   echo "  $ROOT/../../sources/ps3dev" >&2
   exit 1
 fi
+# The CFLAGS/link steps below use $PS3DK. A stock PSL1GHT tree only sets
+# PS3DEV (the staged lane exports both), so default PS3DK to PS3DEV: with
+# `set -u` the old code died on "PS3DK: unbound variable". This runs after
+# the toolchain guard so a missing PS3DEV still reports the friendly error.
+PS3DK="${PS3DK:-$PS3DEV}"
 
 if [[ -z "$BONES_RHI_ROOT" || ! -f "$BONES_RHI_ROOT/bindings/rhi.h" ]]; then
   echo "build_ps3: bones_rhi not found; set BONES_RHI_ROOT. Tried:" >&2
