@@ -6421,3 +6421,78 @@ suite "title screen":
     check stale.selectedItem == tiOptions
     stale.moveTitleCursor(1)
     check stale.cursor == 2
+import stardew_ps3/ui/title
+
+suite "title screen":
+  test "starts closed with the cursor on Load":
+    let state = initTitle()
+    check not state.open
+    check state.cursor == ord(tiLoad)
+    check state.selectedItem == tiLoad
+    check state.activate == taNone
+    var closed = state
+    closed.moveTitleCursor(1)
+    check closed.cursor == ord(tiLoad) # movement is ignored while closed
+
+  test "order and labels match the vanilla four rows":
+    check TitleItemCount == 4
+    check TitleItems == [tiNew, tiLoad, tiCoop, tiExit]
+    check TitleLabels[tiNew] == "New"
+    check TitleLabels[tiLoad] == "Load"
+    check TitleLabels[tiCoop] == "Co-op"
+    check TitleLabels[tiExit] == "Exit"
+
+  test "opening resets the highlight to Load":
+    var state = TitleState(open: false, cursor: 0)
+    state.openTitle()
+    check state.open
+    check state.cursor == ord(tiLoad)
+    check state.selectedItem == tiLoad
+
+  test "navigation clamps at both ends":
+    var state = initTitle()
+    state.openTitle()
+    state.moveTitleCursor(-1)
+    check state.selectedItem == tiNew
+    state.moveTitleCursor(-1) # already first: stays
+    check state.selectedItem == tiNew
+    state.moveTitleCursor(3)
+    check state.selectedItem == tiExit
+    state.moveTitleCursor(1)  # already last: stays
+    check state.selectedItem == tiExit
+    state.moveTitleCursor(-2)
+    check state.selectedItem == tiLoad
+
+  test "activation maps every row to its action":
+    var state = initTitle()
+    state.openTitle()
+    state.moveTitleCursor(-1)
+    check state.activate == taNew
+    state.moveTitleCursor(1)
+    check state.activate == taLoad
+    state.moveTitleCursor(1)
+    check state.activate == taCoop
+    state.moveTitleCursor(1)
+    check state.activate == taExit
+
+  test "closing hides the menu and resets the highlight":
+    var state = initTitle()
+    state.openTitle()
+    state.moveTitleCursor(2)
+    check state.activate == taExit
+    state.closeTitle()
+    check not state.open
+    check state.cursor == ord(tiLoad)
+    check state.activate == taNone
+
+  test "an out-of-range cursor clamps instead of crashing":
+    check clampedCursor(-1) == 0
+    check clampedCursor(TitleItemCount) == TitleItemCount - 1
+    check clampedCursor(99) == TitleItemCount - 1
+    var stale = TitleState(open: true, cursor: 99)
+    check stale.selectedItem == tiExit
+    stale.moveTitleCursor(1) # 99+1 still clamps to the last row
+    check stale.cursor == TitleItemCount - 1
+    var last = TitleState(open: true, cursor: TitleItemCount - 1)
+    last.moveTitleCursor(-1)
+    check last.selectedItem == tiCoop
