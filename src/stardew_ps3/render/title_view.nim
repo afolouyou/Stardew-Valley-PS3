@@ -102,7 +102,7 @@ proc titleHint*(): string =
 
 let TitleHint = titleHint()
 
-proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 atlas: TitleAtlas,
                 srcX, srcY, srcW, srcH: int,
                 dstX, dstY, dstW, dstH: int) =
@@ -113,11 +113,11 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
      atlas.height <= 0 or srcW <= 0 or srcH <= 0 or dstW <= 0 or dstH <= 0:
     return
   let mapped = spriteUv(srcX, srcY, srcW, srcH,
-                        atlas.width, atlas.height, Rsx2dUvScale)
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+                        atlas.width, atlas.height, RhiUvScale)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = Rsx2dTexturedQuadAlpha or
-    (uint32(atlas.slot + 1) shl Rsx2dTextureSlotShift)
+  command.kind = RhiTexturedQuadAlpha or
+    (uint32(atlas.slot + 1) shl RhiTextureSlotShift)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -162,7 +162,7 @@ proc smallCloudX(screenWidth, index: int): int =
   of 14: screenWidth * 3 div 4 + 170 * Zoom
   else: screenWidth div 4 + 220 * Zoom
 
-proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawBackdrop(commands: ptr RhiCmd, count, maxCommands: cint,
                   view: TitleView): cint =
   ## Sky and the parallax layers, in vanilla submission order.
   const Zoom = 3
@@ -238,7 +238,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
              390, 543, 122, 153, 914, px(261.0 - 2.0 * vy),
              122 * Zoom, 153 * Zoom)
 
-proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
                 view: TitleView): cint =
   ## Backdrop, sign and buttons. The caller draws the title after the splash.
   result = count

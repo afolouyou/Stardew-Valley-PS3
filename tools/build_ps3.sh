@@ -12,10 +12,9 @@
 # platform/ps3/main.c; release builds leave them at zero so normal play cannot
 # skip the day or teleport between maps. Start always quits in both profiles.
 #
-# RSX2D_ROOT can override the default ../ps3libs/ps3_rsx2d checkout.
-# RSX2D_BUILD selects the CMake build directory holding libps3_rsx2d.a
-# (default: $RSX2D_ROOT/build). Use a separate directory when testing a
-# different toolchain so the working library is not overwritten.
+# BONES_RHI_ROOT points at the bones_rhi checkout (bindings/rhi.h plus
+# src/rsx/core.c and ui.c). The backend is compiled into this build; there is
+# no external archive to pre-build.
 # MINIAUDIO_PS3_ROOT and MINIAUDIO_DIR select the audio backend and upstream
 # miniaudio checkout.  SDV_AUDIO_DIR (or DIR/audio) stages local-only WAVs.
 
@@ -49,8 +48,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-RSX2D_ROOT=${RSX2D_ROOT:-"$ROOT/../ps3libs/ps3_rsx2d"}
-RSX2D_BUILD=${RSX2D_BUILD:-}
+BONES_RHI_ROOT=${BONES_RHI_ROOT:-}
+if [[ -z "$BONES_RHI_ROOT" ]]; then
+  for candidate in "$ROOT/../bones_rhi" "$ROOT/../../sources/bones_rhi"; do
+    if [[ -f "$candidate/bindings/rhi.h" ]]; then
+      BONES_RHI_ROOT="$candidate"
+      break
+    fi
+  done
+fi
 MINIAUDIO_PS3_ROOT=${MINIAUDIO_PS3_ROOT:-"$ROOT/../ps3libs/miniaudio-ps3"}
 # The miniaudio source checkout sits beside this repository in some working
 # copies (projects/<repo> + projects/sources) and two levels up in others
@@ -101,8 +107,10 @@ if [[ -z "${PS3DEV:-}" ]]; then
   exit 1
 fi
 
-if [[ ! -f "$RSX2D_ROOT/env.sh" ]]; then
-  echo "build_ps3: ps3_rsx2d not found at $RSX2D_ROOT" >&2
+if [[ -z "$BONES_RHI_ROOT" || ! -f "$BONES_RHI_ROOT/bindings/rhi.h" ]]; then
+  echo "build_ps3: bones_rhi not found; set BONES_RHI_ROOT. Tried:" >&2
+  echo "  $ROOT/../bones_rhi" >&2
+  echo "  $ROOT/../../sources/bones_rhi" >&2
   exit 1
 fi
 if [[ ! -f "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" ]]; then
@@ -113,14 +121,6 @@ if [[ ! -f "$MINIAUDIO_DIR/miniaudio.h" ]]; then
   echo "build_ps3: miniaudio not found at $MINIAUDIO_DIR" >&2
   exit 1
 fi
-
-# env.sh expects to be sourced from the rsx2d repository root.
-pushd "$RSX2D_ROOT" >/dev/null
-set +u
-# shellcheck disable=SC1091
-. ./env.sh >/dev/null
-set -u
-popd >/dev/null
 
 CC="$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
 STRIP="$PS3DEV/ppu/bin/powerpc64-ps3-elf-strip"
@@ -149,25 +149,6 @@ case "$POINTER_SIZE" in
     ;;
 esac
 
-if [[ -z "$RSX2D_BUILD" ]]; then
-  if [[ "$POINTER_SIZE" == 8 ]]; then
-    RSX2D_BUILD="$RSX2D_ROOT/build-ppc64"
-  else
-    RSX2D_BUILD="$RSX2D_ROOT/build"
-  fi
-fi
-
-RSX2D_LIB="$RSX2D_BUILD/lib/libps3_rsx2d.a"
-if [[ ! -f "$RSX2D_LIB" ]]; then
-  echo "build_ps3: ps3_rsx2d library not found at $RSX2D_LIB" >&2
-  echo "build_ps3: configure and build it for this toolchain:" >&2
-  echo "  cmake -S \"$RSX2D_ROOT\" -B \"$RSX2D_BUILD\" -G Ninja \\" >&2
-  echo "    -DCMAKE_TOOLCHAIN_FILE=\"$RSX2D_ROOT/cmake/ps3-rsx2d-toolchain.cmake\" \\" >&2
-  echo "    -DPS3DEV=\"$PS3DEV\"" >&2
-  echo "  cmake --build \"$RSX2D_BUILD\" --target rsx2d" >&2
-  exit 1
-fi
-
 rm -rf "$NIMCACHE" "$OBJ"
 mkdir -p "$NIMCACHE" "$OBJ" "$RUN"
 
@@ -188,7 +169,8 @@ CFLAGS=(
   -I"$PS3DK/ppu/include"
   -I"$NIM_LIB"
   -I"$ROOT/src"
-  -I"$RSX2D_ROOT/lib/include"
+  -I"$BONES_RHI_ROOT/bindings"
+  -I"$BONES_RHI_ROOT/src/rsx"
 )
 if [[ "$DEBUG" == 1 ]]; then
   CFLAGS+=(-DSDV_DEBUG)
@@ -201,6 +183,10 @@ for source in "$NIMCACHE"/*.c; do
 done
 
 "$CC" "${CFLAGS[@]}" -c "$ROOT/platform/ps3/main.c" -o "$OBJ/main.o"
+"$CC" "${CFLAGS[@]}" -c "$BONES_RHI_ROOT/src/rsx/core.c" \
+  -o "$OBJ/bones_rhi_core.o"
+"$CC" "${CFLAGS[@]}" -c "$BONES_RHI_ROOT/src/rsx/ui.c" \
+  -o "$OBJ/bones_rhi_ui.o"
 
 # miniaudio's single implementation TU is large and slow to compile, so keep
 # its objects across rebuilds. Changing any audio source (or miniaudio.h)
@@ -262,7 +248,6 @@ fi
 echo "build_ps3: linking"
 "$CC" -mcpu=cell -mhard-float -Wl,--gc-sections -o "$BUILD/sdv.elf" \
   "$OBJ"/*.o "$AUDIO_OBJ"/*.o -L"$PS3DK/ppu/lib" \
-  "$RSX2D_LIB" \
   -laudio -lio -lrt -llv2 -lm -lgcm_sys -lrsx -lsysutil -lpthread
 
 echo "build_ps3: packaging"

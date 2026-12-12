@@ -56,7 +56,7 @@ const
   PriceColor* = 0xFF2A6A2A'u32
   SoldOutColor* = 0xFF8A2A1A'u32
 
-proc emitIcon(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+proc emitIcon(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
               icon: MenuIcon, dstX, dstY, dstW, dstH: int) =
   ## One textured quad with texel-centre UVs, matching ps3_main.emitQuad.
   ## Advances `index` only when a command was actually written.
@@ -65,13 +65,13 @@ proc emitIcon(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   if icon.texW <= 0 or icon.texH <= 0 or icon.slot < 0:
     return
   let mapped = spriteUv(icon.srcX, icon.srcY, icon.srcW, icon.srcH,
-                        icon.texW, icon.texH, Rsx2dUvScale)
+                        icon.texW, icon.texH, RhiUvScale)
   if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
     return
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = Rsx2dTexturedQuadAlpha or
-    (uint32(icon.slot + 1) shl Rsx2dTextureSlotShift)
+  command.kind = RhiTexturedQuadAlpha or
+    (uint32(icon.slot + 1) shl RhiTextureSlotShift)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -94,7 +94,7 @@ proc scaledRect(r: layout.Rect, scale: float32): layout.Rect =
   let h = int(float32(r.h) * scale)
   layout.Rect(x: r.x - (w - r.w) div 2, y: r.y - (h - r.h) div 2, w: w, h: h)
 
-proc drawShopPage*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: ShopPageView): cint =
   ## Emits the whole page and returns the new command count. The caller keeps
   ## the backdrop; this only owns the menu rect and its contents.

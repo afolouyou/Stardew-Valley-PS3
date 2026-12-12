@@ -61,7 +61,7 @@ proc gameMenuTabShort(tab: GameMenuTab): string =
   of gmOptions: "Opt"
   of gmExit: "Exit"
 
-proc emitMenuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+proc emitMenuSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                     textures: MenuIconTex,
                     dstX, dstY, dstW, dstH: int,
                     srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
@@ -72,13 +72,13 @@ proc emitMenuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   if textures.slot < 0 or textures.width <= 0 or textures.height <= 0:
     return
   let mapped = spriteUv(srcX, srcY, srcW, srcH,
-                        textures.width, textures.height, Rsx2dUvScale)
+                        textures.width, textures.height, RhiUvScale)
   if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
     return
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = Rsx2dTexturedQuadAlpha or
-    (uint32(textures.slot + 1) shl Rsx2dTextureSlotShift)
+  command.kind = RhiTexturedQuadAlpha or
+    (uint32(textures.slot + 1) shl RhiTextureSlotShift)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -91,7 +91,7 @@ proc emitMenuSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   table[int(index)] = command
   inc index
 
-proc menuLabel(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
+proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                x, y: int, text: string, scale: int, argb: uint32) =
   if index >= maxCommands:
     return
@@ -110,7 +110,7 @@ proc menuItemSource(item: ItemStack): Option[IconRect] =
   else:
     none(IconRect)
 
-proc drawGameMenu*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: GameMenuView): cint =
   ## GameMenu shell: 880x680 cream panel, ten vanilla tabs and the live
   ## inventory page. Vanilla draws fadeToBlackRect over the viewport at 0.4

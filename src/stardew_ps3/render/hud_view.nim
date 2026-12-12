@@ -36,16 +36,16 @@ type
   HudClockCache* = object
     ## DayTimeMoneyBox command cache. Rebuilt only when a key changes and
     ## replayed verbatim otherwise, exactly like the old ps3_main globals.
-    commands*: seq[Rsx2dCmd]
+    commands*: seq[RhiCmd]
     length*: int
     valid*: bool
     keyTime*, keyDay*, keyMoney*, keySeason*: int
     keyRaining*, keyPassing*: bool
 
-proc emitSceneQuad*(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
+proc emitSceneQuad*(commands: ptr RhiCmd, index: int, quad: SceneQuad) =
   ## Encode one scene quad as an rsx2d command. Shared by the world pass, the
   ## GameMenu sprites and the HUD; the encoding is unchanged from ps3_main.
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[index]
   command.x = int32(quad.dstX)
   command.y = int32(quad.dstY)
@@ -53,32 +53,32 @@ proc emitSceneQuad*(commands: ptr Rsx2dCmd, index: int, quad: SceneQuad) =
   command.h = int32(quad.dstH)
   command.u0 = 0
   command.v0 = 0
-  command.u1 = int32(Rsx2dUvScale)
-  command.v1 = int32(Rsx2dUvScale)
+  command.u1 = int32(RhiUvScale)
+  command.v1 = int32(RhiUvScale)
   case quad.kind
   of quadFill:
-    command.kind = Rsx2dFillRect
+    command.kind = RhiFillRect
     command.color = quad.color and 0x00FFFFFF'u32
   of quadBlend:
-    command.kind = Rsx2dBlendRect
+    command.kind = RhiBlendRect
     command.color = quad.color
   of quadSprite:
-    command.kind = Rsx2dTexturedQuadAlpha or
-      (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
+    command.kind = RhiTexturedQuadAlpha or
+      (uint32(quad.slot + 1) shl RhiTextureSlotShift)
     command.color = (uint32(quad.alpha) shl 24) or
       (quad.color and 0x00FFFFFF'u32)
     # Point sampling must not touch the neighbouring atlas cell. render/uv maps
     # both ends to texel centers, instead of the old lower bound that truncated
     # below the cell and picked the previous row/column at the first pixel.
     let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
-                          quad.texW, quad.texH, Rsx2dUvScale, quad.flipX)
+                          quad.texW, quad.texH, RhiUvScale, quad.flipX)
     command.u0 = mapped.u0
     command.v0 = mapped.v0
     command.u1 = mapped.u1
     command.v1 = mapped.v1
   table[index] = command
 
-proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
+proc emitCursorSprite(commands: ptr RhiCmd, index: var cint,
                        maxCommands: cint, slot, texW, texH: int,
                        dstX, dstY: int, src: SrcRect,
                        color: uint32, alpha: uint8) =
@@ -95,7 +95,7 @@ proc emitCursorSprite(commands: ptr Rsx2dCmd, index: var cint,
     texW: texW, texH: texH, color: color, alpha: alpha))
   inc index
 
-proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint,
+proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
                   state: HudViewState): cint =
   ## Build the static clock/money command list starting at index 0. Both the
   ## per-frame cache and its rebuild feed this. Mirrors DayTimeMoneyBox.cs
@@ -160,7 +160,7 @@ proc emitClockHud(commands: ptr Rsx2dCmd, maxCommands: cint,
                      texH, clockX + 68 + digit.xOffset, clockY + 196,
                      moneyDigitSrc(digit.digit), 0x800000'u32, 255)
 
-proc emitStaminaBar(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
                     state: HudViewState): cint =
   ## Horizontal adaptation of Game1.drawHUD's stamina bar (Game1.cs:14497-14531)
   ## with the single-player red-to-green colour (Utility.cs:5113-5116) and the
@@ -210,7 +210,7 @@ proc emitStaminaBar(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     result = uiText(commands, result, maxCommands, cint(labelX),
                     cint(labelY), label.cstring, cint(1), 0xFFFF6060'u32)
 
-proc emitMachinePrompt(commands: ptr Rsx2dCmd, count,
+proc emitMachinePrompt(commands: ptr RhiCmd, count,
                        maxCommands: cint, state: HudViewState): cint =
   ## Contextual machine line from the pure ux_machine flow. Drawn above the
   ## transient notice and the stamina bar; a confirmation/refusal uses the same
@@ -236,7 +236,7 @@ proc emitMachinePrompt(commands: ptr Rsx2dCmd, count,
   result = uiText(commands, result, maxCommands, cint(x), cint(y),
                   state.machinePrompt.cstring, cint(scale), color)
 
-proc drawHud*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
               state: HudViewState, cache: var HudClockCache): cint =
   result = count
   # Rebuild the cached clock only when one of its inputs changes, then replay
@@ -257,7 +257,7 @@ proc drawHud*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
       cache.commands.setLen(int(maxCommands))
     if cache.commands.len > 0:
       cache.length = int(emitClockHud(
-        cast[ptr Rsx2dCmd](addr cache.commands[0]), cint(cache.commands.len),
+        cast[ptr RhiCmd](addr cache.commands[0]), cint(cache.commands.len),
         state))
     cache.keyTime = state.timeOfDay
     cache.keyDay = state.day
@@ -266,7 +266,7 @@ proc drawHud*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     cache.keyRaining = raining
     cache.keyPassing = passing
     cache.valid = true
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   for i in 0 ..< cache.length:
     if result >= maxCommands:
       break
@@ -295,7 +295,7 @@ proc drawHud*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   result = emitStaminaBar(commands, result, maxCommands, state)
   result = emitMachinePrompt(commands, result, maxCommands, state)
 
-proc drawNotice*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
+proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
                  status, worldNotice: string,
                  screenWidth, screenHeight: int): cint =
   ## Transient status/world notice. Drawn by sdvFrame *after* the shop/craft/

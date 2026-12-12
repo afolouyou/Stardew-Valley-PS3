@@ -11,8 +11,7 @@ type
     rgba*: seq[uint8]
 
   TextureBank* = array[15, Texture]
-  ## Fifteen slots (0..14), matching PS3_RSX2D_TEXTURE_SLOTS in the rsx2d
-  ## header. The first nine are the Farm scene (player, crops, four map
+  ## Fifteen slots (0..14), matching RHI_TEXTURE_SLOTS in bindings/rhi.h. The first nine are the Farm scene (player, crops, four map
   ## sheets, dirt, buildings/furniture, springobjects); slots 9+ hold UI
   ## atlases (Cursors, MenuTiles) and later NPC portraits/fonts. Each bound
   ## texture lives in RSX memory (not the 128 MiB game heap), so the ceiling
@@ -58,8 +57,8 @@ proc loadTexture*(path: string): Texture =
   if data.len < 15 + bytes:
     noteTextureFailure(path, "truncated len=" & $data.len & " want=" & $(15 + bytes))
     return
-  # The RSX takes the texture pitch straight from the width (ps3_rsx2d.c
-  # `tex.pitch = tw * 4`) and a linear surface pitch has to be 64-byte
+  # The RSX takes the texture pitch straight from the width (bones_rhi
+  # rsx core: `tex.pitch = tw * 4`) and a linear surface pitch has to be 64-byte
   # aligned, i.e. a multiple of 16 pixels. Atasheets such as the 394-wide
   # TitleButtons crop are not, and the hardware can corrupt or fault on that
   # upload while RPCS3 accepts it. Pad on the right with transparent pixels:

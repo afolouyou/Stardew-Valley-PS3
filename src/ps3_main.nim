@@ -328,7 +328,7 @@ proc uploadTextureSlot(bank: var TextureBank, slot: int) =
     let g = uint32(texture.rgba[offset + 1])
     let b = uint32(texture.rgba[offset + 2])
     words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-  if rsx2dSetTextureSlot(cint(slot), cint(texture.width),
+  if rhiSetTextureSlot(cint(slot), cint(texture.width),
                          cint(texture.height), addr words[0]) == 0:
     setStatus("texture slot " & $slot & " failed")
 
@@ -555,7 +555,7 @@ proc tickShopInput(up, down, left, right, use, prevSlot, nextSlot: bool) =
       clampShopCursor()
       playSfx(sfxToolSwap)
 
-proc drawShopMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Geometry locals are cint so they bind directly to the ps3_rsx2d_ui ABI
   ## without relying on implicit int->cint coercion, which std/tables' selective
   ## import no longer guarantees once hasKey enters scope.
@@ -733,7 +733,7 @@ proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
   if use:
     craftSelected()
 
-proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Text-only recipe list until the object/portrait atlases carry icons, so
   ## each row is the recipe name plus a Ready/Missing marker and the panel
   ## footer expands the highlighted recipe's ingredient counts.
@@ -799,7 +799,7 @@ proc drawCraftMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   flowHintText(flowCrafting).cstring,
                   cint(1), 0xFFB0A898'u32)
 
-proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
   ## menu state and the Objects atlas dimensions. All geometry and emission
   ## live in render/menu_view.
@@ -819,7 +819,7 @@ proc drawGameMenu(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
       objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
                                      height: objects.height)))
 
-proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Modal NPC speech box. No portrait atlas yet (Wave 2 social core ships text
   ## only), so the header carries the speaker name where vanilla draws a face.
   ## Text is revealed one character per DialogueTypingFramesPerChar ticks via
@@ -882,7 +882,7 @@ proc drawDialogueBox(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                     px + panelW - cint(160), py + panelH - cint(32),
                     hint.cstring, cint(1), 0xFFB0A898'u32)
 
-proc drawSleepConfirm(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
+proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
   ## QuestionDialogue with Yes/No responses (GameLocation.cs:3786); the port
   ## draws the same two choices over the map without the event/question engine.
@@ -917,7 +917,7 @@ proc drawSleepConfirm(commands: ptr Rsx2dCmd, count, maxCommands: cint): cint =
                   "Cross confirm   Circle cancel".cstring, cint(1),
                   0xFFB0A898'u32)
 
-proc drawShippingSummary(commands: ptr Rsx2dCmd, count,
+proc drawShippingSummary(commands: ptr RhiCmd, count,
                          maxCommands: cint): cint =
   ## Informational overnight shipping panel. The chrome intentionally mirrors
   ## drawSleepConfirm; the money was already credited, so this only reports the
@@ -1021,11 +1021,11 @@ proc tryTouchAction() =
     gLastTouchTileX = -1
     gLastTouchTileY = -1
 
-proc emitIntroQuad(commands: ptr Rsx2dCmd, index: int, quad: IntroQuad) =
+proc emitIntroQuad(commands: ptr RhiCmd, index: int, quad: IntroQuad) =
   ## One splash quad, same command encoding as emitQuad. The white background
   ## is an opaque fill; the two logo sprites use the alpha-cutout textured kind
   ## with their own alpha byte and point-sampled texel-centre UVs.
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[index]
   command.x = int32(quad.dstX)
   command.y = int32(quad.dstY)
@@ -1033,19 +1033,19 @@ proc emitIntroQuad(commands: ptr Rsx2dCmd, index: int, quad: IntroQuad) =
   command.h = int32(quad.dstH)
   command.u0 = 0
   command.v0 = 0
-  command.u1 = int32(Rsx2dUvScale)
-  command.v1 = int32(Rsx2dUvScale)
+  command.u1 = int32(RhiUvScale)
+  command.v1 = int32(RhiUvScale)
   case quad.kind
   of introFill:
-    command.kind = Rsx2dFillRect
+    command.kind = RhiFillRect
     command.color = quad.color and 0x00FFFFFF'u32
   of introSprite:
-    command.kind = Rsx2dTexturedQuadAlpha or
-      (uint32(quad.slot + 1) shl Rsx2dTextureSlotShift)
+    command.kind = RhiTexturedQuadAlpha or
+      (uint32(quad.slot + 1) shl RhiTextureSlotShift)
     command.color = (uint32(quad.alpha) shl 24) or
       (quad.color and 0x00FFFFFF'u32)
     let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
-                          quad.texW, quad.texH, Rsx2dUvScale, false)
+                          quad.texW, quad.texH, RhiUvScale, false)
     command.u0 = mapped.u0
     command.v0 = mapped.v0
     command.u1 = mapped.u1
@@ -1955,7 +1955,7 @@ proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## confirmation; Start no longer quits directly.
   (if gExitRequested: 1 else: 0)
 
-proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
+proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
   if gWorld.isNil or commands.isNil or maxCommands <= 1:
     return 0
@@ -2013,9 +2013,9 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
                                cint(0), cint(0), cint(gScreenWidth),
                                cint(gScreenHeight), uint32(titleShade) shl 24))
     return cint(titleCount)
-  let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var count = 0
-  table[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
+  table[0] = RhiCmd(kind: RhiFillRect, x: 0, y: 0,
                       w: int32(gScreenWidth), h: int32(gScreenHeight),
                       color: 0xFF101418'u32)
   count = 1

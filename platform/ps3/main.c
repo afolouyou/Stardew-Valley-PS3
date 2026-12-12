@@ -20,7 +20,7 @@
 #include <sys/systime.h>
 #include <sys/process.h>
 
-#include "ps3_rsx2d.h"
+#include "rhi.h"
 #include "audio_bridge.h"
 
 #define MAX_BUFFERS 2
@@ -52,7 +52,7 @@ extern void sdv_tick(int up, int down, int left, int right, int use,
                      int audio_modifier);
 extern int sdv_exit_requested(void);
 extern int sdv_intro_active(void);
-extern int sdv_frame(ps3_rsx2d_cmd *commands, int max_commands);
+extern int sdv_frame(RhiCmd *commands, int max_commands);
 extern void sdv_music_refresh(void);
 extern void sdv_shutdown(void);
 
@@ -118,8 +118,7 @@ static void probe_one(FILE *log, const char *path)
     fclose(f);
 }
 
-static void show_path_probe(ps3_rsx2d_fb *fb, ps3_rsx2d_cmd *cmds,
-                            int width, int height)
+static void show_path_probe(RhiCmd *cmds, int width, int height)
 {
   FILE *log = fopen("/dev_hdd0/tmp/sdv-probe.log", "w");
   if (log != NULL) {
@@ -139,7 +138,7 @@ static void show_path_probe(ps3_rsx2d_fb *fb, ps3_rsx2d_cmd *cmds,
     fflush(log);
     fclose(log);
   }
-  (void)fb; (void)cmds; (void)width; (void)height;
+  (void)cmds; (void)width; (void)height;
 }
 
 void sdv_pump(void)
@@ -275,11 +274,11 @@ static void read_pad(input_state *out)
 int main(void)
 {
   void *host_address;
-  ps3_rsx2d_fb framebuffers[MAX_BUFFERS];
+  const int last_buffer = MAX_BUFFERS - 1;
   /* 320 KiB of command storage: static keeps it off the main thread stack. */
-  static ps3_rsx2d_cmd commands[MAX_COMMANDS];
-  uint16_t width = 1280;
-  uint16_t height = 720;
+  static RhiCmd commands[MAX_COMMANDS];
+  int width = 1280;
+  int height = 720;
   int current = 0;
   int quit = 0;
   int presentation_hz = 60;
@@ -302,7 +301,7 @@ int main(void)
   }
 
   sdv_log("host allocated");
-  if (!ps3_rsx2d_init(host_address, HOST_SIZE)) {
+  if (!rhi_init(0, 0, host_address, HOST_SIZE)) {
     fprintf(stderr, "sdv: rsx2d init failed\n");
     free(host_address);
     return 1;
@@ -312,7 +311,7 @@ int main(void)
   ioPadInit(7);
   sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, on_sysutil_event, NULL);
 
-  if (!ps3_rsx2d_get_resolution(&width, &height) ||
+  if (!rhi_get_resolution(&width, &height) ||
       width == 0 || height == 0) {
     width = 1280;
     height = 720;
@@ -320,20 +319,20 @@ int main(void)
 
   fprintf(stderr, "[sdv] resolution %ux%u\n", width, height);
   for (int i = 0; i < MAX_BUFFERS; i++) {
-    if (!ps3_rsx2d_add_framebuffer(&framebuffers[i], width, height, i)) {
+    if (!rhi_add_framebuffer(i, width, height)) {
       fprintf(stderr, "sdv: framebuffer %d failed\n", i);
       ioPadEnd();
-      ps3_rsx2d_shutdown();
+      rhi_shutdown();
       free(host_address);
       return 1;
     }
   }
 
   sdv_log("framebuffers added");
-  ps3_rsx2d_flip(MAX_BUFFERS - 1);
+  rhi_flip(last_buffer);
   sdv_log("initial flip issued");
 
-  show_path_probe(&framebuffers[0], commands, width, height);
+  show_path_probe(commands, width, height);
 
   if (!sdv_init(width, height)) {
     fprintf(stderr, "sdv: init failed: %s\n", sdv_error());
@@ -356,14 +355,14 @@ int main(void)
     }
     for (int i = 0; i < 600; i++) {
       sysUtilCheckCallback();
-      ps3_rsx2d_begin_frame();
-      ps3_rsx2d_bind_framebuffer(&framebuffers[0]);
-      ps3_rsx2d_clear(fail_color);
-      ps3_rsx2d_present(framebuffers[0].id);
+      rhi_begin_frame();
+      rhi_bind_framebuffer(0);
+      rhi_clear(fail_color);
+      rhi_present(0);
       usleep(16666);
     }
     ioPadEnd();
-    ps3_rsx2d_shutdown();
+    rhi_shutdown();
     free(host_address);
     return 1;
   }
@@ -373,10 +372,10 @@ int main(void)
      separates "init never returned" from "renderer never presented". */
   for (int i = 0; i < 180; i++) {
     sysUtilCheckCallback();
-    ps3_rsx2d_begin_frame();
-    ps3_rsx2d_bind_framebuffer(&framebuffers[0]);
-    ps3_rsx2d_clear(0x00C0C0);
-    ps3_rsx2d_present(framebuffers[0].id);
+    rhi_begin_frame();
+    rhi_bind_framebuffer(0);
+    rhi_clear(0x00C0C0);
+    rhi_present(0);
     usleep(16666);
   }
 
@@ -416,7 +415,7 @@ int main(void)
     }
   }
 
-  if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
+  if (!rhi_set_presentation_hz(presentation_hz))
     fprintf(stderr, "sdv: presentation rate rejected\n");
   fprintf(stderr, "sdv: ready %ux%u, %d Hz\n", width, height, presentation_hz);
 
@@ -427,6 +426,7 @@ int main(void)
    * every 60 frames (fps + heap top) plus the two pathological cases. */
   u64 frame_count = 0;
   u64 fps_start = sysGetSystemTime();
+  int overflow_logged = 0;
 
   while (!quit) {
     int steps = 0;
@@ -521,7 +521,7 @@ int main(void)
 
     if (pending_presentation) {
       presentation_hz = presentation_hz == 60 ? 30 : 60;
-      if (!ps3_rsx2d_set_presentation_hz(presentation_hz))
+      if (!rhi_set_presentation_hz(presentation_hz))
         fprintf(stderr, "sdv: presentation switch failed\n");
       else
         fprintf(stderr, "sdv: presentation %d Hz\n", presentation_hz);
@@ -562,19 +562,22 @@ int main(void)
     if (audio_enabled)
       sdv_audio_update();
 
-    ps3_rsx2d_begin_frame();
-    ps3_rsx2d_bind_framebuffer(&framebuffers[current]);
+    rhi_begin_frame();
+    rhi_bind_framebuffer(current);
     count = sdv_frame(commands, MAX_COMMANDS);
     if (count < 0)
       count = 0;
     if (count > MAX_COMMANDS)
       count = MAX_COMMANDS;
-    ps3_rsx2d_clear(0x800080);
-    ps3_rsx2d_draw(commands, count);
+    rhi_clear(0x800080);
+    if (rhi_draw(commands, count) < count && !overflow_logged) {
+      overflow_logged = 1;
+      sdv_log("command overflow: frame truncated");
+    }
     {
       /* Vblank/flip hypothesis: a slow or stuck present is the freeze. */
       u64 present_start = sysGetSystemTime();
-      int presented = ps3_rsx2d_present(framebuffers[current].id);
+      int presented = rhi_present(current);
       u64 present_ms = (sysGetSystemTime() - present_start) / 1000;
       if (!presented) {
         fprintf(stderr, "sdv: present failed\n");
@@ -608,7 +611,7 @@ int main(void)
   sdv_shutdown();
   ioPadEnd();
   sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);
-  ps3_rsx2d_shutdown();
+  rhi_shutdown();
   free(host_address);
   fprintf(stderr, "sdv: stopped\n");
   return 0;
