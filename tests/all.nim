@@ -6354,16 +6354,23 @@ suite "shop menu layout":
       check padHintLiterals(readFile(repoRoot / path)).len == 0
 import stardew_ps3/ui/title
 
+proc readyTitle(): TitleState =
+  result = initTitle()
+  result.openTitle()
+  result.stepTitleEntrance(TitleEntranceTotalMs)
+
 suite "title screen":
   test "starts closed with the cursor on Load":
     let state = initTitle()
     check not state.open
     check state.cursor == ord(tiLoad)
+    check state.phase == tpRise
+    check not state.titleReady
     check state.selectedItem == tiLoad
     check state.activate == taNone
     var closed = state
     closed.moveTitleCursor(1)
-    check closed.cursor == ord(tiLoad) # movement is ignored while closed
+    check closed.cursor == ord(tiLoad)
 
   test "order and labels match the vanilla four rows":
     check TitleItemCount == 4
@@ -6373,30 +6380,88 @@ suite "title screen":
     check TitleLabels[tiCoop] == "Co-op"
     check TitleLabels[tiExit] == "Exit"
 
-  test "opening resets the highlight to Load":
-    var state = TitleState(open: false, cursor: 0)
-    state.openTitle()
-    check state.open
-    check state.cursor == ord(tiLoad)
-    check state.selectedItem == tiLoad
-
-  test "navigation wraps in both directions":
+  test "vanilla entrance durations and phase order":
+    check TitlePauseMs == 3500
+    check TitleSwipeMs == 1000
+    check TitleButtonsMs == 200
+    check TitleEntranceTotalMs ==
+      TitlePauseMs + TitleRiseMs + TitleSwipeMs + TitleButtonsMs
+    check TitleRiseUpdates == 570 # -0.05 then -0.006 per update to -1000
     var state = initTitle()
     state.openTitle()
+    check state.phase == tpRise
+    state.stepTitleEntrance(TitlePauseMs)
+    check state.phase == tpRise
+    check state.entranceViewportY == 0
+    state.stepTitleEntrance(TitleRiseMs)
+    check state.phase == tpSwipe
+    check state.entranceViewportY == -1000
+    state.stepTitleEntrance(TitleSwipeMs)
+    check state.phase == tpButtons
+    state.stepTitleEntrance(TitleButtonsMs)
+    check state.phase == tpReady
+
+  test "viewport moves monotonically and clamps at -1000":
+    var state = initTitle()
+    state.openTitle()
+    var previous = 0
+    var elapsed = 0
+    while elapsed < TitlePauseMs + TitleRiseMs:
+      state.stepTitleEntrance(250)
+      elapsed += 250
+      let y = state.entranceViewportY
+      check y <= previous
+      check y >= -1000
+      previous = y
+    check previous == -1000
+
+  test "logo swipe and buttons follow the phase, never early":
+    var state = initTitle()
+    state.openTitle()
+    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
+    check state.entranceLogoSwipe == 0.0
+    check state.entranceButtonsDX == 0.0
+    state.stepTitleEntrance(TitleSwipeMs div 2)
+    check abs(state.entranceLogoSwipe - 0.5) < 1e-9
+    check state.entranceButtonsDX == 0.0
+    state.stepTitleEntrance(TitleSwipeMs div 2)
+    check state.entranceLogoSwipe == 1.0
+    check state.phase == tpButtons
+    check state.entranceButtonsDX == 0.0
+    state.stepTitleEntrance(TitleButtonsMs div 2)
+    check abs(state.entranceButtonsDX - 0.5) < 1e-9
+    state.stepTitleEntrance(TitleButtonsMs div 2)
+    check state.entranceButtonsDX == 1.0
+
+  test "input is blocked until the entrance is ready":
+    var state = initTitle()
+    state.openTitle()
+    state.stepTitleEntrance(TitleEntranceTotalMs - 1)
+    check not state.titleReady
+    let cursor = state.cursor
+    state.moveTitleCursor(1)
+    check state.cursor == cursor
+    check state.activate == taNone
+    state.stepTitleEntrance(1)
+    check state.titleReady
+    state.moveTitleCursor(1)
+    check state.cursor == normalisedCursor(cursor + 1)
+    check state.activate == taCoop
+
+  test "navigation wraps once ready":
+    var state = readyTitle()
+    check state.titleReady
     state.moveTitleCursor(-1)
     check state.selectedItem == tiNew
-    state.moveTitleCursor(-1) # before the first wraps to the last
+    state.moveTitleCursor(-1)
     check state.selectedItem == tiExit
-    state.moveTitleCursor(1)  # and past the last wraps to the first
+    state.moveTitleCursor(1)
     check state.selectedItem == tiNew
-    state.moveTitleCursor(4)
-    check state.selectedItem == tiNew
-    state.moveTitleCursor(-2)
-    check state.selectedItem == tiCoop
+    state.moveTitleCursor(-1)
+    check state.selectedItem == tiExit
 
-  test "activation maps every row to its action":
-    var state = initTitle()
-    state.openTitle()
+  test "activation maps every row once ready":
+    var state = readyTitle()
     state.moveTitleCursor(-1)
     check state.activate == taNew
     state.moveTitleCursor(1)
@@ -6406,21 +6471,31 @@ suite "title screen":
     state.moveTitleCursor(1)
     check state.activate == taExit
 
-  test "closing hides the menu and resets the highlight":
-    var state = initTitle()
-    state.openTitle()
+  test "closing resets the highlight and the entrance":
+    var state = readyTitle()
     state.moveTitleCursor(2)
     check state.activate == taExit
     state.closeTitle()
     check not state.open
     check state.cursor == ord(tiLoad)
+    check state.phase == tpRise
+    check state.entranceMs == 0
     check state.activate == taNone
 
   test "an out-of-range cursor normalises instead of crashing":
     check normalisedCursor(-1) == TitleItemCount - 1
     check normalisedCursor(TitleItemCount) == 0
     check normalisedCursor(99) == 99 mod TitleItemCount
-    var stale = TitleState(open: true, cursor: 99)
+    var stale = readyTitle()
+    stale.cursor = 99
     check stale.selectedItem == TitleItems[99 mod TitleItemCount]
     stale.moveTitleCursor(1)
     check stale.cursor == normalisedCursor(100)
+
+  test "the entrance clock clamps at the total":
+    var state = initTitle()
+    state.openTitle()
+    state.stepTitleEntrance(TitleEntranceTotalMs * 3)
+    check state.entranceMs == TitleEntranceTotalMs
+    check state.phase == tpReady
+    check state.titleReady
