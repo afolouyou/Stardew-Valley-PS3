@@ -72,6 +72,9 @@ MUSIC_CUES = [
     "summer_day_ambient",
     "fall_day_ambient",
     "winter_day_ambient",
+    # Title screen loop (XACT track 335). The host plays it over the painted
+    # title and returns to the seasonal track when Load resumes the world.
+    "MainTheme",
 ]
 
 # Standard Microsoft ADPCM coefficient table used by XACT.

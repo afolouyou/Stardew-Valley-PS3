@@ -3,13 +3,14 @@
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
 import std/[options, sets, strformat, strutils, tables]
+from std/private/oscommon import fileExists
 import stardew_ps3/fileio
 import stardew_ps3/host/[clock, dialogue, locations]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
 import stardew_ps3/render/[hud_view, intro_view, menu_view, scene, texture, title_view, uv]
-import stardew_ps3/sim/[calendar, collision, crafting, dialogue, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3_api
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, title, ux_hints, ux_machine]
@@ -218,6 +219,12 @@ proc refreshMusic() =
     sdvAudioMusic(nil)
   else:
     sdvAudioMusic(track.cstring)
+
+proc titleMusic() =
+  ## Title loop (XACT MainTheme, track 335). When the extraction did not
+  ## produce the cue, leave whatever is playing (spring1) as the stand-in.
+  if fileExists(AssetRoot & "/audio/music/MainTheme.mp3"):
+    sdvAudioMusic("MainTheme".cstring)
 
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gWorld.isNil:
@@ -1176,6 +1183,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         gView.bank[TitleSlot] = default(Texture)
         gView.bank[CloudsSlot] = default(Texture)
         gTitleBound = false
+        refreshMusic()
         playSfx(sfxSelect)
       of taExit:
         gExitRequested = true
@@ -1815,6 +1823,7 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         sdvLog("title atlases bound")
       gTitle.openTitle()
       gTitleActive = true
+      titleMusic()
       sdvLog("title screen")
     return
   if gStageFillTicks > 0:
