@@ -41,7 +41,12 @@ the `bones_rhi` checkout next to this repository (`../bones_rhi`, or
 compiles `$BONES_RHI_ROOT/src/rsx/core.c` and `ui.c` against
 `$BONES_RHI_ROOT/bindings/rhi.h` and links them into the PPU binary. There is no
 CMake step and no prebuilt renderer archive; `make -f src/rsx/Makefile.ps3` in
-`bones_rhi` only validates the backend against the PPU toolchain.
+`bones_rhi` only validates the backend against the PPU toolchain. Audio comes
+from the `bones_audio` checkout (`../bones_audio` or
+`../../sources/bones_audio`, override with `BONES_AUDIO_ROOT`), whose
+`src/ps3/audio.c` is compiled and linked the same way; the old
+`platform/ps3/audio_bridge.c` is gone. `PS3DK` defaults to `PS3DEV` for stock
+toolchains, so only `PS3DEV` needs to be exported.
 
 ```sh
 dotnet run --project tools/assetdump -- --game-dir "/path/to/Stardew Valley" --out /tmp/sdv-assets
@@ -79,8 +84,8 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 - **Heap and renderer host arena.** The legacy staged toolchain is capped at 128 MiB through `PS3TC_HEAP_SIZE`; stock PSL1GHT grows `sbrk` dynamically (up to its SDK limit). The bones_rhi host arena remains 16 MiB. Watch peak during texture upload (RGBA staging copies ~2× resident size).
 - **15 texture slots** total (`RhiTextureSlots`, 0..14). The world uses 0..11 (farmer atlas, crop, four map sheets, dirt, buildings, UI atlases and the second NPC sheet), the title takes 12/13 and the splash 14. Adding another atlas needs repacking in `assetdump` or freeing a slot — plan before touching `render/texture.nim`.
 - **8192 commands/frame** (`MaxCommands`); overflow truncates silently. Town + NPCs + particles can blow this; cull/batch.
-- **Big-endian PPU.** Audio reads little-endian WAV explicitly (`audio_bridge.c` `read_u16/read_u32/read_s16`). Any new binary format (compressed textures, zlib saves) must handle endianness deliberately.
-- **No SPU use**; MP3 decode currently runs on the game thread — a stutter risk if extended.
+- **Big-endian PPU.** Audio reads little-endian WAV explicitly (`bones_audio` `src/ps3/audio.c` `read_u16/read_u32/read_s16`). Any new binary format (compressed textures, zlib saves) must handle endianness deliberately.
+- **No SPU use today**; MP3 decode runs on the game thread inside `bones_audio`'s `ba_update` — a stutter risk if extended. Moving that decode to the SPUs is a planned, deliberate exception (see `docs/AUDIO.md`); update this rule when it lands.
 - Build flags: `--os:linux --cpu:powerpc64 --mm:arc -d:useMalloc --noMain:on --checks:off` for the default toolchain (`powerpc` for its 32-bit lane). `--checks:off` means bounds/index errors are silent on device; rely on host tests (`nimble test`) where checks stay on.
 
 ## Testing quirks

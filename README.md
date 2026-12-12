@@ -86,6 +86,9 @@ Not implemented yet:
 - The `bones_rhi` checkout next to this repository, by default
   `../bones_rhi` (or `../../sources/bones_rhi`; override with
   `BONES_RHI_ROOT`). Its RSX backend is compiled directly into the game build.
+- The `bones_audio` checkout, by default `../bones_audio` (or
+  `../../sources/bones_audio`; override with `BONES_AUDIO_ROOT`). Its PS3
+  backend is compiled into the game build the same way.
 - The `miniaudio-ps3` checkout and an upstream miniaudio 0.11.25 checkout,
   by default `../ps3libs/miniaudio-ps3` and whichever of
   `../sources/miniaudio` / `../../sources/miniaudio` exists.
@@ -97,8 +100,10 @@ Not implemented yet:
 ## Build
 
 The renderer backend is part of `bones_rhi` (`bindings/rhi.h` plus
-`src/rsx/core.c` and `ui.c`); `tools/build_ps3.sh` compiles it into the game
-binary, so there is no separate renderer build step.
+`src/rsx/core.c` and `ui.c`) and the audio backend is part of `bones_audio`
+(`bindings/audio.h` plus `src/ps3/audio.c`); `tools/build_ps3.sh` compiles both
+into the game binary, so there is no separate backend build step. Only `PS3DEV`
+needs to be exported: `PS3DK` defaults to it.
 
 Extract the runtime data from your own game installation:
 
