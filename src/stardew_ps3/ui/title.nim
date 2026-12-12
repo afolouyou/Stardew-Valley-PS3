@@ -1,18 +1,17 @@
 ## Pure state for the port's title screen: four vanilla rows (New, Load,
 ## Co-op, Exit) plus the entrance animation between splash and menu.
 ##
-## Entrance timeline (Catadora B, TitleMenu.cs). The port keeps the vanilla
-## durations: the skip exists so an impatient player is not held for ~14 s.
-##
+## Entrance timeline (vanilla TitleMenu.cs, full duration on purpose; skip
+## exists for impatience):
+## - white fade 4000 ms (fadeFromWhiteTimer), alpha 255 -> 0;
 ## - 3500 ms pause before the viewport rises;
 ## - viewportY moves by -0.05 on the first 60 Hz update and -0.006 more on each
-##   following update until -1000 (570 updates = 9500 ms). The logo parallax is
+##   following update until -1000 (570 updates = 9500 ms). Logo parallax is
 ##   -viewportY / 3;
-## - logo swipe 1000 ms; the renderer pops the logo +5% at the middle, no alpha;
-## - buttons: TitleButtonsMs = 200 ms gives the 0..1 slide; button i appears
-##   when `buttonsDX * 4 >= i + 1` (pop, not a slide). The whole entrance is
-##   14200 ms;
-## - titleReady only after the buttons finish; input is ignored before that.
+## - logo swipe 1000 ms; the renderer pops the logo +5% at the middle;
+## - buttons: 4 pops, one every 200 ms (800 ms total); button i appears when
+##   `floor(buttonsDX * 4) >= i + 1`. The whole entrance is 18800 ms;
+## - titleReady only after the fourth pop; input is ignored before that.
 ##
 ## Skip (Cross/Start during any phase) jumps straight to the finished entrance,
 ## like the vanilla click.
@@ -38,10 +37,11 @@ type
     taExit
 
   TitlePhase* = enum
-    tpRise     ## pause plus the viewport rise
-    tpSwipe    ## logo swipe / leaf gusts after the viewport lands
-    tpButtons  ## buttons appearing one by one
-    tpReady    ## interactive menu
+    tpWhiteFade ## fadeFromWhiteTimer 0 -> 4000 ms
+    tpRise      ## pause plus the viewport rise
+    tpSwipe     ## logo swipe / leaf gusts after the viewport lands
+    tpButtons   ## four button pops, 200 ms apart
+    tpReady     ## interactive menu
 
   TitleState* = object
     open*: bool
@@ -58,10 +58,12 @@ const
   TitleDefaultCursor* = ord(tiLoad) ## snap to Load when a save exists
 
   ## Vanilla entrance timings.
+  TitleWhiteFadeMs* = 4000
   TitlePauseMs* = 3500
   TitleSwipeMs* = 1000
-  TitleButtonsMs* = 200
+  TitleButtonPopMs* = 200
   TitleButtonCount* = 4
+  TitleButtonsMs* = TitleButtonPopMs * TitleButtonCount
   TitleViewportTarget* = -1000.0
   TitleFirstViewportDy* = -0.05
   TitleViewportDyStep* = -0.006
@@ -80,8 +82,10 @@ func titleRiseUpdates(): int =
 const
   TitleRiseUpdates* = titleRiseUpdates()
   TitleRiseMs* = TitleRiseUpdates * 1000 div 60
-  TitleEntranceTotalMs* = TitlePauseMs + TitleRiseMs + TitleSwipeMs +
-                          TitleButtonsMs
+  TitleRiseStartMs* = TitleWhiteFadeMs + TitlePauseMs
+  TitleSwipeStartMs* = TitleRiseStartMs + TitleRiseMs
+  TitleButtonsStartMs* = TitleSwipeStartMs + TitleSwipeMs
+  TitleEntranceTotalMs* = TitleButtonsStartMs + TitleButtonsMs
 
 func viewportYAfter(updates: int): float =
   ## Replays the vanilla per-update recurrence up to `updates`, clamped at the
@@ -98,9 +102,11 @@ func viewportYAfter(updates: int): float =
 
 func phaseFor(elapsedMs: int): TitlePhase =
   let t = max(0, elapsedMs)
-  if t < TitlePauseMs + TitleRiseMs:
+  if t < TitleWhiteFadeMs:
+    return tpWhiteFade
+  if t < TitleRiseStartMs + TitleRiseMs:
     return tpRise
-  if t < TitlePauseMs + TitleRiseMs + TitleSwipeMs:
+  if t < TitleSwipeStartMs + TitleSwipeMs:
     return tpSwipe
   if t < TitleEntranceTotalMs:
     return tpButtons
@@ -110,11 +116,11 @@ proc startTitleEntrance*(state: var TitleState) =
   ## Restart the animated entrance. openTitle calls this; the host may call it
   ## to replay the transition.
   state.entranceMs = 0
-  state.phase = tpRise
+  state.phase = tpWhiteFade
 
 proc initTitle*(): TitleState =
   ## Closed, highlight on Load, entrance not started.
-  TitleState(open: false, cursor: TitleDefaultCursor, phase: tpRise,
+  TitleState(open: false, cursor: TitleDefaultCursor, phase: tpWhiteFade,
              entranceMs: 0)
 
 proc normalisedCursor*(cursor: int): int =
@@ -153,16 +159,28 @@ proc skipTitleEntrance*(state: var TitleState) =
   state.phase = tpReady
 
 proc titleReady*(state: TitleState): bool =
-  ## Input unlocks only after the buttons have appeared.
+  ## Input unlocks only after the fourth button pop.
   state.open and state.phase == tpReady
+
+proc entranceWhiteAlpha*(state: TitleState): int =
+  ## 255 at the start of the white fade, down to 0 when the fade ends; 0 for
+  ## every later phase.
+  if state.entranceMs >= TitleWhiteFadeMs:
+    return 0
+  255 - (255 * max(0, state.entranceMs) div TitleWhiteFadeMs)
+
+proc entranceCloudPhaseMs*(state: TitleState): int =
+  ## Milliseconds since the entrance started. The view animates the big cloud
+  ## at -0.1 px/update and the small one at -0.3 with wrap from this clock.
+  max(0, state.entranceMs)
 
 proc entranceViewportY*(state: TitleState): int =
   ## 0 (parked) down to -1000 (landed).
-  if state.entranceMs >= TitlePauseMs + TitleRiseMs:
+  if state.entranceMs >= TitleSwipeStartMs:
     return int(TitleViewportTarget)
-  if state.entranceMs <= TitlePauseMs:
+  if state.entranceMs <= TitleRiseStartMs:
     return 0
-  let updates = (state.entranceMs - TitlePauseMs) * 60 div 1000
+  let updates = (state.entranceMs - TitleRiseStartMs) * 60 div 1000
   int(viewportYAfter(min(updates, TitleRiseUpdates)))
 
 proc entranceLogoOffsetY*(state: TitleState): float =
@@ -172,33 +190,29 @@ proc entranceLogoOffsetY*(state: TitleState): float =
 proc entranceLogoSwipe*(state: TitleState): float =
   ## 0..1 swipe progress. The renderer turns the midpoint into the +5% pop;
   ## there is no alpha animation.
-  let swipeStart = TitlePauseMs + TitleRiseMs
-  if state.entranceMs <= swipeStart:
+  if state.entranceMs <= TitleSwipeStartMs:
     return 0.0
-  if state.entranceMs >= swipeStart + TitleSwipeMs:
+  if state.entranceMs >= TitleSwipeStartMs + TitleSwipeMs:
     return 1.0
-  float(state.entranceMs - swipeStart) / float(TitleSwipeMs)
+  float(state.entranceMs - TitleSwipeStartMs) / float(TitleSwipeMs)
 
 proc entranceLogoScalePct*(state: TitleState): int =
   ## Convenience for hosts that prefer percent to the raw swipe: 100% at the
   ## ends and 105% at the swipe midpoint.
-  let swipeStart = TitlePauseMs + TitleRiseMs
-  if state.entranceMs <= swipeStart or
-     state.entranceMs >= swipeStart + TitleSwipeMs:
+  if state.entranceMs <= TitleSwipeStartMs or
+     state.entranceMs >= TitleSwipeStartMs + TitleSwipeMs:
     return 100
-  let p = float(state.entranceMs - swipeStart) / float(TitleSwipeMs)
-  # sin(pi*p) peaks at 1 in the middle; keep it integer-free here.
+  let p = float(state.entranceMs - TitleSwipeStartMs) / float(TitleSwipeMs)
   int(round(100.0 + 5.0 * sin(PI * p)))
 
 proc entranceButtonsDX*(state: TitleState): float =
-  ## 0..1 pop progress. Button i is visible when dx*4 >= i+1; the buttons pop,
-  ## they do not slide horizontally.
-  let buttonsStart = TitlePauseMs + TitleRiseMs + TitleSwipeMs
-  if state.entranceMs <= buttonsStart:
+  ## 0..1 pop progress over the 800 ms button phase. The view shows button i
+  ## when floor(dx*4) >= i+1; buttons pop, they do not slide.
+  if state.entranceMs <= TitleButtonsStartMs:
     return 0.0
   if state.entranceMs >= TitleEntranceTotalMs:
     return 1.0
-  float(state.entranceMs - buttonsStart) / float(TitleButtonsMs)
+  float(state.entranceMs - TitleButtonsStartMs) / float(TitleButtonsMs)
 
 proc moveTitleCursor*(state: var TitleState, delta: int) =
   ## D-pad up/down. Ignored while closed or until the entrance is ready.

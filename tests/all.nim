@@ -6364,7 +6364,7 @@ suite "title screen":
     let state = initTitle()
     check not state.open
     check state.cursor == ord(tiLoad)
-    check state.phase == tpRise
+    check state.phase == tpWhiteFade
     check not state.titleReady
     check state.selectedItem == tiLoad
     check state.activate == taNone
@@ -6380,20 +6380,22 @@ suite "title screen":
     check TitleLabels[tiCoop] == "Co-op"
     check TitleLabels[tiExit] == "Exit"
 
-  test "vanilla entrance durations and phase order":
+  test "white fade starts the 18.8 s vanilla timeline":
+    check TitleWhiteFadeMs == 4000
     check TitlePauseMs == 3500
     check TitleRiseUpdates == 570
     check TitleRiseMs == 9500
     check TitleSwipeMs == 1000
-    check TitleButtonsMs == 200
-    check TitleEntranceTotalMs == 14200
+    check TitleButtonPopMs == 200
+    check TitleButtonsMs == 800
+    check TitleEntranceTotalMs == 18800
     var state = initTitle()
     state.openTitle()
-    check state.phase == tpRise
-    state.stepTitleEntrance(TitlePauseMs)
+    check state.phase == tpWhiteFade
+    state.stepTitleEntrance(TitleWhiteFadeMs)
     check state.phase == tpRise
     check state.entranceViewportY == 0
-    state.stepTitleEntrance(TitleRiseMs)
+    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
     check state.phase == tpSwipe
     check state.entranceViewportY == -1000
     state.stepTitleEntrance(TitleSwipeMs)
@@ -6401,10 +6403,22 @@ suite "title screen":
     state.stepTitleEntrance(TitleButtonsMs)
     check state.phase == tpReady
 
+  test "white fade alpha goes 255 -> 0 and then stays 0":
+    var state = initTitle()
+    state.openTitle()
+    check state.entranceWhiteAlpha == 255
+    state.stepTitleEntrance(TitleWhiteFadeMs div 2)
+    check state.entranceWhiteAlpha == 128
+    state.stepTitleEntrance(TitleWhiteFadeMs div 2)
+    check state.entranceWhiteAlpha == 0
+    check state.phase == tpRise
+    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
+    check state.entranceWhiteAlpha == 0
+
   test "viewport follows the vanilla rise monotonically":
     var state = initTitle()
     state.openTitle()
-    state.stepTitleEntrance(TitlePauseMs)
+    state.stepTitleEntrance(TitleRiseStartMs)
     check state.entranceViewportY == 0
     var previous = 0
     var elapsed = 0
@@ -6418,14 +6432,14 @@ suite "title screen":
     check previous == -1000
     var mid = initTitle()
     mid.openTitle()
-    mid.stepTitleEntrance(TitlePauseMs + TitleRiseMs div 2)
+    mid.stepTitleEntrance(TitleRiseStartMs + TitleRiseMs div 2)
     check mid.entranceViewportY == -257
     check abs(mid.entranceLogoOffsetY - 85.6666666) < 1e-5
 
   test "logo swipe reports progress and the +5% midpoint pop":
     var state = initTitle()
     state.openTitle()
-    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs)
+    state.stepTitleEntrance(TitleSwipeStartMs)
     check state.entranceLogoSwipe == 0.0
     check state.entranceLogoScalePct == 100
     state.stepTitleEntrance(TitleSwipeMs div 2)
@@ -6435,22 +6449,29 @@ suite "title screen":
     check state.entranceLogoSwipe == 1.0
     check state.entranceLogoScalePct == 100
 
-  test "buttons pop through buttonsDX and only after the swipe":
+  test "buttons pop in four 200 ms steps through buttonsDX":
     var state = initTitle()
     state.openTitle()
-    state.stepTitleEntrance(TitlePauseMs + TitleRiseMs + TitleSwipeMs - 1)
+    state.stepTitleEntrance(TitleButtonsStartMs - 1)
     check state.entranceButtonsDX == 0.0
     state.stepTitleEntrance(1)
     check state.entranceButtonsDX == 0.0
-    state.stepTitleEntrance(TitleButtonsMs div 2)
-    check abs(state.entranceButtonsDX - 0.5) < 1e-9
-    check int(state.entranceButtonsDX * 4) == 2 # two of four visible
-    state.stepTitleEntrance(TitleButtonsMs div 2)
+    for expected in 1 .. TitleButtonCount:
+      state.stepTitleEntrance(TitleButtonPopMs)
+      check int(state.entranceButtonsDX * 4) == expected
     check state.entranceButtonsDX == 1.0
-    check int(state.entranceButtonsDX * 4) == 4
     check state.phase == tpReady
 
-  test "input is blocked until the buttons finish":
+  test "the cloud clock follows the entrance time":
+    var state = initTitle()
+    state.openTitle()
+    check state.entranceCloudPhaseMs == 0
+    state.stepTitleEntrance(5000)
+    check state.entranceCloudPhaseMs == 5000
+    state.stepTitleEntrance(TitleEntranceTotalMs)
+    check state.entranceCloudPhaseMs == TitleEntranceTotalMs
+
+  test "input is blocked until the fourth pop":
     var state = initTitle()
     state.openTitle()
     state.stepTitleEntrance(TitleEntranceTotalMs - 1)
@@ -6466,8 +6487,9 @@ suite "title screen":
     check state.activate == taCoop
 
   test "skip jumps straight to the finished entrance":
-    for at in [0, TitlePauseMs div 2, TitlePauseMs + TitleRiseMs,
-               TitlePauseMs + TitleRiseMs + TitleSwipeMs div 2,
+    for at in [0, TitleWhiteFadeMs div 2, TitleRiseStartMs,
+               TitleSwipeStartMs + TitleSwipeMs div 2,
+               TitleButtonsStartMs + TitleButtonPopMs,
                TitleEntranceTotalMs - 1]:
       var state = initTitle()
       state.openTitle()
@@ -6477,6 +6499,7 @@ suite "title screen":
       check state.entranceViewportY == -1000
       check state.entranceLogoSwipe == 1.0
       check state.entranceButtonsDX == 1.0
+      check state.entranceWhiteAlpha == 0
     var closed = initTitle()
     closed.skipTitleEntrance()
     check not closed.open
@@ -6512,7 +6535,7 @@ suite "title screen":
     state.closeTitle()
     check not state.open
     check state.cursor == ord(tiLoad)
-    check state.phase == tpRise
+    check state.phase == tpWhiteFade
     check state.entranceMs == 0
     check state.activate == taNone
 
