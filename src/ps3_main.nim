@@ -158,11 +158,6 @@ var
   gLoggedFirstWorldTick = false
   gFrameCount = 0
   gTickCount = 0
-  ## Diagnostic stage fill: after the splash the frame loop paints the screen
-  ## solid blue for 1.5 s before the world is drawn. Seeing the blue proves the
-  ## intro finished and the crash is in the world draw; no blue means the app
-  ## died on the intro-to-world transition. Remove once hardware boot is fixed.
-  gStageFillTicks = 0
   # Machine interaction session. The pure ux_machine flow owns the mode,
   # pending confirmation and notice lifetime; ps3_main only tracks which
   # placed machine is currently faced and caches the line to draw.
@@ -1162,11 +1157,19 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     dec gVolumeHudTicks
 
   if gTitleActive:
-    # Title screen owns the pad. New/Co-op explain that they are out of scope
-    # without closing; Load closes and hands the frame to the world; Exit asks
-    # the C shim to quit through sdv_exit_requested. Circle is consumed with no
-    # action (there is no previous screen). Time stays frozen because
-    # shouldTimePass treats the title as an open modal.
+    # Title screen owns the pad. The entrance runs on the fixed step (16 ms,
+    # same truncation as the splash); Cross/Start during it skips to the
+    # finished menu, exactly the vanilla click. Once ready, New/Co-op explain
+    # that they are out of scope without closing; Load closes and hands the
+    # frame to the world; Exit asks the C shim to quit through
+    # sdv_exit_requested. Circle is consumed with no action (there is no
+    # previous screen). Time stays frozen because shouldTimePass treats the
+    # title as an open modal.
+    gTitle.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+    if not gTitle.titleReady():
+      if use or menu:
+        gTitle.skipTitleEntrance()
+      return
     if upPressed:
       gTitle.moveTitleCursor(-1)
     elif downPressed:
@@ -1809,7 +1812,6 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     introStep(gIntro, int(FixedStepSeconds * 1000.0))
     if introDone(gIntro):
       gIntroActive = false
-      gStageFillTicks = 90
       sdvLog("intro finished")
       if gIntroBound:
         # Release the CPU-side atlas; the RSX slot stays allocated but is not
@@ -1826,8 +1828,6 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       titleMusic()
       sdvLog("title screen")
     return
-  if gStageFillTicks > 0:
-    dec gStageFillTicks
   inc gTickCount
   if gTickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
     sdvLog(("tick " & $gTickCount).cstring)
@@ -1877,12 +1877,6 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
       emitIntroQuad(commands, introCount, quad)
       inc introCount
     return cint(introCount)
-  if gStageFillTicks > 0:
-    let stageTable = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
-    stageTable[0] = Rsx2dCmd(kind: Rsx2dFillRect, x: 0, y: 0,
-                             w: int32(gScreenWidth), h: int32(gScreenHeight),
-                             color: 0xFF2C6BD6'u32)
-    return 1
   if gTitleActive:
     # The title is opaque (painted valley), so the world frame is not built at
     # all: fewer commands and the still-under-debug world path stays out.
@@ -1898,7 +1892,11 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
         height: gView.bank[CloudsSlot].height),
       cursors: TitleAtlas(slot: CursorsSlot,
         width: gView.bank[CursorsSlot].width,
-        height: gView.bank[CursorsSlot].height))
+        height: gView.bank[CursorsSlot].height),
+      viewportY: gTitle.entranceViewportY(),
+      logoSwipe: gTitle.entranceLogoSwipe(),
+      buttonsDX: gTitle.entranceButtonsDX(),
+      ready: gTitle.titleReady())
     var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
     titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
                                 gStatus, gWorld.notice,
