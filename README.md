@@ -56,12 +56,22 @@ Implemented and validated on the host and in RPCS3:
   new spawns get full `<objects>` nodes, destroyed tilled soil loses its
   terrain node, and trees/chests/machines are preserved rather than
   overwritten. Grass growth (`spawnWeeds`) is not modelled yet.
+- Opening sequence and title screen: the ConcernedApe splash (5 s, white fade,
+  skippable with Cross/Start) hands over to a painted title menu
+  (New/Load/Co-op/Exit) with the animated entrance (viewport pan, logo swipe
+  with a +5% pop, four button pops), drifting clouds, birds and leaf gusts.
+  UI cues are Cowboy_gunshot (button pops), Cowboy_Footstep (cursor moves),
+  bigDeSelect (Exit) and mouseClick (splash logos), with MainTheme taking over
+  after the swipe. Deviations: Load continues the save already loaded, New and
+  Co-op show a "Not available in this build" notice, there is no save list and
+  no About/Language page, and the in-game Exit only quits (no Exit to Title).
 
 Not implemented yet:
 
-- SeedShop runtime smoke validation remains pending while RPCS3 is unavailable;
-  additional Town interiors are not implemented.
-- Mines, fishing, festivals, weather, animals, and most machines.
+- Additional Town interiors and destinations (Forest, Backwoods, FarmCave,
+  Desert) are not wired; unsupported warp targets are ignored.
+- Mines, fishing, animals, and active festivals/events are not implemented;
+  machine coverage is limited to the implemented slice.
 - Time-of-day music transitions, rain music, positional audio, and layered
   night ambience.
 - Multiplayer, Steam integration, and mods.

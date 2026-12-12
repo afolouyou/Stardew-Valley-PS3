@@ -60,6 +60,7 @@ Host tests do **not** need the PS3 toolchain or game assets. Use them for fast i
 - **Two-language boundary.** `platform/ps3/main.c` owns RSX, pad polling, sysutil, and the fixed-step frame loop; it calls exported `sdv_*` procs (`sdv_init`, `sdv_tick`, `sdv_frame`, `sdv_shutdown`, `sdv_error`, `sdv_music_refresh`) declared with `{.exportc, cdecl.}` in `src/ps3_main.nim`. The C shim drives Nim at an exact 1/60 s step; catch-up after slow frames is intentional (`MAX_CATCHUP_STEPS`).
 - **PS3 ABI shims live in `stardew_ps3/platform/ps3_api.nim`** (rsx2d command struct, texture slots, audio volume/play imports). Add new C bindings here, not scattered through sim/render.
 - **Entry points:** `src/ps3_main.nim` = console host; `src/farm_cli.nim` / `src/farm_preview.nim` = host-only tools reusing the same core.
+- **Opening flow:** splash -> title -> world. `ui/title.nim` owns the pure entrance timeline, `render/title_view.nim` paints it, and `ps3_main` gates the pad until `titleReady`; the title binds the painted sheets to TextureBank slots 12 (clouds) and 13 (logo/buttons), leaving world slots 0..10 and the intro slot 14 untouched.
 
 ## Vanilla fidelity — cite the decompilation
 
