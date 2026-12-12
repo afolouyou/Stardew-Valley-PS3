@@ -14,11 +14,12 @@
 ## byte-for-byte; 1 = bad arguments, missing assets/save, or a changed save
 ## under --expect-identical.
 
-import std/[os, strutils]
+import std/[os, sets, strutils]
 import bones_rhi
 import bones_audio
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
+import stardew_ps3/render/[hud_view, scene]
 import stardew_ps3/host/services
 import stardew_ps3/platform/linux
 import stardew_ps3/platform/services as platform_services
@@ -30,10 +31,11 @@ const
   HostHeight = 720
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
+  stderr.writeLine "  --render-frames needs the Vulkan build (buildlinuxvk)"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -42,8 +44,9 @@ proc fnv1a64(s: string): uint64 =
     result = result xor uint64(ord(ch))
     result = result * 0x100000001b3'u64
 
-proc parseArgs(): tuple[frames: int, save, assets: string, expect: bool] =
-  result = (DefaultFrames, "", "", false)
+proc parseArgs(): tuple[frames, renderFrames: int, save, assets, ppm: string,
+                        expect: bool] =
+  result = (DefaultFrames, 0, "", "", "build/linux/frame.ppm", false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -57,6 +60,21 @@ proc parseArgs(): tuple[frames: int, save, assets: string, expect: bool] =
         usage(); quit 2
       if result.frames < 0:
         usage(); quit 2
+    of "--render-frames":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      try:
+        result.renderFrames = parseInt(paramStr(i))
+      except ValueError:
+        usage(); quit 2
+      if result.renderFrames < 0:
+        usage(); quit 2
+    of "--ppm":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      result.ppm = paramStr(i)
     of "--save":
       if i + 1 > paramCount():
         usage(); quit 2
@@ -79,6 +97,29 @@ proc parseArgs(): tuple[frames: int, save, assets: string, expect: bool] =
 proc seasonTitle(date: GameDate): string =
   capitalizeAscii(seasonName(date.season)) & " " & $date.day &
     ", Year " & $date.year
+
+proc writePpmRgba(path: string, rgba: seq[uint8], width, height: int) =
+  ## Same P6 shape as farm_preview: drop alpha and prefix the header.
+  var data = "P6\n" & $width & " " & $height & "\n255\n"
+  data.setLen(data.len + width * height * 3)
+  var cursor = data.len - width * height * 3
+  for i in 0 ..< width * height:
+    let base = i * 4
+    data[cursor] = char(rgba[base])
+    data[cursor + 1] = char(rgba[base + 1])
+    data[cursor + 2] = char(rgba[base + 2])
+    cursor += 3
+  writeFile(path, data)
+
+when defined(bonesRhiVulkan):
+  const BvkDeviceArenaBytes = 4 * 1024 * 1024
+  proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
+    {.importc: "bvk_read_pixels", cdecl.}
+  proc bvkStreamInit(width, height: cint, arena: pointer,
+                     arenaSize: csize_t): cint
+    {.importc: "bvk_stream_init", cdecl.}
+  proc bvkStreamBeginFrame()
+    {.importc: "bvk_stream_begin_frame", cdecl.}
 
 when isMainModule:
   let args = parseArgs()
@@ -105,8 +146,14 @@ when isMainModule:
     textWidth: proc(text: string, scale: int): int = 0))
   platformPresentHint(60)
 
-  if not rhiInit(HostWidth, HostHeight, nil, 0):
-    stderr.writeLine "bones_rhi null backend failed to init"
+  var arena: pointer = nil
+  var arenaSize = 0
+  when defined(bonesRhiVulkan):
+    arenaSize = 16 * 1024 * 1024
+    arena = allocShared0(arenaSize)
+  if not rhiInit(HostWidth, HostHeight, arena, arenaSize):
+    stderr.writeLine "bones_rhi backend failed to init (last error " &
+      $ord(rhiLastError()) & ")"
     quit 1
   if not audioInit(assets / "audio"):
     stderr.writeLine "bones_audio null backend failed to init"
@@ -120,18 +167,111 @@ when isMainModule:
   let seed = int32(summary.uniqueIDForThisGame and 0x7fff_ffff'u64)
   let farmWorld = newFarmWorld(farmMap, document.state, content, seed)
   var clock = newGameClock()
+  let useRender = args.renderFrames > 0
+  var view: FarmView
+  if useRender:
+    when not defined(bonesRhiVulkan):
+      stderr.writeLine "--render-frames needs the Vulkan build (buildlinuxvk)"
+      rhiShutdown()
+      quit 1
+    else:
+      view = loadFarmView(assetRoot, farmMap,
+                          indoor = false,
+                          farmer = farmWorld.state.farmer,
+                          mapSlotStart = 2,
+                          loadFarmTextures = true,
+                          season = seasonName(farmWorld.state.date.season))
+      for slot in 0 ..< view.bank.len:
+        let texture = view.bank[slot]
+        if texture.width > 0 and texture.height > 0 and
+           texture.rgba.len >= texture.width * texture.height * 4:
+          if not rhiSetTextureSlot(slot, texture.width, texture.height,
+                                   addr texture.rgba[0]):
+            stderr.writeLine "rhi texture slot " & $slot & " upload failed"
+            rhiShutdown()
+            quit 1
+        view.bank[slot].rgba = @[]
+      let streamArena = cast[pointer](cast[uint](arena) +
+                                      BvkDeviceArenaBytes)
+      if bvkStreamInit(cint(HostWidth), cint(HostHeight), streamArena,
+                       csize_t(arenaSize - BvkDeviceArenaBytes)) == 0:
+        stderr.writeLine "bvk_stream_init failed (arena split)"
+        rhiShutdown()
+        quit 1
+      if not rhiAddFramebuffer(0, HostWidth, HostHeight):
+        stderr.writeLine "rhi framebuffer allocation failed"
+        rhiShutdown()
+        quit 1
+      discard rhiSetPresentationHz(60)
 
   echo "linux host: assets=", assets
   echo "linux host: save=", savePath
-  echo "linux host: frames=", args.frames
+  echo "linux host: frames=", (if useRender: args.renderFrames else: args.frames)
 
+  var commands = newSeq[RhiCmd](RhiMaxCommands)
   let started = platformMonotonicMillis()
-  for _ in 0 ..< args.frames:
+  let totalFrames = if useRender: args.renderFrames else: args.frames
+  for _ in 0 ..< totalFrames:
     # No pad in this gate: the platform's empty poll still drives the same
     # fixed-step movement/NPC path, and the clock dispatch ticks machines once
     # per ten-minute boundary.
     discard farmWorld.step(platformPollInput())
     discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+    if useRender:
+      view.buildFarmScene(farmWorld, HostWidth, HostHeight,
+                          showFarmFeatures = true,
+                          showBuildings = true,
+                          showFurniture = false)
+      when defined(bonesRhiVulkan):
+        bvkStreamBeginFrame()
+      rhiBeginFrame()
+      rhiBindFramebuffer(0)
+      rhiClear(0x00101418'u32)
+      var count = 0
+      for quad in view.quads:
+        if count >= commands.len:
+          break
+        emitSceneQuad(addr commands[0], count, quad)
+        inc count
+      discard rhiDraw(addr commands[0], count)
+      if not rhiPresent(0):
+        stderr.writeLine "rhi present failed"
+        rhiShutdown()
+        quit 1
+
+  when defined(bonesRhiVulkan):
+    if useRender:
+      let stats = rhiStats()
+      echo "rhi stats: submitted=", stats.submitted, " drawn=", stats.drawn,
+           " dropped=", stats.dropped, " textures=", stats.textures
+      var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+      var readW, readH: cint
+      if bvkReadPixels(addr pixels[0], addr readW, addr readH) == 0:
+        stderr.writeLine "bvk_read_pixels failed"
+        rhiShutdown()
+        quit 1
+      let outW = int(readW)
+      let outH = int(readH)
+      ensureParentDir(args.ppm)
+      writePpmRgba(args.ppm, pixels, outW, outH)
+      var colors = initHashSet[uint32]()
+      var nonBackground = 0
+      for i in 0 ..< outW * outH:
+        let base = i * 4
+        let rgb = (uint32(pixels[base]) shl 16) or
+                  (uint32(pixels[base + 1]) shl 8) or
+                  uint32(pixels[base + 2])
+        if rgb != 0x00101418'u32:
+          inc nonBackground
+        if colors.len < 4096:
+          colors.incl rgb
+      echo "ppm: ", args.ppm, " ", outW, "x", outH,
+           " bytes=", outW * outH * 3,
+           " colors=", colors.len, " nonBackground=", nonBackground
+      if colors.len < 2 or nonBackground == 0:
+        stderr.writeLine "rendered frame is empty or a single colour"
+        rhiShutdown()
+        quit 1
 
   document.setGameState(farmWorld.state)
   let written = document.toXml()
@@ -151,6 +291,9 @@ when isMainModule:
   echo "save roundtrip: ", (if identical: "identical" else: "changed")
 
   rhiShutdown()
+  when defined(bonesRhiVulkan):
+    if not arena.isNil:
+      deallocShared(arena)
   if args.expect and not identical:
     stderr.writeLine "save changed but --expect-identical was requested"
     quit 1

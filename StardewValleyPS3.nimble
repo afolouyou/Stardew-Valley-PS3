@@ -100,6 +100,29 @@ task buildlinux, "Build the headless Linux host (null RHI + null audio)":
        "--nimcache:build/nimcache-linux -o:build/linux/sdv_linux " &
        "src/linux_main.nim"
 
+proc bonesRhiRoot(): string =
+  parentDir(bonesRhiSrc())
+
+task buildlinuxvk, "Build the Linux host with the Vulkan offscreen backend":
+  let rhi = bonesRhiRoot()
+  exec "mkdir -p build/linux"
+  # bones_rhi ships the Vulkan backend as C; compile it into the host binary
+  # with the same include layout the PS3 build uses.
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/device.c -o build/linux/vk_device.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/stream.c -o build/linux/vk_stream.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/present.c -o build/linux/vk_present.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/ui.c -o build/linux/vk_ui.o"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiVulkan -d:bonesAudioNull " &
+       "--nimcache:build/nimcache-linuxvk -o:build/linux/sdv_linuxvk " &
+       "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o -lvulkan -lm\" " &
+       "src/linux_main.nim"
+
 # Extra arguments are forwarded verbatim, so
 #   nimble ps3 -- --debug --stage /tmp/sdv-dump
 # runs tools/build_ps3.sh --debug --stage /tmp/sdv-dump. Nimble 0.26.2 puts
