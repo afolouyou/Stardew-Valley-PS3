@@ -40,11 +40,11 @@ type
     titleButtons*: TitleAtlas   ## Minigames/TitleButtons (sign + 4 buttons)
     clouds*: TitleAtlas         ## Minigames/Clouds (clouds, tree, bush)
     cursors*: TitleAtlas        ## LooseSprites/Cursors (hills, band, ground)
-    ## Entrance animation. ui/title owns the timeline; these are the fields
-    ## the host forwards once its API lands (names may still change).
+    ## Entrance animation, mirroring ui/title's accessors:
+    ## entranceViewportY, entranceLogoSwipe, entranceButtonsDX, titleReady.
     viewportY*: int             ## 0 at the start, -1000 when the rise is done
-    logoScalePct*: int          ## 100 normal, 105 at the middle of the swipe
-    buttonsToShow*: int         ## 0..4, one button pops every 150 ms
+    logoSwipe*: float           ## 0..1; scale pops +5% at the middle
+    buttonsDX*: float           ## 0..1; button i shows when dx*4 >= i+1
     ready*: bool                ## titleInPosition: input/hint enabled
 
 const
@@ -211,7 +211,9 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   # Final top at LogoTopY; the same single shift slides the sign in.
   let baseTop = LogoTopY * view.screenHeight div 720 + sceneShift(view)
   # Swipe pop: vanilla scales around the sign centre by up to +5% (:1914).
-  let pct = max(50, view.logoScalePct)
+  # ui/title exposes swipe 0..1 and the peak lands at the middle.
+  let swipe = max(0.0, min(1.0, view.logoSwipe))
+  let pct = 100 + int(5.0 * (1.0 - abs(2.0 * swipe - 1.0)) + 0.5)
   let logoW = baseW * pct div 100
   let logoH = baseH * pct div 100
   let logoX = (view.screenWidth - logoW) div 2
@@ -223,7 +225,10 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   let buttonY = view.screenHeight - TitleButtonRowHeight
   let rowX = view.screenWidth div 2 - (TitleButtonCount * TitleButtonCellW *
                                         TitleButtonZoom + 24 * TitleButtonZoom) div 2
-  let visible = max(0, min(TitleButtonCount, view.buttonsToShow))
+  # buttonsDX is a pop schedule, not a slide: button i appears once
+  # buttonsDX * 4 reaches i + 1 (the vanilla buttonsToShow counter).
+  let visible = max(0, min(TitleButtonCount,
+                           int(max(0.0, min(1.0, view.buttonsDX)) * 4.0)))
   for i in 0 ..< visible:
     let selected = view.ready and i == view.selected
     let srcY = if selected: TitleButtonHoverY else: TitleButtonRowY
