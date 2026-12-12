@@ -1,0 +1,28 @@
+Player 1 Input:
+  Handler: Keyboard
+  Device: Keyboard
+  Config:
+    Left: "Left"
+    Down: "Down"
+    Right: "Right"
+    Up: "Up"
+    Start: "Return"
+    Select: "Space"
+    Square: "Z"
+    Cross: "X"
+    Circle: "C"
+    Triangle: "V"
+    L1: "Q"
+    R1: "E"
+    L2: "R"
+    R2: "T"
+    L3: ""
+    R3: ""
+    Left Stick Left: ""
+    Left Stick Down: ""
+    Left Stick Right: ""
+    Left Stick Up: ""
+    Right Stick Left: ""
+    Right Stick Down: ""
+    Right Stick Right: ""
+    Right Stick Up: ""

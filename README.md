@@ -198,6 +198,12 @@ assets/
 `save.xml` is a normal Stardew Valley save file. Back it up before testing;
 the port writes it when the in-game save action is used and on shutdown.
 
+A ready-made RPCS3 keyboard profile lives in `tools/rpcs3/Keyboard.yml`. Copy it
+to `~/.config/rpcs3/input_configs/global/Keyboard.yml` and select it as the
+active configuration (Pads > Player 1 > Keyboard, or set `global: Keyboard` in
+`active_input_configurations.yml`). The stock profile ships without bindings, so
+the keys below do nothing until that profile is active.
+
 Keyboard controls used by the RPCS3 test setup:
 
 | Key | PS3 control |
