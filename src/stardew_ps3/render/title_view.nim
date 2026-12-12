@@ -5,25 +5,34 @@
 ## module turns one flat `TitleView` into rsx2d commands and never touches
 ## globals, the simulation or the platform shim.
 ##
-## Anchors (TitleMenu.cs, 720p):
-##   * background draw order at :1833-1859: sky fill (64,136,248), the Cursors
-##     gradient strip (703,1912,1,264) stretched over the viewport, the hill
-##     band (0,1453,638,195), Clouds big (0,0,512,337) and small
-##     (152,447,123,55)/(0,471,149,66)/(410,467,63,37) cells, two ground
-##     layers (0,886,639,148)/(0,737,639,148), the left tree (0,554,165,142)
-##     and the right bush (390,543,122,153).
-##   * sign: titleButtonsTexture (0,0,400,187), scale 2 below 850 px
-##     (ShouldShrinkLogo, :1266-1269) drawn at :1911; 480p shrinks to 1.
-##   * buttons: TitleButtons cells (0/74/148/222,187,74,58), scale 3, row at
-##     height-198, centred with a 246 px pitch (:471-500); the hovered cell is
-##     the y=245 row plus the 0.25 scale bump (:1784-1794).
-##   * the footer hint comes from the shared pad catalog (ui/ux_hints).
+## Per-layer anchors (TitleMenu.cs, 720p, pixelZoom = 3):
+##   * sky fill (64,136,248) at :1833.
+##   * gradient strip (703,1912,1,264) stretched to (0, -900 - 0.66*vy, W, 1260)
+##     (:1834).
+##   * hill band (0,1453,638,195) at scale 4, 2552x780, y = -1080 - 0.66*vy,
+##     tiled at x = i*3 for i in [-10, 628, 1266] (:1837-1840).
+##   * big cloud (0,0,512,337) at scale 3, x 960, y = -30 - 0.5*vy (:1842-1845).
+##   * upper ground (0,886,639/640,148) at (-90,y,1917,444) and
+##     (1827,y,1920,444), y = 246 - 0.66*vy (:1846-1847).
+##   * 16 small clouds, cell j%3 of (152,447,123,55)/(0,471,149,66)/
+##     (410,467,63,37), scale 3, y = -180 - 36*j - 0.5*vy, x from smallClouds
+##     (:1848-1851).
+##   * lower ground (0,737,639/640,148), y = 276 - 1.0*vy (:1852-1853).
+##   * tree (0,554,165,142) at x 0, y = 294 - 2.0*vy; bush (390,543,122,153) at
+##     x 914, y = 261 - 2.0*vy (:1858-1859).
+##   * sign (0,0,400,187), num = 2 below 850 px else 3, x = W/2 - 200*num,
+##     y = -300*num - (vy/3)*num, plus the swipe copy centred at
+##     (W/2, y + 93*num) with origin (200,93) and scale
+##     num + (0.5 - |t/1000 - 0.5|)*0.1 (:1911-1914). ui/title exposes the
+##     swipe as 0..1 progress; bump = 0.5 - |0.5 - swipe| in timer units.
+##   * buttons (0/74/148/222,187,74,58) at x = W/2 - 480 + i*246, y = H - 198,
+##     scale 3; hover row y = 245 with scale 3.25 (:471-500, :1788-1794), and
+##     they appear one by one as buttonsDX*4 reaches i+1 (no sliding).
 ##
-## Background layers use the fixed title-screen camera (no viewport motion):
-## the cloud speeds (-0.1/-0.3 px per update with wrap) and the parallax are
-## left for the host loop, which can add a phase field later. Positions here
-## are deterministic first-frame values.
+## The footer hint comes from the shared pad catalog (ui/ux_hints) and only
+## shows once the title releases input.
 
+import std/math
 import ../platform/ps3_api
 import ../ui/ux_hints
 import ./uv
@@ -43,7 +52,7 @@ type
     ## Entrance animation, mirroring ui/title's accessors:
     ## entranceViewportY, entranceLogoSwipe, entranceButtonsDX, titleReady.
     viewportY*: int             ## 0 at the start, -1000 when the rise is done
-    logoSwipe*: float           ## 0..1; scale pops +5% at the middle
+    logoSwipe*: float           ## 0..1 progress; pop peaks at 0.5
     buttonsDX*: float           ## 0..1; button i shows when dx*4 >= i+1
     ready*: bool                ## titleInPosition: input/hint enabled
 
@@ -60,11 +69,16 @@ const
 
   LogoCellW* = 400
   LogoCellH* = 187
-  LogoTopY* = 66                ## 720p sign top after the swipe (:1911)
 
   SkyRgb* = 0x4088F8'u32        ## new Color(64, 136, 248) (:1833)
   HintColor* = 0xFFC0C0C0'u32
   TextShadow* = 0xC0000000'u32
+
+proc px(value: float): int =
+  ## Nearest pixel for a vanilla float coordinate. The title positions come
+  ## from float Vector2 draws; rounding keeps the rest frame on the documented
+  ## pixel values (the int viewportY can differ from vanilla by a fraction).
+  int(floor(value + 0.5))
 
 proc titleLogoScale*(screenHeight: int): int =
   ## Sign scale: vanilla shrinks to 2 at 850 px or less and uses pixelZoom 3
@@ -86,7 +100,7 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
                 dstX, dstY, dstW, dstH: int) =
   ## One alpha-cutout atlas sprite with texel-centre UVs. Out-of-range slots,
   ## empty rects and a full buffer are silent no-ops, so missing art degrades to
-  ## the fill layers.
+  ## the sky fill.
   if index >= maxCommands or atlas.slot < 0 or atlas.width <= 0 or
      atlas.height <= 0 or srcW <= 0 or srcH <= 0 or dstW <= 0 or dstH <= 0:
     return
@@ -108,125 +122,121 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   table[int(index)] = command
   inc index
 
-proc scenePan(view: TitleView): int =
-  ## Distance travelled by the viewport rise: 0 at the start, 1000 when
-  ## viewportY reaches -1000 (TitleMenu.cs:1400-1413). The final painted
-  ## composition is the one at pan == 1000.
-  -(view.viewportY)
-
-proc sceneShift(view: TitleView): int =
-  ## One parallax offset for the whole painted group (sky stays fixed). Vanilla
-  ## gives each layer its own factor (0.66 ground band, 1/2 clouds, 1 and 2 for
-  ## the foreground), but the port collapses them into this single shift: the
-  ## extra motion is not worth the extra fields/state. Restore the per-layer
-  ## gains here if that changes.
-  (scenePan(view) - 1000) div 3
+proc smallCloudX(screenWidth, index: int): int =
+  ## TitleMenu constructor's smallClouds list (:270-285), in screen pixels.
+  const Zoom = 3
+  case index
+  of 0: screenWidth - 1
+  of 1: screenWidth - 1 + 230 * Zoom
+  of 2: screenWidth * 2 div 3
+  of 3: screenWidth div 8
+  of 4: screenWidth - 1 + 430 * Zoom
+  of 5: screenWidth * 3 div 4
+  of 6: 1
+  of 7: screenWidth div 2 + 150 * Zoom
+  of 8: screenWidth - 1 + 630 * Zoom
+  of 9: screenWidth - 1 + 130 * Zoom
+  of 10: screenWidth div 3 + 190 * Zoom
+  of 11: 1 + 100 * Zoom
+  of 12: screenWidth div 2 + 830 * Zoom
+  of 13: screenWidth * 2 div 3 + 120 * Zoom
+  of 14: screenWidth * 3 div 4 + 170 * Zoom
+  else: screenWidth div 4 + 220 * Zoom
 
 proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                   view: TitleView): cint =
-  ## Sky, parallax bands, ground and the two foreground plants, in vanilla's
-  ## submission order so the later layers cover the earlier ones.
+  ## Sky and the parallax layers, in vanilla submission order.
   const Zoom = 3
-  let shift = sceneShift(view)
+  let vy = float(view.viewportY)
   result = count
   result = uiFill(commands, result, maxCommands, 0, 0,
                   cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
 
-  # Stretched 1x264 gradient: vanilla covers the viewport from -300*zoom with
-  # a 1260 px tall rectangle at 720p (:1834).
-  let hillsY = -300 * Zoom + shift
-  let hillsH = 300 * Zoom + view.screenHeight - 120 * Zoom
+  # Gradient strip, stretched over the viewport.
   emitSprite(commands, result, maxCommands, view.cursors,
-             703, 1912, 1, 264, 0, hillsY, view.screenWidth, hillsH)
+             703, 1912, 1, 264,
+             0, px(-900.0 - 0.66 * vy), view.screenWidth, 1260)
 
-  # Distant hill band, tiled at its 4x width (:1837-1840 uses a 638 px step).
-  let bandW = 638 * Zoom
-  let bandH = 195 * Zoom
-  let bandY = view.screenHeight - 780 + shift
-  var bandX = 0
-  while bandX < view.screenWidth:
+  # Hill band at 4x, three tiles: x = i*3 for i in [-10, 628, 1266].
+  let bandY = px(-1080.0 - 0.66 * vy)
+  for tile in [-10, 628, 1266]:
     emitSprite(commands, result, maxCommands, view.cursors,
-               0, 1453, 638, 195, bandX, bandY, bandW, bandH)
-    bandX += bandW
+               0, 1453, 638, 195, tile * 3, bandY, 2552, 780)
 
-  # One big cloud at the vanilla anchor (:1842-1845).
+  # Big cloud.
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
-             view.screenWidth * 3 div 4,
-             view.screenHeight - 250 * Zoom + shift,
-             512 * Zoom, 337 * Zoom)
+             960, px(-30.0 - 0.5 * vy), 512 * Zoom, 337 * Zoom)
 
-  # Upper ground layer (:1846-1847), two tiles because the art is 639 px wide.
-  let groundY = view.screenHeight - 158 * Zoom
+  # Upper ground: two tiles, second one from the 640-wide cell.
+  let upperY = px(246.0 - 0.66 * vy)
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 886, 639, 148, -30 * Zoom, groundY, 639 * Zoom, 148 * Zoom)
+             0, 886, 639, 148, -90, upperY, 1917, 444)
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 886, 640, 148, -30 * Zoom + 639 * Zoom, groundY,
-             640 * Zoom, 148 * Zoom)
+             0, 886, 640, 148, 1827, upperY, 1920, 444)
 
-  # Deterministic first-frame small clouds (three cells cycling by index);
-  # vanilla moves these at -0.1/-0.3 px per update (:1848-1851).
-  for i in 0 ..< 3:
+  # 16 small clouds, cell cycles with j%3.
+  for j in 0 ..< 16:
     let src =
-      case i mod 3
+      case j mod 3
       of 0: (152, 447, 123, 55)
       of 1: (0, 471, 149, 66)
       else: (410, 467, 63, 37)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
-               140 + i * 360, 30 + i * 46 + shift,
+               smallCloudX(view.screenWidth, j),
+               px(-180.0 - 36.0 * float(j) - 0.5 * vy),
                src[2] * Zoom, src[3] * Zoom)
 
-  # Lower ground layer (:1852-1853).
-  let lowerY = view.screenHeight - 148 * Zoom
+  # Lower ground.
+  let lowerY = px(276.0 - 1.0 * vy)
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 737, 639, 148, -30 * Zoom, lowerY, 639 * Zoom, 148 * Zoom)
+             0, 737, 639, 148, -90, lowerY, 1917, 444)
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 737, 640, 148, -30 * Zoom + 639 * Zoom, lowerY,
-             640 * Zoom, 148 * Zoom)
+             0, 737, 640, 148, 1827, lowerY, 1920, 444)
 
-  # Foreground tree and bush (:1858-1859).
+  # Foreground tree and bush.
   emitSprite(commands, result, maxCommands, view.clouds,
-             0, 554, 165, 142, 0, view.screenHeight - 142 * Zoom,
+             0, 554, 165, 142, 0, px(294.0 - 2.0 * vy),
              165 * Zoom, 142 * Zoom)
   emitSprite(commands, result, maxCommands, view.clouds,
-             390, 543, 122, 153,
-             view.screenWidth - 122 * Zoom, view.screenHeight - 153 * Zoom,
+             390, 543, 122, 153, 914, px(261.0 - 2.0 * vy),
              122 * Zoom, 153 * Zoom)
 
 proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                 view: TitleView): cint =
-  ## Backdrop, sign and buttons. The caller draws the title after the splash
-  ## and before the world, so the world is not visible here.
+  ## Backdrop, sign and buttons. The caller draws the title after the splash.
   result = count
   if view.screenWidth <= 0 or view.screenHeight <= 0 or commands.isNil:
     return
 
   result = drawBackdrop(commands, result, maxCommands, view)
+  let vy = float(view.viewportY)
 
-  # Wooden sign, centred: x = width/2 - 200*scale, top 66 at 720p (:1911).
-  let scale = titleLogoScale(view.screenHeight)
-  let baseW = LogoCellW * scale
-  let baseH = LogoCellH * scale
-  # Final top at LogoTopY; the same single shift slides the sign in.
-  let baseTop = LogoTopY * view.screenHeight div 720 + sceneShift(view)
-  # Swipe pop: vanilla scales around the sign centre by up to +5% (:1914).
-  # ui/title exposes swipe 0..1 and the peak lands at the middle.
-  let swipe = max(0.0, min(1.0, view.logoSwipe))
-  let pct = 100 + int(5.0 * (1.0 - abs(2.0 * swipe - 1.0)) + 0.5)
-  let logoW = baseW * pct div 100
-  let logoH = baseH * pct div 100
-  let logoX = (view.screenWidth - logoW) div 2
-  let logoY = baseTop + (baseH - logoH) div 2
+  # Sign: static copy, then the swipe copy scaled about the sign centre.
+  let num = titleLogoScale(view.screenHeight)
+  let logoX = view.screenWidth div 2 - 200 * num
+  let logoY = px(-300.0 * float(num) - (vy / 3.0) * float(num))
   emitSprite(commands, result, maxCommands, view.titleButtons,
-             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH)
+             0, 0, LogoCellW, LogoCellH, logoX, logoY,
+             LogoCellW * num, LogoCellH * num)
+  let swipe = max(0.0, min(1.0, view.logoSwipe))
+  if swipe > 0.0 and swipe < 1.0:
+    let bump = 0.5 - abs(0.5 - swipe)          # 0.5 at the middle, 0 at ends
+    let popScale = float(num) + bump * 0.1     # vanilla :1914
+    let popW = px(float(LogoCellW) * popScale)
+    let popH = px(float(LogoCellH) * popScale)
+    let centerX = view.screenWidth div 2
+    let centerY = logoY + 93 * num
+    emitSprite(commands, result, maxCommands, view.titleButtons,
+               0, 0, LogoCellW, LogoCellH,
+               centerX - px(200.0 * popScale),
+               centerY - px(93.0 * popScale), popW, popH)
 
-  # Button row: 4 cells at 246 px pitch, y = height - 198 (:471-500).
+  # Buttons: fixed row, appearing one by one. buttonsDX is a schedule, not a
+  # slide; button i shows once buttonsDX*4 reaches i+1.
   let buttonY = view.screenHeight - TitleButtonRowHeight
-  let rowX = view.screenWidth div 2 - (TitleButtonCount * TitleButtonCellW *
-                                        TitleButtonZoom + 24 * TitleButtonZoom) div 2
-  # buttonsDX is a pop schedule, not a slide: button i appears once
-  # buttonsDX * 4 reaches i + 1 (the vanilla buttonsToShow counter).
+  let rowX = view.screenWidth div 2 - 480
   let visible = max(0, min(TitleButtonCount,
                            int(max(0.0, min(1.0, view.buttonsDX)) * 4.0)))
   for i in 0 ..< visible:
@@ -234,18 +244,17 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     let srcY = if selected: TitleButtonHoverY else: TitleButtonRowY
     let srcX = i * TitleButtonCellW
     let dstX = rowX + i * TitleButtonPitch
-    # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794).
-    let dstW = if selected: TitleButtonCellW * 13 div 4
+    # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794); the top-left
+    # corner stays put. 74*3.25 and 58*3.25 round to whole pixels.
+    let dstW = if selected: px(float(TitleButtonCellW) * 3.25)
                else: TitleButtonCellW * TitleButtonZoom
-    let dstH = if selected: TitleButtonCellH * 13 div 4
+    let dstH = if selected: px(float(TitleButtonCellH) * 3.25)
                else: TitleButtonCellH * TitleButtonZoom
     emitSprite(commands, result, maxCommands, view.titleButtons,
                srcX, srcY, TitleButtonCellW, TitleButtonCellH,
                dstX, buttonY, dstW, dstH)
 
-  # Footer hint above the button row (vanilla has no footer; the port does).
-  # It appears once titleInPosition releases input, so it never advertises a
-  # control the flow is still ignoring.
+  # Footer hint above the button row, only once input is released.
   if view.ready:
     let hint = TitleHint
     let hintW = int(uiTextWidth(hint.cstring, cint(2)))
