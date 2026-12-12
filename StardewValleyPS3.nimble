@@ -12,10 +12,27 @@ requires "nim >= 2.2.0"
 
 import std/os
 
+proc bonesRhiSrc(): string =
+  ## Renderer source for the headless golden tests, mirroring build_ps3.sh's
+  ## lookup: BONES_RHI_ROOT first, then the two checkout candidates.
+  let env = getEnv("BONES_RHI_ROOT")
+  if env.len > 0:
+    return env & "/src"
+  for candidate in ["../bones_rhi", "../../sources/bones_rhi"]:
+    if dirExists(candidate & "/src"):
+      return candidate & "/src"
+  "../bones_rhi/src"
+
 task test, "Run the host regression suite into build/tests/all":
   exec "mkdir -p build/tests"
   exec "nim c -r --hints:off --warnings:off --path:src " &
        "--nimcache:build/nimcache-host -o:build/tests/all tests/all.nim"
+  # Render-view golden command lists against bones_rhi's headless backend
+  # (-d:bonesRhiNull keeps ps3_api on the pure-Nim ABI).
+  exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
+       "--path:src --path:" & bonesRhiSrc() & " " &
+       "--nimcache:build/nimcache-golden -o:build/tests/rhi_golden " &
+       "tests/rhi_golden.nim"
 
 task testfast, "Run the host suite optimised; runtime checks stay on":
   exec "mkdir -p build/tests"
