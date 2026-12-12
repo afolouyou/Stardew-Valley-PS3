@@ -94,6 +94,8 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 - Fixtures are inline XML strings in the test file (e.g. `farmFixture`), modeled on real 1.6.15 saves including nil inventory slots and unknown fields. Extend fixtures rather than loading external files.
 - RNG tests assert exact integer sequences (`initCompatRandom(1)` → known values). If you change RNG seeding, update these vectors from the decompilation, don't loosen tolerances.
 - Golden expectation: untouched save round-trips byte-for-byte (`save.toXml() == fixture`). Any refactor must keep this.
+- Before reporting a gate as green, compare `HEAD` with `origin/main` (`git rev-parse --short HEAD origin/main`). Twice now a commit existed only in the committer's checkout and the gate passed there while a clean clone failed; a "green" that does not survive `git clone` is not evidence.
+- `tools/verify_migration.sh` runs every host gate in one pass (game suite, both Linux builds, the Vulkan offscreen frame with a `dropped=0` check, and the bones_rhi/bones_audio suites). It never touches the device lane.
 
 ## Gotchas / stale claims to distrust
 
