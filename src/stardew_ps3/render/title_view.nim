@@ -14,6 +14,9 @@
 ##   * big cloud (0,0,512,337) at scale 3, x 960, y = -30 - 0.5*vy (:1842-1845).
 ##   * upper ground (0,886,639/640,148) at (-90,y,1917,444) and
 ##     (1827,y,1920,444), y = 246 - 0.66*vy (:1846-1847).
+##   * leaf gusts (296,187,27,21)/(296,208,22,18) and birds (296,227,26,21)
+##     animate horizontally: TemporaryAnimatedSprite advances sourceRect.X by
+##     the cell width (TemporaryAnimatedSprite.cs:1868-1869), not Y.
 ##   * 16 small clouds, cell j%3 of (152,447,123,55)/(0,471,149,66)/
 ##     (410,467,63,37), scale 3, y = -180 - 36*j - 0.5*vy, x from smallClouds
 ##     (:1848-1851).
@@ -31,8 +34,9 @@
 ##
 ## The footer hint comes from the shared pad catalog (ui/ux_hints) and only
 ## shows once the title releases input. The white fade (whiteAlpha) is painted
-## afterwards, over everything, matching the splash hand-off; clouds drift from
-## cloudPhaseMs (see drawBackdrop) instead of per-frame randomness.
+## afterwards, over everything, matching the splash hand-off; clouds, leaf
+## gusts and birds are all driven by cloudPhaseMs (entrance clock) instead of
+## per-frame randomness, so the scene is deterministic.
 
 import std/math
 import ../platform/ps3_api
@@ -125,6 +129,17 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   command.color = 0xFFFFFFFF'u32
   table[int(index)] = command
   inc index
+
+proc leafGustFrame(elapsedMs: int): int =
+  ## 3-frame ping-pong at 100 ms (TemporaryAnimatedSprite pingPong, 3 loops):
+  ## 0, 1, 2, 1 repeating (:1234-1271).
+  const Pattern = [0, 1, 2, 1]
+  Pattern[(max(0, elapsedMs) div 100) mod Pattern.len]
+
+proc birdFrame(elapsedMs: int): int =
+  ## 4-frame ping-pong at 100 ms (:290-312): 0, 1, 2, 3, 2, 1 repeating.
+  const Pattern = [0, 1, 2, 3, 2, 1]
+  Pattern[(max(0, elapsedMs) div 100) mod Pattern.len]
 
 proc smallCloudX(screenWidth, index: int): int =
   ## TitleMenu constructor's smallClouds list (:270-285), in screen pixels.
@@ -273,6 +288,41 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
     emitSprite(commands, result, maxCommands, view.titleButtons,
                srcX, srcY, TitleButtonCellW, TitleButtonCellH,
                dstX, buttonY, dstW, dstH)
+
+  # Leaf gusts at the end of the swipe (18000..18700 ms): the same head/leaf
+  # pair vanilla adds when logoSwipeTimer reaches zero (:1234-1271). Frames are
+  # stacked below the source row and scaled by num.
+  let phase = view.cloudPhaseMs
+  if phase >= 18000 and phase < 18700:
+    let t = phase - 18000
+    let frame = leafGustFrame(t)
+    let rightX = view.screenWidth div 2 - 200 * num + 327 * num
+    let leftX = view.screenWidth div 2 - 200 * num + 16 * num
+    emitSprite(commands, result, maxCommands, view.titleButtons,
+               296 + frame * 27, 187, 27, 21,
+               rightX, logoY + 107 * num, 27 * num, 21 * num)
+    emitSprite(commands, result, maxCommands, view.titleButtons,
+               296 + frame * 22, 208, 22, 18,
+               leftX, logoY + 16 * num, 22 * num, 18 * num)
+
+  # Two birds crossing the sky (:290-312): scale 3, 4-frame ping-pong, -60 px/s
+  # horizontal drift (vanilla moves -1 px per update) with a wrap to keep the
+  # scene alive. Vanilla also shifts their Y with the viewport pan; the port
+  # keeps the start Y so they remain in the sky once the pan parks at -1000
+  # (following the pan literally would push them offscreen).
+  for bird in 0 ..< 2:
+    let delay = bird * 100
+    let frame = birdFrame(phase - delay)
+    let startX = view.screenWidth - (if bird == 0: 70 else: 40) * 3
+    let startY = view.screenHeight - (if bird == 0: 130 else: 120) * 3
+    let period = float(view.screenWidth + 26 * 3)
+    var x = float(startX) - 60.0 * (float(phase) / 1000.0)
+    if period > 0.0:
+      while x < -78.0:
+        x += period
+    emitSprite(commands, result, maxCommands, view.titleButtons,
+               296 + frame * 26, 227, 26, 21,
+               px(x), startY, 26 * 3, 21 * 3)
 
   # Footer hint above the button row, only once input is released.
   if view.ready:
