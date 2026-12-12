@@ -38,6 +38,11 @@ const
   DefaultScreenHeight = 720
   MaxCommands = 8192
 
+type
+  ## Title actions that wait for the black fade (P0.2 Load, P1.3 Exit).
+  TitlePending = enum
+    tpendNone, tpendLoad, tpendExit
+
 var
   gSaveDocument: SaveDocument
   gWorld: FarmWorld
@@ -151,6 +156,11 @@ var
   gTitle = initTitle()
   gTitleActive = false
   gTitleBound = false
+  # Title P0.2/P1.3: Load and Exit darken the screen before acting. Input is
+  # frozen while gTitlePending is set; the action runs at full black.
+  gTitlePending: TitlePending
+  gTitleFade = 0
+  gTitleMusicSwapped = false
   ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
   ## launch that dies before the first visible frame still shows how far it
   ## got. Each flag keeps the log to one line per phase.
@@ -215,11 +225,32 @@ proc refreshMusic() =
   else:
     sdvAudioMusic(track.cstring)
 
-proc titleMusic() =
-  ## Title loop (XACT MainTheme, track 335). When the extraction did not
-  ## produce the cue, leave whatever is playing (spring1) as the stand-in.
+proc titleAmbient() =
+  ## Opening loop while the valley rises. spring_day_ambient is the vanilla
+  ## outdoor day loop; fall back to spring1 when the cue was not extracted.
+  if fileExists(AssetRoot & "/audio/music/spring_day_ambient.mp3"):
+    sdvAudioMusic("spring_day_ambient".cstring)
+  elif fileExists(AssetRoot & "/audio/music/spring1.mp3"):
+    sdvAudioMusic("spring1".cstring)
+
+proc titleTheme() =
+  ## The MainTheme takes over once the logo swipe ends (P1.4).
   if fileExists(AssetRoot & "/audio/music/MainTheme.mp3"):
     sdvAudioMusic("MainTheme".cstring)
+
+proc closeTitleToWorld() =
+  ## P0.2: the title has faded to black; drop the atlases, resume the world at
+  ## full black and let advanceFade fade it in.
+  gTitleActive = false
+  gTitle.closeTitle()
+  gView.bank[TitleSlot] = default(Texture)
+  gView.bank[CloudsSlot] = default(Texture)
+  gTitleBound = false
+  gTitlePending = tpendNone
+  gTitleFade = 0
+  refreshMusic()
+  gFade = 255
+  gFadeDirection = -1
 
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gWorld.isNil:
@@ -1167,17 +1198,33 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # finished menu, exactly the vanilla click. Once ready, New/Co-op explain
     # that they are out of scope without closing; Load closes and hands the
     # frame to the world; Exit asks the C shim to quit through
-    # sdv_exit_requested. Circle is consumed with no action (there is no
-    # previous screen). Time stays frozen because shouldTimePass treats the
-    # title as an open modal.
+    # sdv_exit_requested. Circle only skips the entrance; after that it is
+    # consumed with no action (there is no previous screen). Time stays frozen
+    # because shouldTimePass treats the title as an open modal.
     gTitle.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+    # P1.4: the ambient loop hands over to the MainTheme when the sign has
+    # finished its swipe; the buttons are still popping at this point.
+    if not gTitleMusicSwapped and gTitle.entranceLogoSwipe() >= 1.0:
+      gTitleMusicSwapped = true
+      titleTheme()
     if not gTitle.titleReady():
-      if use or menu:
+      # P1.1: Circle (craft/back) skips the entrance too; the press is eaten.
+      if use or menu or openCraft:
         gTitle.skipTitleEntrance()
       return
-    if upPressed:
+    if gTitlePending != tpendNone:
+      # P0.2/P1.3: hold the pad while the screen darkens; act at full black.
+      gTitleFade = min(255, gTitleFade +
+        (if gTitlePending == tpendLoad: 17 else: 9))
+      if gTitleFade >= 255:
+        if gTitlePending == tpendLoad:
+          closeTitleToWorld()
+        else:
+          gExitRequested = true
+      return
+    if upPressed or leftPressed:      # P1.2: L/R work like up/down.
       gTitle.moveTitleCursor(-1)
-    elif downPressed:
+    elif downPressed or rightPressed:
       gTitle.moveTitleCursor(1)
     if use or menu:
       case gTitle.activate()
@@ -1186,15 +1233,12 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         gNoticeTicks = 150
         playSfx(sfxCancel)
       of taLoad:
-        gTitleActive = false
-        gTitle.closeTitle()
-        gView.bank[TitleSlot] = default(Texture)
-        gView.bank[CloudsSlot] = default(Texture)
-        gTitleBound = false
-        refreshMusic()
+        gTitlePending = tpendLoad
         playSfx(sfxSelect)
       of taExit:
-        gExitRequested = true
+        # No bigDeSelect cue in the extracted set; cancel is the closest.
+        playSfx(sfxCancel)
+        gTitlePending = tpendExit
       of taNone:
         discard
     return
@@ -1833,7 +1877,8 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
         sdvLog("title atlases bound")
       gTitle.openTitle()
       gTitleActive = true
-      titleMusic()
+      gTitleMusicSwapped = false
+      titleAmbient()
       sdvLog("title screen")
     return
   inc gTickCount
@@ -1904,15 +1949,18 @@ proc sdvFrame*(commands: ptr Rsx2dCmd, maxCommands: cint): cint
       viewportY: gTitle.entranceViewportY(),
       logoSwipe: gTitle.entranceLogoSwipe(),
       buttonsDX: gTitle.entranceButtonsDX(),
-      ready: gTitle.titleReady())
+      ready: gTitle.titleReady(),
+      whiteAlpha: gTitle.entranceWhiteAlpha(),
+      cloudPhaseMs: gTitle.entranceCloudPhaseMs())
     var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
     titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
                                 gStatus, gWorld.notice,
                                 gScreenWidth, gScreenHeight))
-    if gFade > 0:
+    let titleShade = max(gFade, gTitleFade)
+    if titleShade > 0:
       titleCount = int(uiBlend(commands, cint(titleCount), maxCommands,
                                cint(0), cint(0), cint(gScreenWidth),
-                               cint(gScreenHeight), uint32(gFade) shl 24))
+                               cint(gScreenHeight), uint32(titleShade) shl 24))
     return cint(titleCount)
   let table = cast[ptr UncheckedArray[Rsx2dCmd]](commands)
   var count = 0
