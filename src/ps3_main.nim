@@ -2150,7 +2150,13 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
 
 proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
   sdvLog("shutdown requested")
-  saveNow()
+  # Kill switch for gates (same pattern as sdv-noaudio): a file at
+  # /dev_hdd0/tmp/sdv-nosave keeps the runtime from overwriting the packaged
+  # baseline save with the test session.
+  if fileExists("/dev_hdd0/tmp/sdv-nosave"):
+    sdvLog("save skipped by sdv-nosave")
+  else:
+    saveNow()
   gView = default(FarmView)
   gWorld = nil
   gSaveDocument = nil
