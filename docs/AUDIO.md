@@ -161,6 +161,23 @@ presentation; using a volume chord suppresses that toggle.
 
 Defaults are master 85%, SFX 90%, and music 55%.
 
+## Planned: bones_audio and SPU MP3 decode
+
+The backend currently lives in `platform/ps3/audio_bridge.c` with the cue
+table, voice pool, music ring and decode all in one C file. It is being split
+out into [bones_audio](https://github.com/afolouyou/bones_audio) — a neutral
+Nim API (`audioInit/audioCue/audioPlay/audioMusic/audioUpdate`), a headless
+backend for host tests, and the PS3 backend as a fork of that C file. The cue
+table moves to the game (generated from `build/audio/manifest.json` plus the
+`Sfx` enum), so it is no longer duplicated.
+
+The follow-up phase moves MP3 decode from the PPU to the SPUs: the compressed
+bitstream and the PCM ring stay in main memory and are moved by DMA, the
+decoder runs in SPU local store, and the PPU only enqueues and consumes. This
+is a deliberate, documented exception to the project's "no SPU use" rule,
+made because MP3 decode on the game thread is the remaining stutter risk.
+There will be a build-time or runtime fallback to the PPU path.
+
 ## Current limitations
 
 - No time-of-day music transitions (Town's vanilla theme stops at 20:00).
