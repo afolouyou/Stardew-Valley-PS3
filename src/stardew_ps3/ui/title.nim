@@ -4,10 +4,9 @@
 ## request, and only asks this module what the D-pad/Cross/Circle mean.
 ##
 ## The cursor starts on Load because the port only reaches the title with a
-## save already loaded; vanilla snaps to Load in that case. Navigation clamps
-## instead of wrapping, mirroring the snappy menu behaviour: pressing Up on New
-## or Down on Exit is a no-op, which keeps the first and last rows from
-## jumping across the list.
+## save already loaded; vanilla snaps to Load in that case. Navigation wraps:
+## four rows form a closed loop, so Up on New reaches Exit and Down on Exit
+## returns to New, and a pad press never dead-ends.
 ##
 ## Scope: the four rows are state only. The host decides what New/Load/Co-op
 ## do when they are wired; Exit maps to sdv_exit_requested.
@@ -42,12 +41,12 @@ proc initTitle*(): TitleState =
   ## Closed, highlight on Load. The host calls openTitle after the splash.
   TitleState(open: false, cursor: TitleDefaultCursor)
 
-proc clampedCursor*(cursor: int): int =
-  ## Single source of bounds safety. Out-of-range values clamp to the first or
-  ## last row, matching the non-wrapping navigation.
+proc normalisedCursor*(cursor: int): int =
+  ## Single source of bounds safety. Out-of-range values wrap into the list,
+  ## matching the closed-loop navigation.
   if TitleItemCount <= 0:
     return 0
-  max(0, min(cursor, TitleItemCount - 1))
+  ((cursor mod TitleItemCount) + TitleItemCount) mod TitleItemCount
 
 proc openTitle*(state: var TitleState) =
   ## Always starts on Load, like a freshly built title menu with a save.
@@ -60,14 +59,14 @@ proc closeTitle*(state: var TitleState) =
   state.cursor = TitleDefaultCursor
 
 proc moveTitleCursor*(state: var TitleState, delta: int) =
-  ## D-pad up/down. Ignored while closed. Clamps at the ends; any delta works.
+  ## D-pad up/down. Ignored while closed. Wraps at the ends; any delta works.
   if not state.open:
     return
-  state.cursor = clampedCursor(state.cursor + delta)
+  state.cursor = normalisedCursor(state.cursor + delta)
 
 proc selectedItem*(state: TitleState): TitleItem =
   ## Row under the highlight. Safe even if `cursor` was set out of range.
-  TitleItems[clampedCursor(state.cursor)]
+  TitleItems[normalisedCursor(state.cursor)]
 
 proc activate*(state: TitleState): TitleAction =
   ## Cross/Start on the highlighted row. Pure: the caller closes the title and
