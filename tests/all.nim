@@ -6352,3 +6352,72 @@ suite "shop menu layout":
                  "src/stardew_ps3/render/menu_layout.nim",
                  "src/stardew_ps3/render/menu_draw.nim"]:
       check padHintLiterals(readFile(repoRoot / path)).len == 0
+
+import stardew_ps3/ui/title
+
+suite "title screen":
+  test "starts closed with the cursor on Continue":
+    let state = initTitle()
+    check not state.open
+    check state.cursor == 0
+    check state.selectedItem == tiContinue
+    check state.activate == taNone
+    var closed = state
+    closed.moveTitleCursor(1)
+    check closed.cursor == 0 # movement is ignored while closed
+
+  test "order and labels match the visible menu":
+    check TitleItemCount == 3
+    check TitleItems == [tiContinue, tiOptions, tiQuit]
+    check TitleLabels[tiContinue] == "Continue"
+    check TitleLabels[tiOptions] == "Options"
+    check TitleLabels[tiQuit] == "Quit"
+
+  test "opening resets the highlight to Continue":
+    var state = TitleState(open: false, cursor: 2)
+    state.openTitle()
+    check state.open
+    check state.cursor == 0
+    check state.selectedItem == tiContinue
+
+  test "navigation wraps in both directions":
+    var state = initTitle()
+    state.openTitle()
+    state.moveTitleCursor(1)
+    check state.selectedItem == tiOptions
+    state.moveTitleCursor(1)
+    check state.selectedItem == tiQuit
+    state.moveTitleCursor(1)
+    check state.selectedItem == tiContinue # wraps past the last row
+    state.moveTitleCursor(-1)
+    check state.selectedItem == tiQuit    # and before the first
+    state.moveTitleCursor(-1)
+    check state.selectedItem == tiOptions
+
+  test "activation maps every row to its action":
+    var state = initTitle()
+    state.openTitle()
+    check state.activate == taContinue
+    state.moveTitleCursor(1)
+    check state.activate == taOptions
+    state.moveTitleCursor(1)
+    check state.activate == taQuit
+
+  test "closing hides the menu and clears the highlight":
+    var state = initTitle()
+    state.openTitle()
+    state.moveTitleCursor(2)
+    check state.activate == taQuit
+    state.closeTitle()
+    check not state.open
+    check state.cursor == 0
+    check state.activate == taNone
+
+  test "an out-of-range cursor normalises instead of crashing":
+    check normalisedCursor(-1) == 2
+    check normalisedCursor(TitleItemCount) == 0
+    check normalisedCursor(7) == 1
+    var stale = TitleState(open: true, cursor: 7)
+    check stale.selectedItem == tiOptions
+    stale.moveTitleCursor(1)
+    check stale.cursor == 2
