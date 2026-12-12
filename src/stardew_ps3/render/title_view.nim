@@ -40,6 +40,13 @@ type
     titleButtons*: TitleAtlas   ## Minigames/TitleButtons (sign + 4 buttons)
     clouds*: TitleAtlas         ## Minigames/Clouds (clouds, tree, bush)
     cursors*: TitleAtlas        ## LooseSprites/Cursors (hills, band, ground)
+    ## Entrance animation. ui/title owns the timeline; these are the fields
+    ## the host forwards once its API lands (names may still change).
+    viewportY*: int             ## 0 at the start, -1000 when the rise is done
+    logoAlpha*: int             ## 0..255 during the sign swipe
+    logoOffsetY*: int           ## extra swipe offset for the sign
+    buttonsDX*: float           ## 0.0 = row fully offscreen right, 1.0 = final
+    ready*: bool                ## titleInPosition: input/hint enabled
 
 const
   TitleButtonCount* = 4
@@ -77,7 +84,8 @@ let TitleHint = titleHint()
 proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
                 atlas: TitleAtlas,
                 srcX, srcY, srcW, srcH: int,
-                dstX, dstY, dstW, dstH: int) =
+                dstX, dstY, dstW, dstH: int,
+                alpha: uint8 = 255) =
   ## One alpha-cutout atlas sprite with texel-centre UVs. Out-of-range slots,
   ## empty rects and a full buffer are silent no-ops, so missing art degrades to
   ## the fill layers.
@@ -98,22 +106,30 @@ proc emitSprite(commands: ptr Rsx2dCmd, index: var cint, maxCommands: cint,
   command.v0 = mapped.v0
   command.u1 = mapped.u1
   command.v1 = mapped.v1
-  command.color = 0xFFFFFFFF'u32
+  command.color = (uint32(alpha) shl 24) or 0x00FFFFFF'u32
   table[int(index)] = command
   inc index
+
+proc sceneShift(view: TitleView): int =
+  ## Vertical slide of the painted backdrop and sign during the viewport rise.
+  ## viewportY runs 0 -> -1000 (TitleMenu.cs:1400-1413); the final composition
+  ## is the one at -1000, so the scene starts 333 px above and slides down into
+  ## place, matching vanilla's `- viewportY / 3f` term on the sign (:1911).
+  -(view.viewportY + 1000) div 3
 
 proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                   view: TitleView): cint =
   ## Sky, parallax bands, ground and the two foreground plants, in vanilla's
   ## submission order so the later layers cover the earlier ones.
   const Zoom = 3
+  let shift = sceneShift(view)
   result = count
   result = uiFill(commands, result, maxCommands, 0, 0,
                   cint(view.screenWidth), cint(view.screenHeight), SkyRgb)
 
   # Stretched 1x264 gradient: vanilla covers the viewport from -300*zoom with
   # a 1260 px tall rectangle at 720p (:1834).
-  let hillsY = -300 * Zoom
+  let hillsY = -300 * Zoom + shift
   let hillsH = 300 * Zoom + view.screenHeight - 120 * Zoom
   emitSprite(commands, result, maxCommands, view.cursors,
              703, 1912, 1, 264, 0, hillsY, view.screenWidth, hillsH)
@@ -121,7 +137,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   # Distant hill band, tiled at its 4x width (:1837-1840 uses a 638 px step).
   let bandW = 638 * Zoom
   let bandH = 195 * Zoom
-  let bandY = view.screenHeight - 780
+  let bandY = view.screenHeight - 780 + shift
   var bandX = 0
   while bandX < view.screenWidth:
     emitSprite(commands, result, maxCommands, view.cursors,
@@ -131,7 +147,8 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   # One big cloud at the vanilla anchor (:1842-1845).
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
-             view.screenWidth * 3 div 4, view.screenHeight - 250 * Zoom,
+             view.screenWidth * 3 div 4,
+             view.screenHeight - 250 * Zoom + shift,
              512 * Zoom, 337 * Zoom)
 
   # Upper ground layer (:1846-1847), two tiles because the art is 639 px wide.
@@ -152,7 +169,7 @@ proc drawBackdrop(commands: ptr Rsx2dCmd, count, maxCommands: cint,
       else: (410, 467, 63, 37)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
-               140 + i * 360, 30 + i * 46,
+               140 + i * 360, 30 + i * 46 + shift,
                src[2] * Zoom, src[3] * Zoom)
 
   # Lower ground layer (:1852-1853).
@@ -187,19 +204,23 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
   let logoW = LogoCellW * scale
   let logoH = LogoCellH * scale
   let logoX = (view.screenWidth - logoW) div 2
-  let logoY = LogoTopY * view.screenHeight div 720
+  let logoY = LogoTopY * view.screenHeight div 720 + sceneShift(view) +
+    view.logoOffsetY
+  let alpha = uint8(max(0, min(255, view.logoAlpha)))
   emitSprite(commands, result, maxCommands, view.titleButtons,
-             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH)
+             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH, alpha)
 
   # Button row: 4 cells at 246 px pitch, y = height - 198 (:471-500).
   let buttonY = view.screenHeight - TitleButtonRowHeight
   let rowX = view.screenWidth div 2 - (TitleButtonCount * TitleButtonCellW *
                                         TitleButtonZoom + 24 * TitleButtonZoom) div 2
+  let progress = max(0.0, min(1.0, view.buttonsDX))
+  let buttonShift = int((1.0 - progress) * float(view.screenWidth))
   for i in 0 ..< TitleButtonCount:
-    let srcY = if i == view.selected: TitleButtonHoverY else: TitleButtonRowY
+    let selected = view.ready and i == view.selected
+    let srcY = if selected: TitleButtonHoverY else: TitleButtonRowY
     let srcX = i * TitleButtonCellW
-    let dstX = rowX + i * TitleButtonPitch
-    let selected = i == view.selected
+    let dstX = rowX + i * TitleButtonPitch + buttonShift
     # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794).
     let dstW = if selected: TitleButtonCellW * 13 div 4
                else: TitleButtonCellW * TitleButtonZoom
@@ -210,11 +231,14 @@ proc drawTitle*(commands: ptr Rsx2dCmd, count, maxCommands: cint,
                dstX, buttonY, dstW, dstH)
 
   # Footer hint above the button row (vanilla has no footer; the port does).
-  let hint = TitleHint
-  let hintW = int(uiTextWidth(hint.cstring, cint(2)))
-  let hintX = (view.screenWidth - hintW) div 2
-  let hintY = buttonY - 34
-  result = uiText(commands, result, maxCommands, cint(hintX + 1),
-                  cint(hintY + 1), hint.cstring, cint(2), TextShadow)
-  result = uiText(commands, result, maxCommands, cint(hintX), cint(hintY),
-                  hint.cstring, cint(2), HintColor)
+  # It appears once titleInPosition releases input, so it never advertises a
+  # control the flow is still ignoring.
+  if view.ready:
+    let hint = TitleHint
+    let hintW = int(uiTextWidth(hint.cstring, cint(2)))
+    let hintX = (view.screenWidth - hintW) div 2
+    let hintY = buttonY - 34
+    result = uiText(commands, result, maxCommands, cint(hintX + 1),
+                    cint(hintY + 1), hint.cstring, cint(2), TextShadow)
+    result = uiText(commands, result, maxCommands, cint(hintX), cint(hintY),
+                    hint.cstring, cint(2), HintColor)
