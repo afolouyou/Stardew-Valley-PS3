@@ -3,9 +3,82 @@ author        = "Folou"
 description   = "Portable simulation core for the Stardew Valley PS3 port"
 license       = "GPL-3.0-or-later"
 srcDir        = "src"
+bin           = @["farm_cli", "farm_preview"]
+skipDirs      = @["build", "docs", "tests", "tools", "bisect3", "bisect5",
+                  "bisect6", "panelblend", "dist"]
 
-task test, "Run host-side simulation and save tests":
-  exec "nim c -r --hints:off --warnings:off --path:src tests/all.nim"
+# std/syncio (used by fileio) needs 2.2.
+requires "nim >= 2.2.0"
+
+import std/os
+
+task test, "Run the host regression suite into build/tests/all":
+  exec "mkdir -p build/tests"
+  exec "nim c -r --hints:off --warnings:off --path:src " &
+       "--nimcache:build/nimcache-host -o:build/tests/all tests/all.nim"
+
+task testfast, "Run the host suite optimised; runtime checks stay on":
+  exec "mkdir -p build/tests"
+  exec "nim c -r --hints:off --warnings:off --path:src " &
+       "-d:release --opt:speed --nimcache:build/nimcache-host " &
+       "-o:build/tests/all tests/all.nim"
+
+# Nimble 0.26.2 reserves `check` for package validation and ignores a
+# same-named task, so `checkhost` is the spelling that runs the compiler
+# checks. `check` stays listed for future Nimble versions.
+proc checkHost() =
+  exec "nim check --hints:off --warnings:off --path:src src/ps3_main.nim"
+  exec "nim check --hints:off --warnings:off --path:src tests/all.nim"
+
+task check, "Type-check the console host and the host suite":
+  checkHost()
+
+task checkhost, "Same as check; use this with Nimble 0.26.2":
+  checkHost()
+
+task preview, "Build the host map preview renderer":
+  exec "mkdir -p build"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "-o:build/farm_preview src/farm_preview.nim"
 
 task cli, "Build the host save inspector/simulator":
-  exec "nim c --hints:off --warnings:off --path:src -o:build/farm_cli src/farm_cli.nim"
+  exec "mkdir -p build"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "-o:build/farm_cli src/farm_cli.nim"
+
+# Extra arguments are forwarded verbatim, so
+#   nimble ps3 -- --debug --stage /tmp/sdv-dump
+# runs tools/build_ps3.sh --debug --stage /tmp/sdv-dump. Nimble 0.26.2 puts
+# its own compiler flags and script path in commandLineParams() too, so slice
+# everything after the final `--` instead of passing the whole vector.
+proc taskArgs(): seq[string] =
+  let params = commandLineParams()
+  var i = params.high
+  while i >= 0 and params[i] != "--":
+    dec i
+  if i >= 0 and i < params.high: params[i + 1 .. ^1] else: @[]
+
+task ps3, "Build and package the PS3 runtime; args go to build_ps3.sh":
+  exec "tools/build_ps3.sh " & taskArgs().join(" ")
+
+task pkg, "Wrap the staged runtime into an installable .pkg":
+  exec "tools/package_pkg.sh build/ps3/pkg"
+
+# make_pkg_art.sh needs atracdenc (ATRACDENC) for the SND0.AT3 theme.
+task art, "Regenerate XMB artwork (needs atracdenc for SND0.AT3)":
+  exec "tools/make_pkg_art.sh"
+
+# Only generated host artefacts. Never touches build/ps3/run/assets,
+# build/pkg-art or build/audio. Nimble 0.26.2 ships a built-in `clean` that
+# fails before evaluating any .nimble file ("Nim binary needed but not yet
+# resolved", also on a metadata-only package), so `cleanhost` is the working
+# spelling while `clean` stays listed for when that built-in is fixed.
+proc cleanHost(): string =
+  "rm -rf build/nimcache-host build/tests build/farm_cli " &
+  "build/farm_preview tests/all"
+
+task clean, "Remove host build outputs only (not assets/audio/pkg-art)":
+  exec cleanHost()
+
+task cleanhost, "Same as clean; use this with Nimble 0.26.2":
+  exec cleanHost()

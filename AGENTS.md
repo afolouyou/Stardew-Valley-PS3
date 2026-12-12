@@ -18,6 +18,21 @@ nim c --path:src -o:build/farm_preview src/farm_preview.nim    # renders a map t
 
 To run one focused check, add `-r` and temporarily narrow the `suite`/`test` blocks in `tests/all.nim`; there is no per-test selector flag.
 
+Nimble wrappers (host tools unless noted; Nimble 0.26.2 reserves `check` and
+`clean`, so use the `checkhost`/`cleanhost` spellings there):
+
+```sh
+nimble test          # -> build/tests/all (binary never lands in tests/)
+nimble testfast      # same suite with --opt:speed; runtime checks stay on
+nimble checkhost     # nim check on src/ps3_main.nim and tests/all.nim
+nimble preview       # -> build/farm_preview
+nimble cli           # -> build/farm_cli
+nimble ps3 -- --debug --stage /tmp/sdv-assets   # args forwarded verbatim
+nimble pkg           # tools/package_pkg.sh build/ps3/pkg
+nimble art           # XMB artwork; needs atracdenc (ATRACDENC) for SND0.AT3
+nimble cleanhost     # host artefacts only; keeps assets/audio/pkg-art
+```
+
 Full PS3 build (searches `../sources/ps3dev` and `../../sources/ps3dev` for a
 GCC 13 PPC64 toolchain and errors with both paths when neither exists; export
 `PS3DEV` to select another compatible install):

@@ -150,14 +150,29 @@ On first launch `sdv_init` copies it to `save.xml` only when the console has no
 save yet, so a fresh install boots instead of exiting and a package update never
 overwrites the player's save.
 
-Host tests and the host scene preview:
+Host tests and the host tools:
 
 ```sh
-nimble test
-nim c --path:src -o:build/farm_preview src/farm_preview.nim
+nimble test          # -> build/tests/all, never writes tests/
+nimble testfast      # same suite with --opt:speed, checks stay on
+nimble checkhost     # nim check host + suite (Nimble 0.26.2 shadows `check`)
+nimble preview       # -> build/farm_preview
+nimble cli           # -> build/farm_cli
+nimble cleanhost     # host artefacts only; assets/audio/pkg-art are kept
 ./build/farm_preview /path/to/save.xml /tmp/sdv-assets /tmp/town.ppm \
   3840 3520 --town
 ```
+
+PS3 build/package wrappers forward arguments as-is:
+
+```sh
+nimble ps3 -- --debug --stage /tmp/sdv-assets   # -> build/ps3/run/sdv.fake.self
+nimble pkg                                      # -> build/ps3/pkg/*.pkg
+nimble art                                      # needs atracdenc for SND0.AT3
+```
+
+`nimble check` and `nimble clean` are Nimble 0.26.2 built-ins that shadow
+same-named package tasks; use `checkhost`/`cleanhost` here.
 
 ## Running in RPCS3
 
