@@ -14,7 +14,7 @@
 ## byte-for-byte; 1 = bad arguments, missing assets/save, or a changed save
 ## under --expect-identical.
 
-import std/[os, sets, strutils]
+import std/[algorithm, os, sets, strutils]
 import bones_rhi
 import bones_audio
 import stardew_ps3/[fileio, save_xml]
@@ -31,11 +31,11 @@ const
   HostHeight = 720
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
-  stderr.writeLine "  --render-frames needs the Vulkan build (buildlinuxvk)"
+  stderr.writeLine "  --render-frames/--window need the Vulkan build (buildlinuxvk)"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -45,8 +45,8 @@ proc fnv1a64(s: string): uint64 =
     result = result * 0x100000001b3'u64
 
 proc parseArgs(): tuple[frames, renderFrames: int, save, assets, ppm: string,
-                        expect: bool] =
-  result = (DefaultFrames, 0, "", "", "build/linux/frame.ppm", false)
+                        expect, window: bool] =
+  result = (DefaultFrames, 0, "", "", "build/linux/frame.ppm", false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -87,6 +87,8 @@ proc parseArgs(): tuple[frames, renderFrames: int, save, assets, ppm: string,
       result.assets = paramStr(i)
     of "--expect-identical":
       result.expect = true
+    of "--window":
+      result.window = true
     of "-h", "--help":
       usage(); quit 0
     else:
@@ -113,6 +115,13 @@ proc writePpmRgba(path: string, rgba: seq[uint8], width, height: int) =
 
 when defined(bonesRhiVulkan):
   const BvkDeviceArenaBytes = 4 * 1024 * 1024
+  proc sdvX11Open(width, height: cint, title: cstring,
+                  outWindow: ptr culong): pointer
+    {.importc: "sdv_x11_open", cdecl.}
+  proc sdvX11Poll(display: pointer, window: culong): cint
+    {.importc: "sdv_x11_poll", cdecl.}
+  proc sdvX11Close(display: pointer, window: culong)
+    {.importc: "sdv_x11_close", cdecl.}
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
   proc bvkStreamInit(width, height: cint, arena: pointer,
@@ -146,6 +155,19 @@ when isMainModule:
     textWidth: proc(text: string, scale: int): int = 0))
   platformPresentHint(60)
 
+  var display: pointer = nil
+  var windowId: culong
+  if args.window:
+    when defined(bonesRhiVulkan):
+      display = sdvX11Open(cint(HostWidth), cint(HostHeight),
+                           "Stardew Valley PS3 (Linux Vulkan)", addr windowId)
+      if display.isNil:
+        echo "window: SKIP (no X11 display)"
+        quit 0
+    else:
+      echo "window: SKIP (needs the Vulkan build, buildlinuxvk)"
+      quit 0
+
   var arena: pointer = nil
   var arenaSize = 0
   when defined(bonesRhiVulkan):
@@ -167,30 +189,26 @@ when isMainModule:
   let seed = int32(summary.uniqueIDForThisGame and 0x7fff_ffff'u64)
   let farmWorld = newFarmWorld(farmMap, document.state, content, seed)
   var clock = newGameClock()
-  let useRender = args.renderFrames > 0
+  let useRender = args.renderFrames > 0 or args.window
   var view: FarmView
   if useRender:
-    when not defined(bonesRhiVulkan):
-      stderr.writeLine "--render-frames needs the Vulkan build (buildlinuxvk)"
-      rhiShutdown()
-      quit 1
-    else:
-      view = loadFarmView(assetRoot, farmMap,
-                          indoor = false,
-                          farmer = farmWorld.state.farmer,
-                          mapSlotStart = 2,
-                          loadFarmTextures = true,
-                          season = seasonName(farmWorld.state.date.season))
-      for slot in 0 ..< view.bank.len:
-        let texture = view.bank[slot]
-        if texture.width > 0 and texture.height > 0 and
-           texture.rgba.len >= texture.width * texture.height * 4:
-          if not rhiSetTextureSlot(slot, texture.width, texture.height,
-                                   addr texture.rgba[0]):
-            stderr.writeLine "rhi texture slot " & $slot & " upload failed"
-            rhiShutdown()
-            quit 1
-        view.bank[slot].rgba = @[]
+    view = loadFarmView(assetRoot, farmMap,
+                        indoor = false,
+                        farmer = farmWorld.state.farmer,
+                        mapSlotStart = 2,
+                        loadFarmTextures = true,
+                        season = seasonName(farmWorld.state.date.season))
+    for slot in 0 ..< view.bank.len:
+      let texture = view.bank[slot]
+      if texture.width > 0 and texture.height > 0 and
+         texture.rgba.len >= texture.width * texture.height * 4:
+        if not rhiSetTextureSlot(slot, texture.width, texture.height,
+                                 addr texture.rgba[0]):
+          stderr.writeLine "rhi texture slot " & $slot & " upload failed"
+          rhiShutdown()
+          quit 1
+      view.bank[slot].rgba = @[]
+    when defined(bonesRhiVulkan):
       let streamArena = cast[pointer](cast[uint](arena) +
                                       BvkDeviceArenaBytes)
       if bvkStreamInit(cint(HostWidth), cint(HostHeight), streamArena,
@@ -198,20 +216,36 @@ when isMainModule:
         stderr.writeLine "bvk_stream_init failed (arena split)"
         rhiShutdown()
         quit 1
-      if not rhiAddFramebuffer(0, HostWidth, HostHeight):
-        stderr.writeLine "rhi framebuffer allocation failed"
+    if not rhiAddFramebuffer(0, HostWidth, HostHeight):
+      stderr.writeLine "rhi framebuffer allocation failed"
+      rhiShutdown()
+      quit 1
+    discard rhiSetPresentationHz(60)
+
+  if args.window:
+    when defined(bonesRhiVulkan):
+      if not rhiAttachSurface(display, windowId, HostWidth, HostHeight):
+        stderr.writeLine "rhiAttachSurface failed"
         rhiShutdown()
         quit 1
-      discard rhiSetPresentationHz(60)
 
   echo "linux host: assets=", assets
   echo "linux host: save=", savePath
-  echo "linux host: frames=", (if useRender: args.renderFrames else: args.frames)
+  let totalFrames =
+    if args.window: args.frames
+    elif useRender: args.renderFrames
+    else: args.frames
+  echo "linux host: frames=", totalFrames
 
   var commands = newSeq[RhiCmd](RhiMaxCommands)
+  var presentIntervals: seq[int64]
   let started = platformMonotonicMillis()
-  let totalFrames = if useRender: args.renderFrames else: args.frames
+  var lastPresent = started
   for _ in 0 ..< totalFrames:
+    if args.window:
+      when defined(bonesRhiVulkan):
+        if sdvX11Poll(display, windowId) != 0:
+          break
     # No pad in this gate: the platform's empty poll still drives the same
     # fixed-step movement/NPC path, and the clock dispatch ticks machines once
     # per ten-minute boundary.
@@ -238,40 +272,60 @@ when isMainModule:
         stderr.writeLine "rhi present failed"
         rhiShutdown()
         quit 1
+      if args.window:
+        let now = platformMonotonicMillis()
+        presentIntervals.add(now - lastPresent)
+        lastPresent = now
 
-  when defined(bonesRhiVulkan):
-    if useRender:
-      let stats = rhiStats()
-      echo "rhi stats: submitted=", stats.submitted, " drawn=", stats.drawn,
-           " dropped=", stats.dropped, " textures=", stats.textures
-      var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
-      var readW, readH: cint
-      if bvkReadPixels(addr pixels[0], addr readW, addr readH) == 0:
-        stderr.writeLine "bvk_read_pixels failed"
-        rhiShutdown()
-        quit 1
-      let outW = int(readW)
-      let outH = int(readH)
-      ensureParentDir(args.ppm)
-      writePpmRgba(args.ppm, pixels, outW, outH)
-      var colors = initHashSet[uint32]()
-      var nonBackground = 0
-      for i in 0 ..< outW * outH:
-        let base = i * 4
-        let rgb = (uint32(pixels[base]) shl 16) or
-                  (uint32(pixels[base + 1]) shl 8) or
-                  uint32(pixels[base + 2])
-        if rgb != 0x00101418'u32:
-          inc nonBackground
-        if colors.len < 4096:
-          colors.incl rgb
-      echo "ppm: ", args.ppm, " ", outW, "x", outH,
-           " bytes=", outW * outH * 3,
-           " colors=", colors.len, " nonBackground=", nonBackground
-      if colors.len < 2 or nonBackground == 0:
-        stderr.writeLine "rendered frame is empty or a single colour"
-        rhiShutdown()
-        quit 1
+  if useRender:
+    let stats = rhiStats()
+    echo "rhi stats: submitted=", stats.submitted, " drawn=", stats.drawn,
+         " dropped=", stats.dropped, " textures=", stats.textures
+    when defined(bonesRhiVulkan):
+      if not args.window:
+        var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+        var readW, readH: cint
+        if bvkReadPixels(addr pixels[0], addr readW, addr readH) == 0:
+          stderr.writeLine "bvk_read_pixels failed"
+          rhiShutdown()
+          quit 1
+        let outW = int(readW)
+        let outH = int(readH)
+        ensureParentDir(args.ppm)
+        writePpmRgba(args.ppm, pixels, outW, outH)
+        var colors = initHashSet[uint32]()
+        var nonBackground = 0
+        for i in 0 ..< outW * outH:
+          let base = i * 4
+          let rgb = (uint32(pixels[base]) shl 16) or
+                    (uint32(pixels[base + 1]) shl 8) or
+                    uint32(pixels[base + 2])
+          if rgb != 0x00101418'u32:
+            inc nonBackground
+          if colors.len < 4096:
+            colors.incl rgb
+        echo "ppm: ", args.ppm, " ", outW, "x", outH,
+             " bytes=", outW * outH * 3,
+             " colors=", colors.len, " nonBackground=", nonBackground
+        if colors.len < 2 or nonBackground == 0:
+          stderr.writeLine "rendered frame is empty or a single colour"
+          rhiShutdown()
+          quit 1
+    else:
+      echo "ppm: skipped (null backend has no readback)"
+
+  if args.window:
+    when defined(bonesRhiVulkan):
+      rhiDetachSurface()
+      sdvX11Close(display, windowId)
+      if presentIntervals.len > 0:
+        sort(presentIntervals)
+        let n = presentIntervals.len
+        let median = presentIntervals[n div 2]
+        echo "window presents: n=", n,
+             " min=", presentIntervals[0], "ms",
+             " median=", median, "ms",
+             " max=", presentIntervals[^1], "ms"
 
   document.setGameState(farmWorld.state)
   let written = document.toXml()

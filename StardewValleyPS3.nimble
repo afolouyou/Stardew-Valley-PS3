@@ -116,11 +116,12 @@ task buildlinuxvk, "Build the Linux host with the Vulkan offscreen backend":
        "/bindings " & rhi & "/src/vk/present.c -o build/linux/vk_present.o"
   exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
        "/bindings " & rhi & "/src/ui.c -o build/linux/vk_ui.o"
+  exec "cc -c -O2 platform/linux/x11_window.c -o build/linux/x11_window.o"
   exec "nim c --hints:off --warnings:off --path:src " &
        "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
        "-d:bonesRhiVulkan -d:bonesAudioNull " &
        "--nimcache:build/nimcache-linuxvk -o:build/linux/sdv_linuxvk " &
-       "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o -lvulkan -lm\" " &
+       "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o build/linux/x11_window.o -lvulkan -lX11 -lm\" " &
        "src/linux_main.nim"
 
 # Extra arguments are forwarded verbatim, so
