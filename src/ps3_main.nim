@@ -9,7 +9,7 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[font, hud_view, intro_view, menu_view, scene, texture, title_view, uv]
+import stardew_ps3/render/[craft_view, font, hud_view, intro_view, menu_view, scene, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
@@ -672,10 +672,7 @@ proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                     cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 const
-  CraftVisibleRows = 7
-  CraftPanelW = 760
-  CraftPanelH = 560
-  CraftRowH = 38
+  CraftVisibleRows = craft_view.CraftVisibleRows
 
 proc clampCraftCursor() =
   ## Same window arithmetic as the shop list; the pure helper works on any
@@ -766,79 +763,36 @@ proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
     craftSelected()
 
 proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Text-only recipe list until the object/portrait atlases carry icons, so
-  ## each row is the recipe name plus a Ready/Missing marker and the panel
-  ## footer expands the highlighted recipe's ingredient counts.
-  result = count
-  let panelW = cint(CraftPanelW)
-  let panelH = cint(CraftPanelH)
-  let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint((gScreenHeight - int(panelH)) div 2)
-  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
-                   0xE0201810'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
-                  0xFFC8A050'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
-                  panelW, cint(4), 0xFFC8A050'u32))
-  discard beginText(fontSprite)
-  let titleSize = vanillaScale(fontSprite, 2)
-  let rowSize = vanillaScale(fontSmall, 2)
-  let title = "Crafting  (" & $gCraftRecipes.len & " recipes)"
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(16), title, cint(titleSize),
-                    0xFFFFE0A0'u32)
-  let last = min(gCraftScroll + CraftVisibleRows, gCraftRecipes.len)
-  for i in gCraftScroll ..< last:
-    let name = gCraftRecipes[i]
-    let y = py + cint(56 + (i - gCraftScroll) * CraftRowH)
-    let highlighted = i == gCraftCursor
-    if highlighted:
-      result = cint(uiBlend(commands,int(result),int(maxCommands), px + cint(12), y - cint(4),
-                       panelW - cint(24), cint(36), 0x40FFFFFF'u32))
+  ## Host adapter: resolve the live crafting state into flat view values and
+  ## let render/craft_view own the geometry and emission (same split as
+  ## drawGameMenu -> menu_view). Readiness and ingredient ownership stay here
+  ## because they are game rules, not presentation.
+  var view = craft_view.CraftMenuView(
+    screenWidth: gScreenWidth,
+    screenHeight: gScreenHeight,
+    title: "Crafting  (" & $gCraftRecipes.len & " recipes)",
+    cursor: gCraftCursor,
+    scroll: gCraftScroll,
+    footer: flowHintText(flowCrafting))
+  for i, name in gCraftRecipes:
     var label = name
     if gContent.craftingRecipes.hasKey(name) and
        gContent.craftingRecipes[name].outputs.len > 0:
       let produced = gContent.craftingRecipes[name].outputs[0].count
       if produced > 1:
         label.add "  x" & $produced
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(24), y, label, cint(rowSize),
-                      if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
-    let ready = gCraftReady[i]
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + panelW - cint(140), y,
-                      if ready: "Ready" else: "Missing", cint(rowSize),
-                      if ready: 0xFF80E080'u32 else: 0xFFE08080'u32)
-  # Divider between the list and the selected recipe's ingredient detail.
-  result = cint(uiFill(commands,int(result),int(maxCommands), px + cint(16),
-                  py + cint(330), panelW - cint(32), cint(2),
-                  0x60C8A050'u32))
+    view.rows.add craft_view.CraftRowView(label: label, ready: gCraftReady[i])
   if gCraftCursor >= 0 and gCraftCursor < gCraftRecipes.len:
     let name = gCraftRecipes[gCraftCursor]
     if gContent.craftingRecipes.hasKey(name):
-      result = textCmds(commands, result, maxCommands, fontSprite,
-                        px + cint(24), py + cint(340), "Ingredients: " & name,
-                        cint(titleSize), 0xFFFFE0A0'u32)
-      let recipe = gContent.craftingRecipes[name]
-      let ingStep = lineHeight(fontSmall, rowSize)
-      # Start below the "Ingredients" line box: SpriteFont1 is 42 px tall, so
-      # the old fixed 368 put the first ingredient row on top of the title.
-      var lineY = py + cint(340) + cint(lineHeight(fontSprite, titleSize)) +
-                  cint(2)
-      for ing in recipe.ingredients:
-        let owned = countMatching(gWorld.state.farmer.inventory, ing.itemId,
-                                  gContent)
-        let line = ingredientLabel(ing.itemId, gContent) & "   " &
-          $owned & "/" & $ing.count
-        result = textCmds(commands, result, maxCommands, fontSmall,
-                          px + cint(32), lineY, line, cint(rowSize),
-                          if owned >= ing.count: 0xFF80E080'u32
-                          else: 0xFFE08080'u32)
-        lineY += cint(ingStep)
-  result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(32),
-                    flowHintText(flowCrafting),
-                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+      view.detailTitle = "Ingredients: " & name
+      for ing in gContent.craftingRecipes[name].ingredients:
+        view.detailLines.add craft_view.CraftIngredientView(
+          label: ingredientLabel(ing.itemId, gContent),
+          owned: countMatching(gWorld.state.farmer.inventory, ing.itemId,
+                               gContent),
+          count: ing.count)
+  craft_view.drawCraftMenu(commands, count, maxCommands, view)
 
 proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current

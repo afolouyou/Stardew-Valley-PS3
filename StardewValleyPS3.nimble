@@ -50,6 +50,11 @@ task test, "Run the host regression suite into build/tests/all":
        "--path:src --path:" & bonesRhiSrc() & " " &
        "--nimcache:build/nimcache-golden -o:build/tests/rhi_golden " &
        "tests/rhi_golden.nim"
+  # Per-scene command budget (8192 FIFO) with the headroom report.
+  exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
+       "--path:src --path:" & bonesRhiSrc() & " " &
+       "--nimcache:build/nimcache-budget -o:build/tests/command_budget " &
+       "tests/command_budget.nim"
 
 task testfast, "Run the host suite optimised; runtime checks stay on":
   exec "mkdir -p build/tests"
@@ -63,6 +68,10 @@ task testfast, "Run the host suite optimised; runtime checks stay on":
        "--path:src --path:" & bonesRhiSrc() & " " &
        "--nimcache:build/nimcache-golden -o:build/tests/rhi_golden " &
        "tests/rhi_golden.nim"
+  exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
+       "--path:src --path:" & bonesRhiSrc() & " " &
+       "--nimcache:build/nimcache-budget -o:build/tests/command_budget " &
+       "tests/command_budget.nim"
 
 # Nimble 0.26.2 reserves `check` for package validation and ignores a
 # same-named task, so `checkhost` is the spelling that runs the compiler
