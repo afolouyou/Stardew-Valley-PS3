@@ -34,14 +34,14 @@ credentials) and webMAN serves HTTP on the same LAN.
   curl -o sdv-boot.log ftp://<console-ip>/dev_hdd0/tmp/sdv-boot.log
   ```
 
-- webMAN (HTTP) can serve the same files:
-
-  ```sh
-  curl -O http://<console-ip>/dev_hdd0/tmp/sdv-boot.log
-  ```
-
-  The exact webMAN URL layout is **pending** verification; the FTP form above
-  is the one actually used.
+- webMAN (HTTP) answers at the root (`http://<console-ip>/`, version
+  1.47.50g MOD). File downloads over HTTP follow the same absolute path
+  layout, e.g. `http://<console-ip>/dev_hdd0/tmp/sdv-boot.log`.
+  Installing a `.pkg` through the webMAN API does **not** work: `/install.ps3`
+  with a local path (`?/dev_hdd0/packages/x.pkg` or `?path=...`) returns
+  `ERROR: Invalid URL` (tested by the coordination, 2026-12-13); `/mount_iso.ps3`
+  works but is for ISOs, not `.pkg`. Do not document an install API as if it
+  existed.
 
 Paths used by this game:
 
@@ -119,11 +119,11 @@ Warning: `sdv-noaudio` persists until deleted and silently masks every audio
 gate. Delete it before any audio test:
 
 ```sh
-curl -Q "DELE /dev_hdd0/tmp/sdv-noaudio" ftp://<console-ip>/
+curl --user anonymous: -Q 'DELE /dev_hdd0/tmp/sdv-noaudio' ftp://<console-ip>/
 ```
 
-(The FTP delete syntax above is standard curl `-Q`; **pending** verification on
-this console.)
+`-Q` sends a raw command on the control channel after login; the path is
+absolute. Verified on the console by the coordination (2026-12-13).
 
 ## 5. debug_start.txt
 
@@ -164,15 +164,32 @@ the game starts at the save's location (`:1741-1742`).
   the player's save, and the first real save lands in `save.xml`. Installing a
   new package does not overwrite an existing save, but a fresh install boots
   from the save that was staged at package time.
+  Consequence: on a fresh install nothing is written until the first save. If
+  the player never saves, `USRDIR/save.xml` is never created; the first
+  `saveNow` (or the shutdown save) is what creates it. Not copying the seed is
+  deliberate: the code comment says writing to USRDIR before the first frame
+  can fail or block on hardware (`src/ps3_main.nim:1611-1617`).
 - **No `/app_home`**: under HEN with a fake package the mount is usually
   absent, so code or docs that assume `/app_home` fail on hardware; the game
   falls back to `/dev_hdd0/game/SDVPS3000/USRDIR` (`src/ps3_main.nim:32-36,
   1582-1587`). `platform/ps3/main.c:387-399` probes both roots for the audio
   directory.
 - **Mixed install after FTP updates**: EBOOT, assets and save can come from
-  different builds; record the EBOOT hash in every test note.
+  different builds. The `EBOOT.BIN` sent by FTP must come from the `pkg-stage`
+  of the **same build**: `tools/package_pkg.sh` makes the NPDRM EBOOT and the
+  package from the same `sdv.stripped.elf` (`tools/package_pkg.sh:65-66`), so
+  mixing an EBOOT from one build with assets from another produces a binary
+  nobody can reproduce. Record the EBOOT hash in every test note.
 - **FTP writes are not atomic**: an interrupted upload leaves a truncated
-  `EBOOT.BIN` or asset. Re-upload and re-check the size.
+  `EBOOT.BIN` or asset. After every upload, compare the size with the local
+  file:
+
+  ```sh
+  curl -sI ftp://<console-ip>/dev_hdd0/game/SDVPS3000/USRDIR/EBOOT.BIN | grep -i content-length
+  stat -c %s build/ps3/pkg-stage/USRDIR/EBOOT.BIN
+  ```
+
+  Re-upload if they differ.
 
 ## 7. Quick session checklist
 
