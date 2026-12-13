@@ -14,6 +14,13 @@ proc shopIdForLocation*(locationKind: int): string =
   else:
     ""
 
+proc shopActionAllowed*(playerTileY, tileY: int): bool =
+  ## GameLocation.HandleBuyAction only opens the shop when the player stands on
+  ## the counter's customer side, i.e. `who.TilePoint.Y >= tileLocation.Y`
+  ## (GameLocation.cs:9905-9916). From behind (smaller Y) the action is a
+  ## silent no-op in vanilla, so the port must not open the menu there.
+  playerTileY >= tileY
+
 proc shopCloseRequested*(advanceDay, circlePressed: bool): bool =
   ## Menu-button cancellation for the shop overlay. On the console pad Circle
   ## is the menu button, so it backs out exactly like the base clickable-menu

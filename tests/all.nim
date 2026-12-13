@@ -1204,6 +1204,48 @@ suite "npc location blockers and day reset":
     check runtime.npcBlocksTile("SeedShop", 6, 22)
     check runtime.npcBlocksTile("Town", 6, 22)
 
+proc seedShopCounterFixture(): string =
+  ## SeedShop-like Buildings layer with Pierre's Buy counter at (4,18) and
+  ## (5,18). The tile codes only mark the tiles present; the Action property is
+  ## what tryMapAction reads.
+  const w = 48
+  const h = 32
+  var buildings = newSeq[int](w * h)
+  buildings[18 * w + 4] = 1013
+  buildings[18 * w + 5] = 1014
+  var tiles = "["
+  for i, value in buildings:
+    if i > 0: tiles.add ','
+    tiles.add $value
+  tiles.add ']'
+  result = """{"format":"sdv-map-1","width":48,"height":32,"tileWidth":64,"tileHeight":64,"properties":{},"tileSheets":[],"layers":[{"id":"Back","width":48,"height":32,"properties":{},"tiles":[]},{"id":"Buildings","width":48,"height":32,"properties":{},"tileProperties":{"868":{"Action":"Buy General"},"869":{"Action":"Buy General"}},"tiles":""" &
+    tiles & "}]}"
+
+suite "shop counter action":
+  test "Buy resolves from the customer row, not from behind":
+    let map = loadMapFromString(seedShopCounterFixture())
+    # Farmer on (4,19) facing up: the front tile is the counter at (4,18).
+    let front = frontTile(4 * 64, 19 * 64, Up)
+    check front == (4, 18)
+    let action = parseMapAction(
+      map.effectiveTileProperty("Buildings", front.x, front.y, "Action"))
+    check action.kind == mapActionOpenShop
+    check shopActionAllowed(19, front.y)
+    # From behind the counter (4,17) facing down the same tile parses, but
+    # vanilla refuses to open: who.TilePoint.Y >= tileLocation.Y fails.
+    let behind = frontTile(4 * 64, 17 * 64, Down)
+    check behind == (4, 18)
+    check parseMapAction(
+      map.effectiveTileProperty("Buildings", behind.x, behind.y,
+                                "Action")).kind == mapActionOpenShop
+    check not shopActionAllowed(17, behind.y)
+    # The second counter tile answers the same way.
+    let second = frontTile(5 * 64, 19 * 64, Up)
+    check second == (5, 18)
+    check parseMapAction(
+      map.effectiveTileProperty("Buildings", second.x, second.y,
+                                "Action")).kind == mapActionOpenShop
+
 suite "map warps":
   test "inside and edge warps match vanilla source rules":
     let map = loadMapFromString(testWarpJson)

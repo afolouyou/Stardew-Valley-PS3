@@ -1010,6 +1010,13 @@ proc tryMapAction(): bool =
   of mapActionOpenShop:
     # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
     # stock hint on the tile only distinguishes counters within one building.
+    # HandleBuyAction first requires the customer side of the counter
+    # (who.TilePoint.Y >= tileLocation.Y, GameLocation.cs:9905-9916): from
+    # behind it does nothing.
+    let standing = tileForStanding(int(gWorld.state.farmer.positionX),
+                                   int(gWorld.state.farmer.positionY))
+    if not shopActionAllowed(standing.y, target.y):
+      return false
     openShopMenu(shopIdForLocation(ord(gLocation)))
     return true
   of mapActionUnsupported:
