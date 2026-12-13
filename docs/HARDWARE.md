@@ -1,0 +1,187 @@
+# Console session procedure (PS3 hardware)
+
+How to get files onto the console, install or iterate the build, run it, and
+collect evidence. Written from the code and the coordinator's practical notes
+(2026-12-13). Anything not backed by the tree or by a verified command is
+marked **pending**.
+
+Status: read-only survey. The device lane belongs to the coordination; this
+document is the procedure, not an invitation to run it.
+
+## 1. Network
+
+The console runs HEN with FTP and webMAN available. FTP is anonymous (no
+credentials) and webMAN serves HTTP on the same LAN.
+
+- Address: the console's LAN IP, shown in the XMB network settings or by
+  webMAN.
+- List a directory:
+
+  ```sh
+  curl -s ftp://<console-ip>/dev_hdd0/game/SDVPS3000/USRDIR/
+  ```
+
+- Send a file (iteration path, see §2):
+
+  ```sh
+  curl -T EBOOT.BIN ftp://<console-ip>/dev_hdd0/game/SDVPS3000/USRDIR/EBOOT.BIN
+  curl -T save.xml   ftp://<console-ip>/dev_hdd0/game/SDVPS3000/USRDIR/save.xml
+  ```
+
+- Pull a file:
+
+  ```sh
+  curl -o sdv-boot.log ftp://<console-ip>/dev_hdd0/tmp/sdv-boot.log
+  ```
+
+- webMAN (HTTP) can serve the same files:
+
+  ```sh
+  curl -O http://<console-ip>/dev_hdd0/tmp/sdv-boot.log
+  ```
+
+  The exact webMAN URL layout is **pending** verification; the FTP form above
+  is the one actually used.
+
+Paths used by this game:
+
+| Path | Contents |
+| --- | --- |
+| `/dev_hdd0/packages/` | installable `.pkg` files |
+| `/dev_hdd0/game/SDVPS3000/USRDIR/` | the installed game (`EBOOT.BIN`, `save.xml`, `save_default.xml`, `assets/`, optional `debug_start.txt`) |
+| `/dev_hdd0/tmp/` | logs and diagnostic flag files, writable |
+
+The install root is resolved at boot: `/app_home` if it has
+`assets/data/shops.json`, else `/dev_hdd0/game/SDVPS3000/USRDIR`
+(`src/ps3_main.nim:1582-1587`). Under HEN with a fake package, `/app_home` is
+generally not mounted, so the installed USRDIR wins (the code comment at
+`src/ps3_main.nim:32-36` records the ENOENT probe).
+
+## 2. Installing
+
+Official path:
+
+1. Copy the `.pkg` to `/dev_hdd0/packages/`.
+2. On the XMB go to **Package Manager** and install it.
+3. Launch from the game column.
+
+Iteration path (what was actually used):
+
+- Replace files inside the installed `USRDIR` by FTP, e.g. `EBOOT.BIN`
+  extracted from the built package stage, `assets/data/*.json`, `save.xml`.
+- Do **not** reinstall the package for every change.
+
+The package is the official artifact
+(`tools/package_pkg.sh:1-12`); FTP replacement is for iteration only and can
+leave the install in a mixed state (new EBOOT with old assets, or the
+reverse). After an FTP replacement the next package install overwrites the
+same files, so keep a copy of anything you replaced.
+
+Note: `tools/package_pkg.sh` writes a fake package with an NPDRM EBOOT
+(`drmType` 3, free) (`tools/package_pkg.sh:5-6,65-66`), and the content id
+defaults to `UP0001-SDVPS3000_00-0000000000000000`
+(`tools/package_pkg.sh:30-34`).
+
+## 3. Running and collecting
+
+The boot log is `/dev_hdd0/tmp/sdv-boot.log`, opened on the first
+`sdv_log` call and rewritten at each boot (`platform/ps3/main.c:61-75`). The
+same lines also go to stderr, which the console does not show.
+
+Line meanings:
+
+| Line | Meaning | Evidence |
+| --- | --- | --- |
+| `main start`, `host allocated`, ... | boot milestones in order | `platform/ps3/main.c:298-335` |
+| `frame N fps X.Y heap top: 0x... cmds a/b/c tex T` | once per 60 frames: fps, heap top (`sbrk(0)`), and the RHI counters submitted/drawn/dropped + live textures | `platform/ps3/main.c:595-615` |
+| `present slow Nms` | one present took more than 200 ms (vblank/flip suspicion) | `platform/ps3/main.c:585-592` |
+| `stall Nms` | more than 1 s between frames (watchdog; the last timestamp before a freeze) | `platform/ps3/main.c:533-543` |
+| `command overflow: frame truncated` | `rhi_draw` accepted fewer commands than built (8192 cap) | `platform/ps3/main.c:575-578` |
+| `audio disabled by sdv-noaudio` | audio skipped by the flag file | `platform/ps3/main.c:400-410` |
+| `save skipped by sdv-nosave` | the shutdown save was skipped | `src/ps3_main.nim:2196-2202` |
+
+Reading the counters: if a freeze follows `cmds` close to 8192 or `dropped`
+above 0, suspect the command burst; if the stream is idle, suspect the
+FIFO/present side. If `heap top` climbs with the freeze, suspect heap/RSX
+arena collision.
+
+## 4. Diagnostic flags
+
+Create the file on the console (FTP or webMAN):
+
+| Flag | Effect | Evidence |
+| --- | --- | --- |
+| `/dev_hdd0/tmp/sdv-nosave` | skips the save written at shutdown, protecting the packaged baseline | `src/ps3_main.nim:2196-2202` |
+| `/dev_hdd0/tmp/sdv-noaudio` | boots without initialising audio (no music, no SFX) | `platform/ps3/main.c:400-410` |
+| `/dev_hdd0/tmp/sdv-probe.log` | written by the boot path probe (which roots are readable) | `platform/ps3/main.c:125-140` |
+
+Warning: `sdv-noaudio` persists until deleted and silently masks every audio
+gate. Delete it before any audio test:
+
+```sh
+curl -Q "DELE /dev_hdd0/tmp/sdv-noaudio" ftp://<console-ip>/
+```
+
+(The FTP delete syntax above is standard curl `-Q`; **pending** verification on
+this console.)
+
+## 5. debug_start.txt
+
+Place `debug_start.txt` in the install root (e.g.
+`/dev_hdd0/game/SDVPS3000/USRDIR/debug_start.txt`). It is read at boot
+(`src/ps3_main.nim:1714-1715`) and selects the starting location:
+
+| Value | Start |
+| --- | --- |
+| `farm` | Farm, default spawn (`:1727,1776-1777`) |
+| `shipping` | Farm by the shipping bin (`:1716,1772-1773`) |
+| `door` | Farm house door (`:1717,1774-1775`) |
+| `farmgate` | Farm gate (79,17) (`:1724,1766-1767`) |
+| `busstop` | Bus Stop (11,23) (`:1723,1764-1765`) |
+| `busgate` | Bus Stop gate (43,23) (`:1725,1768-1769`) |
+| `town` | Town (0,54) (`:1718,1756-1757`) |
+| `townbridge` | Town bridge (54,99) (`:1719,1760-1761`) |
+| `townwater` | Town water (58,99) (`:1720,1762-1763`) |
+| `townpierre` | In front of Pierre's door, 09:00 (`:1721,1758-1759`) |
+| `seedshop` | SeedShop entry tile (`:1722,1770-1771`) |
+| `craftmenu` | Opens the crafting menu (`:1726`; see `docs/UX_AUDIT.md:145`) |
+
+Anything else is logged (`debug start <value>`) and ignored; without the file
+the game starts at the save's location (`:1741-1742`).
+
+## 6. Risks
+
+- **Save corruption on power-off**: the save is written at shutdown
+  (`src/ps3_main.nim:2196-2202` -> `saveNow`). Cutting power mid-write can
+  corrupt it; `writeAtomic` renames a temp file, which limits but does not
+  remove the risk (`src/stardew_ps3/fileio.nim:55-88`). Keep a copy of
+  `save.xml` before long sessions, or use `sdv-nosave` when you do not want
+  the session to touch it.
+- **Package seed**: the package ships `USRDIR/save_default.xml` from
+  `build/ps3/run/save.xml` (`README.md:150-156`). On boot, if `save.xml` is
+  missing or empty, `sdv_init` adopts `save_default.xml` **in memory only** and
+  keeps running (`src/ps3_main.nim:1610-1624`); the seed is never written over
+  the player's save, and the first real save lands in `save.xml`. Installing a
+  new package does not overwrite an existing save, but a fresh install boots
+  from the save that was staged at package time.
+- **No `/app_home`**: under HEN with a fake package the mount is usually
+  absent, so code or docs that assume `/app_home` fail on hardware; the game
+  falls back to `/dev_hdd0/game/SDVPS3000/USRDIR` (`src/ps3_main.nim:32-36,
+  1582-1587`). `platform/ps3/main.c:387-399` probes both roots for the audio
+  directory.
+- **Mixed install after FTP updates**: EBOOT, assets and save can come from
+  different builds; record the EBOOT hash in every test note.
+- **FTP writes are not atomic**: an interrupted upload leaves a truncated
+  `EBOOT.BIN` or asset. Re-upload and re-check the size.
+
+## 7. Quick session checklist
+
+1. Confirm the console IP and that FTP answers: `curl -s ftp://<ip>/dev_hdd0/`.
+2. Optional: copy `save.xml` from USRDIR to the PC before running.
+3. Upload the new `EBOOT.BIN` (and changed assets) by FTP, or install the
+   `.pkg` from `/dev_hdd0/packages/`.
+4. Remove stale flags (`sdv-noaudio`, `sdv-nosave`) unless intended.
+5. Launch the game, wait for the first screen.
+6. Pull `/dev_hdd0/tmp/sdv-boot.log` and grep for `stall`, `present slow`,
+   `command overflow`, `frame`.
+7. Save evidence with the EBOOT hash, package version and log excerpt.
