@@ -57,6 +57,14 @@ extern void sdv_music_refresh(void);
 extern int sdv_audio_boot(const char *root);
 extern int sdv_cue_select(void);
 extern void sdv_shutdown(void);
+void sdv_log(const char *message);
+
+/* The RSX backend is library code and cannot write the game's boot log, so it
+ * calls this weak symbol (defined by rhi_rsx.c as a no-op when absent). */
+void rhi_log_line(const char *line)
+{
+  sdv_log(line);
+}
 
 void sdv_log(const char *message)
 {
@@ -357,7 +365,10 @@ int main(void)
     }
     for (int i = 0; i < 600; i++) {
       sysUtilCheckCallback();
-      rhi_begin_frame();
+      if (!rhi_begin_frame()) {
+        sdv_log("init screen aborted: rsx rewind did not drain");
+        break;
+      }
       rhi_bind_framebuffer(0);
       rhi_clear(fail_color);
       rhi_present(0);
@@ -374,7 +385,10 @@ int main(void)
      separates "init never returned" from "renderer never presented". */
   for (int i = 0; i < 180; i++) {
     sysUtilCheckCallback();
-    rhi_begin_frame();
+    if (!rhi_begin_frame()) {
+      sdv_log("init screen aborted: rsx rewind did not drain");
+      break;
+    }
     rhi_bind_framebuffer(0);
     rhi_clear(0x00C0C0);
     rhi_present(0);
@@ -564,7 +578,27 @@ int main(void)
     if (audio_enabled)
       ba_update();
 
-    rhi_begin_frame();
+    if (!rhi_begin_frame()) {
+      /* The RSX rewind could not drain the previous lap: drawing into the same
+       * head would overwrite commands the RSX has not consumed. Skip the frame
+       * but keep ticking, so the boot log shows a pattern instead of a hang.
+       *
+       * Invariant: nothing writes to the FIFO before rhi_begin_frame (pad,
+       * sdv_tick and ba_update never touch RSX; only rhi_present flushes), so
+       * skipping bind/draw/present here leaves no writer behind. A future
+       * mid-frame flush would break that and must handle the abort itself. */
+      static unsigned aborted_frames = 0;
+      if (aborted_frames < 4 || aborted_frames % 60 == 0) {
+        char line[96];
+        snprintf(line, sizeof(line), "frame aborted: rsx rewind did not drain (%u)",
+                 aborted_frames + 1);
+        sdv_log(line);
+      }
+      aborted_frames++;
+      usleep(16666);
+      frame_count++;
+      continue;
+    }
     rhi_bind_framebuffer(current);
     count = sdv_frame(commands, MAX_COMMANDS);
     if (count < 0)
@@ -601,9 +635,16 @@ int main(void)
       char line[128];
       /* sbrk(0) is the heap top: if it climbs with the freeze, it is the heap
        * colliding with the RSX host arena, not presentation. */
-      snprintf(line, sizeof(line), "frame %llu fps %d.%d heap top: %p",
+      /* The renderer counters tell whether the freeze follows a command burst
+       * (dropped > 0 or submitted close to 8192) or happens with an idle
+       * stream, which points at the FIFO/present side instead. */
+      int32_t stats[5] = {0, 0, 0, 0, 0};
+      rhi_stats(stats);
+      snprintf(line, sizeof(line),
+               "frame %llu fps %d.%d heap top: %p cmds %d/%d/%d tex %d",
                (unsigned long long)frame_count, fps10 / 10, fps10 % 10,
-               sbrk(0));
+               sbrk(0), (int)stats[0], (int)stats[1], (int)stats[2],
+               (int)stats[3]);
       sdv_log(line);
       fps_start = now;
     }
