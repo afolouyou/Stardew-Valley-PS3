@@ -614,6 +614,18 @@ when isMainModule:
           rhiShutdown()
           quit 1
       view.bank[slot].rgba = @[]
+    if args.fishing:
+      # Bobber atlas into its reserved slot (slots.nim: BobbersSlot=13).
+      # Title and shop never draw while fishing, so sharing 13 is safe.
+      view.bank[BobbersSlot] = loadTexture(assetRoot &
+        "/textures/TileSheets_bobbers.rgba")
+      let bobbers = view.bank[BobbersSlot]
+      if bobbers.width > 0 and bobbers.height > 0:
+        var words = argbWords(bobbers)
+        if not rhiSetTextureSlot(BobbersSlot, bobbers.width, bobbers.height,
+                                 addr words[0]):
+          stderr.writeLine "rhi bobber slot upload failed"
+      view.bank[BobbersSlot].rgba = @[]
     if args.showTitle:
       # Same slots as the console host: TitleButtons 13, Clouds 12; Cursors 9
       # is already resident from the farm view.
@@ -1006,6 +1018,10 @@ when isMainModule:
         facing: farmWorld.state.farmer.facing,
         bobberX: hostWidth div 2 + 80, bobberY: hostHeight div 2 + 160,
         bobberInWater: args.fishing,
+        bobbersSlot: BobbersSlot,
+        bobbersTexW: view.bank[BobbersSlot].width,
+        bobbersTexH: view.bank[BobbersSlot].height,
+        bobberStyle: 0,   # Farmer.bobberStyle is not in the save model yet
         bar: fishingState.bar,
         # BobberBar's pulse is driven by the real-time millisecond clock
         # (BobberBar.cs:669-671); the host already tracks monotonic millis.

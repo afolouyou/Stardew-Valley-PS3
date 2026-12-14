@@ -7,9 +7,10 @@
 ##   StardewValley.Menus/BobberBar.cs:667-690   every source rect and offset
 ##   StardewValley.Tools/FishingRod.cs:1420-1569  bobber and line in the world
 ##
-## The bobber atlas (TileSheets/bobbers) is not extracted yet, so the world
-## bobber is a procedural placeholder and render/slots.nim reserves the slot
-## with a note. The minigame art comes from LooseSprites/Cursors, already bound.
+## The world bobber samples TileSheets/bobbers (39 styles of 16x32 in an
+## 8-column grid, BobbersSlot=13); an unbound atlas falls back to the
+## procedural two-tone placeholder. The minigame art comes from
+## LooseSprites/Cursors, already bound.
 
 import std/math
 import bones_rhi
@@ -31,6 +32,11 @@ const
   MiniZoom* = 4
   FishZoom* = 2
 
+  ## TileSheets/bobbers cell (FishingRod.cs:35, :1395).
+  BobberCellW* = 16
+  BobberCellH* = 32
+  BobberZoom* = 4          ## world sprite scale, FishingRod.cs:1363
+
   ## Panel box the clamp keeps on screen (BobberBar.cs:277-287).
   PanelWidth* = 96
   PanelHeight* = 636
@@ -49,6 +55,9 @@ type
     ## Bobber in screen space, drawn only while it is in the water.
     bobberX*, bobberY*: int
     bobberInWater*: bool
+    ## TileSheets/bobbers. width 0 = not bound: the placeholder is drawn.
+    bobbersSlot*, bobbersTexW*, bobbersTexH*: int
+    bobberStyle*: int        ## 0..38, Farmer.bobberStyle (FishingRod.cs:730-738)
     bar*: BobberBar
     pulseMs*: int            ## animation clock for the out-of-zone pulse
 
@@ -134,13 +143,31 @@ proc drawBobber*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = fill(commands, result, maxCommands,
                        bobX, min(midY, bobY), max(1, uiPx(1)),
                        abs(bobY - midY), line)
-  # Placeholder bobber: red cap over a white body, 8x16 at 720p.
-  result = fill(commands, result, maxCommands,
-                       bobX - uiPx(4), bobY - uiPx(12), uiPx(8), uiPx(8),
-                       0xFFD02020'u32)
-  result = fill(commands, result, maxCommands,
-                       bobX - uiPx(4), bobY - uiPx(4), uiPx(8), uiPx(8),
-                       0xFFF0F0F0'u32)
+  if state.bobbersSlot >= 0 and state.bobbersTexW > 0 and state.bobbersTexH > 0:
+    # Real bobber: the BOTTOM 16x16 half of the style's 16x32 cell, drawn at
+    # 4x centred on the bobber with origin (8,8) (FishingRod.cs:1395-1398).
+    # The cell grid is 8 columns wide, so style -> (style mod 8, style div 8).
+    let columns = max(1, state.bobbersTexW div BobberCellW)
+    let style = max(0, state.bobberStyle)
+    let srcX = (style mod columns) * BobberCellW
+    let srcY = (style div columns) * BobberCellH + BobberCellH div 2
+    emitScaledSprite(commands, result, maxCommands, state.bobbersSlot,
+                     state.bobbersTexW, state.bobbersTexH,
+                     # origin (8,8) at the 4x zoom keeps the cell centred:
+                     # the top-left sits 8*4 px up and left of the bobber.
+                     state.bobberX - 8 * BobberZoom,
+                     state.bobberY - 8 * BobberZoom,
+                     BobberCellW, BobberCellH div 2, BobberZoom,
+                     (x: srcX, y: srcY, w: BobberCellW, h: BobberCellH div 2),
+                     0xFFFFFF'u32, 255, state.facing == 1)
+  else:
+    # Placeholder until the atlas is bound: red cap over a white body.
+    result = fill(commands, result, maxCommands,
+                         bobX - uiPx(4), bobY - uiPx(12), uiPx(8), uiPx(8),
+                         0xFFD02020'u32)
+    result = fill(commands, result, maxCommands,
+                         bobX - uiPx(4), bobY - uiPx(4), uiPx(8), uiPx(8),
+                         0xFFF0F0F0'u32)
 
 proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
                      state: FishingViewState): cint =
