@@ -823,6 +823,9 @@ when isMainModule:
       else:
         let action = farmWorld.step(frameInput)
         playSfx(actionCue(action.kind))
+        if action.kind != actionNone:
+          echo "action: ", action.kind, " tile=", action.tileX, ",",
+               action.tileY, " ", action.message
         discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
     # Seasonal Farm track, re-issued only when the season/day rollover
     # changes it (the console host does the same from location hooks).
