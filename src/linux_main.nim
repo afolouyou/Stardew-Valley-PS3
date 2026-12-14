@@ -576,8 +576,10 @@ when isMainModule:
       let texture = view.bank[slot]
       if texture.width > 0 and texture.height > 0 and
          texture.rgba.len >= texture.width * texture.height * 4:
+        # rhiSetTextureSlot wants 0xAARRGGBB words; the file holds RGBA bytes.
+        var words = argbWords(texture)
         if not rhiSetTextureSlot(slot, texture.width, texture.height,
-                                 addr texture.rgba[0]):
+                                 addr words[0]):
           stderr.writeLine "rhi texture slot " & $slot & " upload failed"
           rhiShutdown()
           quit 1
@@ -592,8 +594,9 @@ when isMainModule:
       for slot in [TitleSlot, CloudsSlot]:
         let texture = view.bank[slot]
         if texture.width > 0 and texture.height > 0:
+          var words = argbWords(texture)
           discard rhiSetTextureSlot(slot, texture.width, texture.height,
-                                    addr texture.rgba[0])
+                                    addr words[0])
         view.bank[slot].rgba = @[]
     if not rhiAddFramebuffer(0, hostWidth, hostHeight):
       stderr.writeLine "rhi framebuffer allocation failed"

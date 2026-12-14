@@ -97,6 +97,24 @@ proc sampleRgba*(texture: Texture, x, y: int,
   outB = texture.rgba[offset + 2]
   outA = texture.rgba[offset + 3]
 
+proc argbWords*(texture: Texture): seq[uint32] =
+  ## Packs the SDVTEX1 bytes into the words `rhiSetTextureSlot` expects.
+  ##
+  ## The contract is one 0xAARRGGBB word per texel (`bindings/rhi.h`), and the
+  ## Vulkan backend stores textures as B8G8R8A8_UNORM, so handing it the raw
+  ## R,G,B,A byte stream swaps red and blue: a brown shop sign comes out blue
+  ## and a dawn sky comes out orange. The PS3 host and the oracle already
+  ## converted; the Linux host did not, which is why only the desktop showed
+  ## the swap. Convert here so every caller shares one implementation.
+  result = newSeq[uint32](texture.width * texture.height)
+  for i in 0 ..< result.len:
+    let offset = i * 4
+    let a = uint32(texture.rgba[offset + 3])
+    let r = uint32(texture.rgba[offset])
+    let g = uint32(texture.rgba[offset + 1])
+    let b = uint32(texture.rgba[offset + 2])
+    result[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+
 proc textureName*(image: string): string =
   ## assetdump replaces both path separators with underscores and strips the
   ## extension, leaving a stable cross-platform file name.
