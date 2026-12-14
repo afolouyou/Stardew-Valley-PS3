@@ -96,6 +96,7 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 - Golden expectation: untouched save round-trips byte-for-byte (`save.toXml() == fixture`). Any refactor must keep this.
 - Lanes share one working tree. Committing with explicit paths protects against another lane's *files*, not against another lane's *hunks inside the same file*: `linux_main.nim` once carried a second lane's audio work into an unrelated commit. When two lanes need the same hot file, announce the edit first and land it in one pass.
 - Before reporting a gate as green, compare `HEAD` with `origin/main` (`git rev-parse --short HEAD origin/main`). Twice now a commit existed only in the committer's checkout and the gate passed there while a clean clone failed; a "green" that does not survive `git clone` is not evidence.
+- A green run in the shared working tree says nothing about `HEAD`: other lanes' uncommitted work is compiled in. Gate a clean checkout (`git worktree add --detach /tmp/sdv-check HEAD`, plus `BONES_RHI_ROOT`/`BONES_AUDIO_ROOT` and the staged assets) before claiming mainline is green. On 14/Dez the tree passed while `HEAD` had two failing shop-layout tests, because the test update was committed nowhere.
 - `tools/verify_migration.sh` runs every host gate in one pass (game suite, both Linux builds, the Vulkan offscreen frame with a `dropped=0` check, and the bones_rhi/bones_audio suites). It never touches the device lane.
 
 ## Gotchas / stale claims to distrust

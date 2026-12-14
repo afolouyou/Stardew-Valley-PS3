@@ -332,6 +332,14 @@ int main(void)
   }
 
   fprintf(stderr, "[sdv] resolution %ux%u\n", width, height);
+  /* The boot log is the only trace that survives a console run, so mirror the
+   * video mode there: every 1080p claim starts with this line. */
+  {
+    char resolution_line[64];
+    snprintf(resolution_line, sizeof(resolution_line),
+             "resolution %dx%d", width, height);
+    sdv_log(resolution_line);
+  }
   for (int i = 0; i < MAX_BUFFERS; i++) {
     if (!rhi_add_framebuffer(i, width, height)) {
       fprintf(stderr, "sdv: framebuffer %d failed\n", i);
