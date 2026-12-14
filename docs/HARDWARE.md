@@ -202,3 +202,36 @@ the game starts at the save's location (`:1741-1742`).
 6. Pull `/dev_hdd0/tmp/sdv-boot.log` and grep for `stall`, `present slow`,
    `command overflow`, `frame`.
 7. Save evidence with the EBOOT hash, package version and log excerpt.
+
+## 8. Testing 1080p output
+
+The UI is authored at 720p and scaled by the video mode height: 720 lines is
+100%, 1080 lines is 150%. Nothing looks at width, so 1920x1080, 1440x1080 and
+960x1080 all take the same branch.
+
+Before the run:
+
+1. Set the console to 1080p (XMB > Settings > Display Settings > Video Output
+   Settings), otherwise the video mode reports 720 and the port stays at 100% —
+   correct behaviour, not a bug.
+2. Snapshot `save.xml` and remove `/dev_hdd0/tmp/sdv-nosave` only if the run is
+   allowed to write.
+
+What to check in `sdv-boot.log` and on screen:
+
+| Evidence | Expected |
+| --- | --- |
+| `[sdv] resolution 1920x1080` | the C shim read the real video mode (`platform/ps3/main.c:332`) |
+| buffer allocation | 2 x 8.29 MB colour plus a 4.15 MB Z16 depth, all RSX local (`core.c`); 19.78 MiB total versus 8.79 MiB at 720p |
+| UI composition | same proportions as 720p: the GameMenu fills about 69% of the width (1320 of 1920), not 56% |
+| text | scales with the rest; nearest sampling, so strokes can look uneven — expected, the font is a bitmap atlas |
+| frame pacing | the fixed-step accumulator is unchanged, so the clock and walking speed must match the 720p run |
+
+If the log says 720x? on a 1080p console, the video mode query failed and the
+fallback kicked in; record the mode reported by the console settings and do not
+chase the UI scale first.
+
+Symptom to expect if the scale did not reach the layout: the UI draws in the
+top-left quadrant at original pixel sizes — that means `setUiScaleForScreenHeight`
+was not called or the height never arrived, not that 1080p rendering is broken.
+
