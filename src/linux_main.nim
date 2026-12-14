@@ -620,141 +620,154 @@ when isMainModule:
   var shopSession: ShopSession
   var keysHeld = 0
   var currentMusic = ""
-  if args.showTitle and args.window:
-    # Same pure state as ps3_main (ui/title.nim): the entrance runs on the
-    # fixed step, Cross/Start skips it, arrows move the four rows and Cross
-    # activates. New enters the world, Exit leaves cleanly; Load needs a save
-    # list and Co-op does not exist in this build.
-    var titleState = initTitle()
-    titleState.openTitle()
-    var titleAction = taNone
-    var titleMusic = false
-    for titleFrame in 0 ..< totalFrames:
-      audioUpdate()
-      var edges = KeyEdges()
-      when defined(sdvSdlHost):
-        for (at, button, down) in args.padScript:
-          if at == titleFrame:
-            if button == PadRemoved:
-              sdvSdlTestPadEvent(cint(0))
-            elif button == PadAdded:
-              sdvSdlTestPadEvent(cint(1))
-            else:
-              sdvSdlTestPadButton(cint(button), cint(ord(down)))
-      when defined(sdvSdlHost):
-        if sdvSdlPoll() != 0:
-          titleAction = taExit
-          break
-        let keys = int(sdvSdlKeys())
-        edges = keyEdges(keys, previousKeys)
-        previousKeys = keys
-      else:
-        if sdvX11Poll(display, windowId) != 0:
-          titleAction = taExit
-          break
-        let keys = int(sdvX11Keys())
-        edges = keyEdges(keys, previousKeys)
-        previousKeys = keys
-      if not titleMusic:
-        titleMusic = true
-        audioMusic("MainTheme")
-      titleState.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
-      if not titleState.titleReady():
-        if edges.cross or edges.start:
-          titleState.skipTitleEntrance()
-      else:
-        if edges.up or edges.left:
-          titleState.moveTitleCursor(-1)
-        elif edges.down or edges.right:
-          titleState.moveTitleCursor(1)
-        if edges.cross or edges.start:
-          case titleState.activate()
-          of taNew:
-            titleAction = taNew
-          of taExit:
+  when defined(bonesRhiVulkan):
+    if args.showTitle and args.window:
+      # Same pure state as ps3_main (ui/title.nim): the entrance runs on the
+      # fixed step, Cross/Start skips it, arrows move the four rows and Cross
+      # activates. New enters the world, Exit leaves cleanly; Load needs a save
+      # list and Co-op does not exist in this build.
+      var titleState = initTitle()
+      titleState.openTitle()
+      var titleAction = taNone
+      var titleMusic = false
+      for titleFrame in 0 ..< totalFrames:
+        audioUpdate()
+        var edges = KeyEdges()
+        when defined(sdvSdlHost):
+          for (at, button, down) in args.padScript:
+            if at == titleFrame:
+              if button == PadRemoved:
+                sdvSdlTestPadEvent(cint(0))
+              elif button == PadAdded:
+                sdvSdlTestPadEvent(cint(1))
+              else:
+                sdvSdlTestPadButton(cint(button), cint(ord(down)))
+        when defined(sdvSdlHost):
+          if sdvSdlPoll() != 0:
             titleAction = taExit
-          of taLoad:
-            echo "title: Load needs a save list; not available in this host"
-          of taCoop:
-            echo "title: Co-op is not available in this build"
-          of taNone:
-            discard
-      if titleAction != taNone:
-        break
-      rhiBeginFrame()
-      rhiBindFramebuffer(0)
-      rhiClear(0x00101418'u32)
-      let titleView = TitleView(
-        screenWidth: HostWidth, screenHeight: HostHeight,
-        selected: titleState.cursor,
-        titleButtons: TitleAtlas(slot: TitleSlot,
-          width: view.bank[TitleSlot].width,
-          height: view.bank[TitleSlot].height),
-        clouds: TitleAtlas(slot: CloudsSlot,
-          width: view.bank[CloudsSlot].width,
-          height: view.bank[CloudsSlot].height),
-        cursors: TitleAtlas(slot: CursorsSlot,
-          width: view.bank[CursorsSlot].width,
-          height: view.bank[CursorsSlot].height),
-        viewportY: titleState.entranceViewportY(),
-        logoSwipe: titleState.entranceLogoSwipe(),
-        buttonsDX: titleState.entranceButtonsDX(),
-        ready: titleState.titleReady(),
-        whiteAlpha: titleState.entranceWhiteAlpha(),
-        cloudPhaseMs: titleState.entranceCloudPhaseMs())
-      let titleCount = int(drawTitle(addr commands[0], cint(0),
-                                     cint(commands.len), titleView))
-      discard rhiDraw(addr commands[0], titleCount)
-      if not rhiPresent(0):
-        stderr.writeLine "title present failed"
-        break
-      let now = platformMonotonicMillis()
-      presentIntervals.add(now - lastPresent)
-      lastPresent = now
-      if args.screenshot.len > 0:
-        when defined(bonesRhiVulkan):
-          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
-          var readW, readH: cint
-          if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
-            ensureParentDir(args.screenshot)
-            writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
-    if args.screenshot.len > 0:
+            break
+          let keys = int(sdvSdlKeys())
+          edges = keyEdges(keys, previousKeys)
+          previousKeys = keys
+        else:
+          if sdvX11Poll(display, windowId) != 0:
+            titleAction = taExit
+            break
+          let keys = int(sdvX11Keys())
+          edges = keyEdges(keys, previousKeys)
+          previousKeys = keys
+        if not titleMusic:
+          titleMusic = true
+          audioMusic("MainTheme")
+        titleState.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+        if not titleState.titleReady():
+          if edges.cross or edges.start:
+            titleState.skipTitleEntrance()
+        else:
+          if edges.up or edges.left:
+            titleState.moveTitleCursor(-1)
+          elif edges.down or edges.right:
+            titleState.moveTitleCursor(1)
+          if edges.cross or edges.start:
+            case titleState.activate()
+            of taNew:
+              titleAction = taNew
+            of taExit:
+              titleAction = taExit
+            of taLoad:
+              echo "title: Load needs a save list; not available in this host"
+            of taCoop:
+              echo "title: Co-op is not available in this build"
+            of taNone:
+              discard
+        if titleAction != taNone:
+          break
+        rhiBeginFrame()
+        rhiBindFramebuffer(0)
+        rhiClear(0x00101418'u32)
+        let titleView = TitleView(
+          screenWidth: HostWidth, screenHeight: HostHeight,
+          selected: titleState.cursor,
+          titleButtons: TitleAtlas(slot: TitleSlot,
+            width: view.bank[TitleSlot].width,
+            height: view.bank[TitleSlot].height),
+          clouds: TitleAtlas(slot: CloudsSlot,
+            width: view.bank[CloudsSlot].width,
+            height: view.bank[CloudsSlot].height),
+          cursors: TitleAtlas(slot: CursorsSlot,
+            width: view.bank[CursorsSlot].width,
+            height: view.bank[CursorsSlot].height),
+          viewportY: titleState.entranceViewportY(),
+          logoSwipe: titleState.entranceLogoSwipe(),
+          buttonsDX: titleState.entranceButtonsDX(),
+          ready: titleState.titleReady(),
+          whiteAlpha: titleState.entranceWhiteAlpha(),
+          cloudPhaseMs: titleState.entranceCloudPhaseMs())
+        let titleCount = int(drawTitle(addr commands[0], cint(0),
+                                       cint(commands.len), titleView))
+        discard rhiDraw(addr commands[0], titleCount)
+        if not rhiPresent(0):
+          stderr.writeLine "title present failed"
+          break
+        let now = platformMonotonicMillis()
+        presentIntervals.add(now - lastPresent)
+        lastPresent = now
+        if args.screenshot.len > 0:
+          when defined(bonesRhiVulkan):
+            var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+            var readW, readH: cint
+            if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
+              ensureParentDir(args.screenshot)
+              writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
+      if presentIntervals.len > 0:
+        var titleIntervals = presentIntervals
+        sort(titleIntervals)
+        let n = titleIntervals.len
+        echo "title presents: n=", n, " min=", titleIntervals[0], "ms",
+             " median=", titleIntervals[n div 2], "ms",
+             " max=", titleIntervals[^1], "ms"
       echo "screenshot: ", args.screenshot, " (title)"
-    if titleAction == taExit:
-      rhiDetachSurface()
-      when defined(sdvSdlHost):
-        sdvSdlClose()
-      else:
-        sdvX11Close(display, windowId)
-      rhiShutdown()
-      echo "title: exit selected; quitting"
-      quit 0
-    titleState.closeTitle()
-    echo "title: new game selected; entering the world"
+      if titleAction != taNew:
+        # Exit, or the frame budget ran out without a choice: leave instead of
+        # dropping into the world without pressing New.
+        rhiDetachSurface()
+        when defined(sdvSdlHost):
+          sdvSdlClose()
+        else:
+          sdvX11Close(display, windowId)
+        rhiShutdown()
+        echo "title: exit selected; quitting"
+        quit 0
+      titleState.closeTitle()
+      echo "title: new game selected; entering the world"
 
-  for frame in 0 ..< totalFrames:
+  # Fixed-step accumulator, same contract as platform/ps3/main.c:576-588: the
+  # window is paced by the display (FIFO present), so the simulation runs on
+  # real elapsed time, 0..30 steps of 1/60 per present, and a late frame drops
+  # the backlog instead of spiralling. Without --window each iteration is
+  # exactly one deterministic step (tests, uicap and --frames N rely on that).
+  const
+    TickMs = 1000.0 / 60.0
+    MaxCatchupSteps = 30
+  var simStep = 0
+  var accumulatorMs = 0.0
+  var lastTimeMs = platformMonotonicMillis()
+  var pressedMask = 0
+  while simStep < totalFrames:
     # bones_audio's ba_update: pump the voice pool and the music ring exactly
-    # once per frame, the same place platform/ps3/main.c calls ba_update
+    # once per present, the same place platform/ps3/main.c calls ba_update
     # around sdv_tick. A missing device makes every call a no-op.
     audioUpdate()
     var frameInput = platformPollInput()
-    var edges = KeyEdges()
-    when defined(sdvSdlHost):
-      for (at, button, down) in (if args.showTitle: @[] else: args.padScript):
-        if at == frame:
-          if button == PadRemoved:
-            sdvSdlTestPadEvent(cint(0))
-          elif button == PadAdded:
-            sdvSdlTestPadEvent(cint(1))
-          else:
-            sdvSdlTestPadButton(cint(button), cint(ord(down)))
     if args.window:
       when defined(bonesRhiVulkan):
         when defined(sdvSdlHost):
           if sdvSdlPoll() != 0:
             break
           let keys = int(sdvSdlKeys())
-          if frame mod 60 == 0 and
+          keysHeld = keys
+          pressedMask = pressedMask or keys
+          if simStep mod 60 == 0 and
              (int(sdvSdlWidth()) != HostWidth or
               int(sdvSdlHeight()) != HostHeight):
             # The backend rebuilds the swapchain from the surface's current
@@ -764,69 +777,112 @@ when isMainModule:
           if sdvX11Poll(display, windowId) != 0:
             break
           let keys = int(sdvX11Keys())
-        keysHeld = keys
-        edges = keyEdges(keys, previousKeys)
-        previousKeys = keys
+          keysHeld = keys
+          pressedMask = pressedMask or keys
+
+    var stepsToRun = 1
+    if args.window:
+      let now = platformMonotonicMillis()
+      accumulatorMs += float64(now - lastTimeMs)
+      lastTimeMs = now
+      stepsToRun = 0
+      while accumulatorMs >= TickMs and stepsToRun < MaxCatchupSteps:
+        accumulatorMs -= TickMs
+        inc stepsToRun
+      if stepsToRun == MaxCatchupSteps:
+        # Too far behind (suspend, debugger, slow present): discard the
+        # backlog, keeping only the fraction under one tick.
+        accumulatorMs -= TickMs * float(int(accumulatorMs / TickMs))
+    var quitNow = false
+    for _ in 0 ..< stepsToRun:
+      if simStep >= totalFrames:
+        break
+      when defined(sdvSdlHost):
+        if args.window:
+          for (at, button, down) in args.padScript:
+            if at == simStep:
+              if button == PadRemoved:
+                sdvSdlTestPadEvent(cint(0))
+              elif button == PadAdded:
+                sdvSdlTestPadEvent(cint(1))
+              else:
+                sdvSdlTestPadButton(cint(button), cint(ord(down)))
+          if sdvSdlPoll() != 0:
+            quitNow = true
+            break
+          keysHeld = int(sdvSdlKeys())
+          pressedMask = pressedMask or keysHeld
+      # A tap shorter than one present still counts: the mask latches any key
+      # seen down since the last step, while previousKeys stays on the
+      # latched state so a held key never repeats its edge.
+      let effective = keysHeld or pressedMask
+      pressedMask = 0
+      let edges = keyEdges(effective, previousKeys)
+      previousKeys = effective
+      if args.window:
         frameInput = PlayerInput(
-          up: (keys and KeyUp) != 0,
-          down: (keys and KeyDown) != 0,
-          left: (keys and KeyLeft) != 0,
-          right: (keys and KeyRight) != 0,
+          up: (effective and KeyUp) != 0,
+          down: (effective and KeyDown) != 0,
+          left: (effective and KeyLeft) != 0,
+          right: (effective and KeyRight) != 0,
           use: edges.cross and not menuState.open and not shopSession.open,
           running: false)
-    if args.menuAt >= 0 and frame == args.menuAt and not menuState.open:
-      menuState.openMenu()
-      menuLog(menuState)
-    if not menuState.open and not shopSession.open and
-       (edges.l1 or edges.r1):
-      # Q/E (L1/R1) cycle the hotbar like ps3_main's prev/next slot; without
-      # this the window harness could only ever use slot 0.
-      farmWorld.setSelectedSlot(
-        farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
-      playSfx(sfxToolSwap)
-    if args.shopId.len > 0 and frame == 0 and not shopSession.open:
-      if openShopSession(shopSession, args.shopId, farmWorld, content):
-        echo "shop: open ", args.shopId, " rows=", shopSession.entries.len
-      else:
-        echo "shop: nothing in stock for ", args.shopId
-    if menuState.open:
-      # Same rules as ps3_main's GameMenu branch: Cross confirms, Square is
-      # the secondary click, Start/Circle go back (closing when the hand is
-      # empty), L1/R1 shift the tab.
-      let action = menuState.handle(
-        farmWorld.state.farmer.inventory,
-        GameMenuInput(up: edges.up, down: edges.down,
-                      left: edges.left, right: edges.right,
-                      confirm: edges.cross, secondary: edges.square,
-                      back: edges.start or edges.circle,
-                      prevTab: edges.l1, nextTab: edges.r1))
-      case action
-      of gmaClose, gmaCloseBlocked, gmaRequestExit, gmaChanged:
-        menuLog(menuState)
-      of gmaNone:
-        discard
-    elif shopSession.open:
-      let note = tickShopSession(shopSession, farmWorld, edges)
-      if note.len > 0:
-        echo "shop: ", note, " money=", farmWorld.state.farmer.money,
-             " cursor=", shopSession.page.stockCursor,
-             " stock=", (if shopSession.page.stockCursor >= 0 and
-                            shopSession.page.stockCursor < shopSession.entries.len:
-                           $shopSession.entries[shopSession.page.stockCursor].stock
-                         else: "-")
-      discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
-    else:
-      if edges.start or edges.circle:
-        playSfx(sfxSelect)
+      if args.menuAt >= 0 and simStep == args.menuAt and not menuState.open:
         menuState.openMenu()
         menuLog(menuState)
-      else:
-        let action = farmWorld.step(frameInput)
-        playSfx(actionCue(action.kind))
-        if action.kind != actionNone:
-          echo "action: ", action.kind, " tile=", action.tileX, ",",
-               action.tileY, " ", action.message
+      if not menuState.open and not shopSession.open and
+         (edges.l1 or edges.r1):
+        # Q/E (L1/R1) cycle the hotbar like ps3_main's prev/next slot; without
+        # this the window harness could only ever use slot 0.
+        farmWorld.setSelectedSlot(
+          farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
+        playSfx(sfxToolSwap)
+      if args.shopId.len > 0 and simStep == 0 and not shopSession.open:
+        if openShopSession(shopSession, args.shopId, farmWorld, content):
+          echo "shop: open ", args.shopId, " rows=", shopSession.entries.len
+        else:
+          echo "shop: nothing in stock for ", args.shopId
+      if menuState.open:
+        # Same rules as ps3_main's GameMenu branch: Cross confirms, Square is
+        # the secondary click, Start/Circle go back (closing when the hand is
+        # empty), L1/R1 shift the tab.
+        let action = menuState.handle(
+          farmWorld.state.farmer.inventory,
+          GameMenuInput(up: edges.up, down: edges.down,
+                        left: edges.left, right: edges.right,
+                        confirm: edges.cross, secondary: edges.square,
+                        back: edges.start or edges.circle,
+                        prevTab: edges.l1, nextTab: edges.r1))
+        case action
+        of gmaClose, gmaCloseBlocked, gmaRequestExit, gmaChanged:
+          menuLog(menuState)
+        of gmaNone:
+          discard
+      elif shopSession.open:
+        let note = tickShopSession(shopSession, farmWorld, edges)
+        if note.len > 0:
+          echo "shop: ", note, " money=", farmWorld.state.farmer.money,
+               " cursor=", shopSession.page.stockCursor,
+               " stock=", (if shopSession.page.stockCursor >= 0 and
+                              shopSession.page.stockCursor < shopSession.entries.len:
+                             $shopSession.entries[shopSession.page.stockCursor].stock
+                           else: "-")
         discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+      else:
+        if edges.start or edges.circle:
+          playSfx(sfxSelect)
+          menuState.openMenu()
+          menuLog(menuState)
+        else:
+          let action = farmWorld.step(frameInput)
+          playSfx(actionCue(action.kind))
+          if action.kind != actionNone:
+            echo "action: ", action.kind, " tile=", action.tileX, ",",
+                 action.tileY, " ", action.message
+          discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+      inc simStep
+    if quitNow:
+      break
     # Seasonal Farm track, re-issued only when the season/day rollover
     # changes it (the console host does the same from location hooks).
     refreshMusic(farmWorld.state.date, currentMusic)
@@ -892,7 +948,7 @@ when isMainModule:
         let now = platformMonotonicMillis()
         presentIntervals.add(now - lastPresent)
         lastPresent = now
-      if args.screenshot.len > 0 and frame == totalFrames - 1:
+      if args.screenshot.len > 0 and simStep >= totalFrames:
         when defined(bonesRhiVulkan):
           var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
           var readW, readH: cint
