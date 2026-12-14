@@ -45,6 +45,8 @@ type
     hintText*: string        ## quantity modifier line, supplied by the host
     hasPrev*, hasNext*: bool
     empty*: bool             ## whole list empty: centred "Sold out" (:1964-1968)
+    scrollRow*: int          ## first visible stock row (window top)
+    totalRows*: int          ## stock rows in the whole list, not just visible
 
 const
   PanelColor* = 0xFFF3E6C8'u32
@@ -221,6 +223,26 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(l.money.y + l.money.h + scaleBy(2, pct)),
                       view.currencyText, cint(detailSize), DimTextColor)
 
+  # Scrollbar down the right edge of the stock list, the vanilla indicator
+  # (docs/ui-ref/ref-shop.png). Its thumb is proportional to the visible slice
+  # and slides with the window; the old up/down arrow boxes are gone.
+  let listTop = l.rows[0].y
+  let listBottom = l.rows[^1].y + l.rows[^1].h
+  let trackH = listBottom - listTop
+  let visible = min(view.rows.len, ShopVisibleRows)
+  if trackH > 0 and view.totalRows > visible and visible > 0:
+    let trackX = l.panel.x + l.panel.w - ShopScrollbarMargin -
+                 ShopScrollbarWidth
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                      cint(trackX), cint(listTop), cint(ShopScrollbarWidth),
+                      cint(trackH), ShopScrollbarTrackColor))
+    let maxScroll = max(1, view.totalRows - visible)
+    let frac = max(0.0, min(1.0, float(view.scrollRow) / float(maxScroll)))
+    let thumbH = max(ShopScrollbarMinThumb, trackH * visible div view.totalRows)
+    let thumbY = listTop + int(frac * float(max(0, trackH - thumbH)))
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                      cint(trackX), cint(thumbY), cint(ShopScrollbarWidth),
+                      cint(thumbH), ShopScrollbarThumbColor))
   # Scroll arrows only when there is something off-window.
   if view.hasPrev:
     result = cint(uiBlend(commands,int(result),int(maxCommands),

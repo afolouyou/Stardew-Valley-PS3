@@ -47,7 +47,9 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
     hintText: "Q/E " & modifierLabel(modifier),
     hasPrev: page.stockScroll > 0,
     hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
-    empty: session.entries.len == 0)
+    empty: session.entries.len == 0,
+    scrollRow: page.stockScroll,
+    totalRows: session.entries.len)
   for i in 0 ..< ShopVisibleRows:
     let index = page.stockScroll + i
     if index >= session.entries.len:

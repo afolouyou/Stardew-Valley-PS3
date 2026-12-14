@@ -99,6 +99,14 @@ const
   ShopMoneyHeight* = 44
   ShopArrowWidth* = 44
   ShopArrowHeight* = 48
+  ## Scrollbar chrome, measured from docs/ui-ref/ref-shop.png. The decompiled
+  ## Menus/ folder is not in this container, so these are reference-derived
+  ## (no ShopMenu.cs line to cite); they replace the old up/down arrow boxes.
+  ShopScrollbarWidth* = 8
+  ShopScrollbarMargin* = 10
+  ShopScrollbarMinThumb* = 32
+  ShopScrollbarTrackColor* = 0x50000000'u32
+  ShopScrollbarThumbColor* = 0xE0C8A060'u32
 
 # ---------------------------------------------------------------------------
 # Crafting page (moved from render/craft_view.nim)
