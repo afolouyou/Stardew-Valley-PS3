@@ -6707,8 +6707,10 @@ suite "shop menu layout":
     let l = shopLayout(1280, 720)
     check l.scalePct == 100
     check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
-    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
-    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
+    # ShopMenu.cs:400: rows are (height - 256) / 4 + 4 = 110 tall on a
+    # 106 px pitch (they overlap by 4).
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 110)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 110)
     check l.inventoryOriginX == 380
     check l.inventoryOriginY == 496
     check l.cell == 64
@@ -6719,7 +6721,7 @@ suite "shop menu layout":
     let l = shopLayout(640, 480)
     check l.scalePct == 50
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
-    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 55)
     check l.inventoryOriginX == 190
     check l.inventoryOriginY == 308
     check l.cell == 32
