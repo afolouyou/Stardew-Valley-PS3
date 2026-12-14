@@ -13,7 +13,8 @@ import std/options
 import bones_rhi
 import ../sim/items
 import ../ui/[game_menu, layout, ux_hints]
-import ./[font, scene, uv]
+import ./[font, menu_box, scene, uv]
+export menu_box
 
 type
   MenuIconTex* = object
@@ -32,6 +33,7 @@ type
     held*: Option[ItemStack]
     objects*: MenuIconTex
     cursors*: MenuIconTex   ## LooseSprites/Cursors: the tab icons
+    menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
     playerName*, farmName*: string
     money*: int64
     dateText*: string
@@ -166,19 +168,24 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   if rightW > 0:
     result = cint(uiBlend(commands,int(result),int(maxCommands), cint(rightX),
                      cint(menu.y), cint(rightW), cint(menu.h), 0x70000000'u32))
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
-                   cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32))
-  const Border = 4
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
-                   cint(menu.w), cint(Border), 0xFF7A4E2D'u32))
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x),
-                   cint(menu.y + menu.h - Border), cint(menu.w),
-                   cint(Border), 0xFF7A4E2D'u32))
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
-                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
-  result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint(menu.x + menu.w - Border), cint(menu.y),
-                   cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
+  if view.menuTiles.width > 0:
+    # Vanilla chrome: the 9-slice of Maps/MenuTiles (17 quads with shadow).
+    result = drawMenuBox(commands, result, maxCommands, view.menuTiles,
+                         menu.x, menu.y, menu.w, menu.h)
+  else:
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                     cint(menu.w), cint(menu.h), 0xFFF3E6C8'u32))
+    const Border = 4
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                     cint(menu.w), cint(Border), 0xFF7A4E2D'u32))
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x),
+                     cint(menu.y + menu.h - Border), cint(menu.w),
+                     cint(Border), 0xFF7A4E2D'u32))
+    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(menu.x), cint(menu.y),
+                     cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
+                     cint(menu.x + menu.w - Border), cint(menu.y),
+                     cint(Border), cint(menu.h), 0xFF7A4E2D'u32))
 
   for i in 0 ..< layout.TabCount:
     let tab = GameMenuTab(i)
