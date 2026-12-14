@@ -100,7 +100,7 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = count
   let l = view.layout
   let pct = l.scalePct
-  let pad = scaleBy(12, pct)
+  let pad = scaledBy(12, pct)
   let textScale = if pct >= 100: 2 else: 1
   let smallScale = 1
   # Text roles: names, money and "Sold out" are UI text (SpriteFont1); prices,
@@ -117,10 +117,10 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                    cint(l.panel.w), cint(l.panel.h), PanelColor))
   result = cint(uiFill(commands,int(result),int(maxCommands),
                   cint(l.panel.x), cint(l.panel.y),
-                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor))
+                  cint(l.panel.w), cint(scaledBy(4, pct)), BorderColor))
   result = cint(uiFill(commands,int(result),int(maxCommands),
-                  cint(l.panel.x), cint(l.panel.y + l.panel.h - scaleBy(4, pct)),
-                  cint(l.panel.w), cint(scaleBy(4, pct)), BorderColor))
+                  cint(l.panel.x), cint(l.panel.y + l.panel.h - scaledBy(4, pct)),
+                  cint(l.panel.w), cint(scaledBy(4, pct)), BorderColor))
 
   # Stock rows, already sliced to the visible window by the host.
   for i in 0 ..< min(view.rows.len, ShopVisibleRows):
@@ -130,7 +130,7 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(rect.x), cint(rect.y), cint(rect.w), cint(rect.h),
                      if focused: RowFocusBlend else: RowBlend))
-    let iconBox = max(scaleBy(48, pct), scaleBy(16, pct))
+    let iconBox = max(scaledBy(48, pct), scaledBy(16, pct))
     var textX = rect.x + pad
     if row.icon.isSome:
       let icon = row.icon.get
@@ -181,21 +181,21 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                      cint(invPanel.w), cint(invPanel.h), 0x30A07040'u32))
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(invPanel.x), cint(invPanel.y),
-                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32))
+                     cint(invPanel.w), cint(scaledBy(2, pct)), 0x60C8A060'u32))
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(invPanel.x), cint(invPanel.y + invPanel.h -
-                                            scaleBy(2, pct)),
-                     cint(invPanel.w), cint(scaleBy(2, pct)), 0x60C8A060'u32))
+                                            scaledBy(2, pct)),
+                     cint(invPanel.w), cint(scaledBy(2, pct)), 0x60C8A060'u32))
   for i in 0 ..< min(view.slots.len, ShopInventoryCols * ShopInventoryRows):
     let cell = l.inventoryCellRect(i)
     let focused = view.focusInventory and i == view.focusedSlot
     result = cint(uiBlend(commands,int(result),int(maxCommands),
-                     cint(cell.x + scaleBy(2, pct)), cint(cell.y + scaleBy(2, pct)),
-                     cint(cell.w - scaleBy(4, pct)), cint(cell.h - scaleBy(4, pct)),
+                     cint(cell.x + scaledBy(2, pct)), cint(cell.y + scaledBy(2, pct)),
+                     cint(cell.w - scaledBy(4, pct)), cint(cell.h - scaledBy(4, pct)),
                      if focused: RowFocusBlend else: RowBlend))
     let slot = view.slots[i]
     if slot.icon.isSome:
-      let inset = scaleBy(6, pct)
+      let inset = scaledBy(6, pct)
       emitIcon(commands, result, maxCommands, slot.icon.get,
                cell.x + inset, cell.y + inset,
                cell.w - inset * 2, cell.h - inset * 2)
@@ -203,10 +203,10 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
       let countText = $slot.count
       let countW = textWidth(detailFont, countText, detailSize)
       result = textCmds(commands, result, maxCommands, detailFont,
-                        cint(cell.x + cell.w - countW - scaleBy(4, pct)),
+                        cint(cell.x + cell.w - countW - scaledBy(4, pct)),
                         cint(cell.y + cell.h -
                              lineHeight(detailFont, detailSize) -
-                             scaleBy(4, pct)),
+                             scaledBy(4, pct)),
                         countText, cint(detailSize), TextColor)
 
   # Money and currency sit outside the panel's left edge in 1.6.
@@ -218,7 +218,7 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     let currencyW = textWidth(detailFont, view.currencyText, detailSize)
     result = textCmds(commands, result, maxCommands, detailFont,
                       cint(l.money.x + l.money.w - currencyW),
-                      cint(l.money.y + l.money.h + scaleBy(2, pct)),
+                      cint(l.money.y + l.money.h + scaledBy(2, pct)),
                       view.currencyText, cint(detailSize), DimTextColor)
 
   # Scroll arrows only when there is something off-window.
@@ -253,20 +253,20 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     for line in lines:
       maxW = max(maxW, textWidth(detailFont, line, detailSize))
     let boxW = maxW + pad * 2
-    let lineH = lineHeight(detailFont, detailSize) + scaleBy(4, pct)
+    let lineH = lineHeight(detailFont, detailSize) + scaledBy(4, pct)
     let boxH = lineH * lines.len + pad
     let anchor = l.tooltipAnchor(max(0, view.focusedRow))
-    let boxX = max(l.panel.x + scaleBy(4, pct),
+    let boxX = max(l.panel.x + scaledBy(4, pct),
                    min(anchor.x - boxW, l.panel.x + l.panel.w - boxW -
-                       scaleBy(4, pct)))
-    let boxY = max(l.panel.y + scaleBy(4, pct),
+                       scaledBy(4, pct)))
+    let boxY = max(l.panel.y + scaledBy(4, pct),
                    min(anchor.y, l.panel.y + l.panel.h - boxH -
-                       scaleBy(4, pct)))
+                       scaledBy(4, pct)))
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                      cint(boxX), cint(boxY), cint(boxW), cint(boxH),
                      0xF0201810'u32))
     result = cint(uiFill(commands,int(result),int(maxCommands),
-                    cint(boxX), cint(boxY), cint(boxW), cint(scaleBy(2, pct)),
+                    cint(boxX), cint(boxY), cint(boxW), cint(scaledBy(2, pct)),
                     0xFFC8A060'u32))
     var lineY = boxY + pad div 2
     for line in lines:

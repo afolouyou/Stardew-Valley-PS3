@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[scene, uv]
-import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
@@ -4654,6 +4654,35 @@ suite "vanilla menu layout":
     check gameMenuRectFor(1280, 720, MapTabExtraWidth) ==
       layout.Rect(x: 200, y: 20, w: 1008, h: 680)
     check MapTabExtraWidth == 128
+
+    # UI scale point: identity at 100%, edge-based at 150%.
+    setUiScale(1, 1)
+    check uiPx(703) == 703
+    check uiSpan(10, 20) == 10
+    check uiZoom(3) == 3
+    check not uiScaleActive()
+
+    setUiScale(3, 2)
+    check uiScaleActive()
+    check uiPx(703) == 1055                    # 1054.5 -> 1055 (half-up)
+    check uiPx(-900) == -1350                  # floor for negatives
+    check uiSpan(0, 56) == 84
+    check uiPx(100) + uiSpan(100, 164) == uiPx(164)  # shared edge, no seam
+    check uiZoom(4) == 6                       # atlas zoom snaps to an integer
+    check uiSpriteSize(12, 16, 48, 64) == (w: 72, h: 96)
+    check uiSpriteSize(1, 264, 1280, 1260) == (w: 1920, h: 1890)  # strip
+
+    # The host policy keys on the video HEIGHT only: 720 lines stay at 100%,
+    # 1080 lines go to 150% (1920x1080, 1440x1080 and 960x1080 alike).
+    check uiScaleForScreenHeight(720) == (num: 1, den: 1)
+    check uiScaleForScreenHeight(1080) == (num: 3, den: 2)
+    setUiScaleForScreenHeight(720)
+    check not uiScaleActive()
+    setUiScaleForScreenHeight(1080)
+    check uiScaleActive()
+    check uiPx(64) == 96
+    # Leave the process-wide scale at its default for the following tests.
+    setUiScale(1, 1)
 
   test "GameMenu shell is the vanilla 880x680 chrome":
     let menu = gameMenuRect(1280, 720)
