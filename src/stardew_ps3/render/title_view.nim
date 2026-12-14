@@ -91,9 +91,10 @@ proc px(value: float): int =
 proc titleLogoScale*(screenHeight: int): int =
   ## Sign scale: vanilla shrinks to 2 at 850 px or less and uses pixelZoom 3
   ## above (:1266-1269); the 480p lane steps down to 1 so the sign still fits
-  ## above the button row.
-  if screenHeight <= 480: 1
-  elif screenHeight <= 850: 2
+  ## above the button row. The thresholds are 720p reference heights, so they
+  ## are mapped through the UI scale before being compared with the screen.
+  if screenHeight <= uiPx(480): 1
+  elif screenHeight <= uiPx(850): 2
   else: 3
 
 proc titleHint*(): string =
@@ -106,25 +107,22 @@ proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 atlas: TitleAtlas,
                 srcX, srcY, srcW, srcH: int,
                 dstX, dstY, dstW, dstH: int) =
-  ## One alpha-cutout atlas sprite with texel-centre UVs. Out-of-range slots,
-  ## empty rects and a full buffer are silent no-ops, so missing art degrades to
-  ## the sky fill.
+  ## One alpha-cutout atlas sprite with texel-centre UVs. The destination rect
+  ## is already in SCREEN pixels: call sites anchor to screenWidth/Height and
+  ## map only their 720p reference offsets through ui_scale (uiPx/uiSpan), so
+  ## no coordinate is ever scaled twice. Source rect and UVs never scale.
   if index >= maxCommands or atlas.slot < 0 or atlas.width <= 0 or
      atlas.height <= 0 or srcW <= 0 or srcH <= 0 or dstW <= 0 or dstH <= 0:
     return
   let mapped = spriteUv(srcX, srcY, srcW, srcH,
                         atlas.width, atlas.height, RhiUvScale)
-  # Destination rect: the scale point rounds the origin and keeps an integer
-  # zoom for stand-alone cells (ui_scale.uiSpriteSize); the source rect and
-  # the UVs above never scale.
-  let size = uiSpriteSize(srcW, srcH, dstW, dstH)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
   command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, atlas.slot)
-  command.x = int32(uiPx(dstX))
-  command.y = int32(uiPx(dstY))
-  command.w = int32(size.w)
-  command.h = int32(size.h)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstW)
+  command.h = int32(dstH)
   command.u0 = mapped.u0
   command.v0 = mapped.v0
   command.u1 = mapped.u1
@@ -145,25 +143,27 @@ proc birdFrame(elapsedMs: int): int =
   Pattern[(max(0, elapsedMs) div 100) mod Pattern.len]
 
 proc smallCloudX(screenWidth, index: int): int =
-  ## TitleMenu constructor's smallClouds list (:270-285), in screen pixels.
+  ## TitleMenu constructor's smallClouds list (:270-285), mapped to screen
+  ## pixels: screen-derived values stay exact, the 720p reference offsets go
+  ## through uiPx (ui_scale).
   const Zoom = 3
   case index
-  of 0: screenWidth - 1
-  of 1: screenWidth - 1 + 230 * Zoom
+  of 0: screenWidth - uiPx(1)
+  of 1: screenWidth - uiPx(1) + uiPx(230 * Zoom)
   of 2: screenWidth * 2 div 3
   of 3: screenWidth div 8
-  of 4: screenWidth - 1 + 430 * Zoom
+  of 4: screenWidth - uiPx(1) + uiPx(430 * Zoom)
   of 5: screenWidth * 3 div 4
-  of 6: 1
-  of 7: screenWidth div 2 + 150 * Zoom
-  of 8: screenWidth - 1 + 630 * Zoom
-  of 9: screenWidth - 1 + 130 * Zoom
-  of 10: screenWidth div 3 + 190 * Zoom
-  of 11: 1 + 100 * Zoom
-  of 12: screenWidth div 2 + 830 * Zoom
-  of 13: screenWidth * 2 div 3 + 120 * Zoom
-  of 14: screenWidth * 3 div 4 + 170 * Zoom
-  else: screenWidth div 4 + 220 * Zoom
+  of 6: uiPx(1)
+  of 7: screenWidth div 2 + uiPx(150 * Zoom)
+  of 8: screenWidth - uiPx(1) + uiPx(630 * Zoom)
+  of 9: screenWidth - uiPx(1) + uiPx(130 * Zoom)
+  of 10: screenWidth div 3 + uiPx(190 * Zoom)
+  of 11: uiPx(1 + 100 * Zoom)
+  of 12: screenWidth div 2 + uiPx(830 * Zoom)
+  of 13: screenWidth * 2 div 3 + uiPx(120 * Zoom)
+  of 14: screenWidth * 3 div 4 + uiPx(170 * Zoom)
+  else: screenWidth div 4 + uiPx(220 * Zoom)
 
 proc drawBackdrop(commands: ptr RhiCmd, count, maxCommands: cint,
                   view: TitleView): cint =
@@ -183,30 +183,37 @@ proc drawBackdrop(commands: ptr RhiCmd, count, maxCommands: cint,
   # Gradient strip, stretched over the viewport.
   emitSprite(commands, result, maxCommands, view.cursors,
              703, 1912, 1, 264,
-             0, px(-900.0 - 0.66 * vy), view.screenWidth, 1260)
+             0, uiPx(px(-900.0 - 0.66 * vy)), view.screenWidth,
+             uiSpan(0, 1260))
 
   # Hill band at 4x, three tiles: x = i*3 for i in [-10, 628, 1266].
-  let bandY = px(-1080.0 - 0.66 * vy)
+  let bandY = uiPx(px(-1080.0 - 0.66 * vy))
   for tile in [-10, 628, 1266]:
     emitSprite(commands, result, maxCommands, view.cursors,
-               0, 1453, 638, 195, tile * 3, bandY, 2552, 780)
+               0, 1453, 638, 195, uiPx(tile * 3), bandY,
+               uiSpan(0, 2552), uiSpan(0, 780))
 
-  # Big cloud, wrapping once it clears its own 1536 px width on the left.
+  # Big cloud, wrapping once it clears its own width on the left. The wrap is
+  # in screen space with the scaled width, so it holds at any UI scale.
   const BigCloudW = 512 * Zoom
-  var bigX = 960.0 - 6.0 * phaseS
-  if view.screenWidth + BigCloudW > 0:
-    while bigX < -float(BigCloudW):
-      bigX += float(view.screenWidth + BigCloudW)
+  let bigW = uiSpan(0, BigCloudW)
+  var bigX = float(uiPx(960)) - float(uiPx(6)) * phaseS
+  if view.screenWidth + bigW > 0:
+    while bigX < -float(bigW):
+      bigX += float(view.screenWidth + bigW)
   emitSprite(commands, result, maxCommands, view.clouds,
              0, 0, 512, 337,
-             px(bigX), px(-30.0 - 0.5 * vy), BigCloudW, 337 * Zoom)
+             px(bigX), uiPx(px(-30.0 - 0.5 * vy)), bigW,
+             uiSpan(0, 337 * Zoom))
 
   # Upper ground: two tiles, second one from the 640-wide cell.
-  let upperY = px(246.0 - 0.66 * vy)
+  let upperY = uiPx(px(246.0 - 0.66 * vy))
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 886, 639, 148, -90, upperY, 1917, 444)
+             0, 886, 639, 148, uiPx(-90), upperY, uiSpan(0, 1917),
+             uiSpan(0, 444))
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 886, 640, 148, 1827, upperY, 1920, 444)
+             0, 886, 640, 148, uiPx(1827), upperY, uiSpan(0, 1920),
+             uiSpan(0, 444))
 
   # 16 small clouds, cell cycles with j%3.
   for j in 0 ..< 16:
@@ -216,30 +223,35 @@ proc drawBackdrop(commands: ptr RhiCmd, count, maxCommands: cint,
       of 1: (0, 471, 149, 66)
       else: (410, 467, 63, 37)
     const SmallCloudMaxW = 447     # 149 * 3, the widest small cell
-    var cloudX = float(smallCloudX(view.screenWidth, j)) - 18.0 * phaseS
-    if view.screenWidth + SmallCloudMaxW > 0:
-      while cloudX < -float(SmallCloudMaxW):
-        cloudX += float(view.screenWidth + SmallCloudMaxW)
+    let cloudW = uiSpan(0, src[2] * Zoom)
+    let maxW = uiSpan(0, SmallCloudMaxW)
+    var cloudX = float(smallCloudX(view.screenWidth, j)) -
+                 float(uiPx(18)) * phaseS
+    if view.screenWidth + maxW > 0:
+      while cloudX < -float(maxW):
+        cloudX += float(view.screenWidth + maxW)
     emitSprite(commands, result, maxCommands, view.clouds,
                src[0], src[1], src[2], src[3],
                px(cloudX),
-               px(-180.0 - 36.0 * float(j) - 0.5 * vy),
-               src[2] * Zoom, src[3] * Zoom)
+               uiPx(px(-180.0 - 36.0 * float(j) - 0.5 * vy)),
+               cloudW, uiSpan(0, src[3] * Zoom))
 
   # Lower ground.
-  let lowerY = px(276.0 - 1.0 * vy)
+  let lowerY = uiPx(px(276.0 - 1.0 * vy))
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 737, 639, 148, -90, lowerY, 1917, 444)
+             0, 737, 639, 148, uiPx(-90), lowerY, uiSpan(0, 1917),
+             uiSpan(0, 444))
   emitSprite(commands, result, maxCommands, view.cursors,
-             0, 737, 640, 148, 1827, lowerY, 1920, 444)
+             0, 737, 640, 148, uiPx(1827), lowerY, uiSpan(0, 1920),
+             uiSpan(0, 444))
 
   # Foreground tree and bush.
   emitSprite(commands, result, maxCommands, view.clouds,
-             0, 554, 165, 142, 0, px(294.0 - 2.0 * vy),
-             165 * Zoom, 142 * Zoom)
+             0, 554, 165, 142, 0, uiPx(px(294.0 - 2.0 * vy)),
+             uiSpan(0, 165 * Zoom), uiSpan(0, 142 * Zoom))
   emitSprite(commands, result, maxCommands, view.clouds,
-             390, 543, 122, 153, 914, px(261.0 - 2.0 * vy),
-             122 * Zoom, 153 * Zoom)
+             390, 543, 122, 153, uiPx(914), uiPx(px(261.0 - 2.0 * vy)),
+             uiSpan(0, 122 * Zoom), uiSpan(0, 153 * Zoom))
 
 proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
                 view: TitleView): cint =
@@ -251,43 +263,47 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = drawBackdrop(commands, result, maxCommands, view)
   let vy = float(view.viewportY)
 
-  # Sign: static copy, then the swipe copy scaled about the sign centre.
+  # Sign: static copy, then the swipe copy scaled about the sign centre. The
+  # screen centre is an exact anchor; the sign's 720p size and offsets go
+  # through the scale point once (uiSpan/uiPx). Sizes are edge-rounded, not
+  # zoom-snapped: at 150% the 3x cell is 4.5x, and a snap to 5x would overflow.
   let num = titleLogoScale(view.screenHeight)
-  let logoX = view.screenWidth div 2 - 200 * num
-  let logoY = px(-300.0 * float(num) - (vy / 3.0) * float(num))
+  let logoW = uiSpan(0, LogoCellW * num)
+  let logoH = uiSpan(0, LogoCellH * num)
+  let logoX = view.screenWidth div 2 - logoW div 2
+  let logoY = uiPx(px(-300.0 * float(num) - (vy / 3.0) * float(num)))
   emitSprite(commands, result, maxCommands, view.titleButtons,
-             0, 0, LogoCellW, LogoCellH, logoX, logoY,
-             LogoCellW * num, LogoCellH * num)
+             0, 0, LogoCellW, LogoCellH, logoX, logoY, logoW, logoH)
   let swipe = max(0.0, min(1.0, view.logoSwipe))
   if swipe > 0.0 and swipe < 1.0:
     let bump = 0.5 - abs(0.5 - swipe)          # 0.5 at the middle, 0 at ends
     let popScale = float(num) + bump * 0.1     # vanilla :1914
-    let popW = px(float(LogoCellW) * popScale)
-    let popH = px(float(LogoCellH) * popScale)
+    let popW = uiSpan(0, px(float(LogoCellW) * popScale))
+    let popH = uiSpan(0, px(float(LogoCellH) * popScale))
     let centerX = view.screenWidth div 2
-    let centerY = logoY + 93 * num
+    let centerY = logoY + uiPx(93 * num)
     emitSprite(commands, result, maxCommands, view.titleButtons,
                0, 0, LogoCellW, LogoCellH,
-               centerX - px(200.0 * popScale),
-               centerY - px(93.0 * popScale), popW, popH)
+               centerX - uiPx(px(200.0 * popScale)),
+               centerY - uiPx(px(93.0 * popScale)), popW, popH)
 
   # Buttons: fixed row, appearing one by one. buttonsDX is a schedule, not a
   # slide; button i shows once buttonsDX*4 reaches i+1.
-  let buttonY = view.screenHeight - TitleButtonRowHeight
-  let rowX = view.screenWidth div 2 - 480
+  let buttonY = view.screenHeight - uiPx(TitleButtonRowHeight)
+  let rowX = view.screenWidth div 2 - uiPx(480)
   let visible = max(0, min(TitleButtonCount,
                            int(max(0.0, min(1.0, view.buttonsDX)) * 4.0)))
   for i in 0 ..< visible:
     let selected = view.ready and i == view.selected
     let srcY = if selected: TitleButtonHoverY else: TitleButtonRowY
     let srcX = i * TitleButtonCellW
-    let dstX = rowX + i * TitleButtonPitch
+    let dstX = rowX + uiPx(i * TitleButtonPitch)
     # Hovered cell: tryHover adds 0.25 to the 3x scale (:1794); the top-left
-    # corner stays put. 74*3.25 and 58*3.25 round to whole pixels.
-    let dstW = if selected: px(float(TitleButtonCellW) * 3.25)
-               else: TitleButtonCellW * TitleButtonZoom
-    let dstH = if selected: px(float(TitleButtonCellH) * 3.25)
-               else: TitleButtonCellH * TitleButtonZoom
+    # corner stays put.
+    let dstW = if selected: uiSpan(0, px(float(TitleButtonCellW) * 3.25))
+               else: uiSpan(0, TitleButtonCellW * TitleButtonZoom)
+    let dstH = if selected: uiSpan(0, px(float(TitleButtonCellH) * 3.25))
+               else: uiSpan(0, TitleButtonCellH * TitleButtonZoom)
     emitSprite(commands, result, maxCommands, view.titleButtons,
                srcX, srcY, TitleButtonCellW, TitleButtonCellH,
                dstX, buttonY, dstW, dstH)
@@ -300,14 +316,16 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   if phase >= 18000 and phase < 19200:
     let t = phase - 18000
     let frame = leafGustFrame(t)
-    let rightX = view.screenWidth div 2 - 200 * num + 327 * num
-    let leftX = view.screenWidth div 2 - 200 * num + 16 * num
+    let rightX = view.screenWidth div 2 + uiPx(127 * num)
+    let leftX = view.screenWidth div 2 - uiPx(184 * num)
     emitSprite(commands, result, maxCommands, view.titleButtons,
                296 + frame * 27, 187, 27, 21,
-               rightX, logoY + 107 * num, 27 * num, 21 * num)
+               rightX, logoY + uiPx(107 * num), uiSpan(0, 27 * num),
+               uiSpan(0, 21 * num))
     emitSprite(commands, result, maxCommands, view.titleButtons,
                296 + frame * 22, 208, 22, 18,
-               leftX, logoY + 16 * num, 22 * num, 18 * num)
+               leftX, logoY + uiPx(16 * num), uiSpan(0, 22 * num),
+               uiSpan(0, 18 * num))
 
   # Two birds crossing the sky (:290-312): scale 3, 4-frame ping-pong, -60 px/s
   # horizontal drift (vanilla moves -1 px per update) with a wrap to keep the
@@ -318,16 +336,17 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   for bird in 0 ..< 2:
     let delay = bird * 100
     let frame = birdFrame(phase - delay)
-    let startX = view.screenWidth - (if bird == 0: 70 else: 40) * 3
-    let startY = view.screenHeight - (if bird == 0: 130 else: 120) * 3
-    let period = float(view.screenWidth + 26 * 3)
-    var x = float(startX) - 60.0 * (float(phase) / 1000.0)
+    let startX = view.screenWidth - uiPx((if bird == 0: 70 else: 40) * 3)
+    let startY = view.screenHeight - uiPx((if bird == 0: 130 else: 120) * 3)
+    let period = float(view.screenWidth + uiPx(26 * 3))
+    var x = float(startX) - float(uiPx(60)) * (float(phase) / 1000.0)
     if period > 0.0:
-      while x < -78.0:
+      while x < -float(uiPx(78)):
         x += period
     emitSprite(commands, result, maxCommands, view.titleButtons,
                296 + frame * 26, 227, 26, 21,
-               px(x), px(float(startY) - 2.0 * vy), 26 * 3, 21 * 3)
+               px(x), startY - uiPx(int(2.0 * vy)), uiSpan(0, 26 * 3),
+               uiSpan(0, 21 * 3))
 
   # Footer hint above the button row, only once input is released.
   if view.ready:
