@@ -377,6 +377,23 @@ proc uploadTextureBank(bank: var TextureBank) =
   for slot in 0 ..< bank.len:
     bank.uploadTextureSlot(slot)
 
+var gMenuChromeBound = false
+
+proc syncMenuChrome(wanted: bool) =
+  ## Binds Maps/MenuTiles on the overlay slot while the GameMenu or the shop
+  ## is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the
+  ## title/splash never inherit stale art and the slot is free when they run.
+  if wanted and not gMenuChromeBound:
+    gView.bank[MenuChromeSlot] =
+      loadTexture(AssetRoot & "/textures/Maps_MenuTiles.rgba")
+    if gView.bank[MenuChromeSlot].width > 0:
+      uploadTextureSlot(gView.bank, MenuChromeSlot)
+      gMenuChromeBound = true
+  elif not wanted and gMenuChromeBound:
+    rhiClearTextureSlot(MenuChromeSlot)
+    gView.bank[MenuChromeSlot] = default(Texture)
+    gMenuChromeBound = false
+
 proc releaseTexturePixels(bank: var TextureBank) =
   ## RGBA pixels are only needed to upload. The renderer reads width/height
   ## from the bank afterwards, so dropping the CPU copy right after the upload
@@ -662,6 +679,9 @@ proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       cursors: menu_view.MenuIconTex(slot: CursorsSlot,
         width: gView.bank[CursorsSlot].width,
         height: gView.bank[CursorsSlot].height),
+      menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
+        width: gView.bank[MenuChromeSlot].width,
+        height: gView.bank[MenuChromeSlot].height),
       playerName: gWorld.state.farmer.name,
       farmName: gWorld.state.farmer.farmName,
       money: gWorld.state.farmer.money,
@@ -1891,6 +1911,7 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     volumeMusicPercent: musicPercent,
     volumeSfxPercent: sfxPercent)
   count = int(drawHud(commands, cint(count), maxCommands, hudState, gHudCache))
+  syncMenuChrome(gShop.open or gGameMenu.open)
   if gShop.open:
     count = int(drawShop(commands, cint(count), maxCommands))
   if gCraftOpen:
