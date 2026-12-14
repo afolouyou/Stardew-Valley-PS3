@@ -28,18 +28,21 @@ import stardew_ps3/render/shop_view
 
 const
   DefaultFrames = 600
-  DefaulthostWidth = 1280
-  DefaulthostHeight = 720
-  ## --size must be a multiple of 16 and fit the backend's BVK_MAX_DIM.
-  ## bones_rhi refuses to init when the device maxImageDimension2D is below
-  ## 4096, so 4096 is also the device ceiling here.
+  DefaultHostWidth = 1280
+  DefaultHostHeight = 720
+  ## --size bounds. bones_rhi refuses to init when the device
+  ## maxImageDimension2D is below 4096 (BVK_MAX_DIM), so 4096 is the ceiling.
+  ## 16 is only the friendly alignment (texture pitch): Vulkan does not
+  ## require it for a render target, and 1920x1080 (1080 = 67.5 * 16) is a
+  ## supported size, so a non-multiple is a warning, not an error.
   HostSizeAlign = 16
+  HostMinDimension = 64
   HostMaxDimension = 4096
 var
   ## Effective render target, window and UI layout size. Headless runs keep
   ## 1280x720 for determinism; --window applies --size and follows resizes.
-  hostWidth = DefaulthostWidth
-  hostHeight = DefaulthostHeight
+  hostWidth = DefaultHostWidth
+  hostHeight = DefaultHostHeight
   ## Same texture slots as the console host: the world owns 0..11, the title
   ## takes 12/13 and the splash 14.
   TitleSlot = 13
@@ -170,15 +173,15 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       except ValueError:
         stderr.writeLine "invalid --size (expected WxH, e.g. 1920x1080)"
         usage(); quit 2
-      if parsedW <= 0 or parsedH <= 0 or
-         parsedW mod HostSizeAlign != 0 or parsedH mod HostSizeAlign != 0:
-        stderr.writeLine "--size must be a positive multiple of " &
-          $HostSizeAlign & " on both axes"
+      if parsedW < HostMinDimension or parsedH < HostMinDimension or
+         parsedW > HostMaxDimension or parsedH > HostMaxDimension:
+        stderr.writeLine "--size must be within ", HostMinDimension, "..",
+          HostMaxDimension, " on both axes"
         quit 2
-      if parsedW > HostMaxDimension or parsedH > HostMaxDimension:
-        stderr.writeLine "--size exceeds the renderer limit (" &
-          $HostMaxDimension & "x" & $HostMaxDimension & ")"
-        quit 2
+      if parsedW mod HostSizeAlign != 0 or parsedH mod HostSizeAlign != 0:
+        echo "size: warning: ", parsedW, "x", parsedH,
+             " is not a multiple of ", HostSizeAlign,
+             "; Vulkan accepts it but texture pitch is friendlier aligned"
       result.sizeW = parsedW
       result.sizeH = parsedH
     of "--shop":
@@ -313,6 +316,30 @@ proc keyEdges(keys, previous: int): KeyEdges =
 # driven through the extracted pure page (ui/shop_page) and drawn by
 # render/menu_draw, so the two hosts agree on navigation, purchase and sale.
 
+when defined(bonesRhiVulkan) and defined(sdvSdlHost):
+  proc applySurfaceResize(surface: uint64): bool =
+    ## Recreate the render target and swapchain at the surface's current size so
+    ## the UI relayouts instead of stretching. rhi_add_framebuffer tears the old
+    ## image down and allocates the new one; detaching first waits for the GPU so
+    ## no in-flight frame references the old image. False means the size was
+    ## rejected and the previous target stays valid.
+    let width = int(sdvSdlWidth())
+    let height = int(sdvSdlHeight())
+    if width == hostWidth and height == hostHeight:
+      return true
+    if width < HostMinDimension or height < HostMinDimension or
+       width > HostMaxDimension or height > HostMaxDimension:
+      return false
+    hostWidth = width
+    hostHeight = height
+    rhiDetachSurface()
+    if not rhiAddFramebuffer(0, hostWidth, hostHeight):
+      return false
+    if surface != 0 and not rhiAttachVkSurface(surface, hostWidth, hostHeight):
+      return false
+    echo "window: resized to ", hostWidth, "x", hostHeight
+    true
+
 proc menuLog(menu: GameMenuState) =
   ## One line per menu-state change so a keyboard gate can be checked from the
   ## captured output instead of only from a screenshot.
@@ -384,8 +411,16 @@ when isMainModule:
     textWidth: proc(text: string, scale: int): int = 0))
   platformPresentHint(60)
 
+  if args.window:
+    hostWidth = args.sizeW
+    hostHeight = args.sizeH
+  elif args.sizeW != DefaultHostWidth or args.sizeH != DefaultHostHeight:
+    echo "size: --size applies to --window runs only; staying ",
+         hostWidth, "x", hostHeight
+
   var display: pointer = nil
   var windowId: culong
+  var vkSurface: uint64 = 0
   if args.window:
     when defined(bonesRhiVulkan):
       when defined(sdvSdlHost):
@@ -473,10 +508,10 @@ when isMainModule:
   if args.window:
     when defined(bonesRhiVulkan):
       when defined(sdvSdlHost):
-        let surface = sdvSdlCreateVkSurface(rhiVkInstance())
-        if surface == 0:
+        vkSurface = sdvSdlCreateVkSurface(rhiVkInstance())
+        if vkSurface == 0:
           stderr.writeLine "sdl: no Vulkan surface; continuing headless"
-        elif not rhiAttachVkSurface(surface, hostWidth, hostHeight):
+        elif not rhiAttachVkSurface(vkSurface, hostWidth, hostHeight):
           stderr.writeLine "rhiAttachVkSurface failed"
           rhiShutdown()
           quit 1
@@ -530,6 +565,11 @@ when isMainModule:
           if sdvSdlPoll() != 0:
             titleAction = taExit
             break
+          if int(sdvSdlWidth()) != hostWidth or
+             int(sdvSdlHeight()) != hostHeight:
+            if not applySurfaceResize(vkSurface):
+              echo "window: resize to ", sdvSdlWidth(), "x",
+                   sdvSdlHeight(), " rejected"
           let keys = int(sdvSdlKeys())
           edges = keyEdges(keys, previousKeys)
           previousKeys = keys
@@ -653,12 +693,14 @@ when isMainModule:
           let keys = int(sdvSdlKeys())
           keysHeld = keys
           pressedMask = pressedMask or keys
-          if simStep mod 60 == 0 and
-             (int(sdvSdlWidth()) != hostWidth or
-              int(sdvSdlHeight()) != hostHeight):
-            # The backend rebuilds the swapchain from the surface's current
-            # extent on acquire out-of-date; the host only reports the size.
-            echo "window: resized to ", sdvSdlWidth(), "x", sdvSdlHeight()
+          if int(sdvSdlWidth()) != hostWidth or
+             int(sdvSdlHeight()) != hostHeight:
+            if applySurfaceResize(vkSurface):
+              # The clock cache is keyed by content, not geometry.
+              hudCache.valid = false
+            else:
+              echo "window: resize to ", sdvSdlWidth(), "x",
+                   sdvSdlHeight(), " rejected"
         else:
           if sdvX11Poll(display, windowId) != 0:
             break

@@ -136,9 +136,20 @@ int sdv_sdl_open(int width, int height, const char *title) {
         fprintf(stderr, "sdl: SDL_Init: %s\n", SDL_GetError());
         return 0;
     }
-    g_window = SDL_CreateWindow(title, width, height,
-                               SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE |
-                               SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    /* A decorated window cannot be larger than the desktop work area, so a
+     * request for the screen size would come back shorter (1080 -> 1011 on a
+     * panel with a taskbar). Go borderless when the request does not fit, so
+     * --size 1920x1080 really renders 1920x1080. */
+    SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE |
+                            SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_Rect usable;
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) &&
+        (width > usable.w || height > usable.h)) {
+        /* Fullscreen is the only way to get the whole 1080 lines: the WM
+         * clamps even borderless windows to the work area. */
+        flags |= SDL_WINDOW_FULLSCREEN;
+    }
+    g_window = SDL_CreateWindow(title, width, height, flags);
     if (g_window == NULL) {
         fprintf(stderr, "sdl: SDL_CreateWindow: %s\n", SDL_GetError());
         SDL_Quit();
