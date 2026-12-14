@@ -54,7 +54,8 @@ if [[ -f "$ROOT/tests/fixtures/day1_spring.xml" ]]; then
     skip "sdv_linux binary missing"
   fi
 
-  run "buildlinuxvk" bash -c "cd '$ROOT' && nimble buildlinuxvk"
+  # Sound is the build default; the migration gate is device-free, so opt out.
+  run "buildlinuxvk" bash -c "cd '$ROOT' && nimble buildlinuxvk -- --no-audio"
   if [[ -x "$ROOT/build/linux/sdv_linuxvk" ]]; then
     cp "$ROOT/tests/fixtures/day1_spring.xml" "$TMP/save-vk.xml"
     run "sdv_linuxvk offscreen" bash -c "cd '$ROOT' && build/linux/sdv_linuxvk --render-frames 1 --ppm '$TMP/frame.ppm' --save '$TMP/save-vk.xml' --assets build/ps3/run/assets"

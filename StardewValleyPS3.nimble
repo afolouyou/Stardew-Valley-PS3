@@ -159,13 +159,14 @@ task buildlinuxaudio, "Build the headless Linux host with the bones_audio deskto
        "--passL:\"" & link & "\" " &
        "src/linux_main.nim"
 
-task buildlinuxvk, "Build the Vulkan Linux host; `-- --audio` adds desktop audio":
+task buildlinuxvk, "Build the Vulkan Linux host (sound on; `-- --no-audio` opts out)":
   let rhi = bonesRhiRoot()
   # One task, one define: the window build is identical with and without
-  # sound except for -d:bonesAudioDesktop and the extra C objects, so
-  # `nimble buildlinuxvk -- --audio` is the audio window build and the bare
-  # invocation stays the null-audio CI target (verify_migration relies on it).
-  let withAudio = "--audio" in commandLineParams()
+  # sound except for -d:bonesAudioDesktop and the extra C objects. Sound is
+  # the default because a downloaded game is expected to play; CI and boxes
+  # without a sound card pass `-- --no-audio` (verify_migration does) and keep
+  # the null backend.
+  let withAudio = "--no-audio" notin commandLineParams()
   exec "mkdir -p build/linux"
   # bones_rhi ships the Vulkan backend as C; compile it into the host binary
   # with the same include layout the PS3 build uses.
