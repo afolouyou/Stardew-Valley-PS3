@@ -13,6 +13,7 @@ import std/[algorithm, json, os, unicode]
 import bones_rhi
 import text
 
+import ../ui/ui_scale
 import ./[slots, texture]
 export slots
 
@@ -161,27 +162,38 @@ proc vanillaScale*(kind: FontKind, legacyScale: int): int =
   else: 2
 
 proc textWidth*(kind: FontKind, s: string, scale = 1): int =
-  ## Measured with the same layout the draw pass uses.
-  rhiTextWidth(fonts[kind], s, scale)
+  ## Measured with the same layout (and the same UI-scale snap) the draw pass
+  ## uses, so centring and boxes agree with rhiTextFont.
+  rhiTextWidth(fonts[kind], s, scale, uiScaleNum, uiScaleDen)
 
 proc lineHeight*(kind: FontKind, scale = 1): int =
-  max(1, fonts[kind].lineHeight) * scale
+  ## Line step as drawn: the 720p line height goes through the same snap.
+  uiPx(max(1, fonts[kind].lineHeight) * scale)
 
 proc textHeight*(kind: FontKind, s: string, scale = 1): int =
-  ## Tallest glyph box in the text (source height * scale), used for vertical
-  ## centring. Zero when the text maps nothing.
+  ## Tallest glyph box in the text, snapped per edge like the draw pass (the
+  ## top edge is the glyph's yOffset, the bottom edge yOffset + h). Used for
+  ## vertical centring; zero when the text maps nothing.
   if scale <= 0:
     return 0
   let f = fonts[kind]
   for rune in s.runes:
     let i = f.rhiGlyphIndex(int32(rune))
     if i >= 0:
-      result = max(result, int(f.glyphs[i].h) * scale)
+      let glyph = f.glyphs[i]
+      result = max(result, uiPx(int(glyph.yOffset) + int(glyph.h) * scale) -
+                           uiPx(int(glyph.yOffset)))
 
 proc textCmds*(cmds: ptr RhiCmd, index, maxCommands: cint, kind: FontKind,
                x, y: cint, s: string, scale: cint, tint: uint32): cint =
-  ## Emits the SpriteFont layout; the atlas is shared, so no binding is needed
-  ## here beyond beginText at the start of the pass. This is the only text path
-  ## in the game: the backend's baked font is no longer used.
+  ## Emits the SpriteFont layout at the current UI scale (ui_scale owns the
+  ## 720p -> screen snap; rhiTextFont applies it to every glyph edge). The
+  ## atlas is shared, so no binding is needed here beyond beginText at the
+  ## start of the pass. This is the only text path in the game.
+  ##
+  ## x/y are expected in 720p UI space like every other coordinate that goes
+  ## through ui_scale. Call sites that already snapped their origin with uiPx
+  ## would snap it twice (<= 1 px drift); pass the raw 720p position instead.
   cint(rhiTextFont(cmds, int(index), int(maxCommands), fonts[kind],
-                   int32(x), int32(y), s, int(scale), tint))
+                   int32(x), int32(y), s, int(scale), tint,
+                   uiScaleNum, uiScaleDen))
