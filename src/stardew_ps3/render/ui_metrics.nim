@@ -88,7 +88,32 @@ const
   ShopRowX* = 16
   ShopRowY* = 16
   ShopRowWidth* = 1048
-  ShopRowHeight* = 106
+  ShopRowPitch* = 106   ## ShopMenu.cs:400: the row rects overlap by 4 px
+  ShopRowHeight* = 110  ## (height - 256) / 4 + 4
+
+  ## Scroll column, entirely OUTSIDE the panel on its right
+  ## (ShopMenu.cs:380-397, :1982-1991): arrows 44x48, then a 24-wide runner
+  ## and the 24x40 bar. All Cursors cells.
+  ShopArrowSrcX* = 421
+  ShopArrowUpSrcY* = 459
+  ShopArrowDownSrcY* = 472
+  ShopArrowSrcSize* = 11
+  ShopArrowSrcHeight* = 12
+  ShopScrollRightInset* = 16   ## arrow x from the panel's right edge
+  ShopScrollTopInset* = 16     ## up arrow y from the panel top
+  ShopScrollBottomInset* = 64  ## down arrow y from the panel bottom
+  ShopScrollBarOffsetX* = 12   ## runner x from the arrow column
+  ShopScrollRunnerGap* = 4     ## runner y from the up arrow's bottom
+  ShopScrollRunnerHeight* = 540 ## height - 64 - 48 - 28 (ShopMenu.cs:397)
+  ShopScrollBarW* = 24
+  ShopScrollBarH* = 40
+  ShopScrollBarFrontSrcX* = 435
+  ShopScrollBarFrontSrcY* = 463
+  ShopScrollBarFrontSrcW* = 6
+  ShopScrollBarFrontSrcH* = 10
+  ShopScrollBarBackSrcX* = 403
+  ShopScrollBarBackSrcY* = 383
+  ShopScrollBarBackSrcSize* = 6
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
   ShopInventoryY* = 476   ## 496 absolute at 720p; 8 px margin, see header
