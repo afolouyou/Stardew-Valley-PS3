@@ -147,6 +147,8 @@ int sdv_sdl_open(int width, int height, const char *title) {
         (width > usable.w || height > usable.h)) {
         /* Fullscreen is the only way to get the whole 1080 lines: the WM
          * clamps even borderless windows to the work area. */
+        fprintf(stderr, "sdl: window %dx%d does not fit %dx%d; fullscreen\n",
+                width, height, usable.w, usable.h);
         flags |= SDL_WINDOW_FULLSCREEN;
     }
     g_window = SDL_CreateWindow(title, width, height, flags);
@@ -155,8 +157,24 @@ int sdv_sdl_open(int width, int height, const char *title) {
         SDL_Quit();
         return 0;
     }
-    g_width = width;
-    g_height = height;
+    /* Safety net: the WM can clamp below the usable bounds it reported (a
+     * title bar, a panel that resizes). If the real drawable came back
+     * smaller than requested, go fullscreen instead of letting present
+     * squeeze the framebuffer into it. */
+    {
+        int w = 0;
+        int h = 0;
+        SDL_GetWindowSizeInPixels(g_window, &w, &h);
+        if (w < width || h < height) {
+            fprintf(stderr,
+                    "sdl: window %dx%d was clamped to %dx%d; fullscreen\n",
+                    width, height, w, h);
+            SDL_SetWindowFullscreen(g_window, true);
+            SDL_GetWindowSizeInPixels(g_window, &w, &h);
+        }
+        g_width = w;
+        g_height = h;
+    }
     fprintf(stderr, "sdl: video driver %s, window %dx%d\n",
             SDL_GetCurrentVideoDriver(), width, height);
     int count = 0;
