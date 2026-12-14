@@ -58,10 +58,10 @@ proc inset*(r: Rect, dx, dy: int): Rect =
 
 proc gameMenuRect*(screenWidth, screenHeight: int): Rect =
   ## Centered 880x680 shell, exactly as Game1 constructs the GameMenu
-  ## (GameMenu.cs:88-90). The 880x680 is 720p UI space: the scale point maps
-  ## it to the screen (identity at 100%).
-  result = centerRect(screenWidth, screenHeight, GameMenuWidth, GameMenuHeight)
-  uiRect(result.x, result.y, result.w, result.h)
+  ## (GameMenu.cs:88-90). The 880x680 is 720p UI space: it is mapped to the
+  ## screen first and then centred, so the shell stays on screen at any scale.
+  centerRect(screenWidth, screenHeight, uiPx(GameMenuWidth),
+             uiPx(GameMenuHeight))
 
 proc gameMenuRectFor*(screenWidth, screenHeight, extraWidth: int): Rect =
   ## The vanilla shell top-left never moves; only the width changes per tab
@@ -73,30 +73,32 @@ proc gameMenuRectFor*(screenWidth, screenHeight, extraWidth: int): Rect =
 proc tabRect*(menu: Rect, index: int): Rect =
   ## Tab i sits at x = menu.x + 64 + 64*i, y = menu.y - 48 + 64
   ## (GameMenu.cs:91: `xPositionOnScreen + 64` for i=0, `+ 128` for i=1, ...;
-  ## the `+ 64` in the y term lifts the strip above the content edge).
-  result = Rect(x: menu.x + TabPitch + TabPitch * index,
-                y: menu.y + TabYPositionRelativeToMenuY + TabSize,
-                w: TabSize, h: TabSize)
-  uiRect(result.x, result.y, result.w, result.h)
+  ## the `+ 64` in the y term lifts the strip above the content edge). `menu`
+  ## is already in screen pixels, so only the offsets go through uiPx.
+  Rect(x: menu.x + uiSpan(0, TabPitch * (index + 1)),
+       y: menu.y + uiPx(TabYPositionRelativeToMenuY) + uiPx(TabSize),
+       w: uiPx(TabSize), h: uiPx(TabSize))
 
 proc inventoryOrigin*(page: Rect): Rect =
   ## The InventoryPage places its grid at the content origin plus the cleared
   ## top border and side border (InventoryPage.cs:70: `xPositionOnScreen +
   ## spaceToClearSideBorder + borderWidth`, `yPositionOnScreen +
   ## spaceToClearTopBorder + borderWidth`).
-  result = Rect(x: page.x + SpaceToClearSideBorder + BorderWidth,
-                y: page.y + SpaceToClearTopBorder + BorderWidth,
-                w: InventoryColumns * InventoryCell,
-                h: InventoryRows * InventoryCell)
-  uiRect(result.x, result.y, result.w, result.h)
+  Rect(x: page.x + uiPx(SpaceToClearSideBorder + BorderWidth),
+       y: page.y + uiPx(SpaceToClearTopBorder + BorderWidth),
+       w: uiPx(InventoryColumns * InventoryCell),
+       h: uiPx(InventoryRows * InventoryCell))
 
 proc inventoryCellRect*(origin: Rect, index: int): Rect =
   ## InventoryMenu.cs:103: cell j lives at
   ## `xPosition + j % (capacity / rows) * 64` (horizontalGap 0),
   ## `yPositionOnScreen + j / (capacity / rows) * (64 + verticalGap)` (gap 0).
+  ## The origin is already scaled; the cell edges are rounded once so
+  ## neighbouring cells still share a boundary.
   let col = index mod InventoryColumns
   let row = index div InventoryColumns
-  result = Rect(x: origin.x + col * InventoryCell,
-                y: origin.y + row * InventoryCell,
-                w: InventoryCell, h: InventoryCell)
-  uiRect(result.x, result.y, result.w, result.h)
+  let x0 = uiSpan(0, col * InventoryCell)
+  let y0 = uiSpan(0, row * InventoryCell)
+  let x1 = uiSpan(0, (col + 1) * InventoryCell)
+  let y1 = uiSpan(0, (row + 1) * InventoryCell)
+  Rect(x: origin.x + x0, y: origin.y + y0, w: x1 - x0, h: y1 - y0)

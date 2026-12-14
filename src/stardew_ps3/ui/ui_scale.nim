@@ -43,6 +43,20 @@ proc uiScaleActive*(): bool =
   ## True once a scale other than 100% is in effect.
   uiScaleNum != uiScaleDen
 
+proc uiScaleForScreenHeight*(screenHeight: int): tuple[num, den: int] =
+  ## The host's policy: 720-line video modes draw the UI at 100%, 1080-line
+  ## modes at 150%. The HEIGHT is the criterion (1920x1080, 1440x1080 and
+  ## 960x1080 all take the same branch); nothing here looks at the width.
+  if screenHeight >= 1080:
+    (num: 3, den: 2)
+  else:
+    (num: 1, den: 1)
+
+proc setUiScaleForScreenHeight*(screenHeight: int) =
+  ## Applies the host policy above to the scale point.
+  let policy = uiScaleForScreenHeight(screenHeight)
+  setUiScale(policy.num, policy.den)
+
 proc uiPx*(v: int): int =
   ## One 720p UI coordinate in screen pixels (half-up, floor for negatives).
   if uiScaleNum == uiScaleDen:
