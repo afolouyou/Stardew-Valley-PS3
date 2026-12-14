@@ -119,6 +119,11 @@ type
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
     craftingRecipeOrder*: seq[string]
+    strings*: Table[string, string]
+    ## Translated text from the game's Strings assets, keyed the way
+    ## [LocalizedText ...] tokens name them (either flat
+    ## `Asset\Path:Key` or nested `Asset\Path -> Key`).
+    ## Empty when the assetdump did not extract them.
 
 proc jsonInt(node: JsonNode, key: string, default = 0): int =
   if node.isNil or not node.hasKey(key):
@@ -347,6 +352,76 @@ proc loadShops*(path: string): Table[string, ShopDef] =
     if node.kind == JObject:
       result[key] = parseShop(node)
 
+proc loadStrings*(path: string): Table[string, string] =
+  ## Optional string table. Each [LocalizedText Asset\Path:Key] token in the
+  ## data is resolved by loading the string asset `Asset\Path` (a
+  ## Dictionary<string, string>) and looking up `Key`
+  ## (TokenParser.cs:126-156), so the dump keeps that shape: either flat
+  ## `Asset\Path:Key` entries or nested `Asset\Path -> Key`. A missing file
+  ## yields an empty table and every token falls back to itself.
+  result = initTable[string, string]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "Strings must be an object: " & path)
+  for key, node in root:
+    case node.kind
+    of JString:
+      result[key] = node.getStr
+    of JObject:
+      for innerKey, inner in node:
+        if inner.kind == JString:
+          result[key & ":" & innerKey] = inner.getStr
+    else:
+      discard
+
+proc localizedString*(strings: Table[string, string],
+                       key: string): Option[string] =
+  ## One string by its token key; flat keys win, then the nested asset form.
+  if strings.hasKey(key):
+    return some(strings[key])
+  let colon = key.find(':')
+  if colon > 0:
+    let asset = key[0 ..< colon]
+    let inner = key[colon + 1 .. ^1]
+    let flat = asset & ":" & inner
+    if strings.hasKey(flat):
+      return some(strings[flat])
+  none(string)
+
+proc resolveLocalizedText*(text: string,
+                           strings: Table[string, string]): string =
+  ## Replaces every [LocalizedText Asset\Path:Key ...args] token with its
+  ## translated text, substituting {0}, {1}... with the args that follow the
+  ## key (TokenParser.cs:126-156). A key missing from the table keeps the
+  ## token verbatim, the same fallback the NPC display names use.
+  result = ""
+  var i = 0
+  while i < text.len:
+    let start = text.find("[LocalizedText ", i)
+    if start < 0:
+      result.add text[i .. ^1]
+      break
+    result.add text[i ..< start]
+    let close = text.find(']', start)
+    if close < 0:
+      result.add text[start .. ^1]
+      break
+    let token = text[start .. close]
+    let parts = text[start + 1 ..< close].splitWhitespace()
+    var replacement = token
+    if parts.len >= 2:
+      let found = localizedString(strings, parts[1])
+      if found.isSome:
+        replacement = found.get
+        for a in 2 ..< parts.len:
+          replacement = replacement.replace("{" & $(a - 2) & "}", parts[a])
+    result.add replacement
+    i = close + 1
+
 proc loadCrops*(path: string): Table[string, CropData] =
   let root = parseFile(path)
   if root.kind != JObject:
@@ -507,6 +582,7 @@ proc loadContent*(dataDirectory: string): ContentData =
   result.objects = loadObjects(dataDirectory & "/objects.json")
   result.bigCraftables = loadBigCraftables(dataDirectory & "/big_craftables.json")
   result.shops = loadShops(dataDirectory & "/shops.json")
+  result.strings = loadStrings(dataDirectory & "/strings.json")
   result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
                                                result.craftingRecipeOrder)
 

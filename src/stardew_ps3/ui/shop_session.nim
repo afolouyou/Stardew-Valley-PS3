@@ -66,9 +66,12 @@ proc openShopSession*(session: var ShopSession, shopId: string,
       continue
     session.ownerName = if owner.name.len > 0: owner.name else: owner.id
     for line in owner.dialogues:
-      if line.text.len == 0 or line.text.startsWith("[LocalizedText"):
+      # Resolve [LocalizedText ...] through the dumped string table when it
+      # exists; an unresolved token is skipped like before.
+      let resolved = resolveLocalizedText(line.text, content.strings)
+      if resolved.len == 0 or resolved.startsWith("[LocalizedText"):
         continue
-      session.welcome.add line.text
+      session.welcome.add resolved
     break
   true
 

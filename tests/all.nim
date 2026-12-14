@@ -6641,6 +6641,29 @@ suite "shop session":
                                            session.entries.len)
     check session.page.rowScale[1] > session.page.rowScale[0]
 
+suite "localized string tokens":
+  test "known keys resolve and unknown keys keep the token":
+    var strings = initTable[string, string]()
+    strings["Strings\\StringsFromCSFiles:ShopMenu.cs.11481"] = "Hi, welcome!"
+    check resolveLocalizedText(
+      "[LocalizedText Strings\\StringsFromCSFiles:ShopMenu.cs.11481]",
+      strings) == "Hi, welcome!"
+    let missing = "[LocalizedText Strings\\StringsFromCSFiles:ShopMenu.cs.99999]"
+    check resolveLocalizedText(missing, strings) == missing
+
+  test "format arguments fill the placeholders":
+    var strings = initTable[string, string]()
+    strings["Strings\\UI:Greeting"] = "Hello {0}, {1}!"
+    check localizedString(strings, "Strings\\UI:Greeting").get ==
+      "Hello {0}, {1}!"
+    check resolveLocalizedText(
+      "[LocalizedText Strings\\UI:Greeting Pierre 5]", strings) ==
+      "Hello Pierre, 5!"
+
+  test "plain text passes through untouched":
+    check resolveLocalizedText("just text", initTable[string, string]()) ==
+      "just text"
+
 suite "shop menu layout":
   test "720p uses the full 1080x680 reference":
     let l = shopLayout(1280, 720)
