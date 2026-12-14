@@ -9,7 +9,8 @@ import std/[algorithm, options, strutils]
 import ../content/map
 import ../sim/[crops, model, world]
 import ../ui/machine_ui
-import ./[appearance, texture, ui_metrics]
+import ./[appearance, slots, texture, ui_metrics]
+export slots
 
 type
   SceneQuadKind* = enum
@@ -81,28 +82,6 @@ type
     viewportHeight*: int
     error*: string
 
-const
-  PlayerSlot = 0
-  CropSlot = 1
-  DirtSlot = 6
-  FurnitureSlot = 7
-  BuildingSlot = 7
-  ObjectsSlot* = 8     ## Maps/springobjects.rgba: 384x624 grid of 16x16
-                       ## item icons, 24 columns wide. Used by drawHotbar so
-                       ## the bar shows real sprites instead of colored
-                       ## squares. Slot 9 keeps the Farm inside the 128 MiB
-                       ## heap with room for later NPC portraits/fonts.
-  CursorsSlot* = 9     ## LooseSprites/Cursors.rgba: clock face, icons, menu
-                       ## chrome and money digits (DayTimeMoneyBox.cs:83).
-                       ## Bound on every location so the HUD can draw the
-                       ## vanilla clock regardless of map. Missing art is
-                       ## non-fatal (width 0 skips the quads).
-  CraftablesSlot* = 10 ## TileSheets/craftables.rgba: 16x32 big-craftable
-                       ## cells (Object.getSourceRectForBigCraftable,
-                       ## Object.cs:1087-1090). Bound on the Farm only; a
-                       ## missing dump file leaves width 0 and machine quads
-                       ## are skipped by addSprite.
-
 proc bindTexture(bank: var TextureBank, slot: int, path: string): bool =
   if slot < 0 or slot >= bank.len:
     return false
@@ -122,11 +101,6 @@ proc seasonalImageName(image, season: string): string =
       return directory & season & base[prefix.len - 1 .. ^1]
   image
 
-const NpcSlot = 7   ## Reuses the furniture/building slot only when that role
-                    ## is unused, i.e. outdoor non-farm maps (Town, Bus Stop).
-                    ## Farm occupies slots 0-8 fully; binding an NPC atlas there
-                    ## would evict dirt or buildings, so npcSlot stays -1 on any
-                    ## location where loadFarmTextures is true.
 
 proc loadFarmView*(assetDirectory: string, map: GameMap,
                    indoor = false, farmer = FarmerState(),

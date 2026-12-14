@@ -24,7 +24,9 @@
 #include "audio.h"
 
 #define MAX_BUFFERS 2
-#define MAX_COMMANDS 8192
+/* Owned by bones_rhi (bindings/rhi.h, RHI_MAX_COMMANDS), already included
+ * above as "rhi.h". */
+#define MAX_COMMANDS RHI_MAX_COMMANDS
 #define HOST_SIZE (16 * 1024 * 1024)
 
 /* The staged toolchain exposes a fixed-size newlib arena through
@@ -636,7 +638,7 @@ int main(void)
       /* sbrk(0) is the heap top: if it climbs with the freeze, it is the heap
        * colliding with the RSX host arena, not presentation. */
       /* The renderer counters tell whether the freeze follows a command burst
-       * (dropped > 0 or submitted close to 8192) or happens with an idle
+       * (dropped > 0 or submitted close to RHI_MAX_COMMANDS) or happens with an idle
        * stream, which points at the FIFO/present side instead. */
       int32_t stats[5] = {0, 0, 0, 0, 0};
       rhi_stats(stats);

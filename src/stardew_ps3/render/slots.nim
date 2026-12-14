@@ -1,0 +1,50 @@
+## Texture-bank slot map for the 15-slot bank (docs/RHI_CONTRACT.md §1).
+##
+## One owner per name: every consumer imports this module instead of keeping
+## its own literal. The numbers are ABI-ish: the RSX backend encodes them as
+## `slot + 1` in a command word and the Vulkan backend indexes a 15-entry
+## descriptor array, so changing a value here changes what every backend binds.
+##
+## Ownership (who binds the slot, and when):
+##
+##   slot  name(s)                    owner / lifetime
+##   ----  -------------------------  ---------------------------------------
+##   0     SceneSlot, PlayerSlot      contract base; scene binds the farmer atlas
+##   1     UiSlot, CropSlot           contract UI slot; scene binds crops on farm
+##   6     DirtSlot                   scene, farm textures only
+##   7     FurnitureSlot              scene, indoor only
+##         BuildingSlot               scene, farm outdoor only
+##         NpcSlot                    scene, non-farm outdoor only
+##   8     ObjectsSlot                scene, springobjects item icons
+##   9     CursorsSlot                scene, every location (HUD + menus)
+##   10    CraftablesSlot             scene, farm textures only
+##   11    FontSlot                   font pipeline (Fonts_UiFont)
+##   12    CloudsSlot                 title screen only
+##   13    TitleSlot                  title screen only (TitleButtons)
+##   14    IntroSlot                  splash only (TitleButtons crop)
+##
+## Slot 7 is shared by three mutually exclusive roles: a farm indoor map has
+## furniture, a farm outdoor map has buildings, and a non-farm outdoor map has
+## NPCs. No location needs two of them at once.
+
+const
+  ## Contract base slots (docs/RHI_CONTRACT.md §1).
+  SceneSlot* = 0       ## Default slot of a command that carries none.
+  UiSlot* = 1          ## Legacy UI texture slot.
+
+  ## World atlases, bound by render/scene.
+  PlayerSlot* = 0      ## Characters/Farmer appearance atlas.
+  CropSlot* = 1        ## TileSheets/crops.
+  DirtSlot* = 6        ## TerrainFeatures/hoeDirt.
+  FurnitureSlot* = 7   ## TileSheets/furniture (indoor).
+  BuildingSlot* = 7    ## Buildings/farm_atlas (farm outdoor).
+  NpcSlot* = 7         ## Characters_NPCs_atlas (non-farm outdoor).
+  ObjectsSlot* = 8     ## Maps/springobjects item icons.
+  CursorsSlot* = 9     ## LooseSprites/Cursors: HUD, menus and the 1.6 strip.
+  CraftablesSlot* = 10 ## TileSheets/craftables.
+
+  ## UI and title atlases.
+  FontSlot* = 11       ## Fonts_UiFont: both SPRITEFONT faces on one sheet.
+  CloudsSlot* = 12     ## Minigames/Clouds (title).
+  TitleSlot* = 13      ## Minigames/TitleButtons (title).
+  IntroSlot* = 14      ## Minigames/TitleButtons (splash).

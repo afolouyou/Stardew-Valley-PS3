@@ -13,7 +13,8 @@ import std/[algorithm, json, os, unicode]
 import bones_rhi
 import text
 
-import ./texture
+import ./[slots, texture]
+export slots
 
 type
   FontKind* = enum
@@ -21,8 +22,6 @@ type
     fontSprite  ## SpriteFont1: menus, dialogue
 
 const
-  FontSlot* = 11
-    ## The slot left free by the world (0..10), title (12/13) and splash (14).
   FontAtlasName* = "Fonts_UiFont"
   FontJsonName* = "UiFont.json"
 

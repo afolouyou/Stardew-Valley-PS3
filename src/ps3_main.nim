@@ -9,7 +9,8 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view, menu_view, scene, shipping_view, texture, title_view, uv]
+from bones_rhi import RhiMaxCommands
+import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view, menu_view, scene, shipping_view, slots, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
@@ -24,14 +25,6 @@ type
     shopSell     ## scrolling the player's inventory to sell
 
 const
-  ## Spare texture-bank slot that holds the splash atlas while the intro runs
-  ## (TextureBank has 15 slots; the farm uses 0..10 and the menu none extra).
-  IntroSlot = 14
-  ## Title screen atlases, loaded only after the splash so the boot heap peak
-  ## stays low (hardware is fragile there). 11..13 are free: the world uses
-  ## 0..10 and the intro atlas sits in 14.
-  TitleSlot = 13
-  CloudsSlot = 12
   ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
   ## while the installed content is readable by absolute path. Resolve the
   ## roots once in sdvInit so saves, assets and debug_start work on hardware.
@@ -39,7 +32,7 @@ const
   InstalledRoot = "/dev_hdd0/game/SDVPS3000/USRDIR"
   DefaultScreenWidth = 1280
   DefaultScreenHeight = 720
-  MaxCommands = 8192
+  MaxCommands = RhiMaxCommands   ## Owned by bones_rhi (RhiMaxCommands).
 
 type
   ## Title actions that wait for the black fade (P0.2 Load, P1.3 Exit).
