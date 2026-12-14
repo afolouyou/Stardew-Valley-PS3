@@ -31,7 +31,7 @@ const
   HostHeight = 720
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--shop SHOP_ID] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -44,11 +44,31 @@ proc fnv1a64(s: string): uint64 =
     result = result xor uint64(ord(ch))
     result = result * 0x100000001b3'u64
 
+proc padButtonByName(name: string): int =
+  ## SDL_GamepadButton values from SDL_gamepad.h, keyed by the names the
+  ## --pad-script gate uses. Positional, so south is the bottom face button
+  ## on every pad layout.
+  case name
+  of "south": 0
+  of "east": 1
+  of "west": 2
+  of "north": 3
+  of "back": 4
+  of "start": 6
+  of "l1": 9
+  of "r1": 10
+  of "dpad_up": 11
+  of "dpad_down": 12
+  of "dpad_left": 13
+  of "dpad_right": 14
+  else: -1
+
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
                         save, assets, ppm, screenshot, shopId: string,
+                        padScript: seq[(int, int, bool)],
                         expect, window, writeSave, spawn: bool] =
   result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
-            false, false, false, false)
+            @[], false, false, false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -113,6 +133,22 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
         usage(); quit 2
       inc i
       result.shopId = paramStr(i)
+    of "--pad-script":
+      ## Test hook: "frame:button:down;..." with SDL gamepad button names.
+      ## Injects events into the normal SDL queue, the same path hardware
+      ## presses take (SDL_EVENT_GAMEPAD_BUTTON_*).
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      for entry in paramStr(i).split(';'):
+        let parts = entry.split(':')
+        if parts.len != 3:
+          usage(); quit 2
+        let button = padButtonByName(parts[1])
+        if button < 0:
+          stderr.writeLine "unknown pad button: " & parts[1]
+          usage(); quit 2
+        result.padScript.add (parseInt(parts[0]), button, parts[2] == "1")
     of "-h", "--help":
       usage(); quit 0
     else:
@@ -149,6 +185,25 @@ when defined(bonesRhiVulkan):
     {.importc: "sdv_x11_keys", cdecl.}
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
+  when defined(sdvSdlHost):
+    ## SDL3 host shim (platform/linux/sdl_host.c). Input is folded into the
+    ## same held-key bitmask as the X11 shim.
+    proc sdvSdlOpen(width, height: cint, title: cstring): cint
+      {.importc: "sdv_sdl_open", cdecl.}
+    proc sdvSdlCreateVkSurface(instance: uint64): uint64
+      {.importc: "sdv_sdl_create_vk_surface", cdecl.}
+    proc sdvSdlPoll(): cint
+      {.importc: "sdv_sdl_poll", cdecl.}
+    proc sdvSdlKeys(): cint
+      {.importc: "sdv_sdl_keys", cdecl.}
+    proc sdvSdlWidth(): cint
+      {.importc: "sdv_sdl_width", cdecl.}
+    proc sdvSdlHeight(): cint
+      {.importc: "sdv_sdl_height", cdecl.}
+    proc sdvSdlClose()
+      {.importc: "sdv_sdl_close", cdecl.}
+    proc sdvSdlTestPadButton(button, down: cint)
+      {.importc: "sdv_sdl_test_pad_button", cdecl.}
 
 # --- pad-shaped input --------------------------------------------------------
 # The X11 shim reports held keys as a bitmask (platform/linux/x11_window.c);
@@ -167,6 +222,8 @@ const
   KeyR1 = 0x200
   KeyStart = 0x400
   KeySelect = 0x800
+  KeyL2 = 0x1000
+  KeyR2 = 0x2000
 
 type
   KeyEdges = object
@@ -174,6 +231,7 @@ type
     up, down, left, right: bool
     cross, circle, square, triangle: bool
     l1, r1, start, select: bool
+    l2, r2: bool
 
 proc edge(keys, previous, bit: int): bool =
   (keys and bit) != 0 and (previous and bit) == 0
@@ -191,7 +249,9 @@ proc keyEdges(keys, previous: int): KeyEdges =
     l1: edge(keys, previous, KeyL1),
     r1: edge(keys, previous, KeyR1),
     start: edge(keys, previous, KeyStart),
-    select: edge(keys, previous, KeySelect))
+    select: edge(keys, previous, KeySelect),
+    l2: edge(keys, previous, KeyL2),
+    r2: edge(keys, previous, KeyR2))
 
 # --- shop session ------------------------------------------------------------
 # The console host owns the legacy shop overlay; on Linux the same rules are
@@ -427,11 +487,17 @@ when isMainModule:
   var windowId: culong
   if args.window:
     when defined(bonesRhiVulkan):
-      display = sdvX11Open(cint(HostWidth), cint(HostHeight),
-                           "Stardew Valley PS3 (Linux Vulkan)", addr windowId)
-      if display.isNil:
-        echo "window: SKIP (no X11 display)"
-        quit 0
+      when defined(sdvSdlHost):
+        if sdvSdlOpen(cint(HostWidth), cint(HostHeight),
+                      "Stardew Valley PS3 (Linux SDL3 Vulkan)") == 0:
+          echo "window: SKIP (SDL3 could not open a window)"
+          quit 0
+      else:
+        display = sdvX11Open(cint(HostWidth), cint(HostHeight),
+                             "Stardew Valley PS3 (Linux Vulkan)", addr windowId)
+        if display.isNil:
+          echo "window: SKIP (no X11 display)"
+          quit 0
     else:
       echo "window: SKIP (needs the Vulkan build, buildlinuxvk)"
       quit 0
@@ -492,10 +558,19 @@ when isMainModule:
 
   if args.window:
     when defined(bonesRhiVulkan):
-      if not rhiAttachSurface(display, windowId, HostWidth, HostHeight):
-        stderr.writeLine "rhiAttachSurface failed"
-        rhiShutdown()
-        quit 1
+      when defined(sdvSdlHost):
+        let surface = sdvSdlCreateVkSurface(rhiVkInstance())
+        if surface == 0:
+          stderr.writeLine "sdl: no Vulkan surface; continuing headless"
+        elif not rhiAttachVkSurface(surface, HostWidth, HostHeight):
+          stderr.writeLine "rhiAttachVkSurface failed"
+          rhiShutdown()
+          quit 1
+      else:
+        if not rhiAttachSurface(display, windowId, HostWidth, HostHeight):
+          stderr.writeLine "rhiAttachSurface failed"
+          rhiShutdown()
+          quit 1
 
   echo "linux host: assets=", assets
   echo "linux host: save=", savePath
@@ -522,11 +597,26 @@ when isMainModule:
     audioUpdate()
     var frameInput = platformPollInput()
     var edges = KeyEdges()
+    when defined(sdvSdlHost):
+      for (at, button, down) in args.padScript:
+        if at == frame:
+          sdvSdlTestPadButton(cint(button), cint(ord(down)))
     if args.window:
       when defined(bonesRhiVulkan):
-        if sdvX11Poll(display, windowId) != 0:
-          break
-        let keys = int(sdvX11Keys())
+        when defined(sdvSdlHost):
+          if sdvSdlPoll() != 0:
+            break
+          let keys = int(sdvSdlKeys())
+          if frame mod 60 == 0 and
+             (int(sdvSdlWidth()) != HostWidth or
+              int(sdvSdlHeight()) != HostHeight):
+            # The backend rebuilds the swapchain from the surface's current
+            # extent on acquire out-of-date; the host only reports the size.
+            echo "window: resized to ", sdvSdlWidth(), "x", sdvSdlHeight()
+        else:
+          if sdvX11Poll(display, windowId) != 0:
+            break
+          let keys = int(sdvX11Keys())
         keysHeld = keys
         edges = keyEdges(keys, previousKeys)
         previousKeys = keys
@@ -706,7 +796,10 @@ when isMainModule:
   if args.window:
     when defined(bonesRhiVulkan):
       rhiDetachSurface()
-      sdvX11Close(display, windowId)
+      when defined(sdvSdlHost):
+        sdvSdlClose()
+      else:
+        sdvX11Close(display, windowId)
       if presentIntervals.len > 0:
         sort(presentIntervals)
         let n = presentIntervals.len

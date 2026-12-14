@@ -190,6 +190,28 @@ task buildlinuxvk, "Build the Vulkan Linux host (sound on; `-- --no-audio` opts 
        (if withAudio: "--passL:\"" & audioLink & "\" " else: "") &
        "src/linux_main.nim"
 
+task buildlinuxsdl, "Build the Linux host with the SDL3 window/input host":
+  ## Same Vulkan backend objects as buildlinuxvk, but the window, keyboard and
+  ## gamepad come from SDL3 (platform/linux/sdl_host.c) instead of the X11
+  ## shim. Audio stays null here; pair it with the desktop link when needed.
+  let rhi = bonesRhiRoot()
+  exec "mkdir -p build/linux"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/device.c -o build/linux/vk_device.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/stream.c -o build/linux/vk_stream.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/vk/present.c -o build/linux/vk_present.o"
+  exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
+       "/bindings " & rhi & "/src/ui.c -o build/linux/vk_ui.o"
+  exec "cc -c -O2 platform/linux/sdl_host.c -o build/linux/sdl_host.o"
+  exec "nim c --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
+       "-d:bonesRhiVulkan -d:bonesAudioNull -d:sdvSdlHost " &
+       "--nimcache:build/nimcache-linuxsdl -o:build/linux/sdv_linuxsdl " &
+       "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o build/linux/sdl_host.o -lvulkan -lSDL3 -lm\" " &
+       "src/linux_main.nim"
+
 # Extra arguments are forwarded verbatim, so
 #   nimble ps3 -- --debug --stage /tmp/sdv-dump
 # runs tools/build_ps3.sh --debug --stage /tmp/sdv-dump. Nimble 0.26.2 puts
