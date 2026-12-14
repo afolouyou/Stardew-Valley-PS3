@@ -4636,6 +4636,14 @@ suite "atomic save writes":
     check not fileExists(path & ".tmp")
 
 suite "vanilla menu layout":
+  test "the shell is 880x680 at (200,20) and the map tab adds 128":
+    # GameMenu.cs:88: centred 800 + 2 * borderWidth(40) by 600 + 2 * 40.
+    check gameMenuRect(1280, 720) == layout.Rect(x: 200, y: 20, w: 880, h: 680)
+    # GameMenu.cs:422-431: width += 128 on the map tab, same top-left.
+    check gameMenuRectFor(1280, 720, MapTabExtraWidth) ==
+      layout.Rect(x: 200, y: 20, w: 1008, h: 680)
+    check MapTabExtraWidth == 128
+
   test "GameMenu shell is the vanilla 880x680 chrome":
     let menu = gameMenuRect(1280, 720)
     check menu.w == layout.GameMenuWidth

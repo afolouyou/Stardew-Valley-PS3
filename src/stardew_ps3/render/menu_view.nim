@@ -127,7 +127,13 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   if not view.open:
     return
   discard beginText(fontSprite)
-  let menu = layout.gameMenuRect(view.screenWidth, view.screenHeight)
+  # Map grows the shell by 128 px to the right (GameMenu.cs:422-431); every
+  # other page keeps the 880x680 rect from GameMenu.cs:88.
+  let menu = layout.gameMenuRectFor(view.screenWidth, view.screenHeight,
+                                    if view.tab == gmMap:
+                                      layout.MapTabExtraWidth
+                                    else:
+                                      0)
   let topH = max(0, menu.y)
   let bottomY = menu.y + menu.h
   let bottomH = max(0, view.screenHeight - bottomY)

@@ -26,6 +26,11 @@ const
   ## (GameMenu.cs:91-188; `new Rectangle(xPositionOnScreen + 64 + 64 * i, ...)`).
   TabSize* = 64
   TabPitch* = 64
+  ## The Map page is wider: GameMenu.changeTab does `width += 128` on entering
+  ## the map tab and restores `800 + borderWidth * 2` on leaving, without
+  ## touching xPositionOnScreen (GameMenu.cs:422-431). The shell therefore
+  ## grows to the right.
+  MapTabExtraWidth* = 128
   ## 1.6.15 has ten tabs: inventory, skills, social, map, crafting, animals,
   ## powers, collections, options and exit (GameMenu.cs:12-52, :91-188).
   ## GameMenu.numberOfTabs is 9 but the exit tab at index 9 is a real tab
@@ -52,6 +57,12 @@ proc gameMenuRect*(screenWidth, screenHeight: int): Rect =
   ## Centered 880x680 shell, exactly as Game1 constructs the GameMenu
   ## (GameMenu.cs:88-90).
   centerRect(screenWidth, screenHeight, GameMenuWidth, GameMenuHeight)
+
+proc gameMenuRectFor*(screenWidth, screenHeight, extraWidth: int): Rect =
+  ## The vanilla shell top-left never moves; only the width changes per tab
+  ## (GameMenu.cs:88 for the base rect, GameMenu.cs:422-431 for the map tab).
+  let base = gameMenuRect(screenWidth, screenHeight)
+  Rect(x: base.x, y: base.y, w: base.w + extraWidth, h: base.h)
 
 proc tabRect*(menu: Rect, index: int): Rect =
   ## Tab i sits at x = menu.x + 64 + 64*i, y = menu.y - 48 + 64

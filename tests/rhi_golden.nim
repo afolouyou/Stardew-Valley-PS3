@@ -7,7 +7,7 @@
 ## The views import bones_rhi directly, so the recorded list is the view's real
 ## output against the same RhiCmd type the RSX backend consumes, not a stub.
 
-import std/[options, unittest]
+import std/[options, sequtils, unittest]
 import bones_rhi
 import text
 from stardew_ps3/render/uv import RhiUvScale
@@ -269,6 +269,15 @@ suite "rhi golden: game menu inventory":
       (85'i32, 1732'i32, 2645'i32, 3308'i32)
     # Stack count rides the same cell in white.
     check cmds[57].color == 0xFFFFFFFF'u32
+
+  test "the map tab widens the shell to 1008 keeping x":
+    var view = menuView()
+    view.tab = gmMap
+    let cmds = drawMenuScene(view)
+    # GameMenu.cs:422-431: width += 128, top-left unchanged.
+    check cmds.anyIt(rhiKind(it.kind) == RhiKindBlendRect and
+                     it.color == 0xFFF3E6C8'u32 and
+                     it.x == 200 and it.w == 1008)
 
   test "a closed menu emits nothing":
     var view = menuView()
