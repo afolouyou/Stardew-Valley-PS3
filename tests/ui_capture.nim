@@ -52,6 +52,7 @@ const
   DefaultOutDir = "build/ui-capture"
   TitleButtonsSlot = 12    ## world slots 0..10, font 11, title 12/13, splash 14
   CloudsSlot = 13
+  OverlaySlot = 12         ## 12/13/14 overlay pool: menu chrome on 12
 
 type
   Image = object
@@ -391,6 +392,9 @@ proc captureGameMenu(cap: var Capture, outDir: string) =
   var inv = initInventory(36)
   inv.slots[0] = some(initItemStack("Object", "24", stack = 3))
   inv.slots[1] = some(initItemStack("Object", "16", stack = 12))
+  # The vanilla chrome box: MenuTiles in the overlay slot the game uses (12;
+  # 13 is the shop portrait per RHI_CONTRACT §8.3 R2).
+  cap.loadSlot(OverlaySlot, "Maps_MenuTiles")
   let view = GameMenuView(
     open: true, screenWidth: ScreenW, screenHeight: ScreenH,
     tab: gmInventory, selected: 0, notice: "", noticeTicks: 0,
@@ -399,6 +403,9 @@ proc captureGameMenu(cap: var Capture, outDir: string) =
                          height: cap.slotHeight(ObjectsSlot)),
     cursors: MenuIconTex(slot: CursorsSlot, width: cap.slotWidth(CursorsSlot),
                          height: cap.slotHeight(CursorsSlot)),
+    menuTiles: MenuBoxAtlas(slot: OverlaySlot,
+                            width: cap.slotWidth(OverlaySlot),
+                            height: cap.slotHeight(OverlaySlot)),
     playerName: "Alex", farmName: "Test Farm", money: 500,
     dateText: "Summer 8, Year 1")
   cap.drawOverWorld("game-menu-inventory", outDir,
