@@ -540,6 +540,13 @@ when isMainModule:
     if args.menuAt >= 0 and frame == args.menuAt and not menuState.open:
       menuState.openMenu()
       menuLog(menuState)
+    if not menuState.open and not shopSession.open and
+       (edges.l1 or edges.r1):
+      # Q/E (L1/R1) cycle the hotbar like ps3_main's prev/next slot; without
+      # this the window harness could only ever use slot 0.
+      farmWorld.setSelectedSlot(
+        farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
+      playSfx(sfxToolSwap)
     if args.shopId.len > 0 and frame == 0 and not shopSession.open:
       if openShopSession(shopSession, args.shopId, farmWorld, content):
         echo "shop: open ", args.shopId, " rows=", shopSession.entries.len
@@ -653,6 +660,11 @@ when isMainModule:
             ensureParentDir(args.screenshot)
             writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
             echo "screenshot: ", args.screenshot
+
+  # Stop the device before tearing down the renderer: the desktop backend
+  # logs the per-cue play counts and music underruns here, which is the
+  # evidence the window gate reads. A muted run (no device) is a no-op.
+  audioShutdown()
 
   if useRender:
     let stats = rhiStats()

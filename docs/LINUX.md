@@ -18,12 +18,13 @@ the code disagreed, the code wins and the difference is called out as pending.
 | `bones_audio` checkout | audio, selected by `-d:bonesAudioNull` / `-d:bonesAudioDesktop` | `StardewValleyPS3.nimble:29-37` |
 | Vulkan loader + a Vulkan 1.3 device (`maxImageDimension2D >= 4096`) | only for `buildlinuxvk` / `buildlinuxaudio` | `bones_rhi/src/vk/device.c:784-785,866,894-895`, `StardewValleyPS3.nimble:124` |
 | X11 development headers (`libX11`) | only for the window path; the backend defines `VK_USE_PLATFORM_XLIB_KHR` unless `BVK_NO_XLIB` | `bones_rhi/src/vk/device.c:56-61`, `StardewValleyPS3.nimble:124` |
-| `miniaudio` checkout | only for `buildlinuxaudio` | `StardewValleyPS3.nimble:109-116,120-127` |
-| ALSA or PulseAudio at runtime | only for `buildlinuxaudio`; miniaudio loads the backend dynamically | `bones_audio/src/bones_audio.nim:3-6`, `src/linux_main.nim:196-198` |
+| `miniaudio` checkout | only for builds with desktop audio (`buildlinuxaudio`, `buildlinuxvk -- --audio`) | `StardewValleyPS3.nimble:109-116,120-127` |
+| ALSA or PulseAudio at runtime | only for builds with desktop audio; miniaudio loads the backend dynamically | `bones_audio/src/bones_audio.nim:3-6`, `src/linux_main.nim:196-198` |
 
-`buildlinux` and `buildlinuxvk` link the **null** audio backend, so they need
-no sound device at all (`StardewValleyPS3.nimble:99,122`). The "ALSA/Pulse via
-miniaudio" requirement applies only to the desktop-audio task.
+`buildlinux` and a bare `buildlinuxvk` link the **null** audio backend, so
+they need no sound device at all (`StardewValleyPS3.nimble:99,122`). The
+"ALSA/Pulse via miniaudio" requirement applies to `buildlinuxaudio` and to
+`buildlinuxvk -- --audio` (same task, desktop-audio define).
 
 Checkout lookup: `BONES_RHI_ROOT` / `BONES_AUDIO_ROOT` first, then
 `../bones_rhi` / `../../sources/bones_rhi` (same for audio)
@@ -39,6 +40,7 @@ Run from the repository root. Each task prints the exact `nim c` line it runs.
 | Fast host tests | `nimble testfast` | same binaries, `-d:release --opt:speed` | null (`:54-66`) |
 | Headless host | `nimble buildlinux` | `build/linux/sdv_linux` | null RHI + null audio (`:95-103`) |
 | Vulkan host | `nimble buildlinuxvk` | `build/linux/sdv_linuxvk` | Vulkan (offscreen + X11 swapchain) + null audio (`:106-135`) |
+| Vulkan host + sound | `nimble buildlinuxvk -- --audio` | same binary | Vulkan + desktop audio (same task, `-d:bonesAudioDesktop`) |
 | Vulkan-less desktop audio | `nimble buildlinuxaudio` | `build/linux/sdv_linuxaudio` | null RHI + desktop audio (`:118-133`) |
 
 `buildlinuxvk` compiles four bones_rhi C files plus `platform/linux/x11_window.c`
@@ -122,9 +124,9 @@ consumes the first six (`src/linux_main.nim:264-285`).
 | `C` | 0x20 | Circle: closes the menu |
 | `Escape` | — | closes the window (poll returns non-zero) |
 
-`Z`, `V`, `Q`, `E`, `Return` and `Space` are decoded by the C window
+`Z`, `V`, `Return` and `Space` are decoded by the C window
 (`platform/linux/x11_window.c:21-28`) but are not consumed by the Linux host
-today; treat them as reserved.
+today; treat them as reserved. `Q`/`E` cycle the hotbar (previous/next slot).
 
 Why this differs from RPCS3: the emulator maps the keyboard to the **PS3 pad**
 through its own profile and the game reads the pad through `ioPad`; the Linux
@@ -154,9 +156,10 @@ no Start button on this host.
   SpriteFont atlas: `hud_view.nim` emits `uiText`, `menu_draw.nim:113` binds
   `beginText` and `font.nim:174-179` calls `rhiTextFont`. The coordinator's
   note that "menu text is baked" is stale; the baked text is the HUD.
-- **The Linux host is silent even in the desktop-audio build.** It calls
-  `audioInit` (`src/linux_main.nim:194`) but never registers cues or calls
-  `audioUpdate`, so no cue plays yet.
+- **The Linux host plays sound only in desktop-audio builds.** `audioBoot`
+  registers the whole Sfx table and the loop calls `audioUpdate` once per
+  frame; a bare `buildlinuxvk` still links the null backend (no sound). Without
+  a device the run continues muted and exits 77.
 - **The Linux menu is open/close only.** The host consumes Cross/Circle for the
   GameMenu but does not feed cursor movement into it
   (`src/linux_main.nim:264-285`).
