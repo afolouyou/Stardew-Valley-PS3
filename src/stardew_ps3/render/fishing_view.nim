@@ -11,6 +11,7 @@
 ## bobber is a procedural placeholder and render/slots.nim reserves the slot
 ## with a note. The minigame art comes from LooseSprites/Cursors, already bound.
 
+import std/math
 import bones_rhi
 import ../sim/fishing
 import ../ui/[hud, ui_scale]
@@ -49,6 +50,7 @@ type
     bobberX*, bobberY*: int
     bobberInWater*: bool
     bar*: BobberBar
+    pulseMs*: int            ## animation clock for the out-of-zone pulse
 
 proc barPanelOrigin*(state: FishingViewState): tuple[x, y: int] =
   ## BobberBar.Reposition (BobberBar.cs:247-287) in 720p reference pixels.
@@ -169,11 +171,15 @@ proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
   let barX = px + 64
   let barY = py + 12 + int(state.bar.barPos)
   let barH = int(state.bar.barHeight)
-  let barTint = if state.bar.inBar: 0xFFFFFF'u32 else: 0x80FFFFFF'u32
-  # The pulsing alpha of an out-of-bar bar (:669) is time-based and cosmetic;
-  # this view is deterministic, so it stays at a fixed dim tint.
+  # Outside the fish zone the bar is white * 0.25 * (round(sin(ms/100), 2) + 2)
+  # (BobberBar.cs:669-671): the RGB stays white and the ALPHA pulses between
+  # 0.25 and 0.75. The tint field only carries RGB, so the pulse goes in alpha.
+  var barAlpha = 255'u8
+  if not state.bar.inBar:
+    let wobble = round(sin(float(state.pulseMs) / 100.0), 2)
+    barAlpha = uint8(clamp(0.25 * (wobble + 2.0), 0.0, 1.0) * 255.0)
+  let barTint = 0xFFFFFF'u32
   let z = uiZoom(MiniZoom)
-  let barAlpha: uint8 = 255
   emitSprite(commands, result, maxCommands, slot, texW, texH,
              uiPx(barX), uiPx(barY), BarTopSrc.w * z, BarTopSrc.h * z,
              BarTopSrc, barTint, barAlpha)

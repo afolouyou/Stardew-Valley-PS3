@@ -1006,7 +1006,10 @@ when isMainModule:
         facing: farmWorld.state.farmer.facing,
         bobberX: hostWidth div 2 + 80, bobberY: hostHeight div 2 + 160,
         bobberInWater: args.fishing,
-        bar: fishingState.bar)
+        bar: fishingState.bar,
+        # BobberBar's pulse is driven by the real-time millisecond clock
+        # (BobberBar.cs:669-671); the host already tracks monotonic millis.
+        pulseMs: int(platformMonotonicMillis() - started))
       if args.fishing:
         count = int(drawBobber(addr commands[0], cint(count),
                                cint(commands.len), fishingView))
