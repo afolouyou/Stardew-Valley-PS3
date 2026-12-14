@@ -40,7 +40,7 @@
 
 import std/math
 import bones_rhi
-import ../ui/ux_hints
+import ../ui/[ux_hints, ui_scale]
 import ./[font, uv]
 
 type
@@ -114,13 +114,17 @@ proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     return
   let mapped = spriteUv(srcX, srcY, srcW, srcH,
                         atlas.width, atlas.height, RhiUvScale)
+  # Destination rect: the scale point rounds the origin and keeps an integer
+  # zoom for stand-alone cells (ui_scale.uiSpriteSize); the source rect and
+  # the UVs above never scale.
+  let size = uiSpriteSize(srcW, srcH, dstW, dstH)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
   command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, atlas.slot)
-  command.x = int32(dstX)
-  command.y = int32(dstY)
-  command.w = int32(dstW)
-  command.h = int32(dstH)
+  command.x = int32(uiPx(dstX))
+  command.y = int32(uiPx(dstY))
+  command.w = int32(size.w)
+  command.h = int32(size.h)
   command.u0 = mapped.u0
   command.v0 = mapped.v0
   command.u1 = mapped.u1
@@ -329,10 +333,12 @@ proc drawTitle*(commands: ptr RhiCmd, count, maxCommands: cint,
   if view.ready:
     discard beginText(fontSmall)
     let hint = TitleHint
-    let hintSize = vanillaScale(fontSmall, 2)
+    let hintSize = uiZoom(vanillaScale(fontSmall, 2))
     let hintW = textWidth(fontSmall, hint, hintSize)
     let hintX = (view.screenWidth - hintW) div 2
-    let hintY = buttonY - 34
+    # buttonY is 720p (emitSprite scales the sprite); the hint is text, so it
+    # takes the scaled row origin directly.
+    let hintY = view.screenHeight - uiPx(TitleButtonRowHeight) - uiPx(34)
     result = textCmds(commands, result, maxCommands, fontSmall,
                       cint(hintX + 1), cint(hintY + 1), hint,
                       cint(hintSize), TextShadow)

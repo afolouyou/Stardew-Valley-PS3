@@ -10,7 +10,7 @@
 ## HudClockCache and are passed in by the caller.
 
 import bones_rhi
-import ../ui/[hud, stamina_hud]
+import ../ui/[hud, stamina_hud, ui_scale]
 import ./[font, scene, ui_metrics, uv]
 
 type
@@ -86,10 +86,11 @@ proc emitCursorSprite(commands: ptr RhiCmd, index: var cint,
   ## sampler cannot bleed into the neighbouring cell.
   if index >= maxCommands:
     return
+  let zoom = uiZoom(ClockScale)
   emitSceneQuad(commands, int(index), SceneQuad(
     kind: quadSprite, slot: slot,
     dstX: dstX, dstY: dstY,
-    dstW: src.w * ClockScale, dstH: src.h * ClockScale,
+    dstW: src.w * zoom, dstH: src.h * zoom,
     srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
     texW: texW, texH: texH, color: color, alpha: alpha))
   inc index
@@ -112,14 +113,14 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
                    clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
 
   # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
-  let clockSize = vanillaScale(fontSmall, 2)
+  let clockSize = uiZoom(vanillaScale(fontSmall, 2))
   let dateText = formatDate(state.day)
   let dateW = textWidth(fontSmall, dateText, clockSize)
   let dateH = textHeight(fontSmall, dateText, clockSize)
-  let dateX = clockX + int(DateAnchorX) - int(dateW) div 2
-  let dateY = clockY + int(DateAnchorY) - int(dateH) div 2
+  let dateX = clockX + uiPx(int(DateAnchorX)) - int(dateW) div 2
+  let dateY = clockY + uiPx(int(DateAnchorY)) - int(dateH) div 2
   result = textCmds(commands, result, maxCommands, fontSmall,
-                    cint(dateX + 3), cint(dateY + 3), dateText,
+                    cint(dateX + uiPx(3)), cint(dateY + uiPx(3)), dateText,
                     cint(clockSize), TextShadowColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(dateX), cint(dateY), dateText, cint(clockSize),
@@ -129,11 +130,11 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   # retains today's sky only as isRaining (applyWeatherForNewDay,
   # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
-                   clockX + 212, clockY + 68,
+                   clockX + uiPx(212), clockY + uiPx(68),
                    seasonIconSrc(state.season),
                    0xFFFFFF'u32, 255)
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
-                   clockX + 116, clockY + 68,
+                   clockX + uiPx(116), clockY + uiPx(68),
                    weatherIconSrc(weatherIcon(state.raining, false)),
                    0xFFFFFF'u32, 255)
 
@@ -141,13 +142,13 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   let timeText = formatClock(state.timeOfDay)
   let timeW = textWidth(fontSmall, timeText, clockSize)
   let timeH = textHeight(fontSmall, timeText, clockSize)
-  let timeX = clockX + int(TimeAnchorX) - int(timeW) div 2
-  let timeY = clockY + int(TimeAnchorY) - int(timeH) div 2
+  let timeX = clockX + uiPx(int(TimeAnchorX)) - int(timeW) div 2
+  let timeY = clockY + uiPx(int(TimeAnchorY)) - int(timeH) div 2
   let timeColor =
     if state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
-                    cint(timeX + 3), cint(timeY + 3), timeText,
+                    cint(timeX + uiPx(3)), cint(timeY + uiPx(3)), timeText,
                     cint(clockSize), TextShadowColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(timeX), cint(timeY), timeText, cint(clockSize),
@@ -155,11 +156,11 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Money box and dial (DayTimeMoneyBox.cs:276-277; MoneyDial.cs:118-140).
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
-                   clockX + 28, clockY + 172, MoneyBoxSrc,
+                   clockX + uiPx(28), clockY + uiPx(172), MoneyBoxSrc,
                    0xFFFFFF'u32, 255)
   for digit in moneyDigits(state.money):
     emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
-                     texH, clockX + 68 + digit.xOffset, clockY + 196,
+                     texH, clockX + uiPx(68 + digit.xOffset), clockY + uiPx(196),
                      moneyDigitSrc(digit.digit), 0x800000'u32, 255)
 
 proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
@@ -185,50 +186,52 @@ proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
   if texW <= 0 or texH <= 0:
     return
   const PixelsPerPoint = 0.625
-  let originX = state.screenWidth - 56
-  let originY = state.screenHeight - 240 -
-                int(float(maxStamina - 270) * PixelsPerPoint)
+  let originX = state.screenWidth - uiPx(56)
+  let originY = state.screenHeight - uiPx(240) -
+                uiPx(int(float(maxStamina - 270) * PixelsPerPoint))
   # Top cap (256,408,12,16) at 4x.
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    originX, originY, (x: 256, y: 408, w: 12, h: 16),
                    0xFFFFFF'u32, 255)
   # Middle: same 12 px column stretched 4x wide down to the bottom cap.
-  let middleY = originY + 64
-  let middleH = state.screenHeight - 64 - 16 - (middleY - 8)
+  let middleY = originY + uiPx(64)
+  let middleBottom = state.screenHeight - uiPx(64) - uiPx(16)
+  let middleH = middleBottom - (middleY - uiPx(8))
   if middleH > 0 and result < maxCommands:
     emitSceneQuad(commands, int(result), SceneQuad(
       kind: quadSprite, slot: state.cursorsSlot,
-      dstX: originX, dstY: middleY, dstW: 48, dstH: middleH,
+      dstX: originX, dstY: middleY, dstW: uiPx(48), dstH: middleH,
       srcX: 256, srcY: 424, srcW: 12, srcH: 16,
       texW: texW, texH: texH, color: 0xFFFFFF'u32, alpha: 255))
     inc result
   # Bottom cap (256,448,12,16) at 4x.
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    originX,
-                   originY + 224 + int(float(maxStamina - 270) *
-                                      PixelsPerPoint) - 64,
+                   originY + uiPx(224) +
+                     uiPx(int(float(maxStamina - 270) * PixelsPerPoint)) -
+                     uiPx(64),
                    (x: 256, y: 448, w: 12, h: 16), 0xFFFFFF'u32, 255)
   # Fill from the bottom, then the darker 4 px top edge.
   let shown = max(0, stamina)
-  let fillY = originY + 48 + int(float(maxStamina) * PixelsPerPoint) -
-              int(float(shown) * PixelsPerPoint)
-  let fillH = int(float(stamina) * PixelsPerPoint) - 1
+  let fillY = originY + uiPx(48) + uiPx(int(float(maxStamina) * PixelsPerPoint)) -
+              uiPx(int(float(shown) * PixelsPerPoint))
+  let fillH = uiPx(int(float(stamina) * PixelsPerPoint) - 1)
   if fillH > 0:
     let rgb = staminaColor(staminaFraction(stamina, maxStamina))
     let fill = 0xFF000000'u32 or (uint32(rgb.r) shl 16) or
                (uint32(rgb.g) shl 8) or uint32(rgb.b)
     result = cint(uiBlend(commands, int(result), int(maxCommands),
-                          cint(originX + 12), cint(fillY), cint(24),
+                          cint(originX + uiPx(12)), cint(fillY), cint(uiPx(24)),
                           cint(fillH), fill))
     let darker = 0xFF000000'u32 or (uint32(max(0, rgb.r - 50)) shl 16) or
                  (uint32(max(0, rgb.g - 50)) shl 8) or uint32(rgb.b)
     result = cint(uiBlend(commands, int(result), int(maxCommands),
-                          cint(originX + 12), cint(fillY), cint(24), cint(4),
-                          darker))
+                          cint(originX + uiPx(12)), cint(fillY), cint(uiPx(24)),
+                          cint(uiPx(4)), darker))
   # Exhausted marker (191,406,12,11) 4x, 44 px above the gauge.
   if staminaExhausted(stamina):
     emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
-                     texH, originX, originY - 44,
+                     texH, originX, originY - uiPx(44),
                      (x: 191, y: 406, w: 12, h: 11), 0xFFFFFF'u32, 255)
 
 proc emitMachinePrompt(commands: ptr RhiCmd, count,
@@ -240,23 +243,25 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
   result = count
   if state.machinePrompt.len == 0:
     return
-  var scale = vanillaScale(fontSprite, 2)
+  var scale = uiZoom(vanillaScale(fontSprite, 2))
   var width = textWidth(fontSprite, state.machinePrompt, scale)
-  if width > state.screenWidth - 48:
-    scale = vanillaScale(fontSprite, 1)
+  if width > state.screenWidth - uiPx(48):
+    scale = uiZoom(vanillaScale(fontSprite, 1))
     width = textWidth(fontSprite, state.machinePrompt, scale)
   let x = (state.screenWidth - width) div 2
-  let y = max(MachinePromptMinY, state.screenHeight - MachinePromptBottomOffset)
+  let y = max(uiPx(MachinePromptMinY),
+              state.screenHeight - uiPx(MachinePromptBottomOffset))
   let color =
     if state.machineNoticeTicks > 0: 0xFFFF8080'u32
     else: 0xFFFFFFC0'u32
   result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint(x - MachinePromptPadX), cint(y - MachinePromptPadY),
-                   cint(width + 2 * MachinePromptPadX),
-                   cint(lineHeight(fontSprite, scale) + MachinePromptPadY),
+                   cint(x - uiPx(MachinePromptPadX)),
+                   cint(y - uiPx(MachinePromptPadY)),
+                   cint(width + 2 * uiPx(MachinePromptPadX)),
+                   cint(lineHeight(fontSprite, scale) + uiPx(MachinePromptPadY)),
                    0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
-                    cint(x + 1), cint(y + 1), state.machinePrompt,
+                    cint(x + uiPx(1)), cint(y + uiPx(1)), state.machinePrompt,
                     cint(scale), 0xC0000000'u32)
   result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(x), cint(y), state.machinePrompt, cint(scale), color)
@@ -307,28 +312,33 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let sfx = state.volumeSfxPercent
     # The panel height follows the line boxes now that the vanilla fonts are
     # taller than the baked 15x14 cell: three value lines plus one hint line.
-    let valueSize = vanillaScale(fontSprite, 2)
-    let hintSize = vanillaScale(fontSmall, 1)
+    let valueSize = uiZoom(vanillaScale(fontSprite, 2))
+    let hintSize = uiZoom(vanillaScale(fontSmall, 1))
     let valueH = lineHeight(fontSprite, valueSize)
     let hintH = lineHeight(fontSmall, hintSize)
-    let panelH = valueH * 3 + hintH + VolumePanelPad
+    let panelH = valueH * 3 + hintH + uiPx(VolumePanelPad)
     result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   VolumePanelX, VolumePanelY, VolumePanelW,
+                   cint(uiPx(VolumePanelX)), cint(uiPx(VolumePanelY)),
+                   cint(uiPx(VolumePanelW)),
                    cint(panelH), 0xC0202010'u32))
-    var lineY = VolumeTextY
-    result = textCmds(commands, result, maxCommands, fontSprite, 24,
+    var lineY = uiPx(VolumeTextY)
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      cint(uiPx(VolumeTextX)),
                       cint(lineY), "Master  " & $master & "%",
                       cint(valueSize), 0xFFFFFFFF'u32)
     lineY += valueH
-    result = textCmds(commands, result, maxCommands, fontSprite, 24,
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      cint(uiPx(VolumeTextX)),
                       cint(lineY), "Music   " & $music & "%",
                       cint(valueSize), 0xFFFFE0A0'u32)
     lineY += valueH
-    result = textCmds(commands, result, maxCommands, fontSprite, 24,
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      cint(uiPx(VolumeTextX)),
                       cint(lineY), "SFX     " & $sfx & "%",
                       cint(valueSize), 0xFFA0E0FF'u32)
-    lineY += valueH + VolumeHintGap
-    result = textCmds(commands, result, maxCommands, fontSmall, 24,
+    lineY += valueH + uiPx(VolumeHintGap)
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(uiPx(VolumeTextX)),
                       cint(lineY), "Select/L2 + arrows, X/V",
                       cint(hintSize), 0xFFC0C0C0'u32)
 
@@ -352,15 +362,16 @@ proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
     return
   # cint casts are load-bearing here too: the selective std/tables import no
   # longer guarantees implicit int->cint coercion at these call sites.
-  let size = vanillaScale(fontSprite, 2)
+  let size = uiZoom(vanillaScale(fontSprite, 2))
   let width = cint(textWidth(fontSprite, notice, size))
   let lineH = lineHeight(fontSprite, size)
   result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint((screenWidth - int(width)) div 2 - NoticePadX),
-                   cint(screenHeight - NoticeBottomOffset),
-                   width + cint(2 * NoticePadX),
-                   cint(lineH + 2 * NoticePadY), 0xB0202010'u32))
+                   cint((screenWidth - int(width)) div 2 - uiPx(NoticePadX)),
+                   cint(screenHeight - uiPx(NoticeBottomOffset)),
+                   width + cint(2 * uiPx(NoticePadX)),
+                   cint(lineH + 2 * uiPx(NoticePadY)), 0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
                     cint((screenWidth - int(width)) div 2),
-                    cint(screenHeight - NoticeBottomOffset + NoticePadY),
+                    cint(screenHeight - uiPx(NoticeBottomOffset) +
+                         uiPx(NoticePadY)),
                     notice, cint(size), 0xFFFFFFC0'u32)

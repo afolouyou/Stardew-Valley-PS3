@@ -4,6 +4,8 @@
 ## rectangles without any texture or RSX. The actual quad emission lives in
 ## ps3_main, which owns slot indices and the command buffer.
 
+import ./ui_scale
+
 type
   SrcRect* = tuple[x, y, w, h: int]
 
@@ -25,7 +27,8 @@ const
   MoneyNumDigits* = 8
 
   ## Anchors inside the face, in unscaled source pixels, used to centre the
-  ## date and time text (DayTimeMoneyBox.cs:389-390 and :494-497).
+  ## date and time text (DayTimeMoneyBox.cs:389-390 and :494-497). They are
+  ## 720p UI-space values; consumers map them through ui_scale.
   DateAnchorX* = 333 * 0.5625
   DateAnchorY* = 431 * 0.1
   TimeAnchorX* = 333 * 0.55
@@ -45,8 +48,10 @@ const
 
 proc clockOrigin*(screenWidth: int): tuple[x, y: int] =
   ## updatePosition pins the box to the top-right (DayTimeMoneyBox.cs:543-545:
-  ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`).
-  (screenWidth - 300, 8)
+  ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`). The 300 and 8 are UI-space
+  ## offsets, so they go through the scale point while the screen edge stays an
+  ## exact anchor.
+  (screenWidth - uiPx(300), uiPx(8))
 
 proc shortDayName*(day: int): string =
   ## shortDayDisplayNameFromDayOfSeason (Game1.cs:10416-10423).

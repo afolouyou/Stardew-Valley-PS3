@@ -9,6 +9,11 @@
 ## Not owned here: the DayTimeMoneyBox anchors live in ui/hud.nim and the
 ## GameMenu shell/tab/grid geometry in ui/layout.nim; both already have a
 ## single owner outside render/.
+##
+## Every value is 720p UI space. Consumers map it to the screen through
+## ui/ui_scale (uiPx/uiSpan), so at 100% the numbers are used verbatim and at
+## 1080p the whole composition scales by 150%. Never bake a scale into a
+## constant here: the table is the reference, the scale point is ui_scale.
 
 # ---------------------------------------------------------------------------
 # HUD

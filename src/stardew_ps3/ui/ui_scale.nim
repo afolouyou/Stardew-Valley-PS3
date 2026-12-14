@@ -1,0 +1,79 @@
+## The single UI scale point.
+##
+## The UI is authored in 720p reference pixels (1280x720). Every destination
+## coordinate that reaches the command buffer is mapped to the screen through
+## the functions here, so a 1080p build multiplies the whole UI composition by
+## 1.5 in exactly one place instead of re-tuning hundreds of literals.
+##
+## THE RULE (documented here because it is what keeps the atlas from
+## shimmering):
+##
+##   uiPx(v)  = floorDiv(v * num + den div 2, den)   # half-up, floor elsewhere
+##   uiSpan(a, b) = uiPx(b) - uiPx(a)                # size between two edges
+##
+## - Round EDGES, never sizes: a rect becomes (uiPx(x), uiPx(y),
+##   uiSpan(x, x + w), uiSpan(y, y + h)). Two adjacent rects that shared an
+##   edge in 720p still share it afterwards, so no seams or overlaps appear.
+## - Half-up with floor division keeps the rule symmetric for negative
+##   coordinates (the title artwork lives at y = -900 and -1080).
+## - Source rectangles and UVs are NEVER scaled. An atlas cell keeps its
+##   texels; only where it lands on screen changes.
+## - Stand-alone atlas sprites snap their integer zoom first (uiZoom), so a
+##   source texel still maps to a whole number of destination pixels and the
+##   sampled grid stays uniform. A stretched strip (gradient, hill band) is
+##   already non-uniform by design and only needs uiSpan.
+##
+## At num == den == 1 (the default) every function is the identity: wiring
+## this module in changes nothing until a scale is set.
+
+import std/math
+
+var
+  uiScaleNum* = 1
+  uiScaleDen* = 1
+
+proc setUiScale*(num, den: int) =
+  ## Sets the UI scale as num/den (e.g. 3/2 for 150%). `den` must be > 0.
+  doAssert den > 0, "UI scale denominator must be positive"
+  doAssert num > 0, "UI scale numerator must be positive"
+  uiScaleNum = num
+  uiScaleDen = den
+
+proc uiScaleActive*(): bool =
+  ## True once a scale other than 100% is in effect.
+  uiScaleNum != uiScaleDen
+
+proc uiPx*(v: int): int =
+  ## One 720p UI coordinate in screen pixels (half-up, floor for negatives).
+  if uiScaleNum == uiScaleDen:
+    return v
+  floorDiv(v * uiScaleNum + uiScaleDen div 2, uiScaleDen)
+
+proc uiSpan*(a, b: int): int =
+  ## Distance between two UI edges; use it for widths and heights.
+  uiPx(b) - uiPx(a)
+
+proc uiRect*(x, y, w, h: var int) =
+  ## Scales a destination rect in place by rounding its two edges per axis.
+  let x1 = uiPx(x + w)
+  let y1 = uiPx(y + h)
+  x = uiPx(x)
+  y = uiPx(y)
+  w = x1 - x
+  h = y1 - y
+
+proc uiZoom*(zoom: int): int =
+  ## Integer multiplier for an atlas cell: the 720p zoom scaled and snapped to
+  ## an integer (4x -> 6x, 3x -> 5x at 150%), never below 1x.
+  max(1, uiPx(zoom))
+
+proc uiSpriteSize*(srcW, srcH, dstW, dstH: int): tuple[w, h: int] =
+  ## Destination size of an atlas sprite. When the 720p rect is an exact
+  ## integer zoom of the source (dstW mod srcW == 0 and dstH mod srcH == 0),
+  ## the zoom is snapped with uiZoom so texels stay uniform; otherwise the
+  ## sprite is a stretched strip and the edges are rounded with uiSpan.
+  if srcW > 0 and srcH > 0 and dstW mod srcW == 0 and dstH mod srcH == 0:
+    let zoom = uiZoom(dstW div srcW)
+    (w: srcW * zoom, h: srcH * zoom)
+  else:
+    (w: uiSpan(0, dstW), h: uiSpan(0, dstH))
