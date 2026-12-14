@@ -243,27 +243,6 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     result = cint(uiBlend(commands, int(result), int(maxCommands),
                       cint(trackX), cint(thumbY), cint(ShopScrollbarWidth),
                       cint(thumbH), ShopScrollbarThumbColor))
-  # Scroll arrows only when there is something off-window.
-  if view.hasPrev:
-    result = cint(uiBlend(commands,int(result),int(maxCommands),
-                     cint(l.upArrow.x), cint(l.upArrow.y),
-                     cint(l.upArrow.w), cint(l.upArrow.h), RowBlend))
-    let upW = textWidth(detailFont, "^", detailSize)
-    let upH = lineHeight(detailFont, detailSize)
-    result = textCmds(commands, result, maxCommands, detailFont,
-                      cint(l.upArrow.x + (l.upArrow.w - upW) div 2),
-                      cint(l.upArrow.y + (l.upArrow.h - upH) div 2),
-                      "^", cint(detailSize), DimTextColor)
-  if view.hasNext:
-    result = cint(uiBlend(commands,int(result),int(maxCommands),
-                     cint(l.downArrow.x), cint(l.downArrow.y),
-                     cint(l.downArrow.w), cint(l.downArrow.h), RowBlend))
-    let downW = textWidth(detailFont, "v", detailSize)
-    let downH = lineHeight(detailFont, detailSize)
-    result = textCmds(commands, result, maxCommands, detailFont,
-                      cint(l.downArrow.x + (l.downArrow.w - downW) div 2),
-                      cint(l.downArrow.y + (l.downArrow.h - downH) div 2),
-                      "v", cint(detailSize), DimTextColor)
 
   # Tooltip last so nothing paints over it.
   if view.tooltip.isSome:
