@@ -65,13 +65,27 @@ proc openShopSession*(session: var ShopSession, shopId: string,
     if owner.id.len == 0 or owner.id == "Closed":
       continue
     session.ownerName = if owner.name.len > 0: owner.name else: owner.id
+    # Vanilla takes the FIRST dialogue whose GameStateQuery condition passes
+    # and stops (ShopMenu.cs:760-777, SetUpShopOwner). Showing every day's line
+    # at once was wrong: Pierre has eight, one per weekday.
+    let env = defaultConditionEnv(world.state.date)
     for line in owner.dialogues:
+      if not checkConditions(env, line.condition):
+        continue
       # Resolve [LocalizedText ...] through the dumped string table when it
       # exists; an unresolved token is skipped like before.
       let resolved = resolveLocalizedText(line.text, content.strings)
-      if resolved.len == 0 or resolved.startsWith("[LocalizedText"):
-        continue
-      session.welcome.add resolved
+      if resolved.len > 0 and not resolved.startsWith("[LocalizedText"):
+        session.welcome.add resolved
+      break
+    if session.welcome.len == 0:
+      # No matching line: vanilla falls back to ShopMenu.cs.11457
+      # (ShopMenu.cs:787); the key may be absent from the dump.
+      let fallback = resolveLocalizedText(
+        "[LocalizedText Strings\\StringsFromCSFiles:ShopMenu.cs.11457]",
+        content.strings)
+      if fallback.len > 0 and not fallback.startsWith("[LocalizedText"):
+        session.welcome.add fallback
     break
   true
 

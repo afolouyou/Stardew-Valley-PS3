@@ -8,7 +8,7 @@ import std/options
 
 import ../ui/[layout, shop_page, shop_session]
 import ../sim/[items, shop, world]
-import ./[menu_draw, menu_layout, scene, slots, texture]
+import ./[menu_box, menu_draw, menu_layout, scene, slots, texture]
 
 const
   ShopIconCell = 16
@@ -60,7 +60,9 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
     cursors: ShopTex(slot: CursorsSlot, width: bank[CursorsSlot].width,
                      height: bank[CursorsSlot].height),
     portrait: ShopTex(slot: ShopPortraitSlot, width: bank[ShopPortraitSlot].width,
-                      height: bank[ShopPortraitSlot].height))
+                      height: bank[ShopPortraitSlot].height),
+    menuTiles: MenuBoxAtlas(slot: MenuChromeSlot, width: bank[MenuChromeSlot].width,
+                            height: bank[MenuChromeSlot].height))
   for i in 0 ..< ShopVisibleRows:
     let index = page.stockScroll + i
     if index >= session.entries.len:

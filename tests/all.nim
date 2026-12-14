@@ -6679,6 +6679,51 @@ suite "shop session":
                                            session.entries.len)
     check session.page.rowScale[1] > session.page.rowScale[0]
 
+  test "the welcome picks the first owner line whose condition matches":
+    # ShopMenu.cs:760-777: one dialogue per open, the first with a passing
+    # GameStateQuery condition; showing every day's line at once was wrong.
+    var content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], items: @[],
+                       owners: @[ShopOwnerDef(id: "Pierre", name: "Pierre",
+                         dialogues: @[
+                           ShopDialogueDef(id: "Monday",
+                             condition: "DAY_OF_WEEK Monday",
+                             text: "[LocalizedText Strings\\\\StringsFromCSFiles:ShopMenu.cs.11481]"),
+                           ShopDialogueDef(id: "Tuesday",
+                             condition: "DAY_OF_WEEK Tuesday",
+                             text: "[LocalizedText Strings\\\\StringsFromCSFiles:ShopMenu.cs.11482]")])])
+    shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    content.shops["SeedShop"] = shop
+    content.strings["Strings\\\\StringsFromCSFiles:ShopMenu.cs.11481"] = "Monday line"
+    content.strings["Strings\\\\StringsFromCSFiles:ShopMenu.cs.11482"] = "Tuesday line"
+    var state = initGameSave()
+    state.farmer.money = 1000
+    state.farmer.inventory = initInventory(4)
+    state.date.day = 1                      # WorldDate: day % 7 == 1 = Monday
+    var world = newFarmWorld(loadMapFromString(testMapJson), state, content, 1)
+    var session: ShopSession
+    check openShopSession(session, "SeedShop", world, content)
+    check session.ownerName == "Pierre"
+    check session.welcome == @["Monday line"]
+    # Another day picks the other line, and only that one.
+    world.state.date.day = 2
+    check openShopSession(session, "SeedShop", world, content)
+    check session.welcome == @["Tuesday line"]
+
+  test "DAY_OF_WEEK follows WorldDate's day of month rule":
+    # WorldDate.cs:237-239: (DayOfWeek)(dayOfMonth % 7), Sunday = 0.
+    var env = defaultConditionEnv(GameDate(day: 1, season: Spring, year: 1))
+    check checkConditions(env, "DAY_OF_WEEK Monday")
+    check not checkConditions(env, "DAY_OF_WEEK Tuesday")
+    env.date.day = 7
+    check checkConditions(env, "DAY_OF_WEEK Sunday")
+    # AnyArgMatches: several names are OR-ed.
+    check checkConditions(env, "DAY_OF_WEEK Monday Sunday")
+    # Three-letter names parse too (WorldDate.TryGetDayOfWeekFor).
+    env.date.day = 2
+    check checkConditions(env, "DAY_OF_WEEK Tue")
+
 suite "localized string tokens":
   test "known keys resolve and unknown keys keep the token":
     var strings = initTable[string, string]()
@@ -6707,8 +6752,10 @@ suite "shop menu layout":
     let l = shopLayout(1280, 720)
     check l.scalePct == 100
     check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
-    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
-    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
+    # ShopMenu.cs:400: rows are (height - 256) / 4 + 4 = 110 tall on a
+    # 106 px pitch (they overlap by 4).
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 110)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 110)
     check l.inventoryOriginX == 380
     check l.inventoryOriginY == 496
     check l.cell == 64
@@ -6719,7 +6766,7 @@ suite "shop menu layout":
     let l = shopLayout(640, 480)
     check l.scalePct == 50
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
-    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 55)
     check l.inventoryOriginX == 190
     check l.inventoryOriginY == 308
     check l.cell == 32

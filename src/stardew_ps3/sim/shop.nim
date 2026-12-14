@@ -95,6 +95,25 @@ func defaultConditionEnv*(date: GameDate): ShopConditionEnv =
 # Unknown keys evaluate to false, which hides the entry - the conservative
 # choice for content the port does not simulate yet.
 
+proc parseDayOfWeek(word: string): Option[int] =
+  ## .NET DayOfWeek index (Sunday 0 .. Saturday 6) for a full or three-letter
+  ## English day name or a numeric day of month, matching
+  ## WorldDate.TryGetDayOfWeekFor (WorldDate.cs:271-300).
+  const Names = ["sunday", "monday", "tuesday", "wednesday", "thursday",
+                 "friday", "saturday"]
+  let lower = word.toLowerAscii
+  if lower.len == 0:
+    return none(int)
+  try:
+    let numeric = parseInt(lower)
+    return some(numeric mod 7)   # WorldDate.cs:237-239
+  except ValueError:
+    discard
+  for i, name in Names:
+    if lower == name or lower == name[0 .. 2]:
+      return some(int(i))
+  none(int)
+
 proc parseSeasonWord(word: string): Option[Season] =
   case word.toLowerAscii
   of "spring": some(Spring)
@@ -142,6 +161,21 @@ proc evalClause(env: ShopConditionEnv, parts: seq[string],
     takeIntImpl(-1) == env.date.year
   of "DAY_OF_MONTH":
     takeIntImpl(-1) == env.date.day
+  of "DAY_OF_WEEK":
+    # GameStateQuery.cs:315-329 over Helpers.AnyArgMatches (:148-164): every
+    # argument that names a day is tested; the first token that is not a day
+    # name ends the clause without being consumed. WorldDate.DayOfWeek is
+    # DayOfMonth mod 7 with .NET's Sunday = 0 order (WorldDate.cs:237-239).
+    let today = env.date.day mod 7
+    var matched = false
+    while index < parts.len:
+      let day = parseDayOfWeek(parts[index])
+      if day.isNone:
+        break
+      inc index
+      if day.get == today:
+        matched = true
+    matched
   of "DAYS_PLAYED":
     # Vanilla requires DaysPlayed >= value.
     env.daysPlayed >= takeIntImpl(0)
