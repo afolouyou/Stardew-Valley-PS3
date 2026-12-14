@@ -9,14 +9,18 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view, menu_view, scene, shipping_view, slots, texture, title_view, uv]
+import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view,
+                          menu_draw, menu_view, scene, shipping_view, shop_view,
+                          slots, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/platform/audio
-import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui, shipping_summary, shop_helpers, sleep_prompt, title, ux_hints, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui,
+                      shipping_summary, shop_helpers, shop_page, shop_session,
+                      sleep_prompt, title, ux_hints, ux_machine]
 
 type
   ShopMenuMode = enum
@@ -107,21 +111,14 @@ var
   # moves at speed 5 unless a walk modifier is wired later.
   gAutoRun = true
   gVolumeHudTicks = 0
-  # Shop menu state. The stock list is rebuilt whenever the menu opens so it
-  # always reflects the current date (season/year gates) and gold; per-session
-  # finite-stock decrements live in gShopEntries until the menu closes.
-  gShopOpen = false
-  gShopId = ""
-  gShopMode = shopBrowse
-  gShopEntries: seq[StockEntry]
-  gShopCursor = 0
-  gShopScroll = 0
+  # Shop overlay state, owned by the shared ui/shop_session (the Linux host
+  # drives the same one). gShopModifier only feeds the page's hint text.
+  gShop: ShopSession
+  gShopModifier = smOne
   # Wave 2 social core. The dialogue trigger is a one-shot interaction, not a
   # modal menu yet (no DialogueBox render exists), so it lives as two globals
-  # instead of extending the gShopOpen boolean pattern that cannot scale to
-  # store/dialogue/inventory/pause at once. gDialogueNpcIndex is -1 whenever no
+  # rather than one boolean per screen. gDialogueNpcIndex is -1 whenever no
   # conversation is in flight; the tick() early-return below owns routing.
-  gShopQuantity = 1
   # Wave 4 crafting menu. gCraftRecipes mirrors CraftingPage.GetRecipesToDisplay
   # (known recipes in Data/CraftingRecipes order); gCraftReady caches the
   # ingredient probe so row drawing stays allocation-free. Both rebuild on open
@@ -443,256 +440,37 @@ proc showActionNotice(message: string) =
 
 
 #
-# Utility.TryOpenShopMenu equivalent: resolve the Data/Shops row for the tile's
-# stock hint, rebuild the visible list from the current date/gold, and take over
-# input until the player backs out. Stock is rebuilt on every open because all
-# SeedShop rows are infinite; per-session finite-stock decrements would live in
-# gShopEntries, which resets here exactly like vanilla recreates the menu.
-
-const ShopVisibleRows = 8
-
+# Shop overlay: ui/shop_session owns the state and the rules (the same session
+# the Linux host drives) and render/shop_view + drawShopPage draw it. One
+# implementation for both hosts, so the two screens cannot drift apart.
 
 proc openShopMenu(shopId: string) =
-  if shopId.len == 0 or not gContent.shops.hasKey(shopId):
+  ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
+  ## the current date/gold and take over input until the player backs out.
+  if openShopSession(gShop, shopId, gWorld, gContent):
+    playSfx(sfxSelect)
+  elif shopId.len == 0 or not gContent.shops.hasKey(shopId):
     showActionNotice("Unavailable: " & shopId)
-    return
-  var env = defaultConditionEnv(gWorld.state.date)
-  # ShopMenu.AddForSale filters recipes the player already knows
-  # (ShopMenu.cs:436-448), so the same knowledge set has to reach the stock
-  # resolver.
-  for recipe in gWorld.state.farmer.knownRecipes:
-    env.knownRecipes[recipe] = true
-  gShopId = shopId
-  gShopEntries = resolveShopStock(shopId, gContent, env)
-  if gShopEntries.len == 0:
+  else:
     showActionNotice("Nothing in stock right now")
-    return
-  gShopOpen = true
-  gShopMode = shopBrowse
-  gShopCursor = 0
-  gShopScroll = 0
-  gShopQuantity = 1
-  playSfx(sfxSelect)
 
-proc closeShopMenu() =
-  gShopOpen = false
-  gShopId = ""
-  gShopEntries = @[]
-  playSfx(sfxCancel)
+proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
+                     secondary, back: bool) =
+  ## One shop tick through the shared page rules. prevSlot/nextSlot are the
+  ## x5/x25 modifiers, secondary is Square (held stack), back is Circle.
+  gShopModifier = modifierFor(prevSlot, nextSlot)
+  let note = tickShopSession(
+    gShop, gWorld,
+    ShopPageInput(up: up, down: down, left: left, right: right,
+                  confirm: use, secondary: secondary, back: back),
+    gShopModifier)
+  if note == "close":
+    closeShopSession(gShop)
 
-proc clampShopCursor() =
-  ## Thin facade over the pure arithmetic in ui/shop_helpers; keeps the global
-  ## state mutation here so the extracted module stays side-effect-free.
-  ## The sell pane draws inventory.slots (drawShopMenu below), so its real
-  ## cursor range is inventory.slots.len (36 today, sim/items.nim:84), not
-  ## gShopEntries.len. The old stock-length clamp left most of the bag
-  ## unreachable and could index past the inventory when stock > 36 on device
-  ## (--checks:off). This is the port's clamp entry point for both panes.
-  let paneLen =
-    if gShopMode == shopSell: gWorld.state.farmer.inventory.slots.len
-    else: gShopEntries.len
-  let clamped = shop_helpers.clampShopCursor(
-    paneLen, gShopCursor, gShopScroll, ShopVisibleRows)
-  gShopCursor = clamped.cursor
-  gShopScroll = clamped.scroll
-
-proc selectedEntry(): var StockEntry =
-  gShopEntries[gShopCursor]
-
-proc buySelected() =
-  ## ShopMenu.tryToPurchaseItem (held_item == null branch): charge price * qty,
-  ## add one stack to the inventory, decrement finite stock. A failed purchase
-  ## leaves money and stock untouched, matching vanilla's early returns.
-  let entryAddr = addr gShopEntries[gShopCursor]
-  let units = gShopQuantity
-  let isRecipe = entryAddr[].isRecipe
-  let itemName = entryAddr[].item.name
-  let outcome = purchase(gWorld.state, entryAddr[], units)
-  case outcome
-  of purchaseOk:
-    if isRecipe:
-      # Item.LearnRecipe plays "newRecipe" (ShopMenu.cs:1374); the port has no
-      # dedicated cue yet, so sfxSelect marks the learn without pretending a
-      # sale happened.
-      playSfx(sfxSelect)
-      setStatus("Learned recipe: " & itemName)
-    else:
-      playSfx(sfxCoin)
-      setStatus("Bought " & $units & "x " & itemName)
-  of purchaseNoMoney:
-    playSfx(sfxCancel)
-    setStatus("Not enough gold")
-  of purchaseInventoryFull:
-    playSfx(sfxCancel)
-    setStatus("Inventory full")
-  of purchaseOutOfStock:
-    playSfx(sfxCancel)
-    setStatus("Out of stock")
-  of purchaseNotSellable:
-    playSfx(sfxCancel)
-    setStatus("Cannot buy this")
-
-proc sellSelectedSlot() =
-  ## ShopMenu sell branch: refund sellToStorePrice per unit and remove them from
-  ## the slot. Vanilla animates coins flying; the PS3 build reports via status.
-  ## sellFromSlot indexes inventory.slots directly (sim/shop.nim:456), so guard
-  ## the real bag length before the call.
-  let slotCount = gWorld.state.farmer.inventory.slots.len
-  if slotCount == 0:
-    playSfx(sfxCancel)
-    setStatus("Nothing to sell")
-    return
-  gShopCursor = shop_helpers.clampSlotIndex(gShopCursor, slotCount)
-  let sold = sellFromSlot(gWorld.state, gShopCursor, gShopQuantity)
-  if sold == 0:
-    playSfx(sfxCancel)
-    setStatus("Nothing to sell")
-  else:
-    playSfx(sfxCoin)
-    setStatus("Sold " & $sold & " item(s)")
-
-proc tickShopInput(up, down, left, right, use, prevSlot, nextSlot: bool) =
-  ## D-pad navigates rows / adjusts quantity, Square toggles buy/sell panes,
-  ## Cross confirms, Circle backs out. The clock keeps running underneath, like
-  ## an active vanilla ShopMenu.
-  case gShopMode
-  of shopBrowse:
-    if up:
-      dec gShopCursor
-      clampShopCursor()
-      playSfx(sfxSelect)
-    elif down:
-      inc gShopCursor
-      clampShopCursor()
-      playSfx(sfxSelect)
-    if left:
-      gShopQuantity = max(1, gShopQuantity - 1)
-    elif right:
-      let cap = selectedEntry().maximumStackSize()
-      gShopQuantity = min(cap, gShopQuantity + 1)
-    if use:
-      buySelected()
-      clampShopCursor()
-    if prevSlot or nextSlot:
-      gShopMode = shopSell
-      gShopCursor = 0
-      clampShopCursor()
-      playSfx(sfxToolSwap)
-  of shopSell:
-    if up:
-      dec gShopCursor
-      clampShopCursor()
-      playSfx(sfxSelect)
-    elif down:
-      inc gShopCursor
-      clampShopCursor()
-      playSfx(sfxSelect)
-    if left:
-      gShopQuantity = max(1, gShopQuantity - 1)
-    elif right:
-      gShopQuantity = min(MaxItemStack, gShopQuantity + 1)
-    if use:
-      sellSelectedSlot()
-    if prevSlot or nextSlot:
-      gShopMode = shopBrowse
-      gShopCursor = 0
-      clampShopCursor()
-      playSfx(sfxToolSwap)
-
-proc drawShopMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Geometry locals are cint so they bind directly to the ps3_rsx2d_ui ABI
-  ## without relying on implicit int->cint coercion, which std/tables' selective
-  ## import no longer guarantees once hasKey enters scope.
-  result = count
-  # Centered panel sized for eight rows plus header/footer chrome.
-  let panelW = cint(760)
-  let panelH = cint(460)
-  let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint((gScreenHeight - int(panelH)) div 2)
-  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
-                   0xE0201810'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
-                  0xFFC8A050'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
-                  panelW, cint(4), 0xFFC8A050'u32))
-  # Panel chrome is UI text (SpriteFont1); the dense stock rows are details
-  # (SmallFont) because the 40 px row pitch is tighter than SpriteFont1's
-  # 42 px line. Both fonts share the uploaded atlas.
-  discard beginText(fontSprite)
-  let titleSize = vanillaScale(fontSprite, 2)
-  let rowSize = vanillaScale(fontSmall, 2)
-  let title =
-    if gShopMode == shopBrowse: "Pierre's General Store - Buy"
-    else: "Pierre's General Store - Sell"
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(16), title, cint(titleSize),
-                    0xFFFFE0A0'u32)
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + panelW - cint(300), py + cint(16),
-                    "$" & $gWorld.state.farmer.money, cint(titleSize),
-                    0xFFFFFFFF'u32)
-  if gShopMode == shopBrowse:
-    let last = min(gShopScroll + ShopVisibleRows, gShopEntries.len)
-    for i in gShopScroll ..< last:
-      let entry = gShopEntries[i]
-      let y = py + cint(56 + (i - gShopScroll) * 40)
-      let highlighted = i == gShopCursor
-      if highlighted:
-        result = cint(uiBlend(commands,int(result),int(maxCommands), px + cint(12), y - cint(4),
-                         panelW - cint(24), cint(36), 0x40FFFFFF'u32))
-      var label = entry.item.name
-      if entry.stock != HighValueStock:
-        label.add "  [" & $entry.stock & "]"
-      if entry.outOfSeason:
-        label.add "  (out of season)"
-      result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + cint(24), y, label, cint(rowSize),
-                        if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
-      result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + panelW - cint(190), y, $entry.price & "g",
-                        cint(rowSize), 0xFF80E080'u32)
-    let sel = selectedEntry()
-    let qtyLine = "Qty x" & $gShopQuantity & "   Total " &
-      $(sel.price * gShopQuantity) & "g"
-    result = textCmds(commands, result, maxCommands, fontSprite,
-                      px + cint(24), py + panelH - cint(60), qtyLine,
-                      cint(titleSize), 0xFFFFE0A0'u32)
-  else:
-    let slots = gWorld.state.farmer.inventory.slots
-    # Read-only clamp so a stale cursor/scroll from the buy pane (or a large
-    # stock list) can never index slots outside the real bag length. The facade
-    # also clamps on input, but the draw path must be independently safe.
-    let clamped = shop_helpers.clampShopCursor(
-      slots.len, gShopCursor, gShopScroll, ShopVisibleRows)
-    let cursor = clamped.cursor
-    let scroll = clamped.scroll
-    let last = min(scroll + ShopVisibleRows, slots.len)
-    for i in scroll ..< last:
-      let y = py + cint(56 + (i - scroll) * 40)
-      let highlighted = i == cursor
-      if highlighted:
-        result = cint(uiBlend(commands,int(result),int(maxCommands), px + cint(12), y - cint(4),
-                         panelW - cint(24), cint(36), 0x40FFFFFF'u32))
-      var label = "(empty)"
-      var price = 0
-      if slots[i].isSome:
-        label = slots[i].get.name & " x" & $slots[i].get.stack
-        price = sellUnitPrice(slots[i].get)
-      result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + cint(24), y, label, cint(rowSize),
-                        if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
-      result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + panelW - cint(190), y, $price & "g",
-                        cint(rowSize), 0xFF80E080'u32)
-    let qtyLine = "Qty x" & $gShopQuantity
-    result = textCmds(commands, result, maxCommands, fontSprite,
-                      px + cint(24), py + panelH - cint(60), qtyLine,
-                      cint(titleSize), 0xFFFFE0A0'u32)
-  result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(32),
-                    flowHintText(if gShopMode == shopSell: flowShopSell
-                                 else: flowShopBuy),
-                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+proc drawShop(commands: ptr RhiCmd, count, maxCommands: cint): cint =
+  drawShopPage(commands, count, maxCommands,
+               shopPageView(gShop, gWorld, gView.bank, gShopModifier,
+                            gScreenWidth, gScreenHeight))
 
 const
   CraftVisibleRows = craft_view.CraftVisibleRows
@@ -1257,15 +1035,15 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       discard
     return
 
-  if gShopOpen:
-    # An open shop owns the pad. Circle is the normal cancel button and
-    # Triangle remains the debug hard-close; either closes before any menu
-    # action, so the same press cannot buy, open crafting, or reach the world.
-    if shop_helpers.shopCloseRequested(advanceDay, openCraft):
-      closeShopMenu()
+  if gShop.open:
+    # An open shop owns the pad. Triangle stays the debug hard-close; Circle is
+    # the page's own back (drop the held stack, then close), so it goes through
+    # the shared rules instead of closing blindly.
+    if advanceDay:
+      closeShopSession(gShop)
       return
-    tickShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
-                  prevSlot, nextSlot)
+    handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
+                    prevSlot, nextSlot, saveIt, openCraft)
     advanceClockAndTickNpcs()
     return
 
@@ -1716,7 +1494,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockHooks.refreshMusic = proc() = refreshMusic()
     clockHooks.setStatus = proc(message: string) = setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
-      gTitleActive or gShopOpen or gCraftOpen or gGameMenu.open or
+      gTitleActive or gShop.open or gCraftOpen or gGameMenu.open or
         machineUxBlocksTime(gMachineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
@@ -2059,8 +1837,8 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     volumeMusicPercent: musicPercent,
     volumeSfxPercent: sfxPercent)
   count = int(drawHud(commands, cint(count), maxCommands, hudState, gHudCache))
-  if gShopOpen:
-    count = int(drawShopMenu(commands, cint(count), maxCommands))
+  if gShop.open:
+    count = int(drawShop(commands, cint(count), maxCommands))
   if gCraftOpen:
     count = int(drawCraftMenu(commands, cint(count), maxCommands))
   if gDialogueNpcIndex >= 0:
@@ -2078,7 +1856,7 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     # stale world message cannot bleed through the cream panel.
     count = int(drawGameMenu(commands, cint(count), maxCommands))
   if gFade > 0:
-    # Same explicit-cint discipline as drawHud/drawShopMenu: the selective
+    # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
     count = int(uiBlend(commands,int(count),int(maxCommands), cint(0), cint(0),
                         cint(gScreenWidth), cint(gScreenHeight),
