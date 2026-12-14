@@ -82,17 +82,6 @@ var
   gLastTouchTileY* = -1
   locationHooks*: LocationHooks
 
-# Temporary bridges for the console host's per-map globals while the
-# table-driven map loading lands in ps3_main (that file is owned by another
-# lane right now). Assigning through them writes gMaps, so mapFor and the
-# host read the same storage. Remove them with the ps3_main loop.
-template gFarmMap*: untyped = gMaps[locationFarm]
-template gHouseMap*: untyped = gMaps[locationFarmHouse]
-template gBusMap*: untyped = gMaps[locationBusStop]
-template gTownMap*: untyped = gMaps[locationTown]
-template gSeedShopMap*: untyped = gMaps[locationSeedShop]
-template gFarmCaveMap*: untyped = gMaps[locationFarmCave]
-
 proc locationName*(location: LocationKind): string =
   ## Display name; FarmCave keeps the warp spelling, SeedShop shows Pierre's.
   case location

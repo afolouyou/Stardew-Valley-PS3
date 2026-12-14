@@ -1411,21 +1411,15 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gPassiveFestivals = loadPassiveFestivals(AssetRoot & "/data/passive_festivals.json")
     platformLog(("festivals loaded: " & $gFestivals.len & " dates, " &
             $gPassiveFestivals.len & " passives").cstring)
-    gFarmMap = loadMap(AssetRoot & "/maps/Farm.json")
-    platformLog("farm map parsed")
-    gHouseMap = loadMap(AssetRoot & "/maps/FarmHouse.json")
-    platformLog("house map parsed")
-    gBusMap = loadMap(AssetRoot & "/maps/BusStop.json")
-    platformLog("bus stop map parsed")
-    gTownMap = loadMap(AssetRoot & "/maps/Town.json")
-    platformLog("town map parsed")
-    gFarmCaveMap = loadMap(AssetRoot & "/maps/FarmCave.json")
-    platformLog("farm cave map parsed")
-    gWarps[locationFarm] = warps.parseWarps(gFarmMap)
-    gWarps[locationFarmHouse] = warps.parseWarps(gHouseMap)
-    gWarps[locationBusStop] = warps.parseWarps(gBusMap)
-    gWarps[locationTown] = warps.parseWarps(gTownMap)
-    gWarps[locationFarmCave] = warps.parseWarps(gFarmCaveMap)
+    # One pass over the location table: a new location is a row in
+    # content/locations_data, not a new load line here. Lazy rows (SeedShop,
+    # see ensureLocationMap) stay unloaded until their first use.
+    for def in LocationDefs:
+      if def.lazyLoad:
+        continue
+      gMaps[def.id] = loadMap(AssetRoot & "/maps/" & def.mapFile)
+      gWarps[def.id] = warps.parseWarps(gMaps[def.id])
+      platformLog(("map parsed: " & def.name).cstring)
     gClock = newGameClock()
 
     let debugStart = readTextFile(gInstallRoot & "/debug_start.txt").strip
@@ -1440,7 +1434,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let debugBusStop = debugStart == "busstop"
     let debugFarmGate = debugStart == "farmgate"
     let debugBusGate = debugStart == "busgate"
-    let debugFarmCave = debugStart == "farmcave"
+    # Generic debug entry: any row with debugStart accepts its debugKey
+    # ("farmcave", "forest", ...) and spawns at its default spawn.
+    let debugGeneric = locationForDebugName(debugStart)
     let debugCraftMenu = debugStart == "craftmenu"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
@@ -1456,8 +1452,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       startLocation = locationFarm
     elif debugBusGate:
       startLocation = locationBusStop
-    elif debugFarmCave:
-      startLocation = locationFarmCave
+    elif debugGeneric.isSome:
+      startLocation = debugGeneric.get
     elif not forceFarm and savedLocation.isSome:
       startLocation = savedLocation.get
     ensureLocationMap(startLocation)
@@ -1487,8 +1483,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         safeSpawn(startMap, 79 * 64, 17 * 64, 78 * 64, 17 * 64)
       elif debugBusGate:
         safeSpawn(startMap, 43 * 64, 23 * 64, 42 * 64, 23 * 64)
-      elif debugFarmCave:
-        safeSpawn(startMap, 8 * 64, 11 * 64, 8 * 64, 11 * 64)
+      elif debugGeneric.isSome:
+        let def = locationDef(debugGeneric.get)
+        safeSpawn(startMap, def.spawnX, def.spawnY, def.spawnX, def.spawnY)
       elif debugSeedShop:
         safeSpawn(startMap, 6 * 64, 29 * 64, 6 * 64, 28 * 64)
       elif debugShipping:
@@ -1531,7 +1528,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
     # Day updates always run against the Farm location, even when the player
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
-    gWorld.farmMap = gFarmMap
+    gWorld.farmMap = locations.mapFor(locationFarm)
     # Host clock layer: hand it the live world and the loaded data tables, and
     # wire the glue that stays in this file (save, music, status, the menus the
     # clock does not own). installWeatherReroll below uses clockEnv.
