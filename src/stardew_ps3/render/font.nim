@@ -170,6 +170,13 @@ proc lineHeight*(kind: FontKind, scale = 1): int =
   ## Line step as drawn: the 720p line height goes through the same snap.
   uiPx(max(1, fonts[kind].lineHeight) * scale)
 
+proc fontLineHeight*(kind: FontKind): int =
+  ## The font's raw 720p line height, before the UI scale. Layout code that
+  ## works in UI space (dialogue box sizing, pagination) must use this with its
+  ## own scale; lineHeight() above is already mapped to the screen and would be
+  ## scaled a second time when multiplied again.
+  max(1, fonts[kind].lineHeight)
+
 proc textHeight*(kind: FontKind, s: string, scale = 1): int =
   ## Tallest glyph box in the text, snapped per edge like the draw pass (the
   ## top edge is the glyph's yOffset, the bottom edge yOffset + h). Used for
