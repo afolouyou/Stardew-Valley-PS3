@@ -72,7 +72,9 @@ four variants are staged locally from the user's own installation.
 
 Town has six map sheets and therefore exactly fills slots 1-6. Bus Stop has
 four. The Farm uses slots 2-5 because slot 1 is the crop atlas and slots 6-7
-are the dirt and building atlases.
+are the dirt and building atlases. Beyond the table: slot 7 also carries the
+NPC atlas on Town/Bus Stop, slot 9 carries Cursors (HUD and menus) everywhere,
+and slot 11 carries the UI font atlas (see `render/slots.nim` for the full map).
 
 ## Warps
 
@@ -93,6 +95,9 @@ Implemented targets:
 Unsupported targets (Forest, Backwoods, FarmCave, Desert, Mountain, Beach)
 are ignored instead of warping to a missing map.
 
+The SeedShop route (Town door -> SeedShop -> counter) was smoke-tested in
+RPCS3 (`docs/ROADMAP.md`, "Semana 2").
+
 The farmer must release the direction keys after a transition before the same
 edge can fire again. A short black fade covers the texture-bank swap.
 
@@ -110,19 +115,22 @@ edge can fire again. A short black fade covers the texture-bank swap.
 - `seedshop` (Pierre's SeedShop at its vanilla entry tile)
 
 The R2 debug key cycles Farm -> FarmHouse -> Bus Stop -> Town -> Pierre's ->
-Farm without
-using the map warps. It is a test aid, not a gameplay feature.
+Farm without using the map warps. It exists only in `--debug` builds
+(`-DSDV_DEBUG`, `tools/build_ps3.sh --debug`); release builds leave it at zero.
+It is a test aid, not a gameplay feature.
 
 ## Known limitations
 
-- NPCs, schedules, dialogue, friendships and shop UI are not implemented.
-- SeedShop's `Buy General` action is intentionally a visible placeholder until
-  the data-driven shop menu exists. Other Town doors/interiors are unsupported.
+- NPCs spawn, walk their dumped schedules, block movement and draw
+  (`sim/npc_runtime`); dialogue resolves through the vanilla season/day/heart
+  ladder (`sim/dialogue`) and the first talk of the day grants friendship; the
+  SeedShop counter opens the `Data/Shops` buy/sell overlay (`sim/shop`).
+  Gifting, marriage and heart events, and festival NPC placement are NOT
+  implemented.
+- Other Town doors/interiors are unsupported.
 - `LockedDoorWarp` currently enforces its open/close times only. The vanilla
-  Wednesday SeedShop closure, festivals, Town Key, weather and friendship
-  overrides are planned separately.
-- Runtime smoke validation of the new SeedShop route is pending because the
-  local RPCS3 executable is unavailable after the environment restart.
+  Wednesday SeedShop closure and the festival, Town Key, weather and
+  friendship overrides are not applied.
 - The mine entrance, beach, mountain, forest, and desert routes are not
   implemented.
 - Water tiles are rejected through the vanilla `Water` property before the

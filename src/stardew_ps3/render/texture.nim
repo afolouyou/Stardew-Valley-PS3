@@ -20,6 +20,13 @@ type
 
 const
   Magic = "SDVTEX1"
+  MaxTextureDimension* = 8192
+    ## Loader ceiling for an SDVTEX1 header (width/height). It only rejects
+    ## corrupt or absurd dimensions; it is NOT a bindability guarantee: the
+    ## RSX binds at most 4096 px per dimension (that is why the NPC atlas is
+    ## split), so atlas producers must stay under 4096 on both axes. The
+    ## value matches the old inline guard and nothing else depends on it
+    ## besides loadTexture below.
 
 var textureFailureHook*: proc(path, reason: string) {.nimcall.} = nil
   ## Diagnostics: the PS3 host installs a hook so a failed atlas load records
@@ -51,7 +58,8 @@ proc loadTexture*(path: string): Texture =
     return
   let width = int(readU32Le(data, 7))
   let height = int(readU32Le(data, 11))
-  if width <= 0 or height <= 0 or width > 8192 or height > 8192:
+  if width <= 0 or height <= 0 or width > MaxTextureDimension or
+     height > MaxTextureDimension:
     noteTextureFailure(path, "dims " & $width & "x" & $height)
     return
   let bytes = width * height * 4

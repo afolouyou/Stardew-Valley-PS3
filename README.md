@@ -70,8 +70,11 @@ Not implemented yet:
 
 - Additional Town interiors and destinations (Forest, Backwoods, FarmCave,
   Desert) are not wired; unsupported warp targets are ignored.
-- Mines, fishing, animals, and active festivals/events are not implemented;
-  machine coverage is limited to the implemented slice.
+- Mines, fishing, and animals are not implemented. Festivals are calendar
+  gates only (`sim/festival.nim`): `Data/Festivals` dates drive tomorrow's
+  weather short-circuit and festival dialogue conditions, but the festival-day
+  map events, minigames and shops do not exist. Machines cover the Furnace,
+  Keg and Preserves Jar through `Data/Machines` rules.
 - Time-of-day music transitions, rain music, positional audio, and layered
   night ambience.
 - Multiplayer, Steam integration, and mods.

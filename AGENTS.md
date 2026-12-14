@@ -100,9 +100,9 @@ Every rule you implement should reference `file.cs:line`. Do not invent constant
 
 ## Gotchas / stale claims to distrust
 
-- README says SeedShop runtime smoke validation is "pending while RPCS3 is unavailable" and lists shop UI as not implemented — but a data-driven shop overlay does exist in code (`sim/shop.nim`, wired in `ps3_main.nim`). Re-read the code; don't trust the bullet list blindly.
+- Docs lag the code: the README/TOWN.md "not implemented" lists have been wrong before (shop UI, NPCs and festivals were each still listed after they existed). Re-read the code before trusting a limitation bullet.
 - Existing artifacts in `build/ps3/run` may be older than current source (timestamps differ by days). A crash logged in an old `*.out` is not proof of a bug at HEAD — rebuild before concluding.
-- Debug keybindings (Triangle advance-day+save, Square save, R2 location cycle, Start quit) are compiled into the shipped build today; they are meant behind a debug gate. Don't remove them mid-debugging without noticing they're load-bearing for RPCS3 testing.
+- Debug keybindings (Square save, Triangle advance-day+save, R2 location cycle) exist only in `--debug` builds (`-DSDV_DEBUG`); release builds map Square/Triangle to their vanilla actions and Start opens the GameMenu. Don't remove them mid-debugging without noticing they're load-bearing for RPCS3 testing.
 - `debug_start.txt` at runtime root selects start location/flags (`ps3_main.nim` reads it); useful for jumping straight to Town/SeedShop instead of walking warps.
 
 ## References
