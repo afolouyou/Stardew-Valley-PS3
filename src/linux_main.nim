@@ -49,7 +49,7 @@ var
   CloudsSlot = 12
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -94,10 +94,11 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
                         save, assets, ppm, screenshot, shopId: string,
                         padScript: seq[(int, int, bool)],
                         sizeW, sizeH: int,
-                        expect, window, writeSave, spawn, showTitle: bool] =
+                        expect, window, writeSave, spawn, showTitle,
+                        verifyPresent: bool] =
   result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
             @[], DefaultHostWidth, DefaultHostHeight,
-            false, false, false, false, false)
+            false, false, false, false, false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -159,6 +160,10 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       result.spawn = true
     of "--title":
       result.showTitle = true
+    of "--verify-present":
+      ## One-shot fidelity check: present the last frame through the capture
+      ## path and compare it with the offscreen readback.
+      result.verifyPresent = true
     of "--size":
       if i + 1 > paramCount():
         usage(); quit 2
@@ -241,6 +246,13 @@ when defined(bonesRhiVulkan):
     {.importc: "sdv_x11_keys", cdecl.}
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
+  proc bvkEndFrame(framebufferId: cint): cint
+    {.importc: "bvk_end_frame", cdecl.}
+  proc bvkPresentCapture(framebufferId: cint, dst: pointer,
+                         outWidth, outHeight: ptr cint): cint
+    {.importc: "bvk_present_capture", cdecl.}
+  proc bvkSwapchainFormat(): cint
+    {.importc: "bvk_swapchain_format", cdecl.}
   when defined(sdvSdlHost):
     ## SDL3 host shim (platform/linux/sdl_host.c). Input is folded into the
     ## same held-key bitmask as the X11 shim.
@@ -262,6 +274,69 @@ when defined(bonesRhiVulkan):
       {.importc: "sdv_sdl_test_pad_button", cdecl.}
     proc sdvSdlTestPadEvent(added: cint)
       {.importc: "sdv_sdl_test_pad_event", cdecl.}
+
+var presentFidelityFailed = false
+
+proc verifyPresentFrame(): bool =
+  ## Presents the current frame through the capture path and compares the
+  ## presented swapchain image with the offscreen readback of the same frame.
+  ## Prints exactly one stdout line and returns false on a mismatch, so the
+  ## caller can make the process exit non-zero.
+  when defined(bonesRhiVulkan):
+    if bvkEndFrame(0) == 0:
+      echo "present fidelity FAIL: end_frame"
+      return false
+    let format = int(bvkSwapchainFormat())
+    var swap = newSeq[uint8](hostWidth * hostHeight * 4)
+    var swapW, swapH: cint
+    if bvkPresentCapture(0, addr swap[0], addr swapW, addr swapH) == 0:
+      echo "present fidelity SKIP: swapchain capture unavailable"
+      return true
+    var off = newSeq[uint8](hostWidth * hostHeight * 4)
+    var offW, offH: cint
+    if bvkReadPixels(addr off[0], addr offW, addr offH) == 0:
+      echo "present fidelity FAIL: readback"
+      return false
+    # Offscreen is RGBA8. B8G8R8A8 (44/50) stores B,G,R,A in memory; every
+    # other format we choose stores R,G,B,A.
+    let bgra = format == 44 or format == 50
+    let w = min(int(swapW), int(offW))
+    let h = min(int(swapH), int(offH))
+    var maxDiff = 0
+    var badX = -1
+    var badY = -1
+    var badOff = (0, 0, 0)
+    var badSwap = (0, 0, 0)
+    for y in 0 ..< h:
+      for x in 0 ..< w:
+        let o = (y * int(offW) + x) * 4
+        let q = (y * int(swapW) + x) * 4
+        let sr = if bgra: int(swap[q + 2]) else: int(swap[q])
+        let sg = int(swap[q + 1])
+        let sb = if bgra: int(swap[q]) else: int(swap[q + 2])
+        let dr = abs(sr - int(off[o]))
+        let dg = abs(sg - int(off[o + 1]))
+        let db = abs(sb - int(off[o + 2]))
+        let d = max(dr, max(dg, db))
+        if d > maxDiff:
+          maxDiff = d
+          badX = x
+          badY = y
+          badOff = (int(off[o]), int(off[o + 1]), int(off[o + 2]))
+          badSwap = (sr, sg, sb)
+    if maxDiff <= 1:
+      echo "present fidelity ok: ", w * h, " pixels, max channel diff ",
+           maxDiff, ", format ", format
+      true
+    else:
+      echo "present fidelity MISMATCH at (", badX, ",", badY, ") offscreen ",
+           badOff, " swapchain ", badSwap, " (swapchain ", swapW, "x", swapH,
+           " vs offscreen ", offW, "x", offH,
+           "; differing sizes mean the blit scaled)"
+      false
+  else:
+    echo "present fidelity SKIP: needs -d:bonesRhiVulkan"
+    true
 
 # --- pad-shaped input --------------------------------------------------------
 # The X11 shim reports held keys as a bitmask (platform/linux/x11_window.c);
@@ -635,7 +710,10 @@ when isMainModule:
         let titleCount = int(drawTitle(addr commands[0], cint(0),
                                        cint(commands.len), titleView))
         discard rhiDraw(addr commands[0], titleCount)
-        if not rhiPresent(0):
+        if args.verifyPresent and titleFrame == totalFrames - 1:
+          if not verifyPresentFrame():
+            presentFidelityFailed = true
+        elif not rhiPresent(0):
           stderr.writeLine "title present failed"
           break
         let now = platformMonotonicMillis()
@@ -879,7 +957,10 @@ when isMainModule:
               slot: ObjectsSlot, width: objects.width,
               height: objects.height))))
       discard rhiDraw(addr commands[0], count)
-      if not rhiPresent(0):
+      if args.verifyPresent and simStep >= totalFrames:
+        if not verifyPresentFrame():
+          presentFidelityFailed = true
+      elif not rhiPresent(0):
         stderr.writeLine "rhi present failed"
         rhiShutdown()
         quit 1
@@ -982,6 +1063,9 @@ when isMainModule:
       deallocShared(arena)
   if args.expect and not identical:
     stderr.writeLine "save changed but --expect-identical was requested"
+    quit 1
+  if presentFidelityFailed:
+    stderr.writeLine "present fidelity check failed"
     quit 1
   if not audioReady:
     when defined(bonesAudioDesktop):
