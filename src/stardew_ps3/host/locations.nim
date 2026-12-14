@@ -25,6 +25,7 @@ type
     locationBusStop
     locationTown
     locationSeedShop
+    locationFarmCave
 
   Sfx* = enum
     sfxNone = 0
@@ -79,6 +80,7 @@ var
   gBusMap*: GameMap
   gTownMap*: GameMap
   gSeedShopMap*: GameMap
+  gFarmCaveMap*: GameMap
   gView*: FarmView
   gError* = ""
   gFade* = 0
@@ -97,6 +99,7 @@ proc locationName*(location: LocationKind): string =
   of locationBusStop: "Bus Stop"
   of locationTown: "Town"
   of locationSeedShop: "Pierre's"
+  of locationFarmCave: "FarmCave"
 
 proc locationFromName*(name: string): Option[LocationKind] =
   case name
@@ -105,6 +108,7 @@ proc locationFromName*(name: string): Option[LocationKind] =
   of "BusStop": some(locationBusStop)
   of "Town": some(locationTown)
   of "SeedShop": some(locationSeedShop)
+  of "FarmCave": some(locationFarmCave)
   else: none(LocationKind)
 
 proc mapFor*(location: LocationKind): GameMap =
@@ -114,6 +118,7 @@ proc mapFor*(location: LocationKind): GameMap =
   of locationBusStop: gBusMap
   of locationTown: gTownMap
   of locationSeedShop: gSeedShopMap
+  of locationFarmCave: gFarmCaveMap
 
 proc ensureLocationMap*(location: LocationKind) =
   ## Town is already close to the PS3's 128 MiB heap limit during startup.
@@ -140,6 +145,7 @@ proc defaultSpawn*(location: LocationKind): tuple[x, y: int] =
   of locationBusStop: (11 * 64, 23 * 64)
   of locationTown: (0, 54 * 64)
   of locationSeedShop: (6 * 64, 29 * 64)
+  of locationFarmCave: (8 * 64, 11 * 64)
 
 proc presentView(view: var FarmView) =
   if not locationHooks.presentView.isNil:
@@ -182,7 +188,8 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
     world.state.farmer.facing = 2
   let farmLike = location == locationFarm or
     location == locationFarmHouse
-  let indoor = location == locationFarmHouse or location == locationSeedShop
+  let indoor = location == locationFarmHouse or
+    location == locationSeedShop or location == locationFarmCave
   # Release the previous map's texture bank before allocating the new one.
   # Warping between large seasonal maps otherwise peaks above the 128 MiB
   # PS3 heap even though the steady-state footprint fits.
@@ -275,6 +282,8 @@ proc switchLocation*(world: FarmWorld) =
   of locationTown:
     useLocation(world, locationSeedShop, 6 * 64, 29 * 64)
   of locationSeedShop:
+    useLocation(world, locationFarmCave, 8 * 64, 11 * 64)
+  of locationFarmCave:
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
 
 proc advanceFade*(world: FarmWorld) =

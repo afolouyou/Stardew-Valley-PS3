@@ -6965,3 +6965,56 @@ suite "intro logo poke":
     introSkip(s)
     check not s.introSurprised
     check not s.introSpecial
+
+import stardew_ps3/host/locations
+
+suite "FarmCave warp round trip":
+  ## Asset-backed: needs the staged FarmCave map and its sheets. Wrapped in a
+  ## fileExists guard because unittest's test body cannot use `return`, so a
+  ## clean checkout without build/ps3/run/assets skips itself.
+  test "Farm (34,5) -> FarmCave (8,11) -> Farm (34,6) lands on the right tiles":
+    let assets = "build/ps3/run/assets"
+    let cavePath = assets & "/maps/FarmCave.json"
+    if fileExists(cavePath):
+      locations.AssetRoot = assets
+      locations.gFarmMap = loadMap(assets & "/maps/Farm.json")
+      locations.gFarmCaveMap = loadMap(cavePath)
+      locations.gWarps[locationFarm] = warps.parseWarps(locations.gFarmMap)
+      locations.gWarps[locationFarmCave] =
+        warps.parseWarps(locations.gFarmCaveMap)
+      let world = newFarmWorld(locations.gFarmMap, initGameSave(),
+                               testContent(), 7)
+
+      # Into the cave from the Farmhouse porch warp tile.
+      # Position such that the farmer box centre is the warp tile: the box is
+      # 48x32 at (x + 8, y), so x + 32 and y + 16 are the centres.
+      let into = warps.findWarp(locations.gWarps[locationFarm], 80, 65,
+                                34 * 64, 5 * 64,
+                                false, false, false, false)
+      check into.isSome
+      check into.get.targetName == "FarmCave"
+      check into.get.targetX == 8
+      check into.get.targetY == 11
+      check locations.locationFromName(into.get.targetName).get ==
+        locationFarmCave
+      locations.beginWarp(locationFarmCave, into.get.targetX, into.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationFarmCave
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (8, 11)
+
+      # Back out through the cave's exit warp.
+      let back = warps.findWarp(locations.gWarps[locationFarmCave], 12, 14,
+                                8 * 64, 12 * 64,
+                                false, false, false, false)
+      check back.isSome
+      check back.get.targetName == "Farm"
+      check back.get.targetX == 34
+      check back.get.targetY == 6
+      locations.beginWarp(locationFarm, back.get.targetX, back.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationFarm
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (34, 6)

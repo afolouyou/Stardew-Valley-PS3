@@ -216,7 +216,7 @@ proc musicForLocation(): string =
       "winter_day_ambient"
     else:
       "springtown"
-  of locationFarmHouse, locationSeedShop:
+  of locationFarmHouse, locationSeedShop, locationFarmCave:
     ""
 
 proc refreshMusic() =
@@ -305,7 +305,7 @@ proc updateFootsteps(oldX, oldY: float32) =
     case gLocation
     of locationFarmHouse, locationSeedShop:
       playSfx(sfxWoodStep)
-    of locationTown:
+    of locationTown, locationFarmCave:
       playSfx(sfxStoneStep)
     else:
       playSfx(sfxGrassStep)
@@ -444,10 +444,26 @@ proc showActionNotice(message: string) =
 # the Linux host drives) and render/shop_view + drawShopPage draw it. One
 # implementation for both hosts, so the two screens cannot drift apart.
 
+proc bindShopPortrait() =
+  ## Portraits/<owner>.rgba into the shop portrait slot. The merchant column
+  ## only draws when the panel anchor leaves room for it, but the slot is
+  ## bound for as long as the shop is open and cleared when it closes (the
+  ## title owns the same slot number and never draws with the shop).
+  gView.bank[ShopPortraitSlot] = default(Texture)
+  let owner = gShop.ownerName
+  if owner.len == 0:
+    return
+  gView.bank[ShopPortraitSlot] =
+    loadTexture(AssetRoot & "/textures/Portraits_" & owner & ".rgba")
+  if gView.bank[ShopPortraitSlot].width > 0 and
+     gView.bank[ShopPortraitSlot].height > 0:
+    uploadTextureSlot(gView.bank, ShopPortraitSlot)
+
 proc openShopMenu(shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
   ## the current date/gold and take over input until the player backs out.
   if openShopSession(gShop, shopId, gWorld, gContent):
+    bindShopPortrait()
     playSfx(sfxSelect)
   elif shopId.len == 0 or not gContent.shops.hasKey(shopId):
     showActionNotice("Unavailable: " & shopId)
@@ -459,13 +475,37 @@ proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
   ## One shop tick through the shared page rules. prevSlot/nextSlot are the
   ## x5/x25 modifiers, secondary is Square (held stack), back is Circle.
   gShopModifier = modifierFor(prevSlot, nextSlot)
-  let note = tickShopSession(
+  let event = tickShopSession(
     gShop, gWorld,
     ShopPageInput(up: up, down: down, left: left, right: right,
                   confirm: use, secondary: secondary, back: back),
     gShopModifier)
-  if note == "close":
+  # The session owns the rules; the host owns the cue and the status line,
+  # exactly like the manual overlay did before the unification.
+  case event.kind
+  of seBought:
+    if event.isRecipe:
+      playSfx(sfxSelect)
+      setStatus("Learned recipe: " & event.itemName)
+    else:
+      playSfx(sfxCoin)
+      setStatus("Bought " & $event.units & "x " & event.itemName)
+  of seSold:
+    playSfx(sfxCoin)
+    setStatus("Sold " & $event.units & " item(s)")
+  of seRefused:
+    playSfx(sfxCancel)
+    case event.outcome
+    of purchaseNoMoney: setStatus("Not enough gold")
+    of purchaseInventoryFull: setStatus("Inventory full")
+    of purchaseOutOfStock: setStatus("Out of stock")
+    of purchaseNotSellable: setStatus("Cannot buy this")
+    of purchaseOk: setStatus("Nothing to sell")
+  of seClosed:
     closeShopSession(gShop)
+    gView.bank[ShopPortraitSlot] = default(Texture)
+  of seMoved, seCollected, seNone:
+    discard
 
 proc drawShop(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   drawShopPage(commands, count, maxCommands,
@@ -1041,6 +1081,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     # the shared rules instead of closing blindly.
     if advanceDay:
       closeShopSession(gShop)
+      gView.bank[ShopPortraitSlot] = default(Texture)
       return
     handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
                     prevSlot, nextSlot, saveIt, openCraft)
@@ -1378,10 +1419,13 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     platformLog("bus stop map parsed")
     gTownMap = loadMap(AssetRoot & "/maps/Town.json")
     platformLog("town map parsed")
+    gFarmCaveMap = loadMap(AssetRoot & "/maps/FarmCave.json")
+    platformLog("farm cave map parsed")
     gWarps[locationFarm] = warps.parseWarps(gFarmMap)
     gWarps[locationFarmHouse] = warps.parseWarps(gHouseMap)
     gWarps[locationBusStop] = warps.parseWarps(gBusMap)
     gWarps[locationTown] = warps.parseWarps(gTownMap)
+    gWarps[locationFarmCave] = warps.parseWarps(gFarmCaveMap)
     gClock = newGameClock()
 
     let debugStart = readTextFile(gInstallRoot & "/debug_start.txt").strip
@@ -1396,6 +1440,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let debugBusStop = debugStart == "busstop"
     let debugFarmGate = debugStart == "farmgate"
     let debugBusGate = debugStart == "busgate"
+    let debugFarmCave = debugStart == "farmcave"
     let debugCraftMenu = debugStart == "craftmenu"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
@@ -1411,6 +1456,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       startLocation = locationFarm
     elif debugBusGate:
       startLocation = locationBusStop
+    elif debugFarmCave:
+      startLocation = locationFarmCave
     elif not forceFarm and savedLocation.isSome:
       startLocation = savedLocation.get
     ensureLocationMap(startLocation)
@@ -1440,6 +1487,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         safeSpawn(startMap, 79 * 64, 17 * 64, 78 * 64, 17 * 64)
       elif debugBusGate:
         safeSpawn(startMap, 43 * 64, 23 * 64, 42 * 64, 23 * 64)
+      elif debugFarmCave:
+        safeSpawn(startMap, 8 * 64, 11 * 64, 8 * 64, 11 * 64)
       elif debugSeedShop:
         safeSpawn(startMap, 6 * 64, 29 * 64, 6 * 64, 28 * 64)
       elif debugShipping:
