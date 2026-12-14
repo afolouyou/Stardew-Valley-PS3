@@ -108,14 +108,19 @@ cp -al "$ASSETS" "$STAGE/USRDIR/assets" 2>/dev/null \
   || cp -a "$ASSETS" "$STAGE/USRDIR/assets"
 
 # --- Seed save -------------------------------------------------------------
-# Installed under a non-player name: sdv_init copies it to save.xml only when
-# the console has no save yet, so updating the package never clobbers one.
-if [[ -f "$RUN/save.xml" ]]; then
-  cp "$RUN/save.xml" "$STAGE/USRDIR/save_default.xml"
-  echo "package_pkg: bundled $RUN/save.xml as save_default.xml"
-else
-  echo "package_pkg: warning: no $RUN/save.xml; the package will not boot on a fresh install" >&2
+# A fresh install has no save, so the package ships one. It MUST come from the
+# versioned seed, never from build/ps3/run/save.xml: that file is whatever the
+# last test session wrote, and a release once went out with a developer's
+# in-progress farm inside. SEED_SAVE can point elsewhere, but the default is
+# the checked-in fixture.
+SEED_SAVE="${SEED_SAVE:-$ROOT/assets/save_seed.xml}"
+if [[ ! -f "$SEED_SAVE" ]]; then
+  echo "package_pkg: no seed save at $SEED_SAVE" >&2
+  echo "package_pkg: refusing to build a package that cannot boot on a fresh install" >&2
+  exit 1
 fi
+cp "$SEED_SAVE" "$STAGE/USRDIR/save_default.xml"
+echo "package_pkg: seed $(sha256sum "$SEED_SAVE" | cut -c1-16) from $SEED_SAVE"
 
 PKG_OUT="$OUT_DIR/$TITLE_ID-$APP_VER.pkg"
 rm -f "$PKG_OUT"

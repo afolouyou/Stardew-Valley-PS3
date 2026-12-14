@@ -151,7 +151,10 @@ ATRAC3 with an `ATRACDENC` binary (`atracdenc -e atrac3 --container riff`).
 `package_pkg.sh` copies the three files when they exist and otherwise falls
 back to the stock PSL1GHT icon.
 
-The package also bundles `USRDIR/save_default.xml` from `build/ps3/run/save.xml`.
+The package also bundles `USRDIR/save_default.xml`, taken from the versioned
+`assets/save_seed.xml` (override with `SEED_SAVE`). Packaging refuses to run
+without a seed, because a package with no save cannot boot on a fresh console,
+and taking the seed from `build/ps3/run/save.xml` once shipped a test session.
 On first launch `sdv_init` **adopts it in memory** when the console has no
 `save.xml` (it is not written next to the EBOOT: that directory can be read-only
 on hardware). The first in-game save creates `USRDIR/save.xml`, and the seed is
