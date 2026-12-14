@@ -20,7 +20,7 @@ import stardew_ps3/platform/services as platform_services
 import stardew_ps3/platform/audio
 import stardew_ps3/ui/[dialogue, game_menu, intro, machine_adapter, machine_ui,
                       shipping_summary, shop_helpers, shop_page, shop_session,
-                      sleep_prompt, title, ux_hints, ux_machine]
+                      sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
 type
   ShopMenuMode = enum
@@ -1276,6 +1276,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     if width > 0 and height > 0:
       gScreenWidth = int(width)
       gScreenHeight = int(height)
+      # The UI is authored at 720p; 1080-line modes draw it at 150%. One call
+      # sets the scale every ui_* coordinate goes through (ui/ui_scale.nim).
+      setUiScaleForScreenHeight(gScreenHeight)
     platformLog("reading save")
     platformPump()
     platformLog("save read start")
