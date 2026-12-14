@@ -77,6 +77,18 @@ if [[ -f "$ROOT/tests/fixtures/day1_spring.xml" ]]; then
   else
     skip "sdv_linuxvk binary missing"
   fi
+
+  # SDL3 is the host with gamepad support and a native Wayland surface. It was
+  # built and validated by hand only, which is how the orphan test files rotted;
+  # gate the build and a headless run so it cannot drift silently. The windowed
+  # and --pad-script paths need a display and stay manual (docs/LINUX.md §4).
+  run "buildlinuxsdl" bash -c "cd '$ROOT' && nimble buildlinuxsdl -- --no-audio"
+  if [[ -x "$ROOT/build/linux/sdv_linuxsdl" ]]; then
+    cp "$ROOT/tests/fixtures/day1_spring.xml" "$TMP/save-sdl.xml"
+    run "sdv_linuxsdl 60 frames" bash -c "cd '$ROOT' && build/linux/sdv_linuxsdl --frames 60 --save '$TMP/save-sdl.xml' --assets build/ps3/run/assets"
+  else
+    skip "sdv_linuxsdl binary missing"
+  fi
 else
   skip "save fixture missing"
 fi

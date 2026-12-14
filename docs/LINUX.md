@@ -1,9 +1,9 @@
 # Running the port on Linux
 
 The Linux host runs the same simulation, save and clock core as the PS3 entry
-point, with the renderer and audio backends chosen at compile time. Three
-useful shapes exist: headless (null RHI, null audio), Vulkan offscreen (image
-gates), and Vulkan + X11 window (interactive presents).
+point, with the renderer and audio backends chosen at compile time. Four useful
+shapes exist: headless (null RHI, null audio), Vulkan offscreen (image gates),
+Vulkan + X11 window, and Vulkan + SDL3 window (gamepad, native Wayland).
 
 Status: written from the tree at 2026-12-12. Where the coordinator's brief and
 the code disagreed, the code wins and the difference is called out as pending.
@@ -18,6 +18,7 @@ the code disagreed, the code wins and the difference is called out as pending.
 | `bones_audio` checkout | audio, selected by `-d:bonesAudioNull` / `-d:bonesAudioDesktop` | `StardewValleyPS3.nimble:29-37` |
 | Vulkan loader + a Vulkan 1.3 device (`maxImageDimension2D >= 4096`) | only for `buildlinuxvk` / `buildlinuxaudio` | `bones_rhi/src/vk/device.c:784-785,866,894-895`, `StardewValleyPS3.nimble:124` |
 | X11 development headers (`libX11`) | only for the window path; the backend defines `VK_USE_PLATFORM_XLIB_KHR` unless `BVK_NO_XLIB` | `bones_rhi/src/vk/device.c:56-61`, `StardewValleyPS3.nimble:124` |
+| SDL3 development package (`-lSDL3`) | only for `buildlinuxsdl`, the host that reads a gamepad | `StardewValleyPS3.nimble:218-243` |
 | `miniaudio` checkout | only for builds with desktop audio (`buildlinuxvk` by default, `buildlinuxaudio`) | `StardewValleyPS3.nimble:109-116,120-127` |
 | ALSA or PulseAudio at runtime | only for builds with desktop audio; miniaudio loads the backend dynamically | `bones_audio/src/bones_audio.nim:3-6`, `src/linux_main.nim:196-198` |
 
@@ -43,11 +44,22 @@ Run from the repository root. Each task prints the exact `nim c` line it runs.
 | Headless host | `nimble buildlinux` | `build/linux/sdv_linux` | null RHI + null audio (`:95-103`) |
 | Vulkan host (default) | `nimble buildlinuxvk` | `build/linux/sdv_linuxvk` | Vulkan (offscreen + X11 swapchain) + desktop audio (`:106-135`) |
 | Vulkan host, silent | `nimble buildlinuxvk -- --no-audio` | same binary | Vulkan + null audio (CI, no sound card) |
+| Vulkan host on SDL3 | `nimble buildlinuxsdl` | `build/linux/sdv_linuxsdl` | Vulkan (offscreen + SDL3 swapchain) + desktop audio, gamepad (`:218-243`) |
+| SDL3 host, silent | `nimble buildlinuxsdl -- --no-audio` | same binary | Vulkan + null audio (used by the gate) |
 | Vulkan-less desktop audio | `nimble buildlinuxaudio` | `build/linux/sdv_linuxaudio` | null RHI + desktop audio (`:118-133`) |
 
 `buildlinuxvk` compiles four bones_rhi C files plus `platform/linux/x11_window.c`
 and links `-lvulkan -lX11 -lm` (`StardewValleyPS3.nimble:112-127`). There is no
 CMake step for Linux.
+
+`buildlinuxsdl` compiles the same four bones_rhi files plus
+`platform/linux/sdl_host.c`, links `-lvulkan -lSDL3 -lm`, and compiles the host
+with `-d:sdvSdlHost`. The two hosts differ only in the C shim: the Nim frame
+loop, input bitmask and renderer are shared, so a fix in `linux_main.nim` lands
+on both. Prefer SDL3 for playing: it picks the native Wayland driver when the
+session has one, reads a real gamepad, and handles hot-plug. The X11 build
+remains because it needs no SDL3 at build time; it runs under XWayland with a
+keyboard only.
 
 Other host tasks that exist: `nimble checkhost`, `nimble preview`, `nimble cli`
 (`StardewValleyPS3.nimble:68-92`).
@@ -60,7 +72,16 @@ Other host tasks that exist: `nimble checkhost`, `nimble preview`, `nimble cli`
 | --- | --- | --- |
 | Headless simulation | `build/linux/sdv_linux` | `./build/linux/sdv_linux --frames 600 --assets build/ps3/run/assets --save /tmp/sdv/save.xml` |
 | Vulkan offscreen image | `build/linux/sdv_linuxvk` | `./build/linux/sdv_linuxvk --render-frames 1 --ppm /tmp/sdv/frame.ppm` |
-| Vulkan window | `build/linux/sdv_linuxvk` | `./build/linux/sdv_linuxvk --window --frames 600` |
+| Vulkan window (X11) | `build/linux/sdv_linuxvk` | `./build/linux/sdv_linuxvk --window --frames 600` |
+| Vulkan window (SDL3) | `build/linux/sdv_linuxsdl` | `./build/linux/sdv_linuxsdl --window --frames 600` |
+| Title screen (SDL3) | `build/linux/sdv_linuxsdl` | `./build/linux/sdv_linuxsdl --window --title --frames 600` |
+| Scripted gamepad run | `build/linux/sdv_linuxsdl` | `./build/linux/sdv_linuxsdl --window --frames 600 --pad-script 30:south:1\;31:south:0` |
+
+`--title` runs the same pure entrance state as the console (`ui/title.nim`) and
+only exists with `--window`: arrows move the four rows, Cross/Return confirms,
+New enters the world, Exit closes cleanly. Load needs a save list and Co-op does
+not exist, so both only print a notice. The full entrance is 18.8 s of vanilla
+timeline (`TitleEntranceTotalMs`); Cross/Return skips it.
 
 `--window` on the null build prints `window: SKIP (needs the Vulkan build,
 buildlinuxvk)` and exits 0 (`src/linux_main.nim:184-185`). `--window` with no
@@ -77,6 +98,10 @@ buildlinuxvk)` and exits 0 (`src/linux_main.nim:184-185`). `--window` with no
 | `--screenshot FILE.ppm` | write the last frame; Vulkan only | `src/linux_main.nim:103-107,346-353` |
 | `--window` | open the X11 window and present | `src/linux_main.nim:93-94,176-185` |
 | `--menu-at N` | open the GameMenu at frame N | `src/linux_main.nim:95-102,286-288` |
+| `--title` | run the title screen before the world; needs `--window` | `src/linux_main.nim:144-145,625-760` |
+| `--spawn` | place the farmer at the map's safe spawn when the save has no position | `src/linux_main.nim:142-143,545-550` |
+| `--shop ID` | open a shop session at frame 0 (`General`, a location's shop id, ...) | `src/linux_main.nim:146-150` |
+| `--pad-script S` | inject SDL gamepad events: `frame:button:1;frame:button:0`, buttons `south east west north back start l1 r1 dpad_up dpad_down dpad_left dpad_right`, plus `added`/`removed` for hot-plug. SDL3 host only | `src/linux_main.nim:53-79,151-166` |
 | `--assets DIR` | asset root (needs `data/` and `maps/`) | `src/linux_main.nim:86-90,150-154` |
 | `--save FILE` | save path; the file must already exist | `src/linux_main.nim:81-85,155-160` |
 | `--write-save` | actually write the save back (opt-in) | `src/linux_main.nim:108-109,411-421` |
@@ -113,28 +138,47 @@ or `SDV_SAVE` at a copy, not at the save you care about.
 | 2 | bad arguments (usage is printed) | `src/linux_main.nim:58-112` |
 | 77 | desktop-audio build could not open an output device (the run itself completed) | `src/linux_main.nim:196-198,434-436` |
 
-## 4. Keys (X11 window)
+## 4. Input (both hosts)
 
-The window path reads raw X11 keysyms, not a pad. Bits are set/cleared on
-KeyPress/KeyRelease (`platform/linux/x11_window.c:12-30,62-86`); the host only
-consumes the first six (`src/linux_main.nim:264-285`).
+Both C shims fold input into the same held-key bitmask (`SDL` and `X11`), and
+`src/linux_main.nim` reads only that mask, so the two hosts behave the same.
 
 | Key | Bit | Effect |
 | --- | --- | --- |
-| Up / Down / Left / Right | 0x01 / 0x02 / 0x04 / 0x08 | movement |
-| `X` | 0x10 | Cross: opens the menu, closes it, or uses the tool when the menu is closed |
-| `C` | 0x20 | Circle: closes the menu |
-| `Escape` | — | closes the window (poll returns non-zero) |
+| Up / Down / Left / Right | 0x01 / 0x02 / 0x04 / 0x08 | movement; menu and shop cursor; title row |
+| `X` | 0x10 | Cross: use the tool, confirm, open the menu, confirm in the title |
+| `C` | 0x20 | Circle: back / close the menu |
+| `Z` | 0x40 | Square: secondary click in the menu |
+| `V` | 0x80 | Triangle |
+| `Q` / `E` | 0x100 / 0x200 | L1 / R1: previous / next hotbar slot, and menu tabs |
+| `Return` | 0x400 | Start: open the menu, confirm in the title, skip the entrance |
+| `Space` | 0x800 | Select |
+| `Escape` | — | closes the window |
+| `F11` | — | SDL3 only: toggle fullscreen |
 
-`Z`, `V`, `Return` and `Space` are decoded by the C window
-(`platform/linux/x11_window.c:21-28`) but are not consumed by the Linux host
-today; treat them as reserved. `Q`/`E` cycle the hotbar (previous/next slot).
+`platform/linux/x11_window.c:12-30` and `platform/linux/sdl_host.c:57-73` decode
+the same keysyms; the host consumes them in `src/linux_main.nim:758-775` (world)
+and `:650-680` (title).
+
+The SDL3 host also reads a real gamepad (`platform/linux/sdl_host.c:77-124`):
+
+| Pad | Bit | Notes |
+| --- | --- | --- |
+| south / east / west / north | Cross / Circle / Square / Triangle | positional, so a Nintendo pad's south is Cross |
+| D-pad and left stick | direction bits | stick deadzone 0.25, D-pad and stick are OR-ed |
+| L1 / R1 | hotbar and menu tabs | |
+| triggers | L2 / R2 | threshold 0.5 |
+| Start / Back | 0x400 / 0x800 | |
+| hot-plug | — | `GAMEPAD_ADDED`/`REMOVED` open/close the pad without stopping the loop |
+
+`--pad-script` injects the same `SDL_EVENT_GAMEPAD_BUTTON_*` events into the
+normal SDL queue, so a scripted run exercises exactly the hardware path
+(`platform/linux/sdl_host.c:316-340`).
 
 Why this differs from RPCS3: the emulator maps the keyboard to the **PS3 pad**
 through its own profile and the game reads the pad through `ioPad`; the Linux
-host bypasses that layer entirely and feeds `PlayerInput` directly
-(`src/linux_main.nim:275-284`). There is no pad emulation, no volume chord and
-no Start button on this host.
+host bypasses that layer entirely and feeds `PlayerInput` directly. There is no
+volume chord on this host.
 
 ## 5. Troubleshooting
 
@@ -150,7 +194,7 @@ no Start button on this host.
 ## 6. Known limitations
 
 - **No swapchain on PS3.** The RSX backend presents with GCM flips; the Vulkan
-  swapchain is the desktop/X11 path only
+  swapchain is the desktop path only (X11 or SDL3)
   (`bones_rhi/src/vk/device.c:24-30`, `bones_rhi/docs/RHI_CONTRACT.md:104-115`).
 - **No SPU decode.** MP3 decoding runs on the game thread; the SPU path is
   planned, not shipped (`AGENTS.md`, audio section).
@@ -166,9 +210,14 @@ no Start button on this host.
   no warp, so the seasonal track is selected at boot (and would refresh on a
   season/day rollover); "music on map change" is only exercisable in the
   device gate, where warps exist.
-- **The Linux menu is open/close only.** The host consumes Cross/Circle for the
-  GameMenu but does not feed cursor movement into it
-  (`src/linux_main.nim:264-285`).
+- **The Linux menu handles cursors, tabs and the shop**, but not item moves
+  beyond the secondary click: Cross confirms, Square is the secondary action,
+  Start/Circle back out, L1/R1 change tabs (`src/linux_main.nim:786-808`).
+- **Window mode steps the simulation once per presented frame.** The console
+  drives the fixed 1/60 s step from an accumulator with catch-up
+  (`platform/ps3/main.c:576-588`); the Linux loop has no accumulator yet, so on
+  a 100 Hz panel the game runs 1.67x fast. Headless `--frames N` is unaffected
+  and stays deterministic.
 - **`src/linux_main.nim`'s header comment is stale**: it still says "nothing is
   drawn and no input is read" (`src/linux_main.nim:1-16`), which stopped being
   true when the Vulkan/window paths landed.
@@ -191,6 +240,10 @@ cp save.xml /tmp/sdv-save.xml
 nimble buildlinuxvk
 ./build/linux/sdv_linuxvk --render-frames 1 --ppm /tmp/sdv-frame.ppm
 
-# 4. interactive window
+# 4. interactive window on SDL3 (gamepad, native Wayland): title, then world
+nimble buildlinuxsdl
+./build/linux/sdv_linuxsdl --window --title --frames 600
+
+# 5. interactive window on the X11 shim, keyboard only
 ./build/linux/sdv_linuxvk --window --frames 600
 ```
