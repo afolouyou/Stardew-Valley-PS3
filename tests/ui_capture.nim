@@ -422,7 +422,8 @@ proc captureCrafting(cap: var Capture, outDir: string) =
     proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
       drawCraftMenu(buffer, count, maxCommands, view))
 
-proc shopView(cap: Capture, withPortrait = false): ShopPageView =
+proc shopView(cap: Capture, withPortrait = false,
+              layoutHeight = ScreenH): ShopPageView =
   let objectsW = cap.slotWidth(ObjectsSlot)
   let objectsH = cap.slotHeight(ObjectsSlot)
   proc icon(index: int): MenuIcon =
@@ -431,7 +432,7 @@ proc shopView(cap: Capture, withPortrait = false): ShopPageView =
              srcY: (index div 24) * 16, srcW: 16, srcH: 16,
              texW: objectsW, texH: objectsH, alpha: 255)
   result = ShopPageView(
-    layout: shopLayout(ScreenW, ScreenH, withPortrait),
+    layout: shopLayout(ScreenW, layoutHeight, withPortrait),
     focusInventory: false, focusedRow: 0, focusedSlot: -1,
     moneyText: "500", currencyText: "g",
     tooltip: some("Parsnip seeds. Plant in spring."),
@@ -461,8 +462,15 @@ proc shopView(cap: Capture, withPortrait = false): ShopPageView =
       count: (if i mod 3 == 0: i + 1 else: 0))
 
 proc captureShop(cap: var Capture, outDir: string) =
-  for (name, withPortrait) in [("shop", false), ("shop-portrait", true)]:
-    let view = shopView(cap, withPortrait)
+  # The portrait capture uses a 480-line layout on purpose: at 720p the
+  # `x - 320 > 0` guard always recentres (ShopMenu.cs:1826), so a 1280x720
+  # with-portrait frame is pixel-identical to the plain one. This synthetic
+  # viewport exercises the portrait and hover-text drawing for real.
+  if cap.hasAssets:
+    loadSlot(cap, 13, "Portraits_Pierre")
+  for (name, withPortrait, layoutH) in [("shop", false, ScreenH),
+                                       ("shop-portrait", true, 480)]:
+    let view = shopView(cap, withPortrait, layoutH)
     cap.drawOverWorld(name, outDir,
       proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
         drawShopPage(buffer, count, maxCommands, view))

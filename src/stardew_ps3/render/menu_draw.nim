@@ -175,13 +175,17 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     if view.ownerName.len > 0:
       lines.insert(view.ownerName, 0)
     if lines.len > 0:
+      # Hover text: dialogueFont, wrapped at 304 in vanilla (ShopMenu.cs:787),
+      # drawn at x - textWidth - 64, y+312 (ShopMenu.cs:2024).
+      let font = fontSprite
+      let size = vanillaScale(font, textScale)
       var boxW = 0
       for line in lines:
-        boxW = max(boxW, textWidth(detailFont, line, detailSize))
+        boxW = max(boxW, textWidth(font, line, size))
       let boxPad = scaledBy(8, pct)
-      let lineH = lineHeight(detailFont, detailSize)
+      let lineH = lineHeight(font, size)
       let boxH = lineH * lines.len + boxPad * 2
-      var boxX = l.panel.x - boxW - scaledBy(64, pct) - boxPad * 2
+      let boxX = l.panel.x - boxW - scaledBy(64, pct)
       let boxY = l.panel.y + scaledBy(312, pct)
       if boxX > 0:
         result = cint(uiBlend(commands, int(result), int(maxCommands),
@@ -189,9 +193,9 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                          cint(boxH), 0xE0201810'u32))
         var lineY = boxY + boxPad
         for line in lines:
-          result = textCmds(commands, result, maxCommands, detailFont,
+          result = textCmds(commands, result, maxCommands, font,
                             cint(boxX + boxPad), cint(lineY), line,
-                            cint(detailSize), TextColor)
+                            cint(size), TextColor)
           lineY += lineH
 
   # Stock rows, already sliced to the visible window by the host.
