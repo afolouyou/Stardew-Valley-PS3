@@ -90,6 +90,17 @@ task check, "Type-check the console host and the host suite":
 task checkhost, "Same as check; use this with Nimble 0.26.2":
   checkHost()
 
+task uicap, "Capture the UI screens to PPM for visual review":
+  ## Host-only: renders the real views with the null backend, rasterizes them
+  ## with bones_rhi's reference rasterizer and writes build/ui-capture/*.ppm
+  ## plus a 2x4 contact sheet. No GPU, no device lane.
+  exec "mkdir -p build/ui-capture"
+  exec "nim c -r --hints:off --warnings:off -d:bonesRhiNull " &
+       "--path:src --path:" & bonesRhiSrc() & " " &
+       "--path:" & parentDir(bonesRhiSrc()) & "/tests " &
+       "--nimcache:build/nimcache-uicap -o:build/tests/ui_capture " &
+       "tests/ui_capture.nim"
+
 task preview, "Build the host map preview renderer":
   exec "mkdir -p build"
   exec "nim c --hints:off --warnings:off --path:src " &
