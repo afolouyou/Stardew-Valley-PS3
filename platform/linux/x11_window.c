@@ -40,7 +40,8 @@ void *sdv_x11_open(int width, int height, const char *title,
         (unsigned int)width, (unsigned int)height, 0,
         BlackPixel(display, screen), BlackPixel(display, screen));
     XStoreName(display, window, title);
-    XSelectInput(display, window, KeyPressMask | StructureNotifyMask);
+    XSelectInput(display, window,
+                 KeyPressMask | KeyReleaseMask | StructureNotifyMask);
     Bool supported = False;
     XkbSetDetectableAutoRepeat(display, True, &supported);
     g_keys = 0;

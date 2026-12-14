@@ -135,7 +135,11 @@ proc miniaudioDir(): string =
       return candidate
   "../sources/miniaudio"
 
-task buildlinuxaudio, "Build the Linux host with the bones_audio desktop backend":
+proc desktopAudioLink(): string =
+  ## Compiles the desktop audio backend + miniaudio implementation into
+  ## build/linux and returns the linker fragment (objects and system libs).
+  ## Shared by every Linux target that wants sound so the flags cannot drift
+  ## between tasks.
   let audio = bonesAudioRoot()
   let mini = miniaudioDir()
   exec "mkdir -p build/linux"
@@ -144,15 +148,24 @@ task buildlinuxaudio, "Build the Linux host with the bones_audio desktop backend
        "/src/desktop/audio.c -o build/linux/desktop_audio.o"
   exec "cc -O2 -w -I" & mini & " -c " & audio &
        "/src/desktop/miniaudio_impl.c -o build/linux/miniaudio_impl.o"
+  "build/linux/desktop_audio.o build/linux/miniaudio_impl.o -ldl -lpthread -lm"
+
+task buildlinuxaudio, "Build the headless Linux host with the bones_audio desktop backend":
+  let link = desktopAudioLink()
   exec "nim c --hints:off --warnings:off --path:src " &
        "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
        "-d:bonesRhiNull -d:bonesAudioDesktop " &
        "--nimcache:build/nimcache-linuxaudio -o:build/linux/sdv_linuxaudio " &
-       "--passL:\"build/linux/desktop_audio.o build/linux/miniaudio_impl.o -ldl -lpthread -lm\" " &
+       "--passL:\"" & link & "\" " &
        "src/linux_main.nim"
 
-task buildlinuxvk, "Build the Linux host with the Vulkan offscreen backend":
+task buildlinuxvk, "Build the Vulkan Linux host; `-- --audio` adds desktop audio":
   let rhi = bonesRhiRoot()
+  # One task, one define: the window build is identical with and without
+  # sound except for -d:bonesAudioDesktop and the extra C objects, so
+  # `nimble buildlinuxvk -- --audio` is the audio window build and the bare
+  # invocation stays the null-audio CI target (verify_migration relies on it).
+  let withAudio = "--audio" in commandLineParams()
   exec "mkdir -p build/linux"
   # bones_rhi ships the Vulkan backend as C; compile it into the host binary
   # with the same include layout the PS3 build uses.
@@ -165,11 +178,15 @@ task buildlinuxvk, "Build the Linux host with the Vulkan offscreen backend":
   exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
        "/bindings " & rhi & "/src/ui.c -o build/linux/vk_ui.o"
   exec "cc -c -O2 platform/linux/x11_window.c -o build/linux/x11_window.o"
+  let audioLink = if withAudio: desktopAudioLink() else: ""
+  let audioDefine =
+    if withAudio: "-d:bonesAudioDesktop " else: "-d:bonesAudioNull "
   exec "nim c --hints:off --warnings:off --path:src " &
        "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
-       "-d:bonesRhiVulkan -d:bonesAudioNull " &
+       "-d:bonesRhiVulkan " & audioDefine &
        "--nimcache:build/nimcache-linuxvk -o:build/linux/sdv_linuxvk " &
        "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o build/linux/x11_window.o -lvulkan -lX11 -lm\" " &
+       (if withAudio: "--passL:\"" & audioLink & "\" " else: "") &
        "src/linux_main.nim"
 
 # Extra arguments are forwarded verbatim, so

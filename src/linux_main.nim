@@ -14,17 +14,16 @@
 ## byte-for-byte; 1 = bad arguments, missing assets/save, or a changed save
 ## under --expect-identical.
 
-import std/[algorithm, os, sets, strutils]
+import std/[algorithm, options, os, sets, strutils, tables]
 import bones_rhi
-import bones_audio
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[font, hud_view, menu_view, scene]
+import stardew_ps3/render/[font, hud_view, menu_draw, menu_layout, menu_view, scene, texture]
 import stardew_ps3/host/[locations, services]
-import stardew_ps3/platform/linux
+import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
-import stardew_ps3/sim/[calendar, model, types, world]
-import stardew_ps3/ui/game_menu
+import stardew_ps3/sim/[calendar, items, model, shop, types, world]
+import stardew_ps3/ui/[game_menu, layout, shop_page]
 
 const
   DefaultFrames = 600
@@ -32,7 +31,7 @@ const
   HostHeight = 720
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--shop SHOP_ID] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -46,9 +45,9 @@ proc fnv1a64(s: string): uint64 =
     result = result * 0x100000001b3'u64
 
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
-                        save, assets, ppm, screenshot: string,
+                        save, assets, ppm, screenshot, shopId: string,
                         expect, window, writeSave, spawn: bool] =
-  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "",
+  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
             false, false, false, false)
   var i = 1
   while i <= paramCount():
@@ -109,6 +108,11 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       result.writeSave = true
     of "--spawn":
       result.spawn = true
+    of "--shop":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      result.shopId = paramStr(i)
     of "-h", "--help":
       usage(); quit 0
     else:
@@ -146,6 +150,253 @@ when defined(bonesRhiVulkan):
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
 
+# --- pad-shaped input --------------------------------------------------------
+# The X11 shim reports held keys as a bitmask (platform/linux/x11_window.c);
+# menu/world code wants press edges, so one tick diffs against the previous mask.
+
+const
+  KeyUp = 0x01
+  KeyDown = 0x02
+  KeyLeft = 0x04
+  KeyRight = 0x08
+  KeyCross = 0x10
+  KeyCircle = 0x20
+  KeySquare = 0x40
+  KeyTriangle = 0x80
+  KeyL1 = 0x100
+  KeyR1 = 0x200
+  KeyStart = 0x400
+  KeySelect = 0x800
+
+type
+  KeyEdges = object
+    ## One fixed tick of press edges, named like the pad buttons they mirror.
+    up, down, left, right: bool
+    cross, circle, square, triangle: bool
+    l1, r1, start, select: bool
+
+proc edge(keys, previous, bit: int): bool =
+  (keys and bit) != 0 and (previous and bit) == 0
+
+proc keyEdges(keys, previous: int): KeyEdges =
+  KeyEdges(
+    up: edge(keys, previous, KeyUp),
+    down: edge(keys, previous, KeyDown),
+    left: edge(keys, previous, KeyLeft),
+    right: edge(keys, previous, KeyRight),
+    cross: edge(keys, previous, KeyCross),
+    circle: edge(keys, previous, KeyCircle),
+    square: edge(keys, previous, KeySquare),
+    triangle: edge(keys, previous, KeyTriangle),
+    l1: edge(keys, previous, KeyL1),
+    r1: edge(keys, previous, KeyR1),
+    start: edge(keys, previous, KeyStart),
+    select: edge(keys, previous, KeySelect))
+
+# --- shop session ------------------------------------------------------------
+# The console host owns the legacy shop overlay; on Linux the same rules are
+# driven through the extracted pure page (ui/shop_page) and drawn by
+# render/menu_draw, so the two hosts agree on navigation, purchase and sale.
+
+type
+  ShopSession = object
+    open: bool
+    shopId: string
+    entries: seq[StockEntry]
+    page: ShopPageState
+
+const
+  ShopIconCell = 16
+  ShopIconColumns = 24
+
+proc itemIcon(bank: TextureBank, item: ItemStack): MenuIcon =
+  ## 16x16 cell of the objects sheet, same indexing as drawHotbar.
+  let sheet = bank[ObjectsSlot]
+  if item.spriteIndex < 0 or sheet.width <= 0 or sheet.height <= 0:
+    return MenuIcon()
+  MenuIcon(slot: ObjectsSlot,
+           srcX: (item.spriteIndex mod ShopIconColumns) * ShopIconCell,
+           srcY: (item.spriteIndex div ShopIconColumns) * ShopIconCell,
+           srcW: ShopIconCell, srcH: ShopIconCell,
+           texW: sheet.width, texH: sheet.height, alpha: 255)
+
+proc modifierLabel(modifier: ShopModifier): string =
+  case modifier
+  of smOne: "x1"
+  of smFive: "Q x5"
+  of smTwentyFive: "E x25"
+  of smAll: "Q+E x999"
+
+proc openShopSession(session: var ShopSession, shopId: string,
+                     world: FarmWorld, content: ContentData): bool =
+  ## Mirrors ps3_main.openShopMenu: resolve stock for the date and knowledge,
+  ## then start the menu at the top of the list.
+  if shopId.len == 0 or not content.shops.hasKey(shopId):
+    return false
+  var env = defaultConditionEnv(world.state.date)
+  for recipe in world.state.farmer.knownRecipes:
+    env.knownRecipes[recipe] = true
+  session.entries = resolveShopStock(shopId, content, env)
+  if session.entries.len == 0:
+    return false
+  session.open = true
+  session.shopId = shopId
+  session.page = ShopPageState()
+  true
+
+proc shopContext(session: ShopSession, world: FarmWorld,
+                 modifier: ShopModifier): ShopContext =
+  let inventory = world.state.farmer.inventory
+  result = ShopContext(stockLen: session.entries.len,
+                       inventorySlots: inventory.slots.len,
+                       money: world.state.farmer.money,
+                       modifier: modifier)
+  if session.page.stockCursor >= 0 and
+     session.page.stockCursor < session.entries.len:
+    let entry = session.entries[session.page.stockCursor]
+    result.focusedEntry = some(entry)
+    result.buySpace = inventorySpaceFor(inventory, entry.item)
+  if session.page.inventoryCursor >= 0 and
+     session.page.inventoryCursor < inventory.slots.len:
+    let slot = inventory.slots[session.page.inventoryCursor]
+    if slot.isSome:
+      result.focusedStack = slot.get.stack
+
+proc tickShopSession(session: var ShopSession, world: FarmWorld,
+                     edges: KeyEdges): string =
+  ## One shop tick: the pure page turns edges into an intent, the host applies
+  ## it through sim/shop exactly like ps3_main.buySelected/sellSelectedSlot.
+  let modifier = modifierFor(edges.l1, edges.r1)
+  let intent = tickShopPage(
+    session.page,
+    ShopPageInput(up: edges.up, down: edges.down, left: edges.left,
+                  right: edges.right, confirm: edges.cross,
+                  secondary: edges.square,
+                  back: edges.circle or edges.start),
+    session.shopContext(world, modifier))
+  case intent.kind
+  of siBuy:
+    if intent.slot >= 0 and intent.slot < session.entries.len:
+      let outcome = purchase(world.state, session.entries[intent.slot],
+                             intent.units)
+      result = "buy " & $intent.units & "x " &
+        session.entries[intent.slot].item.name & " -> " & $outcome
+    else:
+      result = "buy refused"
+  of siSellAll, siSellOne:
+    var units = 1
+    if intent.kind == siSellAll and intent.slot >= 0 and
+       intent.slot < world.state.farmer.inventory.slots.len:
+      let slot = world.state.farmer.inventory.slots[intent.slot]
+      if slot.isSome:
+        units = slot.get.stack
+    let sold = sellFromSlot(world.state, intent.slot, units)
+    result = "sell " & $sold
+  of siCollectOrDrop:
+    discard collectOrDrop(session.page, world.state.farmer.inventory)
+    result = "collect"
+  of siClose:
+    session.open = false
+    result = "close"
+  of siChanged:
+    result = "move"
+  of siRefused:
+    result = "refused"
+  of siNone:
+    discard
+  let visible = min(ShopVisibleRows,
+                    max(0, session.entries.len - session.page.stockScroll))
+  tickRowAnimation(session.page, visible,
+                   if session.page.focus == sfStock:
+                     session.page.stockCursor - session.page.stockScroll
+                   else: -1)
+
+proc shopPageView(session: ShopSession, world: FarmWorld,
+                  bank: TextureBank, modifier: ShopModifier): ShopPageView =
+  let page = session.page
+  result = ShopPageView(
+    layout: shopLayout(HostWidth, HostHeight),
+    focusInventory: page.focus == sfInventory,
+    focusedRow: (if page.focus == sfStock: page.stockCursor - page.stockScroll
+                 else: -1),
+    focusedSlot: (if page.focus == sfInventory: page.inventoryCursor else: -1),
+    moneyText: $world.state.farmer.money,
+    currencyText: "g",
+    hintText: "Q/E " & modifierLabel(modifier),
+    hasPrev: page.stockScroll > 0,
+    hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
+    empty: session.entries.len == 0)
+  for i in 0 ..< ShopVisibleRows:
+    let index = page.stockScroll + i
+    if index >= session.entries.len:
+      break
+    let entry = session.entries[index]
+    result.rows.add ShopRowView(
+      name: entry.item.name,
+      priceText: $entry.price & "g",
+      stockText: (if entry.stock == HighValueStock: "" else: "x" & $entry.stock),
+      icon: some(itemIcon(bank, entry.item)),
+      isRecipe: entry.isRecipe,
+      iconScale: (if entry.isRecipe: 0.75'f32 else: 1.0'f32),
+      scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
+  for i in 0 ..< min(world.state.farmer.inventory.slots.len,
+                    layout.InventoryColumns * layout.InventoryRows):
+    let slot = world.state.farmer.inventory.slots[i]
+    if slot.isSome:
+      result.slots.add ShopSlotView(icon: some(itemIcon(bank, slot.get)),
+                                    count: slot.get.stack)
+    else:
+      result.slots.add ShopSlotView()
+  if page.focus == sfStock and page.stockCursor >= 0 and
+     page.stockCursor < session.entries.len:
+    let entry = session.entries[page.stockCursor]
+    result.tooltip = some(entry.item.name & "   " & $entry.price & "g")
+
+proc menuLog(menu: GameMenuState) =
+  ## One line per menu-state change so a keyboard gate can be checked from the
+  ## captured output instead of only from a screenshot.
+  var held = "-"
+  if menu.held.isSome:
+    held = menu.held.get.name & " x" & $menu.held.get.stack
+  echo "menu: open=", menu.open, " tab=", menu.tab, " cursor=", menu.cursor,
+       " held=", held, " notice=", menu.notice
+
+proc playSfx(sfx: Sfx) =
+  ## Same forwarding as ps3_main: the Sfx ordinal is the registered cue id.
+  ## The backend ignores plays before audioBoot or without a device.
+  if sfx != sfxNone:
+    audioPlayCue(sfx)
+
+proc actionCue(kind: ActionKind): Sfx =
+  ## ActionResult -> cue, mirroring ps3_main's tool feedback.
+  case kind
+  of actionHoed: sfxHoe
+  of actionWatered, actionRefilled: sfxWater
+  of actionPlanted: sfxSeeds
+  of actionHarvested: sfxHarvest
+  of actionChopped, actionMined: sfxHoe
+  of actionShipped: sfxShip
+  of actionBlocked, actionNone: sfxNone
+
+proc seasonTrack(prefix: string, day: int): string =
+  ## Same day-of-month rotation as ps3_main's Farm music.
+  prefix & $(((day - 1) mod 3) + 1)
+
+proc musicForFarm(date: GameDate): string =
+  case date.season
+  of Spring: seasonTrack("spring", date.day)
+  of Summer: seasonTrack("summer", date.day)
+  of Fall: seasonTrack("fall", date.day)
+  of Winter: seasonTrack("winter", date.day)
+
+proc refreshMusic(date: GameDate, current: var string) =
+  ## Only calls into the audio backend when the track actually changes, so a
+  ## steady map does not restart the stream every frame.
+  let track = musicForFarm(date)
+  if track != current:
+    audioMusic(track)
+    current = track
+
 when isMainModule:
   let args = parseArgs()
   let assets = resolveAssetRoot(args.assets)
@@ -164,10 +415,11 @@ when isMainModule:
   # Install the shared platform services before any host module uses them,
   # then point host/services at the same log/pump callbacks.
   installLinuxPlatformServices(assets, savePath)
+  let assetRoot = platformAssetRoot()
   installHostServices(HostServices(
     log: proc(message: string) = platformLog(message),
     pump: platformPump,
-    playSfx: proc(cue: int) = discard,
+    playSfx: proc(cue: int) = playSfx(Sfx(cue)),
     textWidth: proc(text: string, scale: int): int = 0))
   platformPresentHint(60)
 
@@ -193,11 +445,9 @@ when isMainModule:
     stderr.writeLine "bones_rhi backend failed to init (last error " &
       $ord(rhiLastError()) & ")"
     quit 1
-  let audioReady = audioInit(assets / "audio")
+  let audioReady = audioBoot(assetRoot / "audio")
   if not audioReady:
     stderr.writeLine "audio: SKIP (no output device); continuing muted"
-
-  let assetRoot = platformAssetRoot()
   fontLogHook = proc(message: string) = platformLog("[font] " & message)
   let fontCount = loadFonts(assetRoot & "/textures", assetRoot & "/fonts")
   echo "fonts loaded: ", fontCount
@@ -262,35 +512,77 @@ when isMainModule:
   var previousKeys = 0
   let started = platformMonotonicMillis()
   var lastPresent = started
+  var shopSession: ShopSession
+  var keysHeld = 0
+  var currentMusic = ""
   for frame in 0 ..< totalFrames:
+    # bones_audio's ba_update: pump the voice pool and the music ring exactly
+    # once per frame, the same place platform/ps3/main.c calls ba_update
+    # around sdv_tick. A missing device makes every call a no-op.
+    audioUpdate()
     var frameInput = platformPollInput()
+    var edges = KeyEdges()
     if args.window:
       when defined(bonesRhiVulkan):
         if sdvX11Poll(display, windowId) != 0:
           break
         let keys = int(sdvX11Keys())
-        let crossEdge = (keys and 0x10) != 0 and (previousKeys and 0x10) == 0
-        let circleEdge = (keys and 0x20) != 0 and (previousKeys and 0x20) == 0
+        keysHeld = keys
+        edges = keyEdges(keys, previousKeys)
         previousKeys = keys
-        if crossEdge:
-          if menuState.open:
-            discard menuState.closeMenu(farmWorld.state.farmer.inventory)
-          else:
-            menuState.openMenu()
-        elif circleEdge and menuState.open:
-          discard menuState.closeMenu(farmWorld.state.farmer.inventory)
         frameInput = PlayerInput(
-          up: (keys and 0x01) != 0,
-          down: (keys and 0x02) != 0,
-          left: (keys and 0x04) != 0,
-          right: (keys and 0x08) != 0,
-          use: crossEdge and not menuState.open,
+          up: (keys and KeyUp) != 0,
+          down: (keys and KeyDown) != 0,
+          left: (keys and KeyLeft) != 0,
+          right: (keys and KeyRight) != 0,
+          use: edges.cross and not menuState.open and not shopSession.open,
           running: false)
     if args.menuAt >= 0 and frame == args.menuAt and not menuState.open:
       menuState.openMenu()
-    if not menuState.open:
-      discard farmWorld.step(frameInput)
+      menuLog(menuState)
+    if args.shopId.len > 0 and frame == 0 and not shopSession.open:
+      if openShopSession(shopSession, args.shopId, farmWorld, content):
+        echo "shop: open ", args.shopId, " rows=", shopSession.entries.len
+      else:
+        echo "shop: nothing in stock for ", args.shopId
+    if menuState.open:
+      # Same rules as ps3_main's GameMenu branch: Cross confirms, Square is
+      # the secondary click, Start/Circle go back (closing when the hand is
+      # empty), L1/R1 shift the tab.
+      let action = menuState.handle(
+        farmWorld.state.farmer.inventory,
+        GameMenuInput(up: edges.up, down: edges.down,
+                      left: edges.left, right: edges.right,
+                      confirm: edges.cross, secondary: edges.square,
+                      back: edges.start or edges.circle,
+                      prevTab: edges.l1, nextTab: edges.r1))
+      case action
+      of gmaClose, gmaCloseBlocked, gmaRequestExit, gmaChanged:
+        menuLog(menuState)
+      of gmaNone:
+        discard
+    elif shopSession.open:
+      let note = tickShopSession(shopSession, farmWorld, edges)
+      if note.len > 0:
+        echo "shop: ", note, " money=", farmWorld.state.farmer.money,
+             " cursor=", shopSession.page.stockCursor,
+             " stock=", (if shopSession.page.stockCursor >= 0 and
+                            shopSession.page.stockCursor < shopSession.entries.len:
+                           $shopSession.entries[shopSession.page.stockCursor].stock
+                         else: "-")
       discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+    else:
+      if edges.start or edges.circle:
+        playSfx(sfxSelect)
+        menuState.openMenu()
+        menuLog(menuState)
+      else:
+        let action = farmWorld.step(frameInput)
+        playSfx(actionCue(action.kind))
+        discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+    # Seasonal Farm track, re-issued only when the season/day rollover
+    # changes it (the console host does the same from location hooks).
+    refreshMusic(farmWorld.state.date, currentMusic)
     if useRender:
       view.buildFarmScene(farmWorld, HostWidth, HostHeight,
                           showFarmFeatures = true,
@@ -323,6 +615,13 @@ when isMainModule:
         volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
       count = int(drawHud(addr commands[0], cint(count),
                           cint(commands.len), hudState, hudCache))
+      if shopSession.open:
+        let modifier = modifierFor((keysHeld and KeyL1) != 0,
+                                   (keysHeld and KeyR1) != 0)
+        count = int(drawShopPage(addr commands[0], cint(count),
+                                 cint(commands.len),
+                                 shopPageView(shopSession, farmWorld,
+                                              view.bank, modifier)))
       if menuState.open:
         let inventory = farmWorld.state.farmer.inventory
         let objects = view.bank[ObjectsSlot]
