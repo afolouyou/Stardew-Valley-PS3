@@ -678,6 +678,7 @@ when isMainModule:
   let started = platformMonotonicMillis()
   var lastPresent = started
   var shopState: ShopSession
+  var menuChromeLoaded = false
   var keysHeld = 0
   var fishingHeld = false
   var currentMusic = ""
@@ -1047,6 +1048,22 @@ when isMainModule:
         volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
       count = int(drawHud(addr commands[0], cint(count),
                           cint(commands.len), hudState, hudCache))
+      # Maps/MenuTiles on the overlay slot while a menu is open; released after
+      # (RHI_CONTRACT §8.3 R2/R5) so the title never inherits stale art.
+      let chromeWanted = shopState.open or menuState.open
+      if chromeWanted and not menuChromeLoaded:
+        view.bank[MenuChromeSlot] = loadTexture(assetRoot &
+          "/textures/Maps_MenuTiles.rgba")
+        if view.bank[MenuChromeSlot].width > 0:
+          var chromeWords = argbWords(view.bank[MenuChromeSlot])
+          discard rhiSetTextureSlot(MenuChromeSlot,
+            view.bank[MenuChromeSlot].width,
+            view.bank[MenuChromeSlot].height, addr chromeWords[0])
+          menuChromeLoaded = true
+      elif not chromeWanted and menuChromeLoaded:
+        rhiClearTextureSlot(MenuChromeSlot)
+        view.bank[MenuChromeSlot] = default(Texture)
+        menuChromeLoaded = false
       if args.fishing:
         count = int(drawFishingBar(addr commands[0], cint(count),
                                    cint(commands.len), fishingView))
@@ -1069,6 +1086,9 @@ when isMainModule:
             selected: menuState.cursorClamp(inventory),
             notice: menuState.notice, noticeTicks: menuState.noticeTicks,
             inventory: inventory, held: menuState.held,
+            menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
+              width: view.bank[MenuChromeSlot].width,
+              height: view.bank[MenuChromeSlot].height),
             objects: menu_view.MenuIconTex(
               slot: ObjectsSlot, width: objects.width,
               height: objects.height))))

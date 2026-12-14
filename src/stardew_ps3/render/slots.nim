@@ -54,6 +54,10 @@ const
                         ## while the shop owns the screen and clear it when the
                         ## shop closes, so the title never inherits stale art.
   IntroSlot* = 14      ## Minigames/TitleButtons (splash).
+  MenuChromeSlot* = 12 ## Maps/MenuTiles 9-slice while a menu is open. Shares
+                        ## 12 with CloudsSlot on purpose: the overlay pool
+                        ## (RHI_CONTRACT §8.3 R2) has one owner per slot at a
+                        ## time, released on close (R5).
   BobbersSlot* = 13    ## TileSheets/bobbers (39 styles, 16x32) - RESERVED for
                         ## the fishing view once tools/assetdump emits it
                         ## (requested from Arq C). Unused today: the bobber is
