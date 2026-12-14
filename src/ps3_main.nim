@@ -218,8 +218,8 @@ proc musicForLocation(): string =
       "springtown"
   of locationFarmHouse, locationSeedShop, locationFarmCave:
     ""
-  of locationForest:
-    # The forest track is not mapped in the audio manifest yet; silence is
+  of locationForest, locationBackwoods:
+    # Their tracks are not mapped in the audio manifest yet; silence is
     # better than the wrong theme.
     ""
 

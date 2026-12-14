@@ -31,6 +31,7 @@ type
     locationSeedShop
     locationFarmCave
     locationForest
+    locationBackwoods
 
   LocationDef* = object
     id*: LocationKind
@@ -73,7 +74,13 @@ const
     # Town entrance; the Farm and Woods warps are other edges of the same map.
     LocationDef(id: locationForest, name: "Forest", mapFile: "Forest.json",
                 interior: false, seasonalSheets: true,
-                spawnX: 118 * 64, spawnY: 25 * 64, debugStart: true)
+                spawnX: 118 * 64, spawnY: 25 * 64, debugStart: true),
+    # Backwoods is a corridor between Farm and BusStop; its Mountain and
+    # Tunnel warps are ignored (unsupported targets, logged by the host).
+    LocationDef(id: locationBackwoods, name: "Backwoods",
+                mapFile: "Backwoods.json", interior: false,
+                seasonalSheets: true, spawnX: 14 * 64, spawnY: 39 * 64,
+                debugStart: true)
   ]
 
 static:

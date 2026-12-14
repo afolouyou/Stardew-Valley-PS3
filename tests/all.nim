@@ -7197,3 +7197,61 @@ suite "Forest warp round trip":
       # A Mountain warp on another map would be ignored loudly; Forest itself
       # only points at Woods, so check the log path is reachable from data.
       check locations.locationFromName("Mountain").isNone
+
+suite "Backwoods warp round trip":
+  ## Asset-backed. Backwoods is the Farm <-> BusStop corridor; the Mountain
+  ## and Tunnel warps have no port target and are ignored (logged) by the host.
+  test "Farm -> Backwoods -> BusStop keeps the arrival tiles":
+    let assets = "build/ps3/run/assets"
+    if fileExists(assets & "/maps/Backwoods.json"):
+      locations.AssetRoot = assets
+      for (kind, file) in [(locationFarm, "Farm.json"),
+                           (locationBusStop, "BusStop.json"),
+                           (locationBackwoods, "Backwoods.json")]:
+        locations.gMaps[kind] = loadMap(assets & "/maps/" & file)
+        locations.gWarps[kind] = warps.parseWarps(locations.gMaps[kind])
+      let world = newFarmWorld(locations.gMaps[locationFarm],
+                               initGameSave(), testContent(), 7)
+
+      # Farm (40,-1) edge warp -> Backwoods (14,39).
+      let toBackwoods = warps.findWarp(locations.gWarps[locationFarm],
+                                       80, 65, 40 * 64, 0,
+                                       true, false, false, false)
+      check toBackwoods.isSome
+      check toBackwoods.get.targetName == "Backwoods"
+      locations.beginWarp(locationBackwoods, toBackwoods.get.targetX,
+                          toBackwoods.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationBackwoods
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (14, 39)
+
+      # BusStop (11,6) -> Backwoods (49,30) and the way back (50,28).
+      let busIn = warps.findWarp(locations.gWarps[locationBusStop],
+                                 60, 60, 11 * 64, 6 * 64,
+                                 false, false, false, false)
+      check busIn.isSome
+      check busIn.get.targetName == "Backwoods"
+      check busIn.get.targetX == 49 and busIn.get.targetY == 30
+      let busOut = warps.findWarp(locations.gWarps[locationBackwoods],
+                                  50, 40, 49 * 64, 28 * 64,
+                                  false, false, false, true)
+      check busOut.isSome
+      check busOut.get.targetName == "BusStop"
+      check busOut.get.targetX == 14 and busOut.get.targetY == 8
+
+      # Backwoods (13,40) edge warp -> Farm (40,0).
+      let backToFarm = warps.findWarp(locations.gWarps[locationBackwoods],
+                                      50, 40, 13 * 64, 39 * 64 + 24,
+                                      false, true, false, false)
+      check backToFarm.isSome
+      check backToFarm.get.targetName == "Farm"
+      check backToFarm.get.targetX == 40 and backToFarm.get.targetY == 0
+      locations.beginWarp(locationFarm, backToFarm.get.targetX,
+                          backToFarm.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationFarm
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (40, 0)
