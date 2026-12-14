@@ -253,6 +253,8 @@ proc switchLocation*(world: FarmWorld) =
   of locationSeedShop:
     useLocation(world, locationFarmCave, 8 * 64, 11 * 64)
   of locationFarmCave:
+    useLocation(world, locationForest, 118 * 64, 25 * 64)
+  of locationForest:
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
 
 proc advanceFade*(world: FarmWorld) =
@@ -283,4 +285,8 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput): bool =
       beginWarp(target.get, found.get.targetX, found.get.targetY,
                 sfxDoorClose)
       return true
+    else:
+      # Mountain, Tunnel, Woods, Beach and other targets the port does not
+      # have are ignored like vanilla's unsupported locations, but loud.
+      hostLog("warp ignored: unsupported target " & found.get.targetName)
   false

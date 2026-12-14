@@ -7129,3 +7129,71 @@ suite "FarmCave warp round trip":
                                      showBuildings = true,
                                      showFurniture = false)
       check locations.gView.quads.len > 0
+
+suite "Forest warp round trip":
+  ## Asset-backed. Forest is the largest map (120x120, 5 sheets); the trip
+  ## proves the table entry, the warp data both ways and that walking works.
+  test "Town -> Forest -> Farm keeps the arrival tiles":
+    let assets = "build/ps3/run/assets"
+    if fileExists(assets & "/maps/Forest.json"):
+      locations.AssetRoot = assets
+      for (kind, file) in [(locationFarm, "Farm.json"),
+                           (locationTown, "Town.json"),
+                           (locationForest, "Forest.json")]:
+        locations.gMaps[kind] = loadMap(assets & "/maps/" & file)
+        locations.gWarps[kind] = warps.parseWarps(locations.gMaps[kind])
+      let world = newFarmWorld(locations.gMaps[locationFarm],
+                               initGameSave(), testContent(), 7)
+
+      # Town (-1,90) edge warp -> Forest (118,25).
+      let toForest = warps.findWarp(locations.gWarps[locationTown], 130, 110,
+                                    0, 90 * 64, false, false, true, false)
+      check toForest.isSome
+      check toForest.get.targetName == "Forest"
+      check locations.locationFromName(toForest.get.targetName).get ==
+        locationForest
+      locations.beginWarp(locationForest, toForest.get.targetX,
+                          toForest.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationForest
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (118, 25)
+
+      # Walk: at least one direction must be free from the arrival tile.
+      var walked = false
+      for direction in [PlayerInput(down: true), PlayerInput(up: true),
+                        PlayerInput(left: true), PlayerInput(right: true)]:
+        let before = (world.state.farmer.positionX,
+                      world.state.farmer.positionY)
+        for _ in 0 ..< 10:
+          discard world.step(direction)
+        if (world.state.farmer.positionX,
+            world.state.farmer.positionY) != before:
+          walked = true
+          break
+      check walked
+
+      # Forest (67,-1) edge warp -> Farm (41,64).
+      let toFarm = warps.findWarp(locations.gWarps[locationForest], 120, 120,
+                                  67 * 64, 0, true, false, false, false)
+      check toFarm.isSome
+      check toFarm.get.targetName == "Farm"
+      check toFarm.get.targetX == 41 and toFarm.get.targetY == 64
+      locations.beginWarp(locationFarm, toFarm.get.targetX, toFarm.get.targetY)
+      for _ in 0 ..< 40:
+        locations.advanceFade(world)
+      check locations.gLocation == locationFarm
+      check (int(world.state.farmer.positionX) div 64,
+             int(world.state.farmer.positionY) div 64) == (41, 64)
+
+      # Forest (120,24..27) edge warp -> Town (0,90) exists as the way back.
+      let backToTown = warps.findWarp(locations.gWarps[locationForest],
+                                      120, 120, 119 * 64, 24 * 64,
+                                      false, false, false, true)
+      check backToTown.isSome
+      check backToTown.get.targetName == "Town"
+      check backToTown.get.targetX == 0 and backToTown.get.targetY == 90
+      # A Mountain warp on another map would be ignored loudly; Forest itself
+      # only points at Woods, so check the log path is reachable from data.
+      check locations.locationFromName("Mountain").isNone

@@ -30,6 +30,7 @@ type
     locationTown
     locationSeedShop
     locationFarmCave
+    locationForest
 
   LocationDef* = object
     id*: LocationKind
@@ -67,7 +68,12 @@ const
     LocationDef(id: locationFarmCave, name: "FarmCave",
                 mapFile: "FarmCave.json", interior: true,
                 seasonalSheets: false, spawnX: 8 * 64, spawnY: 11 * 64,
-                debugStart: true)
+                debugStart: true),
+    # Forest is the largest outdoor map (120x120). Its default spawn is the
+    # Town entrance; the Farm and Woods warps are other edges of the same map.
+    LocationDef(id: locationForest, name: "Forest", mapFile: "Forest.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 118 * 64, spawnY: 25 * 64, debugStart: true)
   ]
 
 static:
