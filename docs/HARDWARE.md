@@ -13,6 +13,23 @@ document is the procedure, not an invitation to run it.
 The console runs HEN with FTP and webMAN available. FTP is anonymous (no
 credentials) and webMAN serves HTTP on the same LAN.
 
+> **Building from a git worktree.** `tools/build_ps3.sh` looks for the toolchain
+> and the sibling checkouts by walking up from the repository root, so a
+> worktree under `/tmp` finds nothing and stops with "no PS3 toolchain found".
+> Export the absolute paths instead:
+>
+> ```sh
+> PS3DEV=/home/folou/Container/sources/ps3dev \
+> BONES_RHI_ROOT=/home/folou/Container/projects/bones_rhi \
+> BONES_AUDIO_ROOT=/home/folou/Container/projects/bones_audio \
+> MINIAUDIO_PS3_ROOT=/home/folou/Container/sources/miniaudio \
+> SDV_AUDIO_DIR=$PWD/build/audio tools/build_ps3.sh --debug
+> ```
+>
+> Copy `build/ps3/run/assets` into the worktree rather than symlinking it: the
+> script deletes and recreates staging files, and through a symlink that
+> deletes the real assets of the main checkout.
+
 - Address: the console's LAN IP, shown in the XMB network settings or by
   webMAN.
 - List a directory:

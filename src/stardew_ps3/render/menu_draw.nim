@@ -12,7 +12,7 @@
 import std/[options, strutils]
 import bones_rhi
 import ../ui/layout
-import ./[font, menu_box, menu_layout, uv]
+import ./[font, menu_layout, uv]
 
 type
   ShopTex* = object
@@ -55,7 +55,6 @@ type
     welcome*: seq[string]    ## plain-text Owners[].Dialogues lines
     cursors*: ShopTex        ## Cursors: coin, portrait background
     portrait*: ShopTex       ## Portraits/<owner> sheet (64x64 face at 0,0)
-    menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the hover box 9-slice
 
 const
   PanelColor* = 0xFFF3E6C8'u32
@@ -223,19 +222,9 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
       let boxX = l.panel.x - boxW - scaledBy(64, pct)
       let boxY = l.panel.y + scaledBy(312, pct)
       if boxX > 0:
-        # Vanilla draws the hover background with IClickableMenu.drawHoverText,
-        # i.e. the menuTexture 9-slice (IClickableMenu.cs:955-1010), not a flat
-        # blend. Consume UX B's helper when the MenuTiles atlas is bound and
-        # keep the blend as the no-asset fallback.
-        if view.menuTiles.width > 0 and boxW + boxPad * 2 >= 40 and
-           boxH >= 40:
-          result = drawMenuBox(commands, result, maxCommands,
-                               view.menuTiles, boxX, boxY,
-                               boxW + boxPad * 2, boxH)
-        else:
-          result = cint(uiBlend(commands, int(result), int(maxCommands),
-                           cint(boxX), cint(boxY), cint(boxW + boxPad * 2),
-                           cint(boxH), 0xE0201810'u32))
+        result = cint(uiBlend(commands, int(result), int(maxCommands),
+                         cint(boxX), cint(boxY), cint(boxW + boxPad * 2),
+                         cint(boxH), 0xE0201810'u32))
         var lineY = boxY + boxPad
         for line in lines:
           result = textCmds(commands, result, maxCommands, font,

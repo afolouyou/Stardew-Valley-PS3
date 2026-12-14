@@ -12,9 +12,6 @@ import bones_rhi
 import text
 from stardew_ps3/render/uv import RhiUvScale
 import stardew_ps3/render/[font, hud_view, menu_view, title_view, texture]
-from stardew_ps3/render/menu_box import MenuBoxAtlas
-from stardew_ps3/render/menu_draw import ShopPageView, ShopTex, drawShopPage
-from stardew_ps3/render/menu_layout import shopLayout
 import stardew_ps3/sim/items
 import stardew_ps3/ui/[game_menu, hud]
 
@@ -25,8 +22,6 @@ const
   ObjectsSlot = 7
   TitleButtonsSlot = 12
   CloudsSlot = 13
-  MenuChromeSlot = 12
-  ShopPortraitSlot = 13
 
 proc fixtureFont(atlasY: int): RhiFont =
   ## Every printable ASCII codepoint in an 8x10 cell with an 8 px advance.
@@ -309,34 +304,3 @@ suite "rhi golden: game menu inventory":
     var view = menuView()
     view.open = false
     check drawMenuScene(view).len == 0
-
-suite "rhi golden: shop hover box":
-  test "the hover text draws the MenuTiles 9-slice, not a flat blend":
-    # The merchant column only fits when x - 320 > 0 (ShopMenu.cs:1826), so
-    # the hover exists only on a wide viewport; at 720p it never draws.
-    let l = shopLayout(1600, 720, hasPortrait = true)
-    check l.portrait.w > 0
-    let view = ShopPageView(
-      layout: l,
-      ownerName: "Pierre",
-      # Three rendered lines (owner + two) so the box is 52 px tall and every
-      # 9-slice edge cell has a positive size.
-      welcome: @["Welcome to my shop!", "Take a look around."],
-      portrait: ShopTex(slot: ShopPortraitSlot, width: 128, height: 192),
-      cursors: ShopTex(slot: CursorsSlot, width: 704, height: 2320),
-      menuTiles: MenuBoxAtlas(slot: MenuChromeSlot, width: 512, height: 512))
-    var buffer = newSceneBuffer()
-    let count = int(drawShopPage(addr buffer[0], 0, cint(buffer.len), view))
-    let cmds = recordScene(buffer, count)
-    # drawMenuBox emits 8 shadow cells plus 9 box cells, all sampling
-    # MenuTiles (IClickableMenu.cs:955-1010).
-    check cmds.countIt(rhiCmdSlot(it.kind) == MenuChromeSlot) == 17
-    # Without the atlas the hover falls back to one flat blend.
-    var plain = view
-    plain.menuTiles = MenuBoxAtlas()
-    var plainBuffer = newSceneBuffer()
-    let plainCount = int(drawShopPage(addr plainBuffer[0], 0,
-                                      cint(plainBuffer.len), plain))
-    let plainCmds = recordScene(plainBuffer, plainCount)
-    check plainCmds.countIt(rhiCmdSlot(it.kind) == MenuChromeSlot) == 0
-    check plainCount == count - 16
