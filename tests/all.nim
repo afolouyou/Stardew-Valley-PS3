@@ -4840,8 +4840,8 @@ suite "vanilla menu layout":
     check uiSpan(0, 56) == 84
     check uiPx(100) + uiSpan(100, 164) == uiPx(164)  # shared edge, no seam
     check uiZoom(4) == 6                       # atlas zoom snaps to an integer
-    check uiSpriteSize(12, 16, 48, 64) == (w: 72, h: 96)
-    check uiSpriteSize(1, 264, 1280, 1260) == (w: 1920, h: 1890)  # strip
+    check uiSpriteSize(48, 64) == (w: 72, h: 96)
+    check uiSpriteSize(1280, 1260) == (w: 1920, h: 1890)
 
     # The host policy keys on the video HEIGHT only: 720 lines stay at 100%,
     # 1080 lines go to 150% (1920x1080, 1440x1080 and 960x1080 alike).

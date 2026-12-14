@@ -81,13 +81,11 @@ proc uiZoom*(zoom: int): int =
   ## an integer (4x -> 6x, 3x -> 5x at 150%), never below 1x.
   max(1, uiPx(zoom))
 
-proc uiSpriteSize*(srcW, srcH, dstW, dstH: int): tuple[w, h: int] =
-  ## Destination size of an atlas sprite. When the 720p rect is an exact
-  ## integer zoom of the source (dstW mod srcW == 0 and dstH mod srcH == 0),
-  ## the zoom is snapped with uiZoom so texels stay uniform; otherwise the
-  ## sprite is a stretched strip and the edges are rounded with uiSpan.
-  if srcW > 0 and srcH > 0 and dstW mod srcW == 0 and dstH mod srcH == 0:
-    let zoom = uiZoom(dstW div srcW)
-    (w: srcW * zoom, h: srcH * zoom)
-  else:
-    (w: uiSpan(0, dstW), h: uiSpan(0, dstH))
+proc uiSpriteSize*(dstW, dstH: int): tuple[w, h: int] =
+  ## Destination size of an atlas sprite at the current UI scale, rounded by
+  ## EDGE (uiSpan) so the painted proportion matches the 720p composition.
+  ## An integer-zoom snap is deliberately NOT the default here: at 150% a
+  ## 3x cell becomes 4.5x, and snapping it to 5x enlarged the title sign past
+  ## the screen edge. Callers that need uniform texels (small icon cells whose
+  ## scaled zoom is integral) call uiZoom explicitly.
+  (w: uiSpan(0, dstW), h: uiSpan(0, dstH))
