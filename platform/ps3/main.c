@@ -21,7 +21,9 @@
 #include <sys/process.h>
 
 #include "rhi.h"
+#ifndef SDV_NO_AUDIO
 #include "audio.h"
+#endif
 
 #define MAX_BUFFERS 2
 /* Owned by bones_rhi (bindings/rhi.h, RHI_MAX_COMMANDS), already included
@@ -417,6 +419,11 @@ int main(void)
      audio backend. The miniaudio cellAudio path can stall the main thread on
      real hardware (freezing the XMB button too) while RPCS3 never does. */
   static int audio_enabled = 1;
+#ifdef SDV_NO_AUDIO
+  /* Built without bones_audio/miniaudio): stay silent, no device to open. */
+  audio_enabled = 0;
+  sdv_log("audio not built (SDV_NO_AUDIO); continuing silent");
+#else
   {
     FILE *noaudio = fopen("/dev_hdd0/tmp/sdv-noaudio", "rb");
     if (noaudio != NULL) {
@@ -432,6 +439,7 @@ int main(void)
       sdv_music_refresh();
     }
   }
+#endif
 
   if (!rhi_set_presentation_hz(presentation_hz))
     fprintf(stderr, "sdv: presentation rate rejected\n");
@@ -466,6 +474,7 @@ int main(void)
       int volume_changed = 0;
 
       if (volume_chord) {
+#ifndef SDV_NO_AUDIO
         if (input.up_pressed) {
           ba_set_master_volume(
             ba_get_master_volume() + 0.05f);
@@ -505,6 +514,9 @@ int main(void)
                   (int)(ba_get_music_volume() * 100.0f + 0.5f),
                   (int)(ba_get_sfx_volume() * 100.0f + 0.5f));
         }
+#else
+        (void)volume_changed;
+#endif
 
         /* The modifier freezes gameplay and consumes its buttons. */
         pending_use = pending_prev = pending_next = 0;
@@ -577,8 +589,10 @@ int main(void)
       steps++;
     }
 
+#ifndef SDV_NO_AUDIO
     if (audio_enabled)
       ba_update();
+#endif
 
     if (!rhi_begin_frame()) {
       /* The RSX rewind could not drain the previous lap: drawing into the same
@@ -652,7 +666,9 @@ int main(void)
     }
   }
 
+#ifndef SDV_NO_AUDIO
   ba_shutdown();
+#endif
   sdv_shutdown();
   ioPadEnd();
   sysUtilUnregisterCallback(SYSUTIL_EVENT_SLOT0);

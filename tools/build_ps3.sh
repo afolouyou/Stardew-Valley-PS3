@@ -79,11 +79,29 @@ if [[ -z "${MINIAUDIO_DIR:-}" ]]; then
     fi
   done
 fi
-if [[ -z "${MINIAUDIO_DIR:-}" ]]; then
-  echo "build_ps3: miniaudio not found; export MINIAUDIO_DIR. Tried:" >&2
+# Audio is optional: without the bones_audio/miniaudio checkouts this still
+# builds, with -DSDV_NO_AUDIO on the C side and -d:sdvNoAudio on the Nim side
+# (platform/audio.nim stubs out). The gate below reports exactly what is
+# missing instead of failing the whole build.
+AUDIO_ENABLED=1
+if [[ -z "$BONES_AUDIO_ROOT" || ! -f "$BONES_AUDIO_ROOT/bindings/audio.h" ]]; then
+  echo "build_ps3: warning: bones_audio not found (BONES_AUDIO_ROOT); audio disabled. Tried:" >&2
+  echo "  $ROOT/../bones_audio" >&2
+  echo "  $ROOT/../../sources/bones_audio" >&2
+  AUDIO_ENABLED=0
+fi
+if [[ ! -f "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" ]]; then
+  echo "build_ps3: warning: miniaudio-ps3 not found at $MINIAUDIO_PS3_ROOT; audio disabled" >&2
+  AUDIO_ENABLED=0
+fi
+if [[ -z "${MINIAUDIO_DIR:-}" || ! -f "$MINIAUDIO_DIR/miniaudio.h" ]]; then
+  echo "build_ps3: warning: miniaudio not found (MINIAUDIO_DIR); audio disabled. Tried:" >&2
   echo "  $ROOT/../sources/miniaudio" >&2
   echo "  $ROOT/../../sources/miniaudio" >&2
-  exit 1
+  AUDIO_ENABLED=0
+fi
+if [[ "$AUDIO_ENABLED" == 0 ]]; then
+  echo "build_ps3: building a silent game (-DSDV_NO_AUDIO, -d:sdvNoAudio)" >&2
 fi
 NIM=${NIM:-nim}
 NIM_LIB=${NIM_LIB:-/usr/lib/nim/lib}
@@ -132,21 +150,6 @@ if [[ -z "$BONES_RHI_ROOT" || ! -f "$BONES_RHI_ROOT/bindings/rhi.h" ]]; then
   echo "  $ROOT/../../sources/bones_rhi" >&2
   exit 1
 fi
-if [[ -z "$BONES_AUDIO_ROOT" || ! -f "$BONES_AUDIO_ROOT/bindings/audio.h" ]]; then
-  echo "build_ps3: bones_audio not found; set BONES_AUDIO_ROOT. Tried:" >&2
-  echo "  $ROOT/../bones_audio" >&2
-  echo "  $ROOT/../../sources/bones_audio" >&2
-  exit 1
-fi
-if [[ ! -f "$MINIAUDIO_PS3_ROOT/include/ma_ps3_cellaudio.h" ]]; then
-  echo "build_ps3: miniaudio-ps3 not found at $MINIAUDIO_PS3_ROOT" >&2
-  exit 1
-fi
-if [[ ! -f "$MINIAUDIO_DIR/miniaudio.h" ]]; then
-  echo "build_ps3: miniaudio not found at $MINIAUDIO_DIR" >&2
-  exit 1
-fi
-
 CC="$PS3DEV/ppu/bin/powerpc64-ps3-elf-gcc"
 STRIP="$PS3DEV/ppu/bin/powerpc64-ps3-elf-strip"
 for tool in "$CC" "$STRIP" "$PS3DEV/bin/sprxlinker" "$PS3DEV/bin/fself"; do
@@ -182,9 +185,14 @@ NIM_FLAGS=(
   --os:linux --cpu:"$NIM_CPU" --mm:arc -d:useMalloc --noMain:on
   --compileOnly:on --checks:off --hints:off --path:"$ROOT/src"
   --path:"$BONES_RHI_ROOT/src"
-  --path:"$BONES_AUDIO_ROOT/src"
   --nimcache:"$NIMCACHE"
 )
+if [[ "$AUDIO_ENABLED" == 1 ]]; then
+  NIM_FLAGS+=(--path:"$BONES_AUDIO_ROOT/src")
+else
+  # platform/audio.nim stubs out under this define (no bones_audio import).
+  NIM_FLAGS+=(-d:sdvNoAudio)
+fi
 if [[ "$DEBUG" == 1 ]]; then
   NIM_FLAGS+=(-d:sdvDebug)
 fi
@@ -198,8 +206,12 @@ CFLAGS=(
   -I"$ROOT/src"
   -I"$BONES_RHI_ROOT/bindings"
   -I"$BONES_RHI_ROOT/src/rsx"
-  -I"$BONES_AUDIO_ROOT/bindings"
 )
+if [[ "$AUDIO_ENABLED" == 1 ]]; then
+  CFLAGS+=(-I"$BONES_AUDIO_ROOT/bindings")
+else
+  CFLAGS+=(-DSDV_NO_AUDIO)
+fi
 if [[ "$DEBUG" == 1 ]]; then
   CFLAGS+=(-DSDV_DEBUG)
 fi
@@ -216,6 +228,7 @@ done
 "$CC" "${CFLAGS[@]}" -c "$BONES_RHI_ROOT/src/rsx/ui.c" \
   -o "$OBJ/bones_rhi_ui.o"
 
+if [[ "$AUDIO_ENABLED" == 1 ]]; then
 # miniaudio's single implementation TU is large and slow to compile, so keep
 # its objects across rebuilds. Changing any audio source (or miniaudio.h)
 # invalidates the cache, and so does a toolchain/flag change: objects built
@@ -273,10 +286,15 @@ if [[ "$AUDIO_NEEDS_BUILD" == 1 ]]; then
 else
   echo "build_ps3: audio backend unchanged"
 fi
+fi
 
 echo "build_ps3: linking"
+LINK_OBJS=("$OBJ"/*.o)
+if [[ "$AUDIO_ENABLED" == 1 ]]; then
+  LINK_OBJS+=("$AUDIO_OBJ"/*.o)
+fi
 "$CC" -mcpu=cell -mhard-float -Wl,--gc-sections -o "$BUILD/sdv.elf" \
-  "$OBJ"/*.o "$AUDIO_OBJ"/*.o -L"$PS3DK/ppu/lib" \
+  "${LINK_OBJS[@]}" -L"$PS3DK/ppu/lib" \
   -laudio -lio -lrt -llv2 -lm -lgcm_sys -lrsx -lsysutil -lpthread
 
 echo "build_ps3: packaging"
