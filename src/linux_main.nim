@@ -18,11 +18,11 @@ import std/[algorithm, options, os, sets, strutils, tables]
 import bones_rhi
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[font, hud_view, menu_draw, menu_layout, menu_view, scene, texture, title_view]
+import stardew_ps3/render/[fishing_view, font, hud_view, menu_draw, menu_layout, menu_view, scene, texture, title_view]
 import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
-import stardew_ps3/sim/[calendar, items, model, shop, types, world]
+import stardew_ps3/sim/[calendar, fishing, items, model, shop, types, world]
 import stardew_ps3/ui/[game_menu, layout, shop_page, shop_session, title, ui_scale]
 import stardew_ps3/render/shop_view
 
@@ -49,12 +49,13 @@ var
   CloudsSlot = 12
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
   stderr.writeLine "  --render-frames/--window need the Vulkan build (buildlinuxvk)"
   stderr.writeLine "  --title starts on the title screen (window mode); New enters the world, Exit quits"
+  stderr.writeLine "  --fishing opens the BobberBar minigame; --fishing-hold N holds Cross for N frames (offscreen PPM evidence)"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -91,14 +92,16 @@ proc padButtonByName(name: string): int =
   else: PadUnknown
 
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
-                        save, assets, ppm, screenshot, shopId: string,
+                        save, assets, ppm, screenshot, shopId, fishId: string,
+                        fishingHold: int,
                         padScript: seq[(int, int, bool)],
                         sizeW, sizeH: int,
                         expect, window, writeSave, spawn, showTitle,
-                        verifyPresent: bool] =
-  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
+                        verifyPresent, fishing: bool] =
+  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "",
+            "", "130", 0,
             @[], DefaultHostWidth, DefaultHostHeight,
-            false, false, false, false, false, false)
+            false, false, false, false, false, false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -194,6 +197,21 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
         usage(); quit 2
       inc i
       result.shopId = paramStr(i)
+    of "--fishing":
+      result.fishing = true
+    of "--fish":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      result.fishId = paramStr(i)
+    of "--fishing-hold":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      try:
+        result.fishingHold = parseInt(paramStr(i))
+      except ValueError:
+        usage(); quit 2
     of "--pad-script":
       ## Test hook: "frame:button:down;..." with SDL gamepad button names.
       ## Injects events into the normal SDL queue, the same path hardware
@@ -563,7 +581,19 @@ when isMainModule:
     farmWorld.state.farmer.positionX = float32(spawn.x)
     farmWorld.state.farmer.positionY = float32(spawn.y)
   var clock = newGameClock()
-  let useRender = args.renderFrames > 0 or args.window
+  var fishingState: FishingState
+  if args.fishing:
+    # Harness entry point: open the BobberBar for the chosen fish so a PPM can
+    # show the real physics state. Fishing skill is not modelled yet (task 9).
+    fishingState = initFishingState(farmWorld.rng)
+    let fish = fishById(args.fishId)
+    if fish.isNone:
+      stderr.writeLine "unknown fish id: " & args.fishId
+      quit 2
+    fishingState.startMinigame(fish.get, 0, hasCaughtFish = true)
+    echo "fishing: ", fish.get.name, " difficulty=", fish.get.difficulty,
+         " behavior=", fish.get.behavior
+  let useRender = args.renderFrames > 0 or args.window or args.fishing
   var view: FarmView
   if useRender:
     view = loadFarmView(assetRoot, farmMap,
@@ -637,6 +667,7 @@ when isMainModule:
   var lastPresent = started
   var shopState: ShopSession
   var keysHeld = 0
+  var fishingHeld = false
   var currentMusic = ""
   when defined(bonesRhiVulkan):
     if args.showTitle and args.window:
@@ -862,8 +893,10 @@ when isMainModule:
           left: (effective and KeyLeft) != 0,
           right: (effective and KeyRight) != 0,
           use: edges.cross and not menuState.open and not shopState.open,
+          useHeld: (keysHeld and KeyCross) != 0,
           running: false)
-      if args.menuAt >= 0 and simStep == args.menuAt and not menuState.open:
+      if not args.fishing and args.menuAt >= 0 and simStep == args.menuAt and
+         not menuState.open:
         menuState.openMenu()
         menuLog(menuState)
       if not menuState.open and not shopState.open and
@@ -873,7 +906,8 @@ when isMainModule:
         farmWorld.setSelectedSlot(
           farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
         playSfx(sfxToolSwap)
-      if args.shopId.len > 0 and simStep == 0 and not shopState.open:
+      if not args.fishing and args.shopId.len > 0 and simStep == 0 and
+         not shopState.open:
         if openShopSession(shopState, args.shopId, farmWorld, content):
           echo "shop: open ", args.shopId, " rows=", shopState.entries.len
           # Same portrait binding as the console host: the merchant sheet
@@ -888,7 +922,17 @@ when isMainModule:
                 stderr.writeLine "shop portrait upload failed"
         else:
           echo "shop: nothing in stock for ", args.shopId
-      if menuState.open:
+      if args.fishing:
+        # BobberBar.update: one fixed 60 Hz step per tick, consuming the HELD
+        # Cross state (window) or the scripted hold (offscreen PPM evidence).
+        let held =
+          if args.window: frameInput.useHeld
+          else: simStep < args.fishingHold
+        if held != fishingHeld:
+          echo "fishing hold: ", held
+          fishingHeld = held
+        fishingState.updateMinigame(held)
+      elif menuState.open:
         # Same rules as ps3_main's GameMenu branch: Cross confirms, Square is
         # the secondary click, Start/Circle go back (closing when the hand is
         # empty), L1/R1 shift the tab.
@@ -952,6 +996,20 @@ when isMainModule:
           break
         emitSceneQuad(addr commands[0], count, quad)
         inc count
+      let fishingView = FishingViewState(
+        screenWidth: hostWidth, screenHeight: hostHeight,
+        cursorsSlot: CursorsSlot,
+        cursorsTexW: view.bank[CursorsSlot].width,
+        cursorsTexH: view.bank[CursorsSlot].height,
+        # The world camera keeps the farmer centred in this host.
+        playerX: hostWidth div 2, playerY: hostHeight div 2,
+        facing: farmWorld.state.farmer.facing,
+        bobberX: hostWidth div 2 + 80, bobberY: hostHeight div 2 + 160,
+        bobberInWater: args.fishing,
+        bar: fishingState.bar)
+      if args.fishing:
+        count = int(drawBobber(addr commands[0], cint(count),
+                               cint(commands.len), fishingView))
       let hudState = HudViewState(
         screenWidth: hostWidth, screenHeight: hostHeight,
         cursorsSlot: CursorsSlot,
@@ -970,6 +1028,9 @@ when isMainModule:
         volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
       count = int(drawHud(addr commands[0], cint(count),
                           cint(commands.len), hudState, hudCache))
+      if args.fishing:
+        count = int(drawFishingBar(addr commands[0], cint(count),
+                                   cint(commands.len), fishingView))
       if shopState.open:
         let modifier = modifierFor((keysHeld and KeyL1) != 0,
                                    (keysHeld and KeyR1) != 0)

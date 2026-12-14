@@ -358,17 +358,23 @@ proc updateWaiting*(state: var FishingState, elapsedMs: int,
   else:
     discard
 
-proc hookFish*(state: var FishingState, fish: FishEntry,
-               fishingLevel: int, trainingRod = false,
-               hasCaughtFish = false): bool =
-  ## Cross inside the nibble window opens the minigame (FishingRod.cs hit ->
-  ## startMinigameEndFunction, :891-940). The held input is NOT an edge and
-  ## is handled by updateMinigame.
-  if state.phase != fpNibble:
-    return false
+proc startMinigame*(state: var FishingState, fish: FishEntry,
+                    fishingLevel: int, trainingRod = false,
+                    hasCaughtFish = false) =
+  ## Opens the BobberBar for a hooked fish (FishingRod.startMinigameEndFunction,
+  ## :891-940). The held input is NOT an edge and is handled by
+  ## updateMinigame; this only seeds the bar from the fish data.
   state.bar = initBobberBar(float64(fish.difficulty), fish.behavior,
                            fishingLevel, hasCaughtFish, trainingRod)
   state.phase = fpMinigame
+
+proc hookFish*(state: var FishingState, fish: FishEntry,
+               fishingLevel: int, trainingRod = false,
+               hasCaughtFish = false): bool =
+  ## Cross inside the nibble window hooks the fish; false outside it.
+  if state.phase != fpNibble:
+    return false
+  startMinigame(state, fish, fishingLevel, trainingRod, hasCaughtFish)
   true
 
 proc updateMinigame*(state: var FishingState, held: bool) =

@@ -1,0 +1,204 @@
+## Fishing presentation: the bobber and line in the world, and the BobberBar
+## minigame panel. Pure command building - no mutable state and no gameplay
+## rules: the caller passes the pure sim state (sim/fishing.nim).
+##
+## Anchors (Stardew Valley 1.6.15 decompilation):
+##   StardewValley.Menus/BobberBar.cs:247-287   panel position and clamping
+##   StardewValley.Menus/BobberBar.cs:667-690   every source rect and offset
+##   StardewValley.Tools/FishingRod.cs:1420-1569  bobber and line in the world
+##
+## The bobber atlas (TileSheets/bobbers) is not extracted yet, so the world
+## bobber is a procedural placeholder and render/slots.nim reserves the slot
+## with a note. The minigame art comes from LooseSprites/Cursors, already bound.
+
+import bones_rhi
+import ../sim/fishing
+import ../ui/[hud, ui_scale]
+import ./[hud_view, scene]
+
+const
+  ## BobberBar source rectangles in LooseSprites/Cursors (BobberBar.cs:667-679).
+  BubbleSrc*: SrcRect = (652, 1685, 52, 157)     # :667
+  TrackSrc*: SrcRect = (644, 1999, 38, 150)      # :668
+  BarTopSrc*: SrcRect = (682, 2078, 9, 2)        # :669
+  BarMidSrc*: SrcRect = (682, 2081, 9, 1)        # :670
+  BarBottomSrc*: SrcRect = (682, 2085, 9, 2)     # :671
+  ReelSrc*: SrcRect = (257, 1990, 5, 10)         ## :672
+  FishSrc*: SrcRect = (614, 1840, 20, 20)        ## :679
+
+  ## The minigame sprites draw at 4x, the fish at 2x (BobberBar.cs:669-679).
+  MiniZoom* = 4
+  FishZoom* = 2
+
+  ## Panel box the clamp keeps on screen (BobberBar.cs:277-287).
+  PanelWidth* = 96
+  PanelHeight* = 636
+
+type
+  FishingViewState* = object
+    ## Everything the fishing draw reads. Positions are 720p UI reference
+    ## pixels; the view maps them through ui_scale.
+    screenWidth*, screenHeight*: int
+    cursorsSlot*: int
+    cursorsTexW*, cursorsTexH*: int
+    ## The player's SCREEN-space position (world position minus viewport),
+    ## which is what BobberBar.Reposition uses (BobberBar.cs:251-275).
+    playerX*, playerY*: int
+    facing*: int            ## 0 up, 1 right, 2 down, 3 left
+    ## Bobber in screen space, drawn only while it is in the water.
+    bobberX*, bobberY*: int
+    bobberInWater*: bool
+    bar*: BobberBar
+
+proc barPanelOrigin*(state: FishingViewState): tuple[x, y: int] =
+  ## BobberBar.Reposition (BobberBar.cs:247-287) in 720p reference pixels.
+  ## Facing right puts the panel to the player's left too; facing left moves
+  ## it 192 px right of the player and flips the bubble.
+  var x: int
+  var y: int
+  if state.facing == 3:
+    x = state.playerX + 128          # :258-260
+  else:
+    x = state.playerX - 64 - 132     # :253, :263, :269
+  y = state.playerY - 274 - 64       # :276 (viewport + 64)
+  if x + PanelWidth > state.screenWidth:   # :277-281
+    x = state.screenWidth - PanelWidth
+  elif x < 0:
+    x = 0
+  if y < 0:                          # :282-287
+    y = 0
+  elif y + PanelHeight > state.screenHeight:
+    y = state.screenHeight - PanelHeight
+  (x: x, y: y)
+
+proc redToGreenLerp*(power: float64): uint32 =
+  ## Utility.getRedToGreenLerpColor (Utility.cs:5113-5116), used by the
+  ## progress bar. Truncation matches the C# (int) casts.
+  let r = if power <= 0.5: 255.0 else: (1.0 - power) * 2.0 * 255.0
+  let g = min(255.0, power * 2.0 * 255.0)
+  0xFF000000'u32 or (uint32(r) shl 16) or (uint32(g) shl 8)
+
+proc fill(commands: ptr RhiCmd, index, maxCommands: cint,
+          x, y, w, h: int, argb: uint32): cint =
+  ## bones_rhi.uiFill with plain ints (its ABI is int32).
+  cint(uiFill(commands, int(index), int(maxCommands),
+              cint(x), cint(y), cint(w), cint(h), argb))
+
+proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                slot, texW, texH: int, dstX, dstY, dstW, dstH: int,
+                src: SrcRect, color: uint32, alpha: uint8,
+                flipX = false) =
+  ## One atlas cell through the shared scene emitter (texel-centre UVs).
+  if index >= maxCommands:
+    return
+  emitSceneQuad(commands, int(index), SceneQuad(
+    kind: quadSprite, slot: slot,
+    dstX: dstX, dstY: dstY, dstW: dstW, dstH: dstH,
+    srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
+    texW: texW, texH: texH, color: color, alpha: alpha, flipX: flipX))
+  inc index
+
+proc emitScaledSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                      slot, texW, texH, x, y, srcW, srcH, zoom: int,
+                      src: SrcRect, color: uint32, alpha: uint8,
+                      flipX = false) =
+  ## A whole atlas cell at an integer zoom: position and size go through
+  ## ui_scale so the cell lands on whole screen pixels (ui_scale.uiZoom).
+  let z = uiZoom(zoom)
+  emitSprite(commands, index, maxCommands, slot, texW, texH,
+             uiPx(x), uiPx(y), srcW * z, srcH * z, src, color, alpha, flipX)
+
+proc drawBobber*(commands: ptr RhiCmd, count, maxCommands: cint,
+                 state: FishingViewState): cint =
+  ## World bobber and fishing line (FishingRod.cs:1420-1569). Until
+  ## tools/assetdump emits TileSheets/bobbers, the bobber is a two-tone
+  ## placeholder (no invented texture) and the line is drawn as two 1 px
+  ## axis segments because the renderer has no rotated quads.
+  result = count
+  if not state.bobberInWater:
+    return
+  let tipX = uiPx(state.playerX)
+  let tipY = uiPx(state.playerY - 20)
+  let bobX = uiPx(state.bobberX)
+  let bobY = uiPx(state.bobberY)
+  let line = 0x40FFFFFF'u32           # thin white line, low alpha
+  let midY = (tipY + bobY) div 2
+  result = fill(commands, result, maxCommands,
+                       tipX, min(tipY, midY), max(1, uiPx(1)),
+                       abs(midY - tipY), line)
+  result = fill(commands, result, maxCommands,
+                       min(tipX, bobX), midY, abs(bobX - tipX),
+                       max(1, uiPx(1)), line)
+  result = fill(commands, result, maxCommands,
+                       bobX, min(midY, bobY), max(1, uiPx(1)),
+                       abs(bobY - midY), line)
+  # Placeholder bobber: red cap over a white body, 8x16 at 720p.
+  result = fill(commands, result, maxCommands,
+                       bobX - uiPx(4), bobY - uiPx(12), uiPx(8), uiPx(8),
+                       0xFFD02020'u32)
+  result = fill(commands, result, maxCommands,
+                       bobX - uiPx(4), bobY - uiPx(4), uiPx(8), uiPx(8),
+                       0xFFF0F0F0'u32)
+
+proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
+                     state: FishingViewState): cint =
+  ## BobberBar.draw (BobberBar.cs:664-690), MVP subset: bubble, track, the
+  ## player's green bar, the progress column, the reel and the fish. Treasure,
+  ## sparkle and sonar are later tasks.
+  result = count
+  if state.cursorsTexW <= 0 or state.cursorsTexH <= 0:
+    return
+  let (px, py) = barPanelOrigin(state)
+  let flip = state.facing == 3         # flipBubble, BobberBar.cs:258-260
+  let slot = state.cursorsSlot
+  let texW = state.cursorsTexW
+  let texH = state.cursorsTexH
+
+  # Bubble behind the player's head (:667). Origin (26,78.5)*4 puts its
+  # top-left at x-(flip?44:20), y-16.
+  emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
+                   px - (if flip: 44 else: 20), py - 16,
+                   BubbleSrc.w, BubbleSrc.h, MiniZoom, BubbleSrc,
+                   0xFFFFFF'u32, 153)   # Color.White * 0.6
+  # Vertical track (:668), origin (18.5,74)*4 -> top-left (x-4, y).
+  emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
+                   px - 4, py, TrackSrc.w, TrackSrc.h, MiniZoom, TrackSrc,
+                   0xFFFFFF'u32, 255)
+
+  # The green bar: two 2 px caps and a stretched 1 px middle (:669-671).
+  let barX = px + 64
+  let barY = py + 12 + int(state.bar.barPos)
+  let barH = int(state.bar.barHeight)
+  let barTint = if state.bar.inBar: 0xFFFFFF'u32 else: 0x80FFFFFF'u32
+  # The pulsing alpha of an out-of-bar bar (:669) is time-based and cosmetic;
+  # this view is deterministic, so it stays at a fixed dim tint.
+  let z = uiZoom(MiniZoom)
+  let barAlpha: uint8 = 255
+  emitSprite(commands, result, maxCommands, slot, texW, texH,
+             uiPx(barX), uiPx(barY), BarTopSrc.w * z, BarTopSrc.h * z,
+             BarTopSrc, barTint, barAlpha)
+  emitSprite(commands, result, maxCommands, slot, texW, texH,
+             uiPx(barX), uiPx(barY + 8), BarMidSrc.w * z,
+             uiSpan(0, barH - 16), BarMidSrc, barTint, barAlpha)
+  emitSprite(commands, result, maxCommands, slot, texW, texH,
+             uiPx(barX), uiPx(barY + barH - 8), BarBottomSrc.w * z,
+             BarBottomSrc.h * z, BarBottomSrc, barTint, barAlpha)
+
+  # Progress column: a solid rect tinted red-to-green (:672).
+  let progressH = int(580.0 * state.bar.progress)
+  if progressH > 0:
+    result = fill(commands, result, maxCommands,
+                         uiPx(px + 124),
+                         uiPx(py + 4 + int(580.0 * (1.0 - state.bar.progress))),
+                         uiSpan(0, 16), uiSpan(0, progressH),
+                         redToGreenLerp(state.bar.progress))
+
+  # Reel (:673): origin (2,10)*4 -> top-left (x+10, y+474).
+  emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
+                   px + 10, py + 474, ReelSrc.w, ReelSrc.h, MiniZoom, ReelSrc,
+                   0xFFFFFF'u32, 255)
+  # Fish (:679): origin (10,10)*2 -> top-left (x+62, y+16+bobberPosition).
+  emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
+                   px + 62, py + 16 + int(state.bar.fishPos),
+                   FishSrc.w, FishSrc.h, FishZoom, FishSrc,
+                   0xFFFFFF'u32, 255)

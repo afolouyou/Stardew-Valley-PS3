@@ -3,7 +3,7 @@ import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
-import stardew_ps3/render/[scene, uv]
+import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
@@ -294,6 +294,44 @@ suite "fishing":
     check bar.fishPos == 508.0          # :238
     check bar.fishTarget == 548.0 * (100.0 - 70.0) / 100.0  # :239
     discard rng
+
+  test "the minigame consumes the held field, not the press edge":
+    var state = initFishingState(createDailyRandom(17, 1, 0, 1))
+    state.startMinigame(fishById("142").get, 0)
+    # Held-only input: no `use` edge, just the state a pad produces while
+    # Cross stays down (BobberBar.cs:423 reads IsButtonDown).
+    let input = PlayerInput(useHeld: true)
+    check not input.use
+    for _ in 0 ..< 3:
+      state.updateMinigame(input.useHeld)
+    check state.bar.barSpeed < 0        # holding keeps pushing the bar up
+    check state.phase == fpMinigame
+
+  test "the fishing view maps the panel and the progress colour":
+    let base = FishingViewState(screenWidth: 1280, screenHeight: 720,
+                                playerX: 640, playerY: 400, facing: 2)
+    # BobberBar.Reposition (:251-287): x = playerX - 196, y = playerY - 338.
+    check barPanelOrigin(base) == (x: 640 - 196, y: 400 - 338)
+    var left = base
+    left.facing = 3
+    check barPanelOrigin(left).x == 640 + 128       # :258-260
+    var rightEdge = base
+    rightEdge.facing = 3            # x = playerX + 128, so it can overflow
+    rightEdge.playerX = 1270
+    check barPanelOrigin(rightEdge).x == 1280 - 96  # :277-281
+    var offLeft = base
+    offLeft.playerX = 100
+    check barPanelOrigin(offLeft).x == 0            # :279-281
+    var top = base
+    top.playerY = 100
+    check barPanelOrigin(top).y == 0                # :282-284
+    var bottom = base
+    bottom.playerY = 700
+    check barPanelOrigin(bottom).y == 720 - 636     # :285-287
+    # Utility.getRedToGreenLerpColor (Utility.cs:5113-5116).
+    check redToGreenLerp(0.0) == 0xFFFF0000'u32
+    check redToGreenLerp(0.5) == 0xFFFFFF00'u32
+    check redToGreenLerp(1.0) == 0xFF00FF00'u32
 
   test "the inline MVP fish table carries the Data/Fish columns":
     let carp = fishById("142").get

@@ -54,3 +54,9 @@ const
                         ## while the shop owns the screen and clear it when the
                         ## shop closes, so the title never inherits stale art.
   IntroSlot* = 14      ## Minigames/TitleButtons (splash).
+  BobbersSlot* = 13    ## TileSheets/bobbers (39 styles, 16x32) - RESERVED for
+                        ## the fishing view once tools/assetdump emits it
+                        ## (requested from Arq C). Unused today: the bobber is
+                        ## a procedural placeholder. Shares 13 with TitleSlot
+                        ## and ShopPortraitSlot because the title, the shop and
+                        ## the fishing minigame never draw together.

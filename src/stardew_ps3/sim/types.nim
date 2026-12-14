@@ -60,6 +60,10 @@ type
     down*: bool
     left*: bool
     use*: bool              ## Edge-triggered by the caller, not held state.
+    useHeld*: bool          ## Held state of the same button. The fishing
+                            ## minigame reads the HELD pad state, not the
+                            ## press edge (BobberBar.cs:423 reads oldPad.X/A),
+                            ## so hosts fill this alongside `use`.
     running*: bool          ## Run button held; selects speed 5 over walk 2
                             ## (Farmer.cs:2694-2710). Default false keeps every
                             ## existing call site compiling unchanged.
