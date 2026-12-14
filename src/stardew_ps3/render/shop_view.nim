@@ -1,0 +1,75 @@
+## Shop page view shared by the Linux and PS3 entries.
+##
+## Turns a ui/shop_session into the flat ShopPageView that
+## render/menu_draw.drawShopPage consumes. Keeping it here (instead of one copy
+## per host) is what stops the two shop screens from drifting apart.
+
+import std/options
+
+import ../ui/[layout, shop_page, shop_session]
+import ../sim/[items, shop, world]
+import ./[menu_draw, menu_layout, scene, texture]
+
+const
+  ShopIconCell = 16
+  ShopIconColumns = 24
+
+proc itemIcon*(bank: TextureBank, item: ItemStack): MenuIcon =
+  ## 16x16 cell of the objects sheet, same indexing as drawHotbar.
+  let sheet = bank[ObjectsSlot]
+  if item.spriteIndex < 0 or sheet.width <= 0 or sheet.height <= 0:
+    return MenuIcon()
+  MenuIcon(slot: ObjectsSlot,
+           srcX: (item.spriteIndex mod ShopIconColumns) * ShopIconCell,
+           srcY: (item.spriteIndex div ShopIconColumns) * ShopIconCell,
+           srcW: ShopIconCell, srcH: ShopIconCell,
+           texW: sheet.width, texH: sheet.height, alpha: 255)
+
+proc modifierLabel*(modifier: ShopModifier): string =
+  case modifier
+  of smOne: "x1"
+  of smFive: "Q x5"
+  of smTwentyFive: "E x25"
+  of smAll: "Q+E x999"
+
+proc shopPageView*(session: ShopSession, world: FarmWorld,
+                   bank: TextureBank, modifier: ShopModifier,
+                   screenWidth = 1280, screenHeight = 720): ShopPageView =
+  let page = session.page
+  result = ShopPageView(
+    layout: shopLayout(screenWidth, screenHeight),
+    focusInventory: page.focus == sfInventory,
+    focusedRow: (if page.focus == sfStock: page.stockCursor - page.stockScroll
+                 else: -1),
+    focusedSlot: (if page.focus == sfInventory: page.inventoryCursor else: -1),
+    moneyText: $world.state.farmer.money,
+    currencyText: "g",
+    hintText: "Q/E " & modifierLabel(modifier),
+    hasPrev: page.stockScroll > 0,
+    hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
+    empty: session.entries.len == 0)
+  for i in 0 ..< ShopVisibleRows:
+    let index = page.stockScroll + i
+    if index >= session.entries.len:
+      break
+    let entry = session.entries[index]
+    result.rows.add ShopRowView(
+      name: entry.item.name,
+      priceText: $entry.price & "g",
+      stockText: (if entry.stock == HighValueStock: "" else: "x" & $entry.stock),
+      icon: some(itemIcon(bank, entry.item)),
+      isRecipe: entry.isRecipe,
+      iconScale: (if entry.isRecipe: 0.75'f32 else: 1.0'f32),
+      scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
+  for i in 0 ..< min(world.state.farmer.inventory.slots.len,
+                    layout.InventoryColumns * layout.InventoryRows):
+    let slot = world.state.farmer.inventory.slots[i]
+    if slot.isSome:
+      result.slots.add ShopSlotView(icon: some(itemIcon(bank, slot.get)),
+                                    count: slot.get.stack)
+    else:
+      result.slots.add ShopSlotView()
+  if page.focus == sfStock and page.stockCursor >= 0 and
+     page.stockCursor < session.entries.len:
+    let entry = session.entries[page.stockCursor]
+    result.tooltip = some(entry.item.name & "   " & $entry.price & "g")

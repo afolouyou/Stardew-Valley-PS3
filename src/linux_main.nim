@@ -23,19 +23,30 @@ import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, items, model, shop, types, world]
-import stardew_ps3/ui/[game_menu, layout, shop_page, title]
+import stardew_ps3/ui/[game_menu, layout, shop_page, shop_session, title]
+import stardew_ps3/render/shop_view
 
 const
   DefaultFrames = 600
-  HostWidth = 1280
-  HostHeight = 720
+  DefaulthostWidth = 1280
+  DefaulthostHeight = 720
+  ## --size must be a multiple of 16 and fit the backend's BVK_MAX_DIM.
+  ## bones_rhi refuses to init when the device maxImageDimension2D is below
+  ## 4096, so 4096 is also the device ceiling here.
+  HostSizeAlign = 16
+  HostMaxDimension = 4096
+var
+  ## Effective render target, window and UI layout size. Headless runs keep
+  ## 1280x720 for determinism; --window applies --size and follows resizes.
+  hostWidth = DefaulthostWidth
+  hostHeight = DefaulthostHeight
   ## Same texture slots as the console host: the world owns 0..11, the title
   ## takes 12/13 and the splash 14.
   TitleSlot = 13
   CloudsSlot = 12
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -79,9 +90,11 @@ proc padButtonByName(name: string): int =
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
                         save, assets, ppm, screenshot, shopId: string,
                         padScript: seq[(int, int, bool)],
+                        sizeW, sizeH: int,
                         expect, window, writeSave, spawn, showTitle: bool] =
   result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
-            @[], false, false, false, false, false)
+            @[], DefaultHostWidth, DefaultHostHeight,
+            false, false, false, false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -143,6 +156,31 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       result.spawn = true
     of "--title":
       result.showTitle = true
+    of "--size":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      let parts = paramStr(i).toLowerAscii.split('x')
+      var parsedW, parsedH: int
+      try:
+        if parts.len != 2:
+          raise newException(ValueError, "not WxH")
+        parsedW = parseInt(parts[0])
+        parsedH = parseInt(parts[1])
+      except ValueError:
+        stderr.writeLine "invalid --size (expected WxH, e.g. 1920x1080)"
+        usage(); quit 2
+      if parsedW <= 0 or parsedH <= 0 or
+         parsedW mod HostSizeAlign != 0 or parsedH mod HostSizeAlign != 0:
+        stderr.writeLine "--size must be a positive multiple of " &
+          $HostSizeAlign & " on both axes"
+        quit 2
+      if parsedW > HostMaxDimension or parsedH > HostMaxDimension:
+        stderr.writeLine "--size exceeds the renderer limit (" &
+          $HostMaxDimension & "x" & $HostMaxDimension & ")"
+        quit 2
+      result.sizeW = parsedW
+      result.sizeH = parsedH
     of "--shop":
       if i + 1 > paramCount():
         usage(); quit 2
@@ -275,160 +313,6 @@ proc keyEdges(keys, previous: int): KeyEdges =
 # driven through the extracted pure page (ui/shop_page) and drawn by
 # render/menu_draw, so the two hosts agree on navigation, purchase and sale.
 
-type
-  ShopSession = object
-    open: bool
-    shopId: string
-    entries: seq[StockEntry]
-    page: ShopPageState
-
-const
-  ShopIconCell = 16
-  ShopIconColumns = 24
-
-proc itemIcon(bank: TextureBank, item: ItemStack): MenuIcon =
-  ## 16x16 cell of the objects sheet, same indexing as drawHotbar.
-  let sheet = bank[ObjectsSlot]
-  if item.spriteIndex < 0 or sheet.width <= 0 or sheet.height <= 0:
-    return MenuIcon()
-  MenuIcon(slot: ObjectsSlot,
-           srcX: (item.spriteIndex mod ShopIconColumns) * ShopIconCell,
-           srcY: (item.spriteIndex div ShopIconColumns) * ShopIconCell,
-           srcW: ShopIconCell, srcH: ShopIconCell,
-           texW: sheet.width, texH: sheet.height, alpha: 255)
-
-proc modifierLabel(modifier: ShopModifier): string =
-  case modifier
-  of smOne: "x1"
-  of smFive: "Q x5"
-  of smTwentyFive: "E x25"
-  of smAll: "Q+E x999"
-
-proc openShopSession(session: var ShopSession, shopId: string,
-                     world: FarmWorld, content: ContentData): bool =
-  ## Mirrors ps3_main.openShopMenu: resolve stock for the date and knowledge,
-  ## then start the menu at the top of the list.
-  if shopId.len == 0 or not content.shops.hasKey(shopId):
-    return false
-  var env = defaultConditionEnv(world.state.date)
-  for recipe in world.state.farmer.knownRecipes:
-    env.knownRecipes[recipe] = true
-  session.entries = resolveShopStock(shopId, content, env)
-  if session.entries.len == 0:
-    return false
-  session.open = true
-  session.shopId = shopId
-  session.page = ShopPageState()
-  true
-
-proc shopContext(session: ShopSession, world: FarmWorld,
-                 modifier: ShopModifier): ShopContext =
-  let inventory = world.state.farmer.inventory
-  result = ShopContext(stockLen: session.entries.len,
-                       inventorySlots: inventory.slots.len,
-                       money: world.state.farmer.money,
-                       modifier: modifier)
-  if session.page.stockCursor >= 0 and
-     session.page.stockCursor < session.entries.len:
-    let entry = session.entries[session.page.stockCursor]
-    result.focusedEntry = some(entry)
-    result.buySpace = inventorySpaceFor(inventory, entry.item)
-  if session.page.inventoryCursor >= 0 and
-     session.page.inventoryCursor < inventory.slots.len:
-    let slot = inventory.slots[session.page.inventoryCursor]
-    if slot.isSome:
-      result.focusedStack = slot.get.stack
-
-proc tickShopSession(session: var ShopSession, world: FarmWorld,
-                     edges: KeyEdges): string =
-  ## One shop tick: the pure page turns edges into an intent, the host applies
-  ## it through sim/shop exactly like ps3_main.buySelected/sellSelectedSlot.
-  let modifier = modifierFor(edges.l1, edges.r1)
-  let intent = tickShopPage(
-    session.page,
-    ShopPageInput(up: edges.up, down: edges.down, left: edges.left,
-                  right: edges.right, confirm: edges.cross,
-                  secondary: edges.square,
-                  back: edges.circle or edges.start),
-    session.shopContext(world, modifier))
-  case intent.kind
-  of siBuy:
-    if intent.slot >= 0 and intent.slot < session.entries.len:
-      let outcome = purchase(world.state, session.entries[intent.slot],
-                             intent.units)
-      result = "buy " & $intent.units & "x " &
-        session.entries[intent.slot].item.name & " -> " & $outcome
-    else:
-      result = "buy refused"
-  of siSellAll, siSellOne:
-    var units = 1
-    if intent.kind == siSellAll and intent.slot >= 0 and
-       intent.slot < world.state.farmer.inventory.slots.len:
-      let slot = world.state.farmer.inventory.slots[intent.slot]
-      if slot.isSome:
-        units = slot.get.stack
-    let sold = sellFromSlot(world.state, intent.slot, units)
-    result = "sell " & $sold
-  of siCollectOrDrop:
-    discard collectOrDrop(session.page, world.state.farmer.inventory)
-    result = "collect"
-  of siClose:
-    session.open = false
-    result = "close"
-  of siChanged:
-    result = "move"
-  of siRefused:
-    result = "refused"
-  of siNone:
-    discard
-  let visible = min(ShopVisibleRows,
-                    max(0, session.entries.len - session.page.stockScroll))
-  tickRowAnimation(session.page, visible,
-                   if session.page.focus == sfStock:
-                     session.page.stockCursor - session.page.stockScroll
-                   else: -1)
-
-proc shopPageView(session: ShopSession, world: FarmWorld,
-                  bank: TextureBank, modifier: ShopModifier): ShopPageView =
-  let page = session.page
-  result = ShopPageView(
-    layout: shopLayout(HostWidth, HostHeight),
-    focusInventory: page.focus == sfInventory,
-    focusedRow: (if page.focus == sfStock: page.stockCursor - page.stockScroll
-                 else: -1),
-    focusedSlot: (if page.focus == sfInventory: page.inventoryCursor else: -1),
-    moneyText: $world.state.farmer.money,
-    currencyText: "g",
-    hintText: "Q/E " & modifierLabel(modifier),
-    hasPrev: page.stockScroll > 0,
-    hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
-    empty: session.entries.len == 0)
-  for i in 0 ..< ShopVisibleRows:
-    let index = page.stockScroll + i
-    if index >= session.entries.len:
-      break
-    let entry = session.entries[index]
-    result.rows.add ShopRowView(
-      name: entry.item.name,
-      priceText: $entry.price & "g",
-      stockText: (if entry.stock == HighValueStock: "" else: "x" & $entry.stock),
-      icon: some(itemIcon(bank, entry.item)),
-      isRecipe: entry.isRecipe,
-      iconScale: (if entry.isRecipe: 0.75'f32 else: 1.0'f32),
-      scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
-  for i in 0 ..< min(world.state.farmer.inventory.slots.len,
-                    layout.InventoryColumns * layout.InventoryRows):
-    let slot = world.state.farmer.inventory.slots[i]
-    if slot.isSome:
-      result.slots.add ShopSlotView(icon: some(itemIcon(bank, slot.get)),
-                                    count: slot.get.stack)
-    else:
-      result.slots.add ShopSlotView()
-  if page.focus == sfStock and page.stockCursor >= 0 and
-     page.stockCursor < session.entries.len:
-    let entry = session.entries[page.stockCursor]
-    result.tooltip = some(entry.item.name & "   " & $entry.price & "g")
-
 proc menuLog(menu: GameMenuState) =
   ## One line per menu-state change so a keyboard gate can be checked from the
   ## captured output instead of only from a screenshot.
@@ -505,12 +389,12 @@ when isMainModule:
   if args.window:
     when defined(bonesRhiVulkan):
       when defined(sdvSdlHost):
-        if sdvSdlOpen(cint(HostWidth), cint(HostHeight),
+        if sdvSdlOpen(cint(hostWidth), cint(hostHeight),
                       "Stardew Valley PS3 (Linux SDL3 Vulkan)") == 0:
           echo "window: SKIP (SDL3 could not open a window)"
           quit 0
       else:
-        display = sdvX11Open(cint(HostWidth), cint(HostHeight),
+        display = sdvX11Open(cint(hostWidth), cint(hostHeight),
                              "Stardew Valley PS3 (Linux Vulkan)", addr windowId)
         if display.isNil:
           echo "window: SKIP (no X11 display)"
@@ -524,7 +408,7 @@ when isMainModule:
   when defined(bonesRhiVulkan):
     arenaSize = 16 * 1024 * 1024
     arena = allocShared0(arenaSize)
-  if not rhiInit(HostWidth, HostHeight, arena, arenaSize):
+  if not rhiInit(hostWidth, hostHeight, arena, arenaSize):
     stderr.writeLine "bones_rhi backend failed to init (last error " &
       $ord(rhiLastError()) & ")"
     quit 1
@@ -580,7 +464,7 @@ when isMainModule:
           discard rhiSetTextureSlot(slot, texture.width, texture.height,
                                     addr texture.rgba[0])
         view.bank[slot].rgba = @[]
-    if not rhiAddFramebuffer(0, HostWidth, HostHeight):
+    if not rhiAddFramebuffer(0, hostWidth, hostHeight):
       stderr.writeLine "rhi framebuffer allocation failed"
       rhiShutdown()
       quit 1
@@ -592,12 +476,12 @@ when isMainModule:
         let surface = sdvSdlCreateVkSurface(rhiVkInstance())
         if surface == 0:
           stderr.writeLine "sdl: no Vulkan surface; continuing headless"
-        elif not rhiAttachVkSurface(surface, HostWidth, HostHeight):
+        elif not rhiAttachVkSurface(surface, hostWidth, hostHeight):
           stderr.writeLine "rhiAttachVkSurface failed"
           rhiShutdown()
           quit 1
       else:
-        if not rhiAttachSurface(display, windowId, HostWidth, HostHeight):
+        if not rhiAttachSurface(display, windowId, hostWidth, hostHeight):
           stderr.writeLine "rhiAttachSurface failed"
           rhiShutdown()
           quit 1
@@ -617,7 +501,7 @@ when isMainModule:
   var previousKeys = 0
   let started = platformMonotonicMillis()
   var lastPresent = started
-  var shopSession: ShopSession
+  var shopState: ShopSession
   var keysHeld = 0
   var currentMusic = ""
   when defined(bonesRhiVulkan):
@@ -686,7 +570,7 @@ when isMainModule:
         rhiBindFramebuffer(0)
         rhiClear(0x00101418'u32)
         let titleView = TitleView(
-          screenWidth: HostWidth, screenHeight: HostHeight,
+          screenWidth: hostWidth, screenHeight: hostHeight,
           selected: titleState.cursor,
           titleButtons: TitleAtlas(slot: TitleSlot,
             width: view.bank[TitleSlot].width,
@@ -723,7 +607,7 @@ when isMainModule:
       # holds the last presented title frame (the world loop does the same).
       if args.screenshot.len > 0:
         when defined(bonesRhiVulkan):
-          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+          var pixels = newSeq[uint8](hostWidth * hostHeight * 4)
           var readW, readH: cint
           if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
             ensureParentDir(args.screenshot)
@@ -770,8 +654,8 @@ when isMainModule:
           keysHeld = keys
           pressedMask = pressedMask or keys
           if simStep mod 60 == 0 and
-             (int(sdvSdlWidth()) != HostWidth or
-              int(sdvSdlHeight()) != HostHeight):
+             (int(sdvSdlWidth()) != hostWidth or
+              int(sdvSdlHeight()) != hostHeight):
             # The backend rebuilds the swapchain from the surface's current
             # extent on acquire out-of-date; the host only reports the size.
             echo "window: resized to ", sdvSdlWidth(), "x", sdvSdlHeight()
@@ -827,21 +711,21 @@ when isMainModule:
           down: (effective and KeyDown) != 0,
           left: (effective and KeyLeft) != 0,
           right: (effective and KeyRight) != 0,
-          use: edges.cross and not menuState.open and not shopSession.open,
+          use: edges.cross and not menuState.open and not shopState.open,
           running: false)
       if args.menuAt >= 0 and simStep == args.menuAt and not menuState.open:
         menuState.openMenu()
         menuLog(menuState)
-      if not menuState.open and not shopSession.open and
+      if not menuState.open and not shopState.open and
          (edges.l1 or edges.r1):
         # Q/E (L1/R1) cycle the hotbar like ps3_main's prev/next slot; without
         # this the window harness could only ever use slot 0.
         farmWorld.setSelectedSlot(
           farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
         playSfx(sfxToolSwap)
-      if args.shopId.len > 0 and simStep == 0 and not shopSession.open:
-        if openShopSession(shopSession, args.shopId, farmWorld, content):
-          echo "shop: open ", args.shopId, " rows=", shopSession.entries.len
+      if args.shopId.len > 0 and simStep == 0 and not shopState.open:
+        if openShopSession(shopState, args.shopId, farmWorld, content):
+          echo "shop: open ", args.shopId, " rows=", shopState.entries.len
         else:
           echo "shop: nothing in stock for ", args.shopId
       if menuState.open:
@@ -860,14 +744,20 @@ when isMainModule:
           menuLog(menuState)
         of gmaNone:
           discard
-      elif shopSession.open:
-        let note = tickShopSession(shopSession, farmWorld, edges)
+      elif shopState.open:
+        let note = tickShopSession(
+          shopState, farmWorld,
+          ShopPageInput(up: edges.up, down: edges.down, left: edges.left,
+                        right: edges.right, confirm: edges.cross,
+                        secondary: edges.square,
+                        back: edges.circle or edges.start),
+          modifierFor(edges.l1, edges.r1))
         if note.len > 0:
           echo "shop: ", note, " money=", farmWorld.state.farmer.money,
-               " cursor=", shopSession.page.stockCursor,
-               " stock=", (if shopSession.page.stockCursor >= 0 and
-                              shopSession.page.stockCursor < shopSession.entries.len:
-                             $shopSession.entries[shopSession.page.stockCursor].stock
+               " cursor=", shopState.page.stockCursor,
+               " stock=", (if shopState.page.stockCursor >= 0 and
+                              shopState.page.stockCursor < shopState.entries.len:
+                             $shopState.entries[shopState.page.stockCursor].stock
                            else: "-")
         discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
       else:
@@ -889,7 +779,7 @@ when isMainModule:
     # changes it (the console host does the same from location hooks).
     refreshMusic(farmWorld.state.date, currentMusic)
     if useRender:
-      view.buildFarmScene(farmWorld, HostWidth, HostHeight,
+      view.buildFarmScene(farmWorld, hostWidth, hostHeight,
                           showFarmFeatures = true,
                           showBuildings = true,
                           showFurniture = false)
@@ -903,7 +793,7 @@ when isMainModule:
         emitSceneQuad(addr commands[0], count, quad)
         inc count
       let hudState = HudViewState(
-        screenWidth: HostWidth, screenHeight: HostHeight,
+        screenWidth: hostWidth, screenHeight: hostHeight,
         cursorsSlot: CursorsSlot,
         cursorsTexW: view.bank[CursorsSlot].width,
         cursorsTexH: view.bank[CursorsSlot].height,
@@ -920,12 +810,12 @@ when isMainModule:
         volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
       count = int(drawHud(addr commands[0], cint(count),
                           cint(commands.len), hudState, hudCache))
-      if shopSession.open:
+      if shopState.open:
         let modifier = modifierFor((keysHeld and KeyL1) != 0,
                                    (keysHeld and KeyR1) != 0)
         count = int(drawShopPage(addr commands[0], cint(count),
                                  cint(commands.len),
-                                 shopPageView(shopSession, farmWorld,
+                                 shopPageView(shopState, farmWorld,
                                               view.bank, modifier)))
       if menuState.open:
         let inventory = farmWorld.state.farmer.inventory
@@ -933,7 +823,7 @@ when isMainModule:
         count = int(menu_view.drawGameMenu(
           addr commands[0], cint(count), cint(commands.len),
           menu_view.GameMenuView(
-            open: true, screenWidth: HostWidth, screenHeight: HostHeight,
+            open: true, screenWidth: hostWidth, screenHeight: hostHeight,
             tab: menuState.tab,
             selected: menuState.cursorClamp(inventory),
             notice: menuState.notice, noticeTicks: menuState.noticeTicks,
@@ -952,7 +842,7 @@ when isMainModule:
         lastPresent = now
       if args.screenshot.len > 0 and simStep >= totalFrames:
         when defined(bonesRhiVulkan):
-          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+          var pixels = newSeq[uint8](hostWidth * hostHeight * 4)
           var readW, readH: cint
           if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
             ensureParentDir(args.screenshot)
@@ -970,7 +860,7 @@ when isMainModule:
          " dropped=", stats.dropped, " textures=", stats.textures
     when defined(bonesRhiVulkan):
       if not args.window:
-        var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+        var pixels = newSeq[uint8](hostWidth * hostHeight * 4)
         var readW, readH: cint
         if bvkReadPixels(addr pixels[0], addr readW, addr readH) == 0:
           stderr.writeLine "bvk_read_pixels failed"
