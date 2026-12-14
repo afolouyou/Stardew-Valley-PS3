@@ -206,7 +206,9 @@ suite "rhi golden: hud clock and stamina":
   test "command count and clock-first order":
     var cache = HudClockCache()
     let cmds = drawHudScene(hudState(), cache)
-    check cmds.len == 39
+    # 39 before the vertical stamina gauge: the three frame cells, the fill
+    # and its darker top edge replace the old four-fill horizontal chrome.
+    check cmds.len == 38
     check cmds.len < RhiMaxCommands
     # Clock face first (DayTimeMoneyBox.cs:360), at the vanilla top-right pin.
     check rhiCmdSlot(cmds[0].kind) == CursorsSlot
@@ -219,11 +221,24 @@ suite "rhi golden: hud clock and stamina":
     for i in 30 .. 32:
       check rhiCmdSlot(cmds[i].kind) == CursorsSlot
       check cmds[i].color == 0xFF800000'u32
-    # Stamina bar is last: four chrome fills then the full green fill.
-    check rhiKind(cmds[38].kind) == RhiKindBlendRect
-    check cmds[38].color == 0xFF00FF00'u32
-    check (cmds[38].x, cmds[38].y, cmds[38].w, cmds[38].h) ==
-      (462'i32, 618'i32, 356'i32, 12'i32)
+    # Vertical stamina gauge (Game1.cs:14501-14528) closes the scene: three
+    # Cursors frame cells then the fill and its darker 4 px top edge, at the
+    # right edge with MaxStamina 270 -> origin (1224,480).
+    for i in 33 .. 35:
+      check rhiCmdSlot(cmds[i].kind) == CursorsSlot
+    check (cmds[33].x, cmds[33].y, cmds[33].w, cmds[33].h) ==
+      (1224'i32, 480'i32, 48'i32, 64'i32)
+    check (cmds[34].x, cmds[34].y, cmds[34].w, cmds[34].h) ==
+      (1224'i32, 544'i32, 48'i32, 104'i32)
+    check (cmds[35].x, cmds[35].y, cmds[35].w, cmds[35].h) ==
+      (1224'i32, 640'i32, 48'i32, 64'i32)
+    check rhiKind(cmds[36].kind) == RhiKindBlendRect
+    check cmds[36].color == 0xFF00FF00'u32
+    check (cmds[36].x, cmds[36].y, cmds[36].w, cmds[36].h) ==
+      (1236'i32, 528'i32, 24'i32, 167'i32)
+    check cmds[37].color == 0xFF00CD00'u32
+    check (cmds[37].x, cmds[37].y, cmds[37].w, cmds[37].h) ==
+      (1236'i32, 528'i32, 24'i32, 4'i32)
 
   test "the clock text dims while time is paused":
     var running = HudClockCache()

@@ -164,60 +164,72 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
 proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
                     state: HudViewState): cint =
-  ## Horizontal adaptation of Game1.drawHUD's stamina bar (Game1.cs:14497-14531)
-  ## with the single-player red-to-green colour (Utility.cs:5113-5116) and the
-  ## exhausted marker gated at stamina <= 0 (Farmer.cs:6861-6875). The 16px bar
-  ## and 12px marker stay legible at 640x480.
+  ## Vanilla's vertical stamina gauge pinned to the right edge
+  ## (Game1.cs:14501-14528). TitleSafeArea is the whole viewport in this port,
+  ## so the origin is (width - 56, height - 240 - (MaxStamina - 270) * 0.625):
+  ## 1224,480 at 720p with MaxStamina 270.
+  ##
+  ## The frame is three Cursors cells drawn at 4x: a 48x64 cap at the top, a
+  ## vertically stretched middle, and a cap at the bottom of the gauge. The
+  ## fill is 24 px wide starting 12 px in, grows from the bottom with
+  ## 0.625 px per stamina point and takes Utility.getRedToGreenLerpColor's
+  ## colour; its top 4 px are redrawn 50 units darker. The exhausted marker
+  ## sits 44 px above the origin.
   result = count
   let stamina = state.stamina
   let maxStamina = state.maxStamina
   if not staminaVisible(stamina, maxStamina):
     return
-  let barW = min(StaminaBarMaxWidth,
-                 max(StaminaBarMinWidth, state.screenWidth - StaminaBarSideMargin))
-  let barH = StaminaBarHeight
-  let barX = (state.screenWidth - barW) div 2
-  # render/scene.drawHotbar puts the slots above; StaminaBarBottomOffset is
-  # that chrome plus the gap, kept in ui_metrics.
-  let barY = state.screenHeight - StaminaBarBottomOffset - barH
-  let fraction = staminaFraction(stamina, maxStamina)
-  let exhausted = staminaExhausted(stamina)
-  let border = if exhausted: 0xFFFF4040'u32 else: 0xFFC8A060'u32
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(barX), cint(barY),
-                   cint(barW), cint(barH), 0xC0201810'u32))
-  # Thin border so the bar survives a 640x480 output.
-  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
-                  cint(barW), cint(StaminaBorder), border))
-  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX),
-                  cint(barY + barH - StaminaBorder), cint(barW),
-                  cint(StaminaBorder), border))
-  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
-                  cint(StaminaBorder), cint(barH), border))
-  result = cint(uiFill(commands,int(result),int(maxCommands),
-                  cint(barX + barW - StaminaBorder), cint(barY),
-                  cint(StaminaBorder), cint(barH), border))
-  let color = staminaColor(fraction)
-  let fillW = max(if exhausted: StaminaEmptyMarker else: 0,
-                  int(float(barW - 2 * StaminaBorder) * fraction))
-  if fillW > 0:
-    result = cint(uiBlend(commands,int(result),int(maxCommands),
-                     cint(barX + StaminaBorder), cint(barY + StaminaBorder),
-                     cint(fillW), cint(barH - 2 * StaminaBorder),
-                     0xFF000000'u32 or (uint32(color.r) shl 16) or
-                       (uint32(color.g) shl 8) or uint32(color.b)))
-  if exhausted:
-    let label = "EXHAUSTED"
-    let size = vanillaScale(fontSmall, 1)
-    let labelW = textWidth(fontSmall, label, size)
-    let labelX = barX + (barW - labelW) div 2
-    # Sit the line box just above the bar instead of a fixed 14 px offset.
-    let labelY = barY - lineHeight(fontSmall, size)
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(labelX + 1), cint(labelY + 1), label, cint(size),
-                      0xC0000000'u32)
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(labelX), cint(labelY), label, cint(size),
-                      0xFFFF6060'u32)
+  let texW = state.cursorsTexW
+  let texH = state.cursorsTexH
+  if texW <= 0 or texH <= 0:
+    return
+  const PixelsPerPoint = 0.625
+  let originX = state.screenWidth - 56
+  let originY = state.screenHeight - 240 -
+                int(float(maxStamina - 270) * PixelsPerPoint)
+  # Top cap (256,408,12,16) at 4x.
+  emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
+                   originX, originY, (x: 256, y: 408, w: 12, h: 16),
+                   0xFFFFFF'u32, 255)
+  # Middle: same 12 px column stretched 4x wide down to the bottom cap.
+  let middleY = originY + 64
+  let middleH = state.screenHeight - 64 - 16 - (middleY - 8)
+  if middleH > 0 and result < maxCommands:
+    emitSceneQuad(commands, int(result), SceneQuad(
+      kind: quadSprite, slot: state.cursorsSlot,
+      dstX: originX, dstY: middleY, dstW: 48, dstH: middleH,
+      srcX: 256, srcY: 424, srcW: 12, srcH: 16,
+      texW: texW, texH: texH, color: 0xFFFFFF'u32, alpha: 255))
+    inc result
+  # Bottom cap (256,448,12,16) at 4x.
+  emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
+                   originX,
+                   originY + 224 + int(float(maxStamina - 270) *
+                                      PixelsPerPoint) - 64,
+                   (x: 256, y: 448, w: 12, h: 16), 0xFFFFFF'u32, 255)
+  # Fill from the bottom, then the darker 4 px top edge.
+  let shown = max(0, stamina)
+  let fillY = originY + 48 + int(float(maxStamina) * PixelsPerPoint) -
+              int(float(shown) * PixelsPerPoint)
+  let fillH = int(float(stamina) * PixelsPerPoint) - 1
+  if fillH > 0:
+    let rgb = staminaColor(staminaFraction(stamina, maxStamina))
+    let fill = 0xFF000000'u32 or (uint32(rgb.r) shl 16) or
+               (uint32(rgb.g) shl 8) or uint32(rgb.b)
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                          cint(originX + 12), cint(fillY), cint(24),
+                          cint(fillH), fill))
+    let darker = 0xFF000000'u32 or (uint32(max(0, rgb.r - 50)) shl 16) or
+                 (uint32(max(0, rgb.g - 50)) shl 8) or uint32(rgb.b)
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                          cint(originX + 12), cint(fillY), cint(24), cint(4),
+                          darker))
+  # Exhausted marker (191,406,12,11) 4x, 44 px above the gauge.
+  if staminaExhausted(stamina):
+    emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
+                     texH, originX, originY - 44,
+                     (x: 191, y: 406, w: 12, h: 11), 0xFFFFFF'u32, 255)
 
 proc emitMachinePrompt(commands: ptr RhiCmd, count,
                        maxCommands: cint, state: HudViewState): cint =

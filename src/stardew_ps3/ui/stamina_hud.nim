@@ -6,7 +6,7 @@
 ## full bar is visible at fraction 1.0 (green) rather than hidden. The exhausted
 ## marker is gated on player.exhausted (Game1.cs:14526-14530), which
 ## Farmer.checkForExhaustion sets whenever stamina <= 0 (Farmer.cs:6861-6875).
-## This port draws a horizontal bar above the hotbar.
+## The port draws the same vertical gauge at the right edge of the screen.
 
 type
   StaminaRgb* = tuple[r, g, b: int]
