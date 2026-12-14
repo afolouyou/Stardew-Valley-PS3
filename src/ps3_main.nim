@@ -948,7 +948,7 @@ proc tickMachineInteraction(use, cancel: bool): bool =
     else: machineUxPrompt(gMachineUx, machineUxContext(index))
   confirmMode or event.consumed
 
-proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
+proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
   # previous state is updated before any early return so an open modal and the
@@ -1248,7 +1248,7 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
       let previousNotice = gWorld.notice
       action = gWorld.step(PlayerInput(up: up, down: down, left: left,
                                        right: right, running: gAutoRun,
-                                       use: true))
+                                       use: true, useHeld: useHeld))
       if gWorld.notice != previousNotice:
         gNoticeTicks = 150
     else:
@@ -1258,7 +1258,8 @@ proc tick(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     let oldX = gWorld.state.farmer.positionX
     let oldY = gWorld.state.farmer.positionY
     action = gWorld.step(PlayerInput(up: up, down: down, left: left,
-                                     right: right, running: gAutoRun))
+                                     right: right, running: gAutoRun,
+                                     useHeld: useHeld))
     updateFootsteps(oldX, oldY)
 
   advanceWalkAnimation(up, down, left, right)
@@ -1654,8 +1655,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     gErrorStage = 4
     return 0
 
-proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
-              advanceDay, warp, openCraft, menu, craftTab, secondary,
+proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
+              saveIt, advanceDay, warp, openCraft, menu, craftTab, secondary,
               audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
   if gWorld.isNil:
@@ -1729,7 +1730,7 @@ proc sdvTick*(up, down, left, right, use, prevSlot, nextSlot, saveIt,
     switchLocation(gWorld)
     advanceClockAndTickNpcs()
     return
-  tick(up != 0, down != 0, left != 0, right != 0, use != 0,
+  tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
   advanceClockAndTickNpcs()

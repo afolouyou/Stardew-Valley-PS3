@@ -50,7 +50,7 @@ extern int sdv_init(int width, int height);
 extern const char *sdv_error(void);
 extern int sdv_error_stage(void);
 extern void sdv_tick(int up, int down, int left, int right, int use,
-                     int prev_slot, int next_slot, int save,
+                     int use_held, int prev_slot, int next_slot, int save,
                      int advance_day, int warp, int craft,
                      int menu, int craft_tab, int secondary,
                      int audio_modifier);
@@ -163,7 +163,7 @@ void sdv_pump(void)
 typedef struct {
   int held_up, held_down, held_left, held_right;
   int up_pressed, down_pressed, left_pressed, right_pressed;
-  int use, prev_slot, next_slot, save, advance_day, warp, craft;
+  int use, use_held, prev_slot, next_slot, save, advance_day, warp, craft;
   int menu, craft_tab, secondary;
   int l2_held, select_held, select_released;
   int quit;
@@ -244,6 +244,9 @@ static void read_pad(input_state *out)
       (previous_digital1 & PAD_CTRL_SELECT) != 0;
     out->use = (held_digital2 & PAD_CTRL_CROSS) != 0 &&
       !(previous_digital2 & PAD_CTRL_CROSS);
+    /* Held STATE of Cross, not the press edge: the fishing minigame reads
+       IsButtonDown (BobberBar.cs:423). */
+    out->use_held = (held_digital2 & PAD_CTRL_CROSS) != 0;
     out->prev_slot = (held_digital2 & PAD_CTRL_L1) != 0 &&
       !(previous_digital2 & PAD_CTRL_L1);
     out->next_slot = (held_digital2 & PAD_CTRL_R1) != 0 &&
@@ -585,7 +588,8 @@ int main(void)
 
     while (accumulator >= TICK_SECONDS && steps < MAX_CATCHUP_STEPS) {
       sdv_tick(input.held_up, input.held_down, input.held_left,
-               input.held_right, pending_use, pending_prev, pending_next,
+               input.held_right, pending_use, input.use_held,
+               pending_prev, pending_next,
                pending_save, pending_day, pending_warp, pending_craft,
                pending_menu, pending_craft_tab, pending_secondary,
                input.l2_held || input.select_held);
