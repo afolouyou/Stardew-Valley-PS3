@@ -1,0 +1,113 @@
+{
+  "texture": "LooseSprites_Cursors",
+  "width": 704,
+  "height": 2320,
+  "stripY": 2256,
+  "sources": {
+    "cursors_1_6": "LooseSprites/Cursors_1_6",
+    "menu_tiles": "Maps/MenuTiles"
+  },
+  "tabIcons": {
+    "inventory": {
+      "x": 0,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "skills": {
+      "x": 16,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "social": {
+      "x": 32,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "map": {
+      "x": 48,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "crafting": {
+      "x": 64,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "collections": {
+      "x": 80,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "options": {
+      "x": 96,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "exit": {
+      "x": 112,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "catalogue": {
+      "x": 112,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "coop": {
+      "x": 16,
+      "y": 368,
+      "w": 16,
+      "h": 16
+    },
+    "powers": {
+      "x": 0,
+      "y": 2256,
+      "w": 16,
+      "h": 16
+    },
+    "animals": {
+      "x": 16,
+      "y": 2256,
+      "w": 16,
+      "h": 16
+    }
+  },
+  "rects": {
+    "inventory_cell": {
+      "x": 32,
+      "y": 2256,
+      "w": 64,
+      "h": 64,
+      "source": "Maps/MenuTiles",
+      "srcX": 128,
+      "srcY": 128
+    },
+    "hotbar_cell": {
+      "x": 32,
+      "y": 2256,
+      "w": 64,
+      "h": 64,
+      "source": "Maps/MenuTiles",
+      "srcX": 128,
+      "srcY": 128
+    },
+    "hotbar_cell_selected": {
+      "x": 96,
+      "y": 2256,
+      "w": 64,
+      "h": 64,
+      "source": "Maps/MenuTiles",
+      "srcX": 0,
+      "srcY": 896
+    }
+  }
+}

@@ -607,6 +607,12 @@ internal static class Program
         textureNames.Add("TileSheets/furniture");
         textureNames.Add("TileSheets/craftables");
         textureNames.Add("LooseSprites/Cursors");
+        // 1.6 UI sheets: Cursors_1_6 holds the powers/animals tab icons and
+        // MenuTiles the inventory/hotbar cells. Only the rects the UI needs
+        // are repacked into the Cursors atlas (see WriteUiAtlasRepack); the
+        // full sheets are still dumped for reference.
+        textureNames.Add("LooseSprites/Cursors_1_6");
+        textureNames.Add("Maps/MenuTiles");
         // XMB artwork: the wooden wordmark and the day background used by the
         // character/title screens (LooseSprites/logo, LooseSprites/daybg).
         textureNames.Add("LooseSprites/logo");
@@ -654,6 +660,7 @@ internal static class Program
         WriteFarmBuildingAtlas(loadedTextures, output);
         WriteNpcAtlas(loadedTextures, output);
         WriteTitleButtonsIntro(loadedTextures, output);
+        WriteUiAtlasRepack(loadedTextures, output);
         // Fonts are extracted but not consumed yet (the text pipeline lands in
         // C4). SmallFont is the HUD/dialogue-default face, SpriteFont1 the
         // dialogue face; vanilla overrides both line spacings.
@@ -1390,6 +1397,102 @@ internal static class Program
         Console.WriteLine(
             $"ui font atlas: {width}x{height} ({top.Name} 0..{bottomY}, " +
             $"{bottom.Name} {bottomY}..{height}, {glyphs.Count} glyphs)");
+    }
+
+    /// <summary>
+    /// Append the 1.6 UI sprites the port needs to the bottom of the Cursors
+    /// atlas, so no extra texture slot is spent. Cursors grows by one 64px
+    /// strip (704x2256 -> 704x2320): every existing source rect stays valid
+    /// because nothing old reaches the new rows, and consumers derive UVs from
+    /// the loaded texture size. data/ui_atlas.json lists the packed rects with
+    /// their origin, so later UI work reads one file instead of the decompiled
+    /// draws.
+    /// </summary>
+    private static void WriteUiAtlasRepack(
+        Dictionary<string, DecodedTexture> textures, string output)
+    {
+        if (!textures.TryGetValue("LooseSprites/Cursors", out var cursors) ||
+            !textures.TryGetValue("LooseSprites/Cursors_1_6", out var cursors16) ||
+            !textures.TryGetValue("Maps/MenuTiles", out var menuTiles))
+        {
+            Console.WriteLine("ui atlas repack skipped: missing source sheet");
+            return;
+        }
+        const int StripHeight = 64;
+        int stripY = cursors.Height;
+        var packed = new DecodedTexture
+        {
+            Width = cursors.Width,
+            Height = cursors.Height + StripHeight,
+            Format = cursors.Format,
+            Rgba = new byte[cursors.Width * (cursors.Height + StripHeight) * 4]
+        };
+        Blit(packed, 0, 0, cursors.Width, cursors.Height, cursors, 0, 0);
+
+        // 16x16 tab icons drawn at 4x (GameMenu.cs:530 powers, :533 animals).
+        Blit(packed, 0, stripY, 16, 16, cursors16, 216, 494);
+        Blit(packed, 16, stripY, 16, 16, cursors16, 257, 246);
+
+        // MenuTiles cells are 64x64 standard-tile cells
+        // (Game1.getSourceRectForStandardTileSheet: x = tile*64 % W,
+        // y = tile*64 / W * 64). Tile 10 is the normal inventory/hotbar cell,
+        // 56 the selected one (Toolbar.cs:201, InventoryPage.cs:775).
+        int CellX(int tile) => tile * 64 % menuTiles.Width;
+        int CellY(int tile) => tile * 64 / menuTiles.Width * 64;
+        Blit(packed, 32, stripY, 64, 64, menuTiles, CellX(10), CellY(10));
+        Blit(packed, 96, stripY, 64, 64, menuTiles, CellX(56), CellY(56));
+
+        WriteTexture(packed, Path.Combine(output, "textures", "LooseSprites_Cursors"));
+        textures["LooseSprites/Cursors"] = packed;
+
+        // Every tab icon the vanilla GameMenu draws: eight already live in
+        // Cursors at (num*16, 368) (GameMenu.cs:536), the two 1.6 ones are the
+        // repacked cells above.
+        var tabIcons = new Dictionary<string, object>
+        {
+            ["inventory"] = new { x = 0, y = 368, w = 16, h = 16 },
+            ["skills"] = new { x = 16, y = 368, w = 16, h = 16 },
+            ["social"] = new { x = 32, y = 368, w = 16, h = 16 },
+            ["map"] = new { x = 48, y = 368, w = 16, h = 16 },
+            ["crafting"] = new { x = 64, y = 368, w = 16, h = 16 },
+            ["collections"] = new { x = 80, y = 368, w = 16, h = 16 },
+            ["options"] = new { x = 96, y = 368, w = 16, h = 16 },
+            ["exit"] = new { x = 112, y = 368, w = 16, h = 16 },
+            ["catalogue"] = new { x = 112, y = 368, w = 16, h = 16 },
+            ["coop"] = new { x = 16, y = 368, w = 16, h = 16 },
+            ["powers"] = new { x = 0, y = stripY, w = 16, h = 16 },
+            ["animals"] = new { x = 16, y = stripY, w = 16, h = 16 }
+        };
+        var rects = new Dictionary<string, object>
+        {
+            ["inventory_cell"] = new { x = 32, y = stripY, w = 64, h = 64,
+                source = "Maps/MenuTiles", srcX = CellX(10), srcY = CellY(10) },
+            ["hotbar_cell"] = new { x = 32, y = stripY, w = 64, h = 64,
+                source = "Maps/MenuTiles", srcX = CellX(10), srcY = CellY(10) },
+            ["hotbar_cell_selected"] = new { x = 96, y = stripY, w = 64, h = 64,
+                source = "Maps/MenuTiles", srcX = CellX(56), srcY = CellY(56) }
+        };
+        var json = new
+        {
+            texture = "LooseSprites_Cursors",
+            width = packed.Width,
+            height = packed.Height,
+            stripY,
+            sources = new
+            {
+                cursors_1_6 = "LooseSprites/Cursors_1_6",
+                menu_tiles = "Maps/MenuTiles"
+            },
+            tabIcons,
+            rects
+        };
+        File.WriteAllText(Path.Combine(output, "data", "ui_atlas.json"),
+            JsonSerializer.Serialize(json, Indented));
+        Console.WriteLine(
+            $"ui atlas repack: Cursors {packed.Width}x{packed.Height}, strip at y={stripY} " +
+            $"({rects.Count} rects, {tabIcons.Count} tab icons); " +
+            $"MenuTiles {menuTiles.Width}x{menuTiles.Height}, " +
+            $"Cursors_1_6 {cursors16.Width}x{cursors16.Height}");
     }
 
     private static void WriteTexture(DecodedTexture texture, string basePath)
