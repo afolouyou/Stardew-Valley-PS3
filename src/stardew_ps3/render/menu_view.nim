@@ -31,6 +31,20 @@ type
     inventory*: Inventory
     held*: Option[ItemStack]
     objects*: MenuIconTex
+    cursors*: MenuIconTex   ## LooseSprites/Cursors: the tab icons
+    playerName*, farmName*: string
+    money*: int64
+    dateText*: string
+
+const TabIconSrc = [
+  # One 16x16 cell per tab, in GameMenuTab order, from ui_atlas.json:
+  # inventory (0,368), skills (16,368), social (32,368), map (48,368),
+  # crafting (64,368), animals (16,2256), powers (0,2256), collections
+  # (80,368), options (96,368), exit (112,368). GameMenu.cs:530-538 draws
+  # them from mouseCursors at (num * 16, 368) and moves the active one +8 y.
+  (x: 0, y: 368), (x: 16, y: 368), (x: 32, y: 368), (x: 48, y: 368),
+  (x: 64, y: 368), (x: 16, y: 2256), (x: 0, y: 2256), (x: 80, y: 368),
+  (x: 96, y: 368), (x: 112, y: 368)]
 
 proc gameMenuTabName(tab: GameMenuTab): string =
   case tab
@@ -170,13 +184,18 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
     let tab = GameMenuTab(i)
     let tr = layout.tabRect(menu, i)
     let selected = tab == view.tab
+    # The active tab slides 8 px down, exactly like the vanilla icon
+    # (GameMenu.cs:530-538); no highlight rect is drawn behind it.
     let ty = tr.y + (if selected: 8 else: 0)
-    if selected:
-      result = cint(uiBlend(commands,int(result),int(maxCommands), cint(tr.x), cint(ty),
-                       cint(tr.w), cint(tr.h), 0x50FFFFFF'u32))
-    menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
-              tab.gameMenuTabShort, 1,
-              if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
+    if view.cursors.width > 0 and view.cursors.height > 0:
+      let icon = TabIconSrc[ord(tab)]
+      emitMenuSprite(commands, result, maxCommands, view.cursors,
+                     tr.x, ty, 64, 64, icon.x, icon.y, 16, 16)
+    else:
+      # No atlas bound: keep the compact text so the strip is still usable.
+      menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
+                tab.gameMenuTabShort, 1,
+                if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
 
   menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 96,
             view.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
@@ -240,6 +259,25 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
       footer = hintText([hintMove, hintBack, hintSwitchTab])
     menuLabel(commands, result, maxCommands, origin.x,
               menu.y + menu.h - 36, footer, 1, 0xFF6A4A28'u32)
+    # Bottom info column (InventoryPage.draw, InventoryPage.cs:864-872):
+    # player name under the portrait column, then farm name, funds and date
+    # centred at x + 576. Dialogue font at scale 1; the date is dimmed.
+    let infoX = menu.x + 32 + 512 + 32
+    let infoY = menu.y + layout.BorderWidth + layout.SpaceToClearTopBorder
+    menuLabel(commands, result, maxCommands,
+              menu.x + 192 - 8 - textWidth(fontSprite, view.playerName) div 2,
+              infoY + 448 + 8, view.playerName, 2, 0xFF3A2410'u32)
+    let farmLine = "Farm: " & view.farmName
+    menuLabel(commands, result, maxCommands,
+              infoX - textWidth(fontSprite, farmLine) div 2,
+              infoY + 256 + 4, farmLine, 2, 0xFF3A2410'u32)
+    let fundsLine = "Current Funds: " & $view.money & "g"
+    menuLabel(commands, result, maxCommands,
+              infoX - textWidth(fontSprite, fundsLine) div 2,
+              infoY + 320 + 4, fundsLine, 2, 0xFF3A2410'u32)
+    menuLabel(commands, result, maxCommands,
+              infoX - textWidth(fontSprite, view.dateText) div 2,
+              infoY + 448, view.dateText, 2, 0xFF2E1C0C'u32)
   of gmExit:
     ## Catadora B's 1.6.15 reference: ExitPage shows "Exit to Title" and
     ## "Exit to Desktop" and asks nothing. The port has no title screen, so it

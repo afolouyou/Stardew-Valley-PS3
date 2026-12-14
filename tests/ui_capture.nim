@@ -390,7 +390,11 @@ proc captureGameMenu(cap: var Capture, outDir: string) =
     tab: gmInventory, selected: 0, notice: "", noticeTicks: 0,
     inventory: inv, held: none(ItemStack),
     objects: MenuIconTex(slot: ObjectsSlot, width: cap.slotWidth(ObjectsSlot),
-                         height: cap.slotHeight(ObjectsSlot)))
+                         height: cap.slotHeight(ObjectsSlot)),
+    cursors: MenuIconTex(slot: CursorsSlot, width: cap.slotWidth(CursorsSlot),
+                         height: cap.slotHeight(CursorsSlot)),
+    playerName: "Alex", farmName: "Test Farm", money: 500,
+    dateText: "Summer 8, Year 1")
   cap.drawOverWorld("game-menu-inventory", outDir,
     proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
       drawGameMenu(buffer, count, maxCommands, view))

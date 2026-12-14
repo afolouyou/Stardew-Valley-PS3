@@ -812,7 +812,16 @@ proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       inventory: inv,
       held: gGameMenu.held,
       objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
-                                     height: objects.height)))
+                                     height: objects.height),
+      # Tab icons plus the InventoryPage info column (InventoryPage.cs:864-872).
+      cursors: menu_view.MenuIconTex(slot: CursorsSlot,
+        width: gView.bank[CursorsSlot].width,
+        height: gView.bank[CursorsSlot].height),
+      playerName: gWorld.state.farmer.name,
+      farmName: gWorld.state.farmer.farmName,
+      money: gWorld.state.farmer.money,
+      dateText: seasonName(gWorld.state.date.season) & " " &
+                $gWorld.state.date.day & ", Year " & $gWorld.state.date.year))
 
 proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Host adapter: resolve the live dialogue state into the flat view. The

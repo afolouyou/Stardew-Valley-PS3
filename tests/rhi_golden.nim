@@ -107,7 +107,10 @@ proc menuView(): GameMenuView =
     open: true, screenWidth: ScreenW, screenHeight: ScreenH,
     tab: gmInventory, selected: 0, notice: "", noticeTicks: 0,
     inventory: inv, held: none(ItemStack),
-    objects: MenuIconTex(slot: ObjectsSlot, width: 384, height: 624))
+    objects: MenuIconTex(slot: ObjectsSlot, width: 384, height: 624),
+    cursors: MenuIconTex(slot: CursorsSlot, width: 704, height: 2320),
+    playerName: "Alex", farmName: "Test Farm", money: 500,
+    dateText: "Summer 8, Year 1")
 
 proc drawMenuScene(view: GameMenuView): seq[RhiCmd] =
   var buffer = newSceneBuffer()
@@ -260,10 +263,9 @@ suite "rhi golden: hud clock and stamina":
 suite "rhi golden: game menu inventory":
   test "shell bands, ten tabs and the first item cell":
     let cmds = drawMenuScene(menuView())
-    # 167 -> 159 when the tab strip moved to SmallFont: "Social", "Animal",
-    # "Power" and "Craft" lost one to three characters so every label fits its
-    # 64 px cell.
-    check cmds.len == 159
+    # 159 -> 186: the tab strip is ten atlas icons (no text, no highlight)
+    # and the InventoryPage info column adds player name, farm, funds and date.
+    check cmds.len == 186
     check cmds.len < RhiMaxCommands
     # The four dim bands around the opaque panel, in draw order:
     # top, bottom, left, right (GameMenu.cs:489 equivalent).
@@ -273,17 +275,21 @@ suite "rhi golden: game menu inventory":
     check (cmds[2].x, cmds[2].w) == (0'i32, 200'i32)
     check (cmds[3].x, cmds[3].w) == (1080'i32, 200'i32)
     check cmds[4].color == 0xFFF3E6C8'u32
-    # Selected inventory tab: highlighted cell shifted 8 px down.
+    # Ten tab icons from Cursors; the active one is shifted 8 px down
+    # (GameMenu.cs:530-538). No highlight rect and no label text.
+    check rhiCmdSlot(cmds[9].kind) == CursorsSlot
     check (cmds[9].x, cmds[9].y, cmds[9].w, cmds[9].h) ==
       (264'i32, 44'i32, 64'i32, 64'i32)
+    check rhiCmdSlot(cmds[10].kind) == CursorsSlot
+    check (cmds[10].x, cmds[10].y) == (328'i32, 36'i32)
     # First item icon: objects atlas, 24-column grid cell for parsnip (24).
-    check rhiCmdSlot(cmds[56].kind) == ObjectsSlot
-    check (cmds[56].x, cmds[56].y, cmds[56].w, cmds[56].h) ==
+    check rhiCmdSlot(cmds[29].kind) == ObjectsSlot
+    check (cmds[29].x, cmds[29].y, cmds[29].w, cmds[29].h) ==
       (256'i32, 156'i32, 64'i32, 64'i32)
-    check (cmds[56].u0, cmds[56].v0, cmds[56].u1, cmds[56].v1) ==
+    check (cmds[29].u0, cmds[29].v0, cmds[29].u1, cmds[29].v1) ==
       (85'i32, 1732'i32, 2645'i32, 3308'i32)
     # Stack count rides the same cell in white.
-    check cmds[57].color == 0xFFFFFFFF'u32
+    check cmds[30].color == 0xFFFFFFFF'u32
 
   test "the map tab widens the shell to 1008 keeping x":
     var view = menuView()
