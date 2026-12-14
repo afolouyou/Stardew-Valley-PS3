@@ -322,9 +322,27 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
   fi
   # Map sheets include the spring/summer/fall/winter variants used by the
   # outdoor locations. Copy every Maps_* sheet so switching season or
-  # location never depends on a hard-coded per-map list.
+  # location never depends on a hard-coded per-map list. The expansion sheets
+  # (Maps_Mines_mine, Maps_DesertTiles, Maps_DesertTiles_Extended and
+  # Maps_<season>_monsterGraveTiles) all live under Maps/ in the game content,
+  # so they ride the same glob.
+  map_sheets=0
   for source in "$ASSET_ROOT"/textures/Maps_*.rgba; do
-    [[ -f "$source" ]] && cp "$source" "$RUN/assets/textures/"
+    if [[ -f "$source" ]]; then
+      cp "$source" "$RUN/assets/textures/"
+      map_sheets=$((map_sheets + 1))
+    fi
+  done
+  echo "build_ps3: staged $map_sheets map sheets (Maps_*)"
+  # Name the expansion families explicitly so the log says what is ready for
+  # the new locations instead of hiding them in the glob. Absent ones stay
+  # quiet here: the per-map cross-check below reports the ones a map needs.
+  for name in Maps_Mines_mine Maps_DesertTiles Maps_DesertTiles_Extended \
+              Maps_spring_monsterGraveTiles Maps_summer_monsterGraveTiles \
+              Maps_fall_monsterGraveTiles Maps_winter_monsterGraveTiles; do
+    if [[ -f "$RUN/assets/textures/$name.rgba" ]]; then
+      echo "build_ps3: staged expansion sheet $name.rgba"
+    fi
   done
   for name in \
     Characters_Farmer_farmer_base Characters_Farmer_pants \
@@ -343,6 +361,46 @@ if [[ "$STAGE_ASSETS" == 1 ]]; then
       echo "build_ps3: warning missing asset $name.rgba" >&2
     fi
   done
+
+  # Cross-check every sheet a staged map references against the staged
+  # textures. The map JSON keeps the original ImageSource ("Maps/paths"); the
+  # renderer binds "<ImageSource with / replaced by _>.rgba" and swaps the
+  # season prefix of seasonal sheets (render/scene.nim seasonalImageName), so
+  # a seasonal sheet needs all four variants. Warn, do not fail: a partial
+  # dump is still useful for the maps it does cover, but the build must say
+  # out loud that a map would boot with an empty texture slot.
+  missing_sheets=0
+  for map in "$RUN/assets/maps/"*.json; do
+    [[ -f "$map" ]] || continue
+    while IFS= read -r image; do
+      [[ -n "$image" ]] || continue
+      base=${image##*/}
+      case "$base" in
+        spring_*|summer_*|fall_*|winter_*)
+          for season in spring summer fall winter; do
+            file="${image%$base}${season}_${base#*_}.rgba"
+            file=${file//\//_}
+            if [[ ! -f "$RUN/assets/textures/$file" ]]; then
+              echo "build_ps3: warning ${map##*/} references missing texture $file" >&2
+              missing_sheets=$((missing_sheets + 1))
+            fi
+          done
+          ;;
+        *)
+          file="${image//\//_}.rgba"
+          if [[ ! -f "$RUN/assets/textures/$file" ]]; then
+            echo "build_ps3: warning ${map##*/} references missing texture $file" >&2
+            missing_sheets=$((missing_sheets + 1))
+          fi
+          ;;
+      esac
+    done < <(grep -o '"image": *"[^"]*"' "$map" | sed 's/.*"\([^"]*\)"$/\1/')
+  done
+  if [[ $missing_sheets -gt 0 ]]; then
+    echo "build_ps3: WARNING $missing_sheets map texture(s) missing; those maps will draw with empty slots" >&2
+  else
+    echo "build_ps3: every sheet referenced by the staged maps is staged"
+  fi
 
   # Audio is local-only.  SDV_AUDIO_DIR points at the extractor output; if it
   # is unset, an audio/ directory beside the asset dump is used. Only clear the

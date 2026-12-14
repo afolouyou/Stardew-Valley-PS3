@@ -48,21 +48,41 @@ budgets decide the design, not the other way round.
 
 ## 5. Phase 1 concrete steps
 
-1. `tools/assetdump`: extend the map list at `Program.cs:590` and the seasonal
-   texture names it collects; keep the output additive so existing saves and
-   map JSON keep their shape.
-2. `tools/build_ps3.sh`: map sheets are copied by glob (`Maps_*.rgba`,
-   `:322-326`), so a new location's sheets stage by themselves. The fixed list
-   below it (`:328-345`) covers the character, terrain and UI atlases: any
-   *new* non-map atlas (monster sprites, a new cursor sheet) needs a line
-   there, or the console sees a missing texture and `rhiSetTextureSlot` only
-   logs the rejection.
-3. `src/ps3_main.nim`: parse warps for the new maps and route the warp targets
-   that currently fall into "unsupported warp target" (`:1378-1381`).
-4. Collision and draw groups come from the map JSON, which `content/map.nim`
-   already decodes; no per-location code is expected.
-5. Gate: `nimble test`, a `farm_cli`/`farm_preview` render of the new map, the
-   PS3 build compiling, and a device run that walks the warp both ways.
+How a new location travels from the game data to the console runtime:
+
+1. **assetdump** (`tools/assetdump/Program.cs`): add the map name to the fixed
+   list. For each map it writes `maps/<Name>.json` (the `sdv-map-1` document)
+   and every texture the map's `tileSheets[].image` names, as
+   `textures/<ImageSource with / replaced by _>.rgba`. Seasonal sheets
+   (`spring_*`, `summer_*`, `fall_*`, `winter_*`) are emitted for all four
+   seasons. Do not hand-copy textures: the dump is the source.
+2. **staging** (`tools/build_ps3.sh --stage DIR`, the `STAGE_ASSETS` block):
+   - `data/*.json`, `maps/*.json` and `fonts/*.json` are copied wholesale;
+   - every `Maps_*.rgba` is copied by glob, which covers seasonal variants and
+     the expansion families (`Maps_Mines_mine`, `Maps_DesertTiles`,
+     `Maps_DesertTiles_Extended`, `Maps_<season>_monsterGraveTiles`); the log
+     names the count and each expansion sheet it finds;
+   - the fixed non-map atlases (farmer, NPCs, crops, furniture, craftables,
+     hoeDirt, buildings, cursors, logo, intro/title/clouds, fonts) are copied
+     by name and a missing one is warned by name;
+   - after copying, every sheet referenced by every staged map is checked
+     against the staged textures (seasonal sheets must have all four
+     variants). A missing one prints
+     `build_ps3: warning <Map>.json references missing texture <file>` and a
+     final `WARNING N map texture(s) missing`. This is a warning, not a
+     failure: the map still loads but draws an empty slot, so treat it as a
+     broken dump.
+   - audio is local-only: with `SDV_AUDIO_DIR` (or an `audio/` beside the
+     dump) it is re-staged; without it the existing `assets/audio` survives.
+3. **runtime**: register the location and route its warps (`host/locations.nim`
+   `LocationKind`/`mapFor`, `ps3_main.nim` `locationFromName`, `debug_start`).
+   The Farm map already carries the warp targets for Forest, Backwoods and
+   FarmCave; an unknown target is ignored today.
+4. Collision and draw groups come from the map JSON; no per-location code is
+   expected.
+5. **Gate**: `nimble test`, a `farm_preview` render of the new map, the PS3
+   build compiling, and a device run that walks the warp both ways. Check the
+   build log for the map-sheet count and for the missing-texture warning.
 
 ## 6. What the research must settle
 
