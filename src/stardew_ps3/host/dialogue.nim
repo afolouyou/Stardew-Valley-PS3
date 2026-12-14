@@ -12,6 +12,7 @@
 
 import std/[math, options, tables]
 import ../sim/[calendar, dialogue, festival, npc_facade, types, world]
+import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
 
@@ -34,19 +35,16 @@ type
 const
   DialogueTypingFramesPerChar* = 2 ## ~33 ms per glyph at 60 Hz, close to
                                    ## Menus/DialogueBox.cs characterDelay.
-  DialoguePanelW* = 760
-  DialoguePanelMinH* = 180
-  DialoguePanelMaxH* = 360
-  DialoguePanelBottom* = 40
-  DialoguePadX* = 28
+  ## The box geometry lives in render/dialogue_view, which draws it; the
+  ## pagination below is derived from the same numbers so wrapping can never
+  ## disagree with what fits on screen.
   DialogueLineH* = 34
-  DialogueHeaderH* = 40
-  DialogueHintH* = 44
-  DialogueInnerW* = DialoguePanelW - DialoguePadX * 2
+  DialogueInnerW* = dialogue_view.DialoguePanelW - dialogue_view.DialoguePadX * 2
   ## A paginated page may use at most the lines that fit in the tallest box.
   ## (360 - 40 header - 44 hint) / 34 = 8 lines.
   DialogueMaxLines* =
-    (DialoguePanelMaxH - DialogueHeaderH - DialogueHintH) div DialogueLineH
+    (dialogue_view.DialoguePanelMaxH - dialogue_view.DialogueHeaderH -
+     dialogue_view.DialogueHintH) div DialogueLineH
 
 var
   ## Modal DialogueBox state. Vanilla types text one character per ~30 ms and

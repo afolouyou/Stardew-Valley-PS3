@@ -9,7 +9,7 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[craft_view, font, hud_view, intro_view, menu_view, scene, texture, title_view, uv]
+import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view, menu_view, scene, shipping_view, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
@@ -815,74 +815,18 @@ proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
                                      height: objects.height)))
 
 proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Modal NPC speech box. No portrait atlas yet (Wave 2 social core ships text
-  ## only), so the header carries the speaker name where vanilla draws a face.
-  ## Text is revealed one character per DialogueTypingFramesPerChar ticks via
-  ## tickDialogueInput; until fully shown Cross fast-forwards, afterwards it
-  ## advances to the next page or dismisses the box. Geometry follows the same
-  ## explicit-cint discipline as drawShopMenu so std/tables' selective import
-  ## cannot bite us here.
-  result = count
-  if gDialoguePageLines.len == 0:
-    return
-  let panelW = cint(DialoguePanelW)
-  # Size the box to the full page, not the revealed prefix, so it does not
-  # jump while typing. paginatePages already capped the page to DialogueMaxLines,
-  # so the computed height always fits between the min and max.
-  # Dialogue is vanilla's dialogueFont (SpriteFont1), so the line step is the
-  # font's own line height instead of the old 34 px baked cell: SpriteFont1 is
-  # a 42 px line and the box has to grow with it or lines would overlap.
-  discard beginText(fontSprite)
-  let bodySize = vanillaScale(fontSprite, 2)
-  let bodyStep = lineHeight(fontSprite, bodySize)
-  let neededH = DialogueHeaderH +
-                gDialoguePageLines.len * bodyStep + DialogueHintH
-  let panelH = cint(clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH))
-  let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint(max(8, gScreenHeight - int(panelH) - DialoguePanelBottom))
-  # Panel body + gold border strips, matching the shop chrome palette.
-  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
-                   0xE0201810'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
-                  0xFFC8A050'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
-                  panelW, cint(4), 0xFFC8A050'u32))
-  # Speaker name header. npcName returns "" for dead indices; fall back to a
-  # blank string rather than crashing on .cstring of a missing entry.
+  ## Host adapter: resolve the live dialogue state into the flat view. The
+  ## typewriter progress, page split and wrapping stay in host/dialogue;
+  ## render/dialogue_view owns the box geometry and emission.
   var speaker = ""
   if int(gNpcHandle) != -1 and gDialogueNpcIndex >= 0:
     speaker = npcName(gNpcHandle, gDialogueNpcIndex)
-  if speaker.len > 0:
-    result = textCmds(commands, result, maxCommands, fontSprite,
-                      px + cint(DialoguePadX), py + cint(10), speaker,
-                      cint(bodySize), 0xFFFFE0A0'u32)
-  # Body text: paginatePages pre-wrapped the page, so the typewriter only
-  # reveals whole lines plus a prefix of the line it is currently typing. That
-  # keeps the line breaks stable and avoids re-wrapping every frame; only the
-  # partially revealed line allocates a substring.
-  var remaining = min(gDialogueCharsShown, gDialoguePageChars)
-  var y = py + cint(DialogueHeaderH)
-  for line in gDialoguePageLines:
-    if remaining <= 0:
-      break
-    let visible = min(line.len, remaining)
-    let text = if visible >= line.len: line else: line[0 ..< visible]
-    result = textCmds(commands, result, maxCommands, fontSprite,
-                      px + cint(DialoguePadX), y, text, cint(bodySize),
-                      0xFFFFFFFF'u32)
-    remaining -= line.len + 1
-    y += cint(bodyStep)
-  # Advance hint appears once every glyph is on screen; show the page counter
-  # when the line split into more than one page.
-  if gDialogueCharsShown >= gDialoguePageChars:
-    let hint =
-      if gDialoguePages.len > 1:
-        $(gDialoguePageIndex + 1) & "/" & $gDialoguePages.len & "  Cross >>"
-      else:
-        "Cross >>"
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + panelW - cint(160), py + panelH - cint(32), hint,
-                      cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+  dialogue_view.drawDialogueBox(commands, count, maxCommands,
+    dialogue_view.DialogueView(
+      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      speaker: speaker, lines: gDialoguePageLines,
+      charsShown: gDialogueCharsShown, pageChars: gDialoguePageChars,
+      pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len))
 
 proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
@@ -924,64 +868,19 @@ proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
 
 proc drawShippingSummary(commands: ptr RhiCmd, count,
                          maxCommands: cint): cint =
-  ## Informational overnight shipping panel. The chrome intentionally mirrors
-  ## drawSleepConfirm; the money was already credited, so this only reports the
-  ## shipped lines, non-zero category totals and the grand total.
-  result = count
-  let panelW = cint(640)
-  let panelH = cint(480)
-  let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint((gScreenHeight - int(panelH)) div 2)
-  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
-                   0xE0201810'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
-                  0xFFC8A060'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
-                  panelW, cint(4), 0xFFC8A060'u32))
-  discard beginText(fontSprite)
-  let shipTitleSize = vanillaScale(fontSprite, 2)
-  let shipRowSize = vanillaScale(fontSmall, 2)
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(16), "Shipping",
-                    cint(shipTitleSize), 0xFFFFE0A0'u32)
+  ## Host adapter: pick the current page and hand its rows to the view. The
+  ## report rows are already built by ui/shipping_summary; the money was
+  ## credited in the day advance, so nothing here mutates the save.
   let pageIndex =
     if gShippingPages.len == 0: 0
     else: min(max(0, gShippingOpen.page), gShippingPages.len - 1)
   var rows: seq[ShippingRow] = @[]
   if gShippingPages.len > 0:
     rows = gShippingPages[pageIndex]
-  var y = py + cint(56)
-  for row in rows:
-    let label =
-      if row.kind == shippingItemRow: row.label
-      else: "  " & row.label
-    let color =
-      case row.kind
-      of shippingItemRow: 0xFFFFFFFF'u32
-      of shippingCategoryRow: 0xFFFFE0A0'u32
-      of shippingTotalRow: 0xFF80E080'u32
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(28), y, label, cint(shipRowSize), color)
-    if row.kind == shippingItemRow:
-      result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + cint(370), y, "x" & $row.count,
-                        cint(shipRowSize), color)
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(480), y, formatMoney(row.value) & "g",
-                      cint(shipRowSize), color)
-    y += cint(30)
-  result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(34),
-                    "L1/R1 page   Cross/Circle close",
-                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
-  if gShippingPages.len > 1:
-    let pageText = $(pageIndex + 1) & "/" & $gShippingPages.len
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + panelW -
-                        cint(24 + textWidth(fontSmall, pageText,
-                                            vanillaScale(fontSmall, 1))),
-                      py + panelH - cint(34), pageText,
-                      cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+  shipping_view.drawShippingSummary(commands, count, maxCommands,
+    shipping_view.ShippingView(
+      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len))
 
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front

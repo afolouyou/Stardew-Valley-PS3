@@ -9,7 +9,8 @@
 ##   ui_capture --assets DIR --out DIR
 ##
 ## Screens: title, HUD over the Farm, GameMenu (Inventory tab), crafting
-## overlay, shop page. Each capture is 1280x720.
+## overlay, shop page, dialogue box and shipping summary. Each capture is
+## 1280x720.
 ##
 ## The captures are the game's own command streams (drawTitle, drawHud,
 ## drawGameMenu, drawCraftMenu, drawShopPage) against the real staged atlases,
@@ -31,10 +32,11 @@ import text
 import ref_raster as oracle
 
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[craft_view, font, hud_view, menu_draw, menu_layout,
-                           menu_view, scene, texture, title_view]
+import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view,
+                           menu_draw, menu_layout, menu_view, scene,
+                           shipping_view, texture, title_view]
 import stardew_ps3/sim/[items, model, world]
-import stardew_ps3/ui/[game_menu, hud, ux_hints]
+import stardew_ps3/ui/[game_menu, hud, shipping_summary, ux_hints]
 
 const
   ScreenW = 1280
@@ -452,6 +454,39 @@ proc captureShop(cap: var Capture, outDir: string) =
     proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
       drawShopPage(buffer, count, maxCommands, view))
 
+proc captureDialogue(cap: var Capture, outDir: string) =
+  ## Mid-page speech box: four wrapped lines fully revealed and a second page,
+  ## so the advance hint shows the page counter.
+  const Lines = ["Oh, hello! I was just thinking about", "the old mines north of town...", "Have you ever been inside them?", "They say it goes deep."]
+  var pageChars = 0
+  for line in Lines:
+    pageChars += line.len + 1
+  let view = dialogue_view.DialogueView(
+    screenWidth: ScreenW, screenHeight: ScreenH, speaker: "Abigail",
+    lines: @Lines, charsShown: pageChars, pageChars: pageChars,
+    pageIndex: 0, pageCount: 2)
+  cap.drawOverWorld("dialogue", outDir,
+    proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
+      dialogue_view.drawDialogueBox(buffer, count, maxCommands, view))
+
+proc captureShipping(cap: var Capture, outDir: string) =
+  ## Second page of the overnight report: item lines, one category subtotal
+  ## and the grand total, with the page indicator.
+  let rows = @[
+    ShippingRow(kind: shippingItemRow, label: "Parsnip", count: 5,
+                value: 175),
+    ShippingRow(kind: shippingItemRow, label: "Wood", count: 10, value: 20),
+    ShippingRow(kind: shippingItemRow, label: "Tuna", count: 3, value: 300),
+    ShippingRow(kind: shippingCategoryRow, label: "Farming", value: 175),
+    ShippingRow(kind: shippingCategoryRow, label: "Fishing", value: 300),
+    ShippingRow(kind: shippingTotalRow, label: "Total", value: 495)]
+  let view = shipping_view.ShippingView(
+    screenWidth: ScreenW, screenHeight: ScreenH, rows: rows,
+    pageIndex: 1, pageCount: 2)
+  cap.drawOverWorld("shipping-summary", outDir,
+    proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
+      shipping_view.drawShippingSummary(buffer, count, maxCommands, view))
+
 proc captureAll(assetDir, outDir: string) =
   createDir(outDir)
   var cap = Capture(assetDir: assetDir, hasAssets: dirExists(assetDir))
@@ -469,13 +504,12 @@ proc captureAll(assetDir, outDir: string) =
   captureGameMenu(cap, outDir)
   captureCrafting(cap, outDir)
   captureShop(cap, outDir)
-  echo "dialogue: SKIP (drawDialogueBox lives in ps3_main, not host-importable)"
-  echo "shipping summary: SKIP (drawShippingSummary lives in ps3_main, not " &
-    "host-importable)"
+  captureDialogue(cap, outDir)
+  captureShipping(cap, outDir)
 
   var captured: seq[string] = @[]
   for name in ["title", "hud-world", "game-menu-inventory", "crafting",
-               "shop"]:
+               "shop", "dialogue", "shipping-summary"]:
     captured.add(outDir / (name & ".ppm"))
   discard sheetMode(outDir / "contact.ppm", captured)
 
