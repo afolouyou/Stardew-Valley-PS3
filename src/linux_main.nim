@@ -712,13 +712,6 @@ when isMainModule:
         let now = platformMonotonicMillis()
         presentIntervals.add(now - lastPresent)
         lastPresent = now
-        if args.screenshot.len > 0:
-          when defined(bonesRhiVulkan):
-            var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
-            var readW, readH: cint
-            if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
-              ensureParentDir(args.screenshot)
-              writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
       if presentIntervals.len > 0:
         var titleIntervals = presentIntervals
         sort(titleIntervals)
@@ -726,7 +719,16 @@ when isMainModule:
         echo "title presents: n=", n, " min=", titleIntervals[0], "ms",
              " median=", titleIntervals[n div 2], "ms",
              " max=", titleIntervals[^1], "ms"
-      echo "screenshot: ", args.screenshot, " (title)"
+      # One readback after the title loop, not per frame: the framebuffer still
+      # holds the last presented title frame (the world loop does the same).
+      if args.screenshot.len > 0:
+        when defined(bonesRhiVulkan):
+          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+          var readW, readH: cint
+          if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
+            ensureParentDir(args.screenshot)
+            writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
+        echo "screenshot: ", args.screenshot, " (title)"
       if titleAction != taNew:
         # Exit, or the frame budget ran out without a choice: leave instead of
         # dropping into the world without pressing New.
