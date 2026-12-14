@@ -1,0 +1,93 @@
+## UI metrics for the port's render layer.
+##
+## Every value here is the PORT's current geometry, moved verbatim out of the
+## drawing modules so a vanilla-alignment fix is one line here instead of a
+## hunt through literals. They are NOT vanilla numbers yet: Catadora A's
+## decompiled table gets applied one entry at a time, each commit citing the
+## vanilla value and its file:line.
+##
+## Not owned here: the DayTimeMoneyBox anchors live in ui/hud.nim and the
+## GameMenu shell/tab/grid geometry in ui/layout.nim; both already have a
+## single owner outside render/.
+
+# ---------------------------------------------------------------------------
+# HUD
+# ---------------------------------------------------------------------------
+
+const
+  ## Volume panel (drawHud): panel rect, per-line text origin and the hint gap.
+  VolumePanelX* = 12
+  VolumePanelY* = 92
+  VolumePanelW* = 430
+  VolumeTextX* = 24
+  VolumeTextY* = 102          ## panel top + 10
+  VolumeHintGap* = 4          ## last value line -> hint line
+  VolumePanelPad* = 18        ## extra panel height around the four lines
+
+  ## Stamina bar: centred, clamped between a minimum and maximum width and
+  ## lifted over the hotbar chrome.
+  StaminaBarMaxWidth* = 360
+  StaminaBarMinWidth* = 160
+  StaminaBarSideMargin* = 120  ## keeps the bar clear of the screen edges
+  StaminaBarHeight* = 16
+  StaminaBarBottomOffset* = 88 ## hotbar clearance + gap below the bar
+  StaminaBorder* = 2
+  StaminaEmptyMarker* = 3     ## minimum fill while exhausted
+
+  ## Contextual machine prompt: bottom-anchored, clamped to the top.
+  MachinePromptBottomOffset* = 210
+  MachinePromptMinY* = 8
+  MachinePromptPadX* = 12
+  MachinePromptPadY* = 6
+
+  ## Transient notice: bottom-anchored line with a padded panel.
+  NoticeBottomOffset* = 170
+  NoticePadX* = 12
+  NoticePadY* = 3
+
+# ---------------------------------------------------------------------------
+# Hotbar
+# ---------------------------------------------------------------------------
+
+const
+  HotbarSlotSize* = 56
+  HotbarSlotGap* = 8
+  HotbarBottomMargin* = 14
+  HotbarBackdropPad* = 10
+  HotbarPlaceholderInset* = 12
+  HotbarIconScale* = 4        ## 16x16 source -> 64x64 drawn, matching tile zoom
+
+# ---------------------------------------------------------------------------
+# Shop page (moved from render/menu_layout.nim)
+# ---------------------------------------------------------------------------
+
+const
+  ShopRefWidth* = 1080
+  ShopRefHeight* = 680
+  ShopRowX* = 16
+  ShopRowY* = 16
+  ShopRowWidth* = 1048
+  ShopRowHeight* = 106
+  ShopVisibleRows* = 4
+  ShopInventoryX* = 280
+  ShopInventoryY* = 476   ## 496 absolute at 720p; 8 px margin, see header
+  ShopInventoryPanelX* = 256
+  ShopInventoryPanelY* = 424
+  ShopInventoryPanelWidth* = 824
+  ShopInventoryPanelHeight* = 252
+  ShopMoneyX* = -36
+  ShopMoneyY* = 460
+  ShopMoneyWidth* = 150
+  ShopMoneyHeight* = 44
+  ShopArrowWidth* = 44
+  ShopArrowHeight* = 48
+
+# ---------------------------------------------------------------------------
+# Crafting page (moved from render/craft_view.nim)
+# ---------------------------------------------------------------------------
+
+const
+  CraftVisibleRows* = 7
+  CraftPanelW* = 760
+  CraftPanelH* = 560
+  CraftRowH* = 38

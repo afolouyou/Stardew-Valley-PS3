@@ -9,7 +9,7 @@ import std/[algorithm, options, strutils]
 import ../content/map
 import ../sim/[crops, model, world]
 import ../ui/machine_ui
-import ./[appearance, texture]
+import ./[appearance, texture, ui_metrics]
 
 type
   SceneQuadKind* = enum
@@ -344,7 +344,6 @@ proc farmBuildingSprite(buildingType: string): tuple[found: bool,
 const
   ObjectsGridColumns = 24   ## Maps/springobjects.rgba is 384px wide = 24 tiles.
   ObjectTilePx = 16         ## Vanilla sprite cells are 16x16 pixels.
-  HotbarIconScale = 4       ## 16x16 source -> 64x64 drawn, matching tile zoom.
 
 type IconRect* = tuple[x, y, w, h: int]
 
@@ -631,13 +630,15 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
   let slots = min(12, state.farmer.inventory.slots.len)
   if slots <= 0:
     return
-  let slotSize = 56
-  let gap = 8
+  let slotSize = HotbarSlotSize
+  let gap = HotbarSlotGap
   let total = slots * slotSize + (slots - 1) * gap
   let startX = (viewportWidth - total) div 2
-  let y = viewportHeight - slotSize - 14
+  let y = viewportHeight - slotSize - HotbarBottomMargin
   let selectedIndex = state.farmer.currentToolIndex
-  view.addBlend(startX - 10, y - 10, total + 20, slotSize + 20, 0xA0101010'u32)
+  view.addBlend(startX - HotbarBackdropPad, y - HotbarBackdropPad,
+                total + 2 * HotbarBackdropPad, slotSize + 2 * HotbarBackdropPad,
+                0xA0101010'u32)
   # Lane A: real item icons from Maps/springobjects.rgba when the slot is bound
   # and the index resolves; otherwise keep the old colored-square placeholder so
   # scenes without the atlas still show something.
@@ -670,7 +671,9 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
         if item.itemType == "Hoe": 0xFFB08040'u32
         elif item.itemType == "WateringCan": 0xFF4080C0'u32
         else: 0xFF60B060'u32
-      view.addBlend(x + 12, y + 12, slotSize - 24, slotSize - 24, colour)
+      view.addBlend(x + HotbarPlaceholderInset, y + HotbarPlaceholderInset,
+                    slotSize - 2 * HotbarPlaceholderInset,
+                    slotSize - 2 * HotbarPlaceholderInset, colour)
 
 proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
   ## xTile layers are drawn by their effective Draw group. This covers

@@ -7,12 +7,8 @@
 import bones_rhi
 
 import ./font
-
-const
-  CraftVisibleRows* = 7
-  CraftPanelW* = 760
-  CraftPanelH* = 560
-  CraftRowH* = 38
+import ./ui_metrics
+export ui_metrics
 
 type
   CraftRowView* = object

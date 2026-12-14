@@ -11,7 +11,7 @@
 
 import bones_rhi
 import ../ui/[hud, stamina_hud]
-import ./[font, scene, uv]
+import ./[font, scene, ui_metrics, uv]
 
 type
   HudViewState* = object
@@ -173,32 +173,36 @@ proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
   let maxStamina = state.maxStamina
   if not staminaVisible(stamina, maxStamina):
     return
-  let barW = min(360, max(160, state.screenWidth - 120))
-  let barH = 16
+  let barW = min(StaminaBarMaxWidth,
+                 max(StaminaBarMinWidth, state.screenWidth - StaminaBarSideMargin))
+  let barH = StaminaBarHeight
   let barX = (state.screenWidth - barW) div 2
-  # render/scene.drawHotbar puts 56px slots at screenH - 70 with a 10px outset;
-  # leave 8px between that chrome and this bar.
-  let barY = state.screenHeight - 70 - 10 - barH - 8
+  # render/scene.drawHotbar puts the slots above; StaminaBarBottomOffset is
+  # that chrome plus the gap, kept in ui_metrics.
+  let barY = state.screenHeight - StaminaBarBottomOffset - barH
   let fraction = staminaFraction(stamina, maxStamina)
   let exhausted = staminaExhausted(stamina)
   let border = if exhausted: 0xFFFF4040'u32 else: 0xFFC8A060'u32
   result = cint(uiBlend(commands,int(result),int(maxCommands), cint(barX), cint(barY),
                    cint(barW), cint(barH), 0xC0201810'u32))
-  # 2px border so the bar survives a 640x480 output.
+  # Thin border so the bar survives a 640x480 output.
   result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
-                  cint(barW), cint(2), border))
+                  cint(barW), cint(StaminaBorder), border))
   result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX),
-                  cint(barY + barH - 2), cint(barW), cint(2), border))
+                  cint(barY + barH - StaminaBorder), cint(barW),
+                  cint(StaminaBorder), border))
   result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX), cint(barY),
-                  cint(2), cint(barH), border))
-  result = cint(uiFill(commands,int(result),int(maxCommands), cint(barX + barW - 2),
-                  cint(barY), cint(2), cint(barH), border))
+                  cint(StaminaBorder), cint(barH), border))
+  result = cint(uiFill(commands,int(result),int(maxCommands),
+                  cint(barX + barW - StaminaBorder), cint(barY),
+                  cint(StaminaBorder), cint(barH), border))
   let color = staminaColor(fraction)
-  let fillW = max(if exhausted: 3 else: 0,
-                  int(float(barW - 4) * fraction))
+  let fillW = max(if exhausted: StaminaEmptyMarker else: 0,
+                  int(float(barW - 2 * StaminaBorder) * fraction))
   if fillW > 0:
-    result = cint(uiBlend(commands,int(result),int(maxCommands), cint(barX + 2),
-                     cint(barY + 2), cint(fillW), cint(barH - 4),
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
+                     cint(barX + StaminaBorder), cint(barY + StaminaBorder),
+                     cint(fillW), cint(barH - 2 * StaminaBorder),
                      0xFF000000'u32 or (uint32(color.r) shl 16) or
                        (uint32(color.g) shl 8) or uint32(color.b)))
   if exhausted:
@@ -230,12 +234,14 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
     scale = vanillaScale(fontSprite, 1)
     width = textWidth(fontSprite, state.machinePrompt, scale)
   let x = (state.screenWidth - width) div 2
-  let y = max(8, state.screenHeight - 210)
+  let y = max(MachinePromptMinY, state.screenHeight - MachinePromptBottomOffset)
   let color =
     if state.machineNoticeTicks > 0: 0xFFFF8080'u32
     else: 0xFFFFFFC0'u32
-  result = cint(uiBlend(commands,int(result),int(maxCommands), cint(x - 12), cint(y - 6),
-                   cint(width + 24), cint(lineHeight(fontSprite, scale) + 6),
+  result = cint(uiBlend(commands,int(result),int(maxCommands),
+                   cint(x - MachinePromptPadX), cint(y - MachinePromptPadY),
+                   cint(width + 2 * MachinePromptPadX),
+                   cint(lineHeight(fontSprite, scale) + MachinePromptPadY),
                    0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(x + 1), cint(y + 1), state.machinePrompt,
@@ -293,10 +299,11 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let hintSize = vanillaScale(fontSmall, 1)
     let valueH = lineHeight(fontSprite, valueSize)
     let hintH = lineHeight(fontSmall, hintSize)
-    let panelH = valueH * 3 + hintH + 18
-    result = cint(uiBlend(commands,int(result),int(maxCommands), 12, 92, 430,
+    let panelH = valueH * 3 + hintH + VolumePanelPad
+    result = cint(uiBlend(commands,int(result),int(maxCommands),
+                   VolumePanelX, VolumePanelY, VolumePanelW,
                    cint(panelH), 0xC0202010'u32))
-    var lineY = 102
+    var lineY = VolumeTextY
     result = textCmds(commands, result, maxCommands, fontSprite, 24,
                       cint(lineY), "Master  " & $master & "%",
                       cint(valueSize), 0xFFFFFFFF'u32)
@@ -308,7 +315,7 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     result = textCmds(commands, result, maxCommands, fontSprite, 24,
                       cint(lineY), "SFX     " & $sfx & "%",
                       cint(valueSize), 0xFFA0E0FF'u32)
-    lineY += valueH + 4
+    lineY += valueH + VolumeHintGap
     result = textCmds(commands, result, maxCommands, fontSmall, 24,
                       cint(lineY), "Select/L2 + arrows, X/V",
                       cint(hintSize), 0xFFC0C0C0'u32)
@@ -337,10 +344,11 @@ proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
   let width = cint(textWidth(fontSprite, notice, size))
   let lineH = lineHeight(fontSprite, size)
   result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint((screenWidth - int(width)) div 2 - 12),
-                   cint(screenHeight - 170), width + cint(24),
-                   cint(lineH + 6), 0xB0202010'u32))
+                   cint((screenWidth - int(width)) div 2 - NoticePadX),
+                   cint(screenHeight - NoticeBottomOffset),
+                   width + cint(2 * NoticePadX),
+                   cint(lineH + 2 * NoticePadY), 0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
                     cint((screenWidth - int(width)) div 2),
-                    cint(screenHeight - 170 + 3), notice, cint(size),
-                    0xFFFFFFC0'u32)
+                    cint(screenHeight - NoticeBottomOffset + NoticePadY),
+                    notice, cint(size), 0xFFFFFFC0'u32)

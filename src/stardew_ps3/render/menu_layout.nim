@@ -23,29 +23,13 @@
 ## Column pitch, cell size and money/arrow anchors stay as measured.
 
 import ../ui/layout
+import ./ui_metrics
 
 const
-  ShopRefWidth* = 1080
-  ShopRefHeight* = 680
-  ShopRowX* = 16
-  ShopRowY* = 16
-  ShopRowWidth* = 1048
-  ShopRowHeight* = 106
-  ShopVisibleRows* = 4
-  ShopInventoryX* = 280
-  ShopInventoryY* = 476   ## 496 absolute at 720p; 8 px margin, see header
-  ShopInventoryPanelX* = 256
-  ShopInventoryPanelY* = 424
-  ShopInventoryPanelWidth* = 824
-  ShopInventoryPanelHeight* = 252
   ShopInventoryCols* = layout.InventoryColumns
   ShopInventoryRows* = layout.InventoryRows
-  ShopMoneyX* = -36
-  ShopMoneyY* = 460
-  ShopMoneyWidth* = 150
-  ShopMoneyHeight* = 44
-  ShopArrowWidth* = 44
-  ShopArrowHeight* = 48
+
+export ui_metrics
 
 type
   ShopLayout* = object
