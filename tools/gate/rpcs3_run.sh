@@ -16,8 +16,13 @@
 # window under XWayland, so activate first:
 #
 #   xdotool windowactivate --sync <wid>
-#   xdotool key --clearmodifiers x        # Cross (tap)
+#   xdotool keydown x; sleep 0.6; xdotool keyup x   # Cross, HELD
 #   xdotool keydown Down; sleep 2; xdotool keyup Down   # hold to walk
+#
+# A tap (`xdotool key`) is routinely lost: the pad poll reads a button only
+# while it is down and a short press can fall between samples. Hold every
+# button for at least ~0.5 s. Verified on 14/Dez: a tap on Cross did nothing
+# for four runs, a 0.6 s hold skipped the title and entered the world.
 #
 # Env: RPCS3 (binary), RUN (runtime dir), OUT (evidence dir)
 
