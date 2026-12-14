@@ -9,9 +9,29 @@ import std/[options, sets, strutils, tables]
 
 import ../content/data
 import ../sim/[shop, world]
+import ../render/menu_layout   # ShopVisibleRows: the stock window height
 import ./[layout, shop_page]
 
 type
+  ShopEventKind* = enum
+    seNone
+    seMoved
+    seBought
+    seSold
+    seCollected
+    seClosed
+    seRefused
+
+  ShopEvent* = object
+    ## What one tick did, so each host can play its cue and show its status
+    ## line without re-deriving the result from a log string.
+    kind*: ShopEventKind
+    units*: int
+    itemName*: string
+    isRecipe*: bool
+    outcome*: PurchaseOutcome  ## purchase result for seBought/seRefused
+    note*: string              ## one-line log for the gate
+
   ShopSession* = object
     open*: bool
     shopId*: string
@@ -77,20 +97,28 @@ proc shopContext*(session: ShopSession, world: FarmWorld,
       result.focusedStack = slot.get.stack
 
 proc tickShopSession*(session: var ShopSession, world: FarmWorld,
-                      input: ShopPageInput, modifier: ShopModifier): string =
+                      input: ShopPageInput, modifier: ShopModifier): ShopEvent =
   ## One shop tick: the pure page turns the input into an intent and the host
-  ## applies it through sim/shop. Returns a short log line for the gate.
+  ## applies it through sim/shop. Returns the event the host reacts to.
   let intent = tickShopPage(session.page, input,
                             session.shopContext(world, modifier))
   case intent.kind
   of siBuy:
     if intent.slot >= 0 and intent.slot < session.entries.len:
-      let outcome = purchase(world.state, session.entries[intent.slot],
-                             intent.units)
-      result = "buy " & $intent.units & "x " &
-        session.entries[intent.slot].item.name & " -> " & $outcome
+      let entry = session.entries[intent.slot]
+      result.kind = seBought
+      result.units = intent.units
+      result.itemName = entry.item.name
+      result.isRecipe = entry.isRecipe
+      result.outcome = purchase(world.state, session.entries[intent.slot],
+                                intent.units)
+      if result.outcome != purchaseOk:
+        result.kind = seRefused
+      result.note = "buy " & $intent.units & "x " & entry.item.name &
+        " -> " & $result.outcome
     else:
-      result = "buy refused"
+      result.kind = seRefused
+      result.note = "buy refused"
   of siSellAll, siSellOne:
     var units = 1
     if intent.kind == siSellAll and intent.slot >= 0 and
@@ -99,16 +127,31 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
       if slot.isSome:
         units = slot.get.stack
     let sold = sellFromSlot(world.state, intent.slot, units)
-    result = "sell " & $sold
+    result.kind = if sold > 0: seSold else: seRefused
+    result.units = sold
+    result.note = "sell " & $sold
   of siCollectOrDrop:
     discard collectOrDrop(session.page, world.state.farmer.inventory)
-    result = "collect"
+    result.kind = seCollected
+    result.note = "collect"
   of siClose:
     session.open = false
-    result = "close"
+    result.kind = seClosed
+    result.note = "close"
   of siChanged:
-    result = "move"
+    result.kind = seMoved
+    result.note = "move"
   of siRefused:
-    result = "refused"
+    result.kind = seRefused
+    result.note = "refused"
   of siNone:
     discard
+  # Row pop/decay animation: rows ease toward the focused one while the
+  # cursor moves. The pure helper lives in shop_page; the session owns the
+  # per-frame call so both hosts animate identically.
+  let visible = min(ShopVisibleRows,
+                    max(0, session.entries.len - session.page.stockScroll))
+  tickRowAnimation(session.page, visible,
+                   if session.page.focus == sfStock:
+                     session.page.stockCursor - session.page.stockScroll
+                   else: -1)

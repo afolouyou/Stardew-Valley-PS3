@@ -1,16 +1,23 @@
 ## Pure geometry for the 1.6 shop page. No PS3 ABI, no textures, no state: the
 ## host tests can pin every rectangle without linking ps3_rsx2d.
 ##
-## Reference: Catadora B's ShopMenu 1.6.15 notes (Menus/ is absent from this
-## container's decompilation, so the numbers are attributed, not re-verified):
-## - menu 1080x680;
-## - four stock rows of 106 px at (x+16, y+16+i*106, 1048, 106);
-##   the port now reserves a welcome header at the panel top (ref-shop.png)
-##   and keeps four rows of 78 px below it, so the list still ends above the
-##   backpack panel; the 106 px pitch in the notes assumed no header;
+## Reference: StardewValley.Menus/ShopMenu.cs 1.6.15.
+## - menu 1080x680: width = 1000 + borderWidth * 2, height = 600 + borderWidth *
+##   2 with borderWidth 40 (ShopMenu.cs:1819-1823, IClickableMenu.cs:45);
+## - panel x: anchored as if the 800-wide body were centred, then kept only
+##   when a portrait is drawn to its left and fits: `x - 320 > 0`
+##   (ShopMenu.cs:1824-1831). At 1280 wide that guard always recentres to
+##   x = 100, so no portrait shows at 720p;
+## - portrait background at (x-320, y), the 64x64 portrait at 4x inside it at
+##   (+20, +20), and the welcome hover text left of that at y+312 when a
+##   portrait is drawn (ShopMenu.cs:2014-2024);
+## - money box outside the panel at (x-36, y+height-inventory.height-12)
+##   (ShopMenu.cs:1764);
+## - four stock rows of 106 px at (x+16, y+16+i*106, 1048, 106) in the
+##   vanilla list; the port reserves a welcome header at the panel top
+##   (ref-shop.png) and keeps four rows of 78 px below it, so the list still
+##   ends above the backpack panel;
 ## - sell backpack 12x3 at (x+280, y+496);
-## - money at (x-36, y+460);
-## - 44x48 scroll arrows;
 ## - no footer bar.
 ##
 ## Scale policy: 100% at 720p, 50% at 480p, nothing in between, so atlases are
@@ -39,7 +46,7 @@ type
   ShopLayout* = object
     scalePct*: int                 ## 100 or 50
     panel*: layout.Rect
-    welcome*: layout.Rect          ## header band with the owner's welcome
+    portrait*: layout.Rect        ## 256x256 at (x-320, y); empty without room
     rows*: array[ShopVisibleRows, layout.Rect]
     inventoryPanel*: layout.Rect
     inventoryOriginX*, inventoryOriginY*: int
@@ -63,7 +70,22 @@ proc pickScalePct*(screenWidth, screenHeight: int): int =
   if screenWidth >= ShopRefWidth and screenHeight >= ShopRefHeight: 100
   else: 50
 
-proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
+proc shopPanelX*(screenWidth, scalePct: int, hasPortrait: bool): int =
+  ## ShopMenu.updatePosition (ShopMenu.cs:1824-1831): the portrait layout
+  ## anchors the panel 100 px right of the centred one (half of the 1000-800
+  ## body difference), and keeps that anchor only while the 320 px portrait
+  ## column fits on screen. `showMerchantPortraits` is a player option; the
+  ## port has no options menu, so it is taken as the vanilla default (on).
+  ## The port's 50% shop scale halves every offset like the rest of the layout.
+  let centered = (screenWidth - uiPx(scaleBy(ShopRefWidth, scalePct))) div 2
+  if hasPortrait:
+    let anchored = centered + uiPx(scaleBy((1000 - 800) div 2, scalePct))
+    if anchored - uiPx(scaleBy(320, scalePct)) > 0:
+      return anchored
+  centered
+
+proc shopLayout*(screenWidth, screenHeight: int,
+                 hasPortrait = false): ShopLayout =
   ## Sizes and offsets are reference units at `pct`, then mapped to the screen
   ## by the UI scale point (ui_scale): the panel is centred in SCREEN space,
   ## everything inside it is an offset from that origin. At 100% uiPx is the
@@ -72,14 +94,15 @@ proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
   let pct = result.scalePct
   let width = uiPx(scaleBy(ShopRefWidth, pct))
   let height = uiPx(scaleBy(ShopRefHeight, pct))
-  let x = (screenWidth - width) div 2
+  let x = shopPanelX(screenWidth, pct, hasPortrait)
   let y = (screenHeight - height) div 2
   result.panel = layout.Rect(x: x, y: y, w: width, h: height)
-  result.welcome = layout.Rect(
-    x: x + uiPx(scaleBy(ShopWelcomeX, pct)),
-    y: y + uiPx(scaleBy(ShopWelcomeY, pct)),
-    w: uiPx(scaleBy(ShopRefWidth - 2 * ShopWelcomeX, pct)),
-    h: uiPx(scaleBy(ShopWelcomeHeight, pct)))
+  # The merchant column sits entirely left of the panel; it exists only when
+  # the portrait anchor survived the `x - 320 > 0` guard (ShopMenu.cs:1826).
+  if hasPortrait and x - uiPx(scaleBy(320, pct)) > 0:
+    result.portrait = layout.Rect(x: x - uiPx(scaleBy(320, pct)), y: y,
+                                  w: uiPx(scaleBy(256, pct)),
+                                  h: uiPx(scaleBy(256, pct)))
   for i in 0 ..< ShopVisibleRows:
     result.rows[i] = layout.Rect(
       x: x + uiPx(scaleBy(ShopRowX, pct)),

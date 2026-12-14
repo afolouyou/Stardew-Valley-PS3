@@ -47,4 +47,10 @@ const
   FontSlot* = 11       ## Fonts_UiFont: both SPRITEFONT faces on one sheet.
   CloudsSlot* = 12     ## Minigames/Clouds (title).
   TitleSlot* = 13      ## Minigames/TitleButtons (title).
+  ShopPortraitSlot* = 13 ## Portraits/<merchant>, while a shop is open.
+                        ## Same number as TitleSlot on purpose: the title and
+                        ## the shop never draw together, so the world keeps one
+                        ## free slot for whichever is on screen. Bind it only
+                        ## while the shop owns the screen and clear it when the
+                        ## shop closes, so the title never inherits stale art.
   IntroSlot* = 14      ## Minigames/TitleButtons (splash).

@@ -8,7 +8,7 @@ import std/options
 
 import ../ui/[layout, shop_page, shop_session]
 import ../sim/[items, shop, world]
-import ./[menu_draw, menu_layout, scene, texture]
+import ./[menu_draw, menu_layout, scene, slots, texture]
 
 const
   ShopIconCell = 16
@@ -34,10 +34,15 @@ proc modifierLabel*(modifier: ShopModifier): string =
 
 proc shopPageView*(session: ShopSession, world: FarmWorld,
                    bank: TextureBank, modifier: ShopModifier,
-                   screenWidth = 1280, screenHeight = 720): ShopPageView =
+                   screenWidth, screenHeight: int): ShopPageView =
+  ## No default viewport: the shop must be laid out for the same screen the
+  ## HUD and the menu use, or `--size` desynchronises it from everything else.
   let page = session.page
+  # ShopMenu.updatePosition reserves the merchant column only when a portrait
+  # is drawn; the owner is what decides that (the texture is bound by the host).
+  let hasPortrait = session.ownerName.len > 0
   result = ShopPageView(
-    layout: shopLayout(screenWidth, screenHeight),
+    layout: shopLayout(screenWidth, screenHeight, hasPortrait),
     focusInventory: page.focus == sfInventory,
     focusedRow: (if page.focus == sfStock: page.stockCursor - page.stockScroll
                  else: -1),
@@ -51,7 +56,11 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
     scrollRow: page.stockScroll,
     totalRows: session.entries.len,
     ownerName: session.ownerName,
-    welcome: session.welcome)
+    welcome: session.welcome,
+    cursors: ShopTex(slot: CursorsSlot, width: bank[CursorsSlot].width,
+                     height: bank[CursorsSlot].height),
+    portrait: ShopTex(slot: ShopPortraitSlot, width: bank[ShopPortraitSlot].width,
+                      height: bank[ShopPortraitSlot].height))
   for i in 0 ..< ShopVisibleRows:
     let index = page.stockScroll + i
     if index >= session.entries.len:

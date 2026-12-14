@@ -422,7 +422,7 @@ proc captureCrafting(cap: var Capture, outDir: string) =
     proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
       drawCraftMenu(buffer, count, maxCommands, view))
 
-proc shopView(cap: Capture): ShopPageView =
+proc shopView(cap: Capture, withPortrait = false): ShopPageView =
   let objectsW = cap.slotWidth(ObjectsSlot)
   let objectsH = cap.slotHeight(ObjectsSlot)
   proc icon(index: int): MenuIcon =
@@ -431,13 +431,20 @@ proc shopView(cap: Capture): ShopPageView =
              srcY: (index div 24) * 16, srcW: 16, srcH: 16,
              texW: objectsW, texH: objectsH, alpha: 255)
   result = ShopPageView(
-    layout: shopLayout(ScreenW, ScreenH),
+    layout: shopLayout(ScreenW, ScreenH, withPortrait),
     focusInventory: false, focusedRow: 0, focusedSlot: -1,
     moneyText: "500", currencyText: "g",
     tooltip: some("Parsnip seeds. Plant in spring."),
     hintText: "L1 x5   R1 x25",
     hasPrev: true, hasNext: true, scrollRow: 1, totalRows: 9,
-    ownerName: "Pierre", welcome: @["Hi, welcome to the shop!"])
+    ownerName: "Pierre", welcome: @["Hi, welcome to the shop!"],
+    cursors: ShopTex(slot: CursorsSlot, width: cap.slotWidth(CursorsSlot),
+                     height: cap.slotHeight(CursorsSlot)),
+    # At 720p the portrait column never fits (ShopMenu.cs:1826), so the
+    # with-portrait capture is expected to match the plain one pixel for pixel;
+    # the sheet is only declared, never sampled.
+    portrait: ShopTex(slot: 13, width: (if withPortrait: 128 else: 0),
+                      height: (if withPortrait: 192 else: 0)))
   result.rows = @[
     ShopRowView(name: "Parsnip Seeds", priceText: "20g", stockText: "x48",
                 icon: some(icon(24)), iconScale: 1.0, scale: 1.0),
@@ -454,10 +461,11 @@ proc shopView(cap: Capture): ShopPageView =
       count: (if i mod 3 == 0: i + 1 else: 0))
 
 proc captureShop(cap: var Capture, outDir: string) =
-  let view = shopView(cap)
-  cap.drawOverWorld("shop", outDir,
-    proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
-      drawShopPage(buffer, count, maxCommands, view))
+  for (name, withPortrait) in [("shop", false), ("shop-portrait", true)]:
+    let view = shopView(cap, withPortrait)
+    cap.drawOverWorld(name, outDir,
+      proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =
+        drawShopPage(buffer, count, maxCommands, view))
 
 proc captureDialogue(cap: var Capture, outDir: string) =
   ## Mid-page speech box: four wrapped lines fully revealed and a second page,

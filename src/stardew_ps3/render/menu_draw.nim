@@ -15,6 +15,10 @@ import ../ui/layout
 import ./[font, menu_layout, uv]
 
 type
+  ShopTex* = object
+    ## One bound atlas for the shop's non-item sprites (coin, portrait).
+    slot*, width*, height*: int
+
   MenuIcon* = object
     ## Resolved atlas cell plus the texture size the UV math needs.
     slot*: int
@@ -49,6 +53,8 @@ type
     totalRows*: int          ## stock rows in the whole list, not just visible
     ownerName*: string       ## welcome header title (Owners[].Name)
     welcome*: seq[string]    ## plain-text Owners[].Dialogues lines
+    cursors*: ShopTex        ## Cursors: coin, portrait background
+    portrait*: ShopTex       ## Portraits/<owner> sheet (64x64 face at 0,0)
 
 const
   PanelColor* = 0xFFF3E6C8'u32
@@ -85,6 +91,35 @@ proc emitIcon(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   command.v1 = mapped.v1
   let alpha = uint32(max(0, min(255, icon.alpha)))
   command.color = (alpha shl 24) or 0x00FFFFFF'u32
+  table[int(index)] = command
+  inc index
+
+proc emitIcon(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+              tex: ShopTex, dstX, dstY, dstW, dstH: int,
+              srcX, srcY, srcW, srcH: int) =
+  ## Same textured quad as above, but the source cell is given explicitly:
+  ## the portrait face is a 64x64 sub-rect of its sheet and the coin is one
+  ## 9x10 Cursors cell.
+  if index >= maxCommands or dstW <= 0 or dstH <= 0:
+    return
+  if tex.width <= 0 or tex.height <= 0 or tex.slot < 0:
+    return
+  let mapped = spriteUv(srcX, srcY, srcW, srcH, tex.width, tex.height,
+                       RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, tex.slot)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstW)
+  command.h = int32(dstH)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = 0xFFFFFFFF'u32
   table[int(index)] = command
   inc index
 
@@ -126,36 +161,38 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                   cint(l.panel.x), cint(l.panel.y + l.panel.h - scaledBy(4, pct)),
                   cint(l.panel.w), cint(scaledBy(4, pct)), BorderColor))
 
-  # Welcome header (docs/ui-ref/ref-shop.png): a framed band at the panel top
-  # carrying the owner's name and any owner line that is plain text. The
-  # portrait and the localized welcome sentence are not drawn: the portrait
-  # texture is not extracted yet and the dialogue strings are still
-  # [LocalizedText] tokens (see ui/shop_session).
-  let welcome = l.welcome
-  if welcome.w > 0 and welcome.h > 0:
-    result = cint(uiBlend(commands, int(result), int(maxCommands),
-                     cint(welcome.x), cint(welcome.y), cint(welcome.w),
-                     cint(welcome.h), RowBlend))
-    let edge = cint(scaleBy(2, pct))
-    result = cint(uiFill(commands, int(result), int(maxCommands),
-                    cint(welcome.x), cint(welcome.y), cint(welcome.w),
-                    edge, BorderColor))
-    result = cint(uiFill(commands, int(result), int(maxCommands),
-                    cint(welcome.x), cint(welcome.y + welcome.h - edge),
-                    cint(welcome.w), edge, BorderColor))
-    let pad = cint(scaleBy(ShopWelcomePad, pct))
-    var textY = welcome.y + pad
-    result = textCmds(commands, result, maxCommands, nameFont,
-                      cint(welcome.x + pad), cint(textY), view.ownerName,
-                      cint(nameSize), TextColor)
-    textY += lineHeight(nameFont, nameSize)
-    for line in view.welcome:
-      if textY + lineHeight(detailFont, detailSize) > welcome.y + welcome.h:
-        break
-      result = textCmds(commands, result, maxCommands, detailFont,
-                        cint(welcome.x + pad), cint(textY), line,
-                        cint(detailSize), DimTextColor)
-      textY += lineHeight(detailFont, detailSize)
+  # Merchant column, entirely left of the panel (ShopMenu.cs:2014-2024):
+  # a 64x64 portrait cell scaled 4x at (x-320+20, y+20), and the owner's
+  # dialogue as a hover box at y+312 once a portrait is drawn. Only shops whose
+  # portrait anchor fits on screen have this column (ShopLayout.portrait is
+  # empty otherwise); at 720p it never fits, exactly like vanilla.
+  let portrait = l.portrait
+  if portrait.w > 0 and view.portrait.width > 0 and view.portrait.height > 0:
+    emitIcon(commands, result, maxCommands, view.portrait,
+             portrait.x + scaledBy(20, pct), portrait.y + scaledBy(20, pct),
+             scaledBy(256, pct), scaledBy(256, pct), 0, 0, 64, 64)
+    var lines = view.welcome
+    if view.ownerName.len > 0:
+      lines.insert(view.ownerName, 0)
+    if lines.len > 0:
+      var boxW = 0
+      for line in lines:
+        boxW = max(boxW, textWidth(detailFont, line, detailSize))
+      let boxPad = scaledBy(8, pct)
+      let lineH = lineHeight(detailFont, detailSize)
+      let boxH = lineH * lines.len + boxPad * 2
+      var boxX = l.panel.x - boxW - scaledBy(64, pct) - boxPad * 2
+      let boxY = l.panel.y + scaledBy(312, pct)
+      if boxX > 0:
+        result = cint(uiBlend(commands, int(result), int(maxCommands),
+                         cint(boxX), cint(boxY), cint(boxW + boxPad * 2),
+                         cint(boxH), 0xE0201810'u32))
+        var lineY = boxY + boxPad
+        for line in lines:
+          result = textCmds(commands, result, maxCommands, detailFont,
+                            cint(boxX + boxPad), cint(lineY), line,
+                            cint(detailSize), TextColor)
+          lineY += lineH
 
   # Stock rows, already sliced to the visible window by the host.
   for i in 0 ..< min(view.rows.len, ShopVisibleRows):
@@ -185,9 +222,19 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
     if row.priceText.len > 0:
       let priceW = textWidth(detailFont, row.priceText, detailSize)
       result = textCmds(commands, result, maxCommands, detailFont,
-                        cint(rect.x + rect.w - pad - priceW),
+                        cint(rect.x + rect.w - scaledBy(ShopPriceRightInset, pct) - priceW),
                         cint(nameY), row.priceText, cint(detailSize),
                         PriceColor)
+      # Currency coin: Cursors (193 + currency * 9, 373, 9, 10) at 4x, right
+      # of the price (ShopMenu.cs:1938). Gold is currency 0.
+      if view.cursors.width > 0 and view.cursors.height > 0:
+        emitIcon(commands, result, maxCommands, view.cursors,
+                 rect.x + rect.w - scaledBy(ShopCoinRightInset, pct),
+                 rect.y + scaledBy(ShopCoinTopOffset, pct),
+                 scaledBy(ShopCoinSrcSize * ShopCoinZoom, pct),
+                 scaledBy(ShopCoinSrcHeight * ShopCoinZoom, pct),
+                 ShopCoinSrcX, ShopCoinSrcY, ShopCoinSrcSize,
+                 ShopCoinSrcHeight)
     if row.stockText.len > 0:
       let stockW = textWidth(detailFont, row.stockText, detailSize)
       result = textCmds(commands, result, maxCommands, detailFont,

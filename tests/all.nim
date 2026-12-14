@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[scene, uv]
-import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ui_scale, ux_machine]
+import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
@@ -6616,16 +6616,38 @@ suite "shop page state and rules":
     check flowHintText(flowGameMenu) ==
       "Cross move   Square split   L1/R1 tab   Circle back"
 
+suite "shop session":
+  test "a cursor move animates the focused row":
+    let content = shopContent()
+    var shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+                       priceModifiers: @[], owners: @[], items: @[])
+    for i in 0 ..< 3:
+      shop.items.add seedItemDef("(O)472", 10, "", ignoreMods = true)
+    var state = initGameSave()
+    state.farmer.money = 1000
+    state.farmer.inventory = initInventory(4)
+    var world = newFarmWorld(loadMapFromString(testMapJson), state, content, 1)
+    var session = ShopSession(open: true,
+      entries: resolveShopStock("SeedShop", shop, content,
+                                defaultConditionEnv(state.date)))
+    check session.entries.len == 3
+    let event = tickShopSession(session, world, ShopPageInput(down: true),
+                                smOne)
+    check event.kind == seMoved
+    check session.page.stockCursor == 1
+    # The row tween runs inside the session (it was lost with the manual
+    # overlay): the focused row pops, the others decay back.
+    check session.page.rowScale.len == min(ShopVisibleRows,
+                                           session.entries.len)
+    check session.page.rowScale[1] > session.page.rowScale[0]
+
 suite "shop menu layout":
   test "720p uses the full 1080x680 reference":
     let l = shopLayout(1280, 720)
     check l.scalePct == 100
     check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
-    # Welcome header at the panel top; four 78 px rows below it still end
-    # above the backpack panel.
-    check l.welcome == layout.Rect(x: 108, y: 28, w: 1064, h: 88)
-    check l.rows[0] == layout.Rect(x: 116, y: 124, w: 1048, h: 78)
-    check l.rows[3] == layout.Rect(x: 116, y: 358, w: 1048, h: 78)
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
     check l.inventoryOriginX == 380
     check l.inventoryOriginY == 496
     check l.cell == 64
@@ -6636,13 +6658,24 @@ suite "shop menu layout":
     let l = shopLayout(640, 480)
     check l.scalePct == 50
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
-    check l.welcome == layout.Rect(x: 54, y: 74, w: 532, h: 44)
-    check l.rows[0] == layout.Rect(x: 58, y: 122, w: 524, h: 39)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
     check l.inventoryOriginX == 190
     check l.inventoryOriginY == 308
     check l.cell == 32
     check l.money == layout.Rect(x: 32, y: 300, w: 75, h: 22)
     check l.inventoryPanel == layout.Rect(x: 178, y: 282, w: 412, h: 126)
+
+  test "the merchant column only fits on wide screens":
+    # ShopMenu.cs:1824-1831: anchor 100 px right of centred, kept only while
+    # the 320 px portrait column fits (x-320 > 0). 720p always recentres.
+    check shopLayout(1280, 720, hasPortrait = true).panel.x == 100
+    check shopLayout(1280, 720, hasPortrait = true).portrait.w == 0
+    check shopLayout(1280, 720, hasPortrait = false).panel.x == 100
+    # 1600 wide at 100%: x = 800-440 = 360, so the column is 40..296.
+    let wide = shopLayout(1600, 720, hasPortrait = true)
+    check wide.panel.x == 360
+    check wide.portrait == layout.Rect(x: 40, y: 20, w: 256, h: 256)
+    check shopLayout(1600, 720, hasPortrait = false).panel.x == 260
 
   test "the backpack grid fits inside the inventory panel at both scales":
     for screen in [(1280, 720), (640, 480)]:

@@ -82,17 +82,13 @@ const
 const
   ShopRefWidth* = 1080
   ShopRefHeight* = 680
-  ## Welcome header above the stock list, matching docs/ui-ref/ref-shop.png.
-  ## The decompiled Menus/ folder is not in this container, so the band height
-  ## and the row pitch below it are reference-derived, not ShopMenu.cs numbers.
-  ShopWelcomeX* = 8
-  ShopWelcomeY* = 8
-  ShopWelcomeHeight* = 88
-  ShopWelcomePad* = 12
+  ## The panel is 1080x680 (ShopMenu.cs:1819-1823: 1000 + 2*borderWidth by
+  ## 600 + 2*borderWidth, IClickableMenu.cs:45 borderWidth 40), and the four
+  ## stock rows keep their vanilla pitch below.
   ShopRowX* = 16
-  ShopRowY* = ShopWelcomeY + ShopWelcomeHeight + 8
+  ShopRowY* = 16
   ShopRowWidth* = 1048
-  ShopRowHeight* = 78
+  ShopRowHeight* = 106
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
   ShopInventoryY* = 476   ## 496 absolute at 720p; 8 px margin, see header
@@ -109,6 +105,17 @@ const
   ## Scrollbar chrome, measured from docs/ui-ref/ref-shop.png. The decompiled
   ## Menus/ folder is not in this container, so these are reference-derived
   ## (no ShopMenu.cs line to cite); they replace the old up/down arrow boxes.
+  ## Currency coin drawn at the right of every price
+  ## (ShopMenu.cs:1937-1938: Cursors source (193 + currency * 9, 373, 9, 10)
+  ## at 4x, at row.Right - 52, row.Y + 36). Gold is currency 0.
+  ShopCoinSrcX* = 193
+  ShopCoinSrcY* = 373
+  ShopCoinSrcSize* = 9
+  ShopCoinSrcHeight* = 10
+  ShopCoinZoom* = 4
+  ShopCoinRightInset* = 52
+  ShopCoinTopOffset* = 36
+  ShopPriceRightInset* = 60   ## price text right edge from the row's right
   ShopScrollbarWidth* = 8
   ShopScrollbarMargin* = 10
   ShopScrollbarMinThumb* = 32

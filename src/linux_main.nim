@@ -873,6 +873,16 @@ when isMainModule:
       if args.shopId.len > 0 and simStep == 0 and not shopState.open:
         if openShopSession(shopState, args.shopId, farmWorld, content):
           echo "shop: open ", args.shopId, " rows=", shopState.entries.len
+          # Same portrait binding as the console host: the merchant sheet
+          # goes into the shop slot while the shop is open.
+          if shopState.ownerName.len > 0:
+            let portrait = loadTexture(
+              assets / "textures" / ("Portraits_" & shopState.ownerName & ".rgba"))
+            if portrait.width > 0 and portrait.height > 0:
+              view.bank[ShopPortraitSlot] = portrait
+              if not rhiSetTextureSlot(ShopPortraitSlot, portrait.width,
+                                       portrait.height, addr portrait.rgba[0]):
+                stderr.writeLine "shop portrait upload failed"
         else:
           echo "shop: nothing in stock for ", args.shopId
       if menuState.open:
@@ -892,15 +902,15 @@ when isMainModule:
         of gmaNone:
           discard
       elif shopState.open:
-        let note = tickShopSession(
+        let event = tickShopSession(
           shopState, farmWorld,
           ShopPageInput(up: edges.up, down: edges.down, left: edges.left,
                         right: edges.right, confirm: edges.cross,
                         secondary: edges.square,
                         back: edges.circle or edges.start),
           modifierFor(edges.l1, edges.r1))
-        if note.len > 0:
-          echo "shop: ", note, " money=", farmWorld.state.farmer.money,
+        if event.note.len > 0:
+          echo "shop: ", event.note, " money=", farmWorld.state.farmer.money,
                " cursor=", shopState.page.stockCursor,
                " stock=", (if shopState.page.stockCursor >= 0 and
                               shopState.page.stockCursor < shopState.entries.len:
@@ -963,7 +973,8 @@ when isMainModule:
         count = int(drawShopPage(addr commands[0], cint(count),
                                  cint(commands.len),
                                  shopPageView(shopState, farmWorld,
-                                              view.bank, modifier)))
+                                              view.bank, modifier,
+                                              hostWidth, hostHeight)))
       if menuState.open:
         let inventory = farmWorld.state.farmer.inventory
         let objects = view.bank[ObjectsSlot]
