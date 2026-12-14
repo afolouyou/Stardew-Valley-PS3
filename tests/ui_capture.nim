@@ -7,10 +7,12 @@
 ##   ui_capture --diff a.ppm b.ppm # compare any two PPMs (exit 1 on any diff)
 ##   ui_capture --sheet out.ppm a.ppm b.ppm ...
 ##   ui_capture --assets DIR --out DIR
+##   ui_capture --size 1920x1080  # same screens at another resolution
 ##
 ## Screens: title, HUD over the Farm, GameMenu (Inventory tab), crafting
 ## overlay, shop page, dialogue box and shipping summary. Each capture is
-## 1280x720.
+## 1280x720 by default; --size WxH switches resolution and applies the host's
+## UI scale policy (ui/ui_scale: 100% at 720 lines, 150% at 1080 lines).
 ##
 ## The captures are the game's own command streams (drawTitle, drawHud,
 ## drawGameMenu, drawCraftMenu, drawShopPage) against the real staged atlases,
@@ -36,11 +38,15 @@ import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view,
                            menu_draw, menu_layout, menu_view, scene,
                            shipping_view, texture, title_view]
 import stardew_ps3/sim/[items, model, world]
-import stardew_ps3/ui/[game_menu, hud, shipping_summary, ux_hints]
+import stardew_ps3/ui/[game_menu, hud, shipping_summary, ui_scale, ux_hints]
 
-const
+## Capture size. Runtime values (not consts) so --size can switch resolution;
+## the default is the 720p reference the UI is authored in.
+var
   ScreenW = 1280
   ScreenH = 720
+
+const
   Clear = 0xFF000000'u32
   DefaultAssetDir = "build/ps3/run/assets"
   DefaultOutDir = "build/ui-capture"
@@ -535,7 +541,7 @@ proc captureAll(assetDir, outDir: string) =
   discard sheetMode(outDir / "contact.ppm", captured)
 
 proc usage() =
-  stderr.writeLine "usage: ui_capture [--assets DIR] [--out DIR]"
+  stderr.writeLine "usage: ui_capture [--assets DIR] [--out DIR] [--size WxH]"
   stderr.writeLine "       ui_capture --diff A.ppm B.ppm"
   stderr.writeLine "       ui_capture --sheet OUT.ppm A.ppm [B.ppm ...]"
 
@@ -556,6 +562,17 @@ when isMainModule:
       inc i
       if i >= args.len: usage(); quit 2
       outDir = args[i]
+    of "--size":
+      inc i
+      if i >= args.len: usage(); quit 2
+      let parts = args[i].split('x')
+      if parts.len != 2: usage(); quit 2
+      try:
+        ScreenW = parseInt(parts[0])
+        ScreenH = parseInt(parts[1])
+      except ValueError:
+        usage(); quit 2
+      if ScreenW <= 0 or ScreenH <= 0: usage(); quit 2
     of "--diff", "--sheet":
       mode = args[i][2 .. ^1]
     of "-h", "--help":
@@ -565,6 +582,11 @@ when isMainModule:
     inc i
   case mode
   of "capture":
+    # Same policy as the hosts: the UI is authored at 720 lines and the whole
+    # composition scales at 1080. Identity at the default 720p.
+    setUiScaleForScreenHeight(ScreenH)
+    echo "ui scale ", uiScaleNum * 100 div uiScaleDen, "% at ", ScreenW, "x",
+      ScreenH
     captureAll(assetDir, outDir)
   of "diff":
     if rest.len != 2: usage(); quit 2
