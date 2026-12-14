@@ -9,15 +9,18 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
   ## build/ps3/run/assets. unittest's `test` body cannot use `return`, so the
-  ## availability guard wraps the body; the test still reports [OK] with no
-  ## checks when the staged artifact is absent.
+  ## availability guard wraps the body; the test reports [OK] with no checks
+  ## when the staged artifact is absent and prints an explicit SKIP line so a
+  ## green run without assets is visible as a skip, not a pass.
   test name:
-    var available = true
+    var missing: seq[string]
     for path in paths:
       if not fileExists(path):
-        available = false
-    if available:
+        missing.add path
+    if missing.len == 0:
       body
+    else:
+      echo "  [SKIP] ", name, ": missing ", missing.join(", ")
 
 suite "fixed simulation clock":
   test "30 and 60 Hz presentation produce equal simulated time":
@@ -5166,7 +5169,8 @@ suite "UI font atlas":
   ## Fonts_UiFont stacks SpriteFont1 (512x272) over SmallFont (256x260) so the
   ## HUD and dialogue share texture slot 11 without a rebind per frame.
   assetTest "staged UiFont atlas stacks both fonts without overlap",
-            "build/ps3/run/assets/fonts/UiFont.json":
+            "build/ps3/run/assets/fonts/UiFont.json",
+            "build/ps3/run/assets/textures/Fonts_UiFont.rgba":
     let path = "build/ps3/run/assets/fonts/UiFont.json"
     check fileExists(path)
     let root = parseJson(readFile(path))
