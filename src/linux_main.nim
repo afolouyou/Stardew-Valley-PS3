@@ -18,24 +18,29 @@ import std/[algorithm, options, os, sets, strutils, tables]
 import bones_rhi
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[font, hud_view, menu_draw, menu_layout, menu_view, scene, texture]
+import stardew_ps3/render/[font, hud_view, menu_draw, menu_layout, menu_view, scene, texture, title_view]
 import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, items, model, shop, types, world]
-import stardew_ps3/ui/[game_menu, layout, shop_page]
+import stardew_ps3/ui/[game_menu, layout, shop_page, title]
 
 const
   DefaultFrames = 600
   HostWidth = 1280
   HostHeight = 720
+  ## Same texture slots as the console host: the world owns 0..11, the title
+  ## takes 12/13 and the splash 14.
+  TitleSlot = 13
+  CloudsSlot = 12
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--menu-at N] [--shop SHOP_ID] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
   stderr.writeLine "  --render-frames/--window need the Vulkan build (buildlinuxvk)"
+  stderr.writeLine "  --title starts on the title screen (window mode); New enters the world, Exit quits"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -74,9 +79,9 @@ proc padButtonByName(name: string): int =
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
                         save, assets, ppm, screenshot, shopId: string,
                         padScript: seq[(int, int, bool)],
-                        expect, window, writeSave, spawn: bool] =
+                        expect, window, writeSave, spawn, showTitle: bool] =
   result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "", "",
-            @[], false, false, false, false)
+            @[], false, false, false, false, false)
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -136,6 +141,8 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
       result.writeSave = true
     of "--spawn":
       result.spawn = true
+    of "--title":
+      result.showTitle = true
     of "--shop":
       if i + 1 > paramCount():
         usage(); quit 2
@@ -560,6 +567,19 @@ when isMainModule:
           rhiShutdown()
           quit 1
       view.bank[slot].rgba = @[]
+    if args.showTitle:
+      # Same slots as the console host: TitleButtons 13, Clouds 12; Cursors 9
+      # is already resident from the farm view.
+      view.bank[TitleSlot] = loadTexture(assetRoot &
+        "/textures/Minigames_TitleButtons.rgba")
+      view.bank[CloudsSlot] = loadTexture(assetRoot &
+        "/textures/Minigames_Clouds.rgba")
+      for slot in [TitleSlot, CloudsSlot]:
+        let texture = view.bank[slot]
+        if texture.width > 0 and texture.height > 0:
+          discard rhiSetTextureSlot(slot, texture.width, texture.height,
+                                    addr texture.rgba[0])
+        view.bank[slot].rgba = @[]
     if not rhiAddFramebuffer(0, HostWidth, HostHeight):
       stderr.writeLine "rhi framebuffer allocation failed"
       rhiShutdown()
@@ -600,6 +620,118 @@ when isMainModule:
   var shopSession: ShopSession
   var keysHeld = 0
   var currentMusic = ""
+  if args.showTitle and args.window:
+    # Same pure state as ps3_main (ui/title.nim): the entrance runs on the
+    # fixed step, Cross/Start skips it, arrows move the four rows and Cross
+    # activates. New enters the world, Exit leaves cleanly; Load needs a save
+    # list and Co-op does not exist in this build.
+    var titleState = initTitle()
+    titleState.openTitle()
+    var titleAction = taNone
+    var titleMusic = false
+    for titleFrame in 0 ..< totalFrames:
+      audioUpdate()
+      var edges = KeyEdges()
+      when defined(sdvSdlHost):
+        for (at, button, down) in args.padScript:
+          if at == titleFrame:
+            if button == PadRemoved:
+              sdvSdlTestPadEvent(cint(0))
+            elif button == PadAdded:
+              sdvSdlTestPadEvent(cint(1))
+            else:
+              sdvSdlTestPadButton(cint(button), cint(ord(down)))
+      when defined(sdvSdlHost):
+        if sdvSdlPoll() != 0:
+          titleAction = taExit
+          break
+        let keys = int(sdvSdlKeys())
+        edges = keyEdges(keys, previousKeys)
+        previousKeys = keys
+      else:
+        if sdvX11Poll(display, windowId) != 0:
+          titleAction = taExit
+          break
+        let keys = int(sdvX11Keys())
+        edges = keyEdges(keys, previousKeys)
+        previousKeys = keys
+      if not titleMusic:
+        titleMusic = true
+        audioMusic("MainTheme")
+      titleState.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+      if not titleState.titleReady():
+        if edges.cross or edges.start:
+          titleState.skipTitleEntrance()
+      else:
+        if edges.up or edges.left:
+          titleState.moveTitleCursor(-1)
+        elif edges.down or edges.right:
+          titleState.moveTitleCursor(1)
+        if edges.cross or edges.start:
+          case titleState.activate()
+          of taNew:
+            titleAction = taNew
+          of taExit:
+            titleAction = taExit
+          of taLoad:
+            echo "title: Load needs a save list; not available in this host"
+          of taCoop:
+            echo "title: Co-op is not available in this build"
+          of taNone:
+            discard
+      if titleAction != taNone:
+        break
+      rhiBeginFrame()
+      rhiBindFramebuffer(0)
+      rhiClear(0x00101418'u32)
+      let titleView = TitleView(
+        screenWidth: HostWidth, screenHeight: HostHeight,
+        selected: titleState.cursor,
+        titleButtons: TitleAtlas(slot: TitleSlot,
+          width: view.bank[TitleSlot].width,
+          height: view.bank[TitleSlot].height),
+        clouds: TitleAtlas(slot: CloudsSlot,
+          width: view.bank[CloudsSlot].width,
+          height: view.bank[CloudsSlot].height),
+        cursors: TitleAtlas(slot: CursorsSlot,
+          width: view.bank[CursorsSlot].width,
+          height: view.bank[CursorsSlot].height),
+        viewportY: titleState.entranceViewportY(),
+        logoSwipe: titleState.entranceLogoSwipe(),
+        buttonsDX: titleState.entranceButtonsDX(),
+        ready: titleState.titleReady(),
+        whiteAlpha: titleState.entranceWhiteAlpha(),
+        cloudPhaseMs: titleState.entranceCloudPhaseMs())
+      let titleCount = int(drawTitle(addr commands[0], cint(0),
+                                     cint(commands.len), titleView))
+      discard rhiDraw(addr commands[0], titleCount)
+      if not rhiPresent(0):
+        stderr.writeLine "title present failed"
+        break
+      let now = platformMonotonicMillis()
+      presentIntervals.add(now - lastPresent)
+      lastPresent = now
+      if args.screenshot.len > 0:
+        when defined(bonesRhiVulkan):
+          var pixels = newSeq[uint8](HostWidth * HostHeight * 4)
+          var readW, readH: cint
+          if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
+            ensureParentDir(args.screenshot)
+            writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
+    if args.screenshot.len > 0:
+      echo "screenshot: ", args.screenshot, " (title)"
+    if titleAction == taExit:
+      rhiDetachSurface()
+      when defined(sdvSdlHost):
+        sdvSdlClose()
+      else:
+        sdvX11Close(display, windowId)
+      rhiShutdown()
+      echo "title: exit selected; quitting"
+      quit 0
+    titleState.closeTitle()
+    echo "title: new game selected; entering the world"
+
   for frame in 0 ..< totalFrames:
     # bones_audio's ba_update: pump the voice pool and the music ring exactly
     # once per frame, the same place platform/ps3/main.c calls ba_update
@@ -608,7 +740,7 @@ when isMainModule:
     var frameInput = platformPollInput()
     var edges = KeyEdges()
     when defined(sdvSdlHost):
-      for (at, button, down) in args.padScript:
+      for (at, button, down) in (if args.showTitle: @[] else: args.padScript):
         if at == frame:
           if button == PadRemoved:
             sdvSdlTestPadEvent(cint(0))
