@@ -190,11 +190,13 @@ task buildlinuxvk, "Build the Vulkan Linux host (sound on; `-- --no-audio` opts 
        (if withAudio: "--passL:\"" & audioLink & "\" " else: "") &
        "src/linux_main.nim"
 
-task buildlinuxsdl, "Build the Linux host with the SDL3 window/input host":
+task buildlinuxsdl, "Build the SDL3 Linux host (sound on; `-- --no-audio` opts out)":
   ## Same Vulkan backend objects as buildlinuxvk, but the window, keyboard and
   ## gamepad come from SDL3 (platform/linux/sdl_host.c) instead of the X11
-  ## shim. Audio stays null here; pair it with the desktop link when needed.
+  ## shim. Sound is the default like buildlinuxvk; `-- --no-audio` keeps the
+  ## null backend for CI boxes without a sound card.
   let rhi = bonesRhiRoot()
+  let withAudio = "--no-audio" notin commandLineParams()
   exec "mkdir -p build/linux"
   exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
        "/bindings " & rhi & "/src/vk/device.c -o build/linux/vk_device.o"
@@ -205,11 +207,15 @@ task buildlinuxsdl, "Build the Linux host with the SDL3 window/input host":
   exec "cc -c -O2 -I" & rhi & "/src -I" & rhi & "/src/vk -I" & rhi &
        "/bindings " & rhi & "/src/ui.c -o build/linux/vk_ui.o"
   exec "cc -c -O2 platform/linux/sdl_host.c -o build/linux/sdl_host.o"
+  let audioLink = if withAudio: desktopAudioLink() else: ""
+  let audioDefine =
+    if withAudio: "-d:bonesAudioDesktop " else: "-d:bonesAudioNull "
   exec "nim c --hints:off --warnings:off --path:src " &
        "--path:" & bonesRhiSrc() & " --path:" & bonesAudioSrc() & " " &
-       "-d:bonesRhiVulkan -d:bonesAudioNull -d:sdvSdlHost " &
+       "-d:bonesRhiVulkan " & audioDefine & "-d:sdvSdlHost " &
        "--nimcache:build/nimcache-linuxsdl -o:build/linux/sdv_linuxsdl " &
        "--passL:\"build/linux/vk_device.o build/linux/vk_stream.o build/linux/vk_present.o build/linux/vk_ui.o build/linux/sdl_host.o -lvulkan -lSDL3 -lm\" " &
+       (if withAudio: "--passL:\"" & audioLink & "\" " else: "") &
        "src/linux_main.nim"
 
 # Extra arguments are forwarded verbatim, so

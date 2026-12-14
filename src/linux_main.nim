@@ -44,6 +44,12 @@ proc fnv1a64(s: string): uint64 =
     result = result xor uint64(ord(ch))
     result = result * 0x100000001b3'u64
 
+const
+  ## --pad-script pseudo-buttons for hot-plug: dispatch to sdv_sdl_test_pad_event.
+  PadRemoved = -1
+  PadAdded = -2
+  PadUnknown = -1000
+
 proc padButtonByName(name: string): int =
   ## SDL_GamepadButton values from SDL_gamepad.h, keyed by the names the
   ## --pad-script gate uses. Positional, so south is the bottom face button
@@ -61,7 +67,9 @@ proc padButtonByName(name: string): int =
   of "dpad_down": 12
   of "dpad_left": 13
   of "dpad_right": 14
-  else: -1
+  of "removed": PadRemoved
+  of "added": PadAdded
+  else: PadUnknown
 
 proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
                         save, assets, ppm, screenshot, shopId: string,
@@ -145,7 +153,7 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
         if parts.len != 3:
           usage(); quit 2
         let button = padButtonByName(parts[1])
-        if button < 0:
+        if button == PadUnknown:
           stderr.writeLine "unknown pad button: " & parts[1]
           usage(); quit 2
         result.padScript.add (parseInt(parts[0]), button, parts[2] == "1")
@@ -204,6 +212,8 @@ when defined(bonesRhiVulkan):
       {.importc: "sdv_sdl_close", cdecl.}
     proc sdvSdlTestPadButton(button, down: cint)
       {.importc: "sdv_sdl_test_pad_button", cdecl.}
+    proc sdvSdlTestPadEvent(added: cint)
+      {.importc: "sdv_sdl_test_pad_event", cdecl.}
 
 # --- pad-shaped input --------------------------------------------------------
 # The X11 shim reports held keys as a bitmask (platform/linux/x11_window.c);
@@ -600,7 +610,12 @@ when isMainModule:
     when defined(sdvSdlHost):
       for (at, button, down) in args.padScript:
         if at == frame:
-          sdvSdlTestPadButton(cint(button), cint(ord(down)))
+          if button == PadRemoved:
+            sdvSdlTestPadEvent(cint(0))
+          elif button == PadAdded:
+            sdvSdlTestPadEvent(cint(1))
+          else:
+            sdvSdlTestPadButton(cint(button), cint(ord(down)))
     if args.window:
       when defined(bonesRhiVulkan):
         when defined(sdvSdlHost):

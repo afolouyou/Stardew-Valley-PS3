@@ -44,6 +44,7 @@
 
 static SDL_Window *g_window;
 static SDL_Gamepad *g_pad;
+static SDL_JoystickID g_lastPadId; /* remembered for the hot-plug test hook */
 static VkSurfaceKHR g_surface;
 static VkInstance g_instance;
 static int g_keys;      /* buttons, keyboard and D-pad */
@@ -100,6 +101,7 @@ static void open_pad(SDL_JoystickID id) {
         return;
     }
     g_pad = SDL_OpenGamepad(id);
+    g_lastPadId = id;
     if (g_pad == NULL) {
         fprintf(stderr, "sdl: SDL_OpenGamepad(%d): %s\n", (int)id,
                 SDL_GetError());
@@ -220,7 +222,13 @@ int sdv_sdl_poll(void) {
         }
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-            int bit = button_bit(event.gbutton.button);
+            int bit;
+            if (g_pad == NULL ||
+                event.gbutton.which !=
+                    SDL_GetJoystickID(SDL_GetGamepadJoystick(g_pad))) {
+                break;
+            }
+            bit = button_bit(event.gbutton.button);
             if (bit != 0) {
                 int down = event.gbutton.down;
                 if (bit & SDV_DIR_MASK) {
@@ -240,6 +248,11 @@ int sdv_sdl_poll(void) {
         }
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
             float value = (float)event.gaxis.value / 32767.0f;
+            if (g_pad == NULL ||
+                event.gaxis.which !=
+                    SDL_GetJoystickID(SDL_GetGamepadJoystick(g_pad))) {
+                break;
+            }
             switch (event.gaxis.axis) {
             case SDL_GAMEPAD_AXIS_LEFTX:
                 g_stick &= ~(SDV_KEY_LEFT | SDV_KEY_RIGHT);
@@ -312,6 +325,17 @@ void sdv_sdl_test_pad_button(int button, int down) {
         g_pad != NULL ? SDL_GetJoystickID(SDL_GetGamepadJoystick(g_pad)) : 1;
     event.gbutton.button = (Uint8)button;
     event.gbutton.down = down != 0;
+    SDL_PushEvent(&event);
+}
+
+/* Test hook: inject a gamepad added/removed event for the open pad, so the
+ * --pad-script gate can prove the hot-plug path keeps the process alive. */
+void sdv_sdl_test_pad_event(int added) {
+    SDL_Event event;
+    SDL_zero(event);
+    event.type = added ? SDL_EVENT_GAMEPAD_ADDED : SDL_EVENT_GAMEPAD_REMOVED;
+    event.gdevice.which = g_pad != NULL
+        ? SDL_GetJoystickID(SDL_GetGamepadJoystick(g_pad)) : g_lastPadId;
     SDL_PushEvent(&event);
 }
 
