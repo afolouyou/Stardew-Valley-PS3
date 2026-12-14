@@ -23,7 +23,7 @@ import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, items, model, shop, types, world]
-import stardew_ps3/ui/[game_menu, layout, shop_page, shop_session, title]
+import stardew_ps3/ui/[game_menu, layout, shop_page, shop_session, title, ui_scale]
 import stardew_ps3/render/shop_view
 
 const
@@ -417,6 +417,11 @@ when isMainModule:
   elif args.sizeW != DefaultHostWidth or args.sizeH != DefaultHostHeight:
     echo "size: --size applies to --window runs only; staying ",
          hostWidth, "x", hostHeight
+  # The UI is authored at 720p; the video mode's HEIGHT picks the scale
+  # (ui/ui_scale.nim: 100% at 720 lines, 150% at 1080). Logged once so a
+  # capture that looks different can be blamed on layout vs scale.
+  setUiScaleForScreenHeight(hostHeight)
+  echo "ui scale ", uiScaleNum * 100 div uiScaleDen, "% (", hostHeight, " lines)"
 
   var display: pointer = nil
   var windowId: culong
