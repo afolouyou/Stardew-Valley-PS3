@@ -42,30 +42,20 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = count
   if view.lines.len == 0:
     return
+  let panelW = cint(uiPx(DialoguePanelW))
   # Size the box to the full page, not the revealed prefix, so it does not
   # jump while typing. Pagination already capped the page to the line count
   # that fits the tallest box, so the computed height fits the min/max range.
   discard beginText(fontSprite)
-  # Text is laid out in 720p UI space and rhiTextFont applies the UI scale
-  # exactly once, so the scale here must be the 720p one: uiZoom of it would
-  # multiply by the snap AND the scale (a 42 px line step became 126 at 150%).
-  let bodySize = vanillaScale(fontSprite, 2)
-  let hintSize = vanillaScale(fontSmall, 1)
-  # 720p line step: fontLineHeight is the raw metric; lineHeight() would
-  # already carry the UI scale and get scaled again here.
-  let bodyStep = fontLineHeight(fontSprite) * bodySize
-  let neededH = DialogueHeaderH + view.lines.len * bodyStep + DialogueHintH
-  let panelH720 = clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH)
-  # The 720p layout of the screen; every drawn rect is its uiPx image, so a
-  # text origin stays in one space (720p) and the font maps it once.
-  let uiW = uiScreenWidth(view.screenWidth)
-  let uiH = uiScreenHeight(view.screenHeight)
-  let px720 = (uiW - DialoguePanelW) div 2
-  let py720 = max(8, uiH - panelH720 - DialoguePanelBottom)
-  let panelW = cint(uiPx(DialoguePanelW))
-  let panelH = cint(uiPx(panelH720))
-  let px = cint(uiPx(px720))
-  let py = cint(uiPx(py720))
+  let bodySize = uiZoom(vanillaScale(fontSprite, 2))
+  let bodyStep = lineHeight(fontSprite, bodySize)
+  let neededH = uiPx(DialogueHeaderH) + view.lines.len * bodyStep +
+                uiPx(DialogueHintH)
+  let panelH = cint(clamp(neededH, uiPx(DialoguePanelMinH),
+                          uiPx(DialoguePanelMaxH)))
+  let px = cint((view.screenWidth - int(panelW)) div 2)
+  let py = cint(max(uiPx(8), view.screenHeight - int(panelH) -
+                        uiPx(DialoguePanelBottom)))
   # Panel body + gold border strips, matching the shop chrome palette.
   result = cint(uiBlend(commands, int(result), int(maxCommands), px, py,
                         panelW, panelH, 0xE0201810'u32))
@@ -76,24 +66,24 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                        0xFFC8A050'u32))
   if view.speaker.len > 0:
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(px720 + DialoguePadX), cint(py720 + 10),
+                      px + cint(uiPx(DialoguePadX)), py + cint(uiPx(10)),
                       view.speaker, cint(bodySize), 0xFFFFE0A0'u32)
   # Body text: the page is pre-wrapped, so the typewriter only reveals whole
   # lines plus a prefix of the line it is currently typing. That keeps the line
   # breaks stable and avoids re-wrapping every frame; only the partially
   # revealed line allocates a substring.
   var remaining = min(view.charsShown, view.pageChars)
-  var y = py720 + DialogueHeaderH
+  var y = py + cint(uiPx(DialogueHeaderH))
   for line in view.lines:
     if remaining <= 0:
       break
     let visible = min(line.len, remaining)
     let text = if visible >= line.len: line else: line[0 ..< visible]
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(px720 + DialoguePadX), cint(y), text,
-                      cint(bodySize), 0xFFFFFFFF'u32)
+                      px + cint(uiPx(DialoguePadX)), y, text, cint(bodySize),
+                      0xFFFFFFFF'u32)
     remaining -= line.len + 1
-    y += bodyStep
+    y += cint(bodyStep)
   # Advance hint appears once every glyph is on screen; show the page counter
   # when the line split into more than one page.
   if view.charsShown >= view.pageChars:
@@ -103,6 +93,7 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
       else:
         "Cross >>"
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(px720 + DialoguePanelW - 160),
-                      cint(py720 + panelH720 - 32), hint,
-                      cint(hintSize), 0xFFB0A898'u32)
+                      px + panelW - cint(uiPx(160)),
+                      py + panelH - cint(uiPx(32)), hint,
+                      cint(uiZoom(vanillaScale(fontSmall, 1))),
+                      0xFFB0A898'u32)

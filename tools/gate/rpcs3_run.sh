@@ -10,11 +10,14 @@
 #     the rotated file has been left unreadable);
 #   * exactly one instance runs: it refuses to start when another is alive.
 #
-# It does not drive the pad. Use the XTest helpers (xkey2/xcombo) from another
-# shell: plain `xdotool key` does not reach a Qt window under XWayland.
+# It does not drive the pad. The window takes XTest events, so activate it and
+# send plain keys; the helpers the first version of this note mentioned
+# (xkey2/xcombo) no longer exist, and `xdotool key --window` does not reach a Qt
+# window under XWayland, so activate first:
 #
-#   /tmp/opencode/gate/xkey2 <wid> x 120        # Cross
-#   /tmp/opencode/gate/xcombo <wid> space Up 80 # volume chord
+#   xdotool windowactivate --sync <wid>
+#   xdotool key --clearmodifiers x        # Cross (tap)
+#   xdotool keydown Down; sleep 2; xdotool keyup Down   # hold to walk
 #
 # Env: RPCS3 (binary), RUN (runtime dir), OUT (evidence dir)
 

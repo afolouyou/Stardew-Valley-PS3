@@ -113,7 +113,7 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
                    clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
 
   # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
-  let clockSize = vanillaScale(fontSmall, 2)
+  let clockSize = uiZoom(vanillaScale(fontSmall, 2))
   let dateText = formatDate(state.day)
   let dateW = textWidth(fontSmall, dateText, clockSize)
   let dateH = textHeight(fontSmall, dateText, clockSize)
@@ -243,10 +243,10 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
   result = count
   if state.machinePrompt.len == 0:
     return
-  var scale = vanillaScale(fontSprite, 2)
+  var scale = uiZoom(vanillaScale(fontSprite, 2))
   var width = textWidth(fontSprite, state.machinePrompt, scale)
   if width > state.screenWidth - uiPx(48):
-    scale = vanillaScale(fontSprite, 1)
+    scale = uiZoom(vanillaScale(fontSprite, 1))
     width = textWidth(fontSprite, state.machinePrompt, scale)
   let x = (state.screenWidth - width) div 2
   let y = max(uiPx(MachinePromptMinY),
@@ -312,8 +312,8 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let sfx = state.volumeSfxPercent
     # The panel height follows the line boxes now that the vanilla fonts are
     # taller than the baked 15x14 cell: three value lines plus one hint line.
-    let valueSize = vanillaScale(fontSprite, 2)
-    let hintSize = vanillaScale(fontSmall, 1)
+    let valueSize = uiZoom(vanillaScale(fontSprite, 2))
+    let hintSize = uiZoom(vanillaScale(fontSmall, 1))
     let valueH = lineHeight(fontSprite, valueSize)
     let hintH = lineHeight(fontSmall, hintSize)
     let panelH = valueH * 3 + hintH + uiPx(VolumePanelPad)
@@ -362,7 +362,7 @@ proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
     return
   # cint casts are load-bearing here too: the selective std/tables import no
   # longer guarantees implicit int->cint coercion at these call sites.
-  let size = vanillaScale(fontSprite, 2)
+  let size = uiZoom(vanillaScale(fontSprite, 2))
   let width = cint(textWidth(fontSprite, notice, size))
   let lineH = lineHeight(fontSprite, size)
   result = cint(uiBlend(commands,int(result),int(maxCommands),

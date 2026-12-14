@@ -132,24 +132,6 @@ proc scaledRect(r: layout.Rect, scale: float32): layout.Rect =
   let h = int(float32(r.h) * scale)
   layout.Rect(x: r.x - (w - r.w) div 2, y: r.y - (h - r.h) div 2, w: w, h: h)
 
-proc wrapText(font: FontKind, text: string, maxWidth, scale: int): seq[string] =
-  ## Greedy word wrap measured with the same layout the draw uses.
-  ## ShopMenu.cs:787 wraps the welcome text at 304 px in dialogueFont.
-  result = @[]
-  if maxWidth <= 0 or text.len == 0:
-    result.add text
-    return
-  var line = ""
-  for word in text.splitWhitespace():
-    let candidate = if line.len == 0: word else: line & " " & word
-    if line.len > 0 and textWidth(font, candidate, scale) > maxWidth:
-      result.add line
-      line = word
-    else:
-      line = candidate
-  if line.len > 0:
-    result.add line
-
 proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: ShopPageView): cint =
   ## Emits the whole page and returns the new command count. The caller keeps
@@ -198,21 +180,14 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
              portrait.x + scaledBy(ShopPortraitInset, pct),
              portrait.y + scaledBy(ShopPortraitInset, pct),
              scaledBy(256, pct), scaledBy(256, pct), 0, 0, 64, 64)
-    var rawLines: seq[string] = @[]
+    var lines = view.welcome
     if view.ownerName.len > 0:
-      rawLines.add view.ownerName
-    for line in view.welcome:
-      rawLines.add line
-    if rawLines.len > 0:
+      lines.insert(view.ownerName, 0)
+    if lines.len > 0:
       # Hover text: dialogueFont, wrapped at 304 in vanilla (ShopMenu.cs:787),
       # drawn at x - textWidth - 64, y+312 (ShopMenu.cs:2024).
       let font = fontSprite
       let size = vanillaScale(font, textScale)
-      let wrapWidth = scaledBy(304, pct)
-      var lines: seq[string] = @[]
-      for line in rawLines:
-        for piece in wrapText(font, line, wrapWidth, size):
-          lines.add piece
       var boxW = 0
       for line in lines:
         boxW = max(boxW, textWidth(font, line, size))
@@ -341,51 +316,26 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(l.money.y + l.money.h + scaledBy(2, pct)),
                       view.currencyText, cint(detailSize), DimTextColor)
 
-  # Scroll column, entirely OUTSIDE the panel on its right, exactly like
-  # vanilla (ShopMenu.cs:380-397 builds it, :1982-1991 draws it): up/down
-  # arrows 44x48, a 24-wide runner and the 24x40 bar. Only drawn while the
-  # stock list actually scrolls (ShopMenu.cs:1988 `forSale.Count > 4`).
-  if view.totalRows > ShopVisibleRows and
-     view.cursors.width > 0 and view.cursors.height > 0:
-    let arrowX = l.panel.x + l.panel.w + scaledBy(ShopScrollRightInset, pct)
-    let upY = l.panel.y + scaledBy(ShopScrollTopInset, pct)
-    let downY = l.panel.y + l.panel.h - scaledBy(ShopScrollBottomInset, pct)
-    emitIcon(commands, result, maxCommands, view.cursors, arrowX, upY,
-             scaledBy(44, pct), scaledBy(48, pct), ShopArrowSrcX,
-             ShopArrowUpSrcY, ShopArrowSrcSize, ShopArrowSrcHeight)
-    emitIcon(commands, result, maxCommands, view.cursors, arrowX, downY,
-             scaledBy(44, pct), scaledBy(48, pct), ShopArrowSrcX,
-             ShopArrowDownSrcY, ShopArrowSrcSize, ShopArrowSrcHeight)
-    let runnerX = arrowX + scaledBy(ShopScrollBarOffsetX, pct)
-    let runnerY = upY + scaledBy(48 + ShopScrollRunnerGap, pct)
-    let runnerH = scaledBy(ShopScrollRunnerHeight, pct)
-    let barW = scaledBy(ShopScrollBarW, pct)
-    let barH = scaledBy(ShopScrollBarH, pct)
-    # Runner back texture (6x6 Cursors cell at 4x): top cap, stretched middle
-    # and bottom cap. The general nine-slice lives in UX B's menu work; this
-    # strip is the only shape the shop needs.
-    let capH = scaledBy(ShopScrollBarBackSrcSize * 4, pct)
-    if runnerH > capH * 2:
-      emitIcon(commands, result, maxCommands, view.cursors, runnerX, runnerY,
-               barW, capH, ShopScrollBarBackSrcX, ShopScrollBarBackSrcY,
-               ShopScrollBarBackSrcSize, ShopScrollBarBackSrcSize)
-      emitIcon(commands, result, maxCommands, view.cursors, runnerX,
-               runnerY + runnerH - capH, barW, capH,
-               ShopScrollBarBackSrcX, ShopScrollBarBackSrcY,
-               ShopScrollBarBackSrcSize, ShopScrollBarBackSrcSize)
-      emitIcon(commands, result, maxCommands, view.cursors, runnerX,
-               runnerY + capH, barW, runnerH - capH * 2,
-               ShopScrollBarBackSrcX + 2, ShopScrollBarBackSrcY + 2,
-               ShopScrollBarBackSrcSize - 4, ShopScrollBarBackSrcSize - 4)
-    # Thumb position is setScrollBarToCurrentIndex (ShopMenu.cs:918-928):
-    # runnerH / (total - 4 + 1) per index, pinned to the bottom at the end.
-    let step = runnerH div max(1, view.totalRows - ShopVisibleRows + 1)
-    var thumbY = step * view.scrollRow + upY + scaledBy(48 + ShopScrollRunnerGap, pct)
-    if view.scrollRow >= view.totalRows - ShopVisibleRows:
-      thumbY = downY - barH - scaledBy(ShopScrollRunnerGap, pct)
-    emitIcon(commands, result, maxCommands, view.cursors, runnerX, thumbY,
-             barW, barH, ShopScrollBarFrontSrcX, ShopScrollBarFrontSrcY,
-             ShopScrollBarFrontSrcW, ShopScrollBarFrontSrcH)
+  # Scrollbar down the right edge of the stock list, the vanilla indicator
+  # (docs/ui-ref/ref-shop.png). Its thumb is proportional to the visible slice
+  # and slides with the window; the old up/down arrow boxes are gone.
+  let listTop = l.rows[0].y
+  let listBottom = l.rows[^1].y + l.rows[^1].h
+  let trackH = listBottom - listTop
+  let visible = min(view.rows.len, ShopVisibleRows)
+  if trackH > 0 and view.totalRows > visible and visible > 0:
+    let trackX = l.panel.x + l.panel.w - ShopScrollbarMargin -
+                 ShopScrollbarWidth
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                      cint(trackX), cint(listTop), cint(ShopScrollbarWidth),
+                      cint(trackH), ShopScrollbarTrackColor))
+    let maxScroll = max(1, view.totalRows - visible)
+    let frac = max(0.0, min(1.0, float(view.scrollRow) / float(maxScroll)))
+    let thumbH = max(ShopScrollbarMinThumb, trackH * visible div view.totalRows)
+    let thumbY = listTop + int(frac * float(max(0, trackH - thumbH)))
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                      cint(trackX), cint(thumbY), cint(ShopScrollbarWidth),
+                      cint(thumbH), ShopScrollbarThumbColor))
 
   # Tooltip last so nothing paints over it.
   if view.tooltip.isSome:

@@ -43,22 +43,6 @@ proc uiScaleActive*(): bool =
   ## True once a scale other than 100% is in effect.
   uiScaleNum != uiScaleDen
 
-proc uiScreenWidth*(screenWidth: int): int =
-  ## The UI-space width of a screen: the inverse of uiPx for whole screens.
-  ## 1920 -> 1280 at 150%, unchanged at 100%. UI code uses it when it needs
-  ## the 720p equivalent of the real screen to keep a text origin in UI space.
-  if uiScaleNum == uiScaleDen:
-    screenWidth
-  else:
-    screenWidth * uiScaleDen div uiScaleNum
-
-proc uiScreenHeight*(screenHeight: int): int =
-  ## The UI-space height of a screen (see uiScreenWidth).
-  if uiScaleNum == uiScaleDen:
-    screenHeight
-  else:
-    screenHeight * uiScaleDen div uiScaleNum
-
 proc uiScaleForScreenHeight*(screenHeight: int): tuple[num, den: int] =
   ## The host's policy: 720-line video modes draw the UI at 100%, 1080-line
   ## modes at 150%. The HEIGHT is the criterion (1920x1080, 1440x1080 and

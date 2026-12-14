@@ -99,10 +99,6 @@ proc shopLayout*(screenWidth, screenHeight: int,
   result.panel = layout.Rect(x: x, y: y, w: width, h: height)
   # The merchant column sits entirely left of the panel; it exists only when
   # the portrait anchor survived the `x - 320 > 0` guard (ShopMenu.cs:1826).
-  # At 1280x720 that guard is always false (anchored x = 200, 200-320 < 0), so
-  # the portrait never draws at 720p - that is vanilla, not a port bug. With
-  # the port's 150% UI scale it also does not fit at 1920x1080 (needs > 2280
-  # px). Do not "fix" this by removing the guard.
   if hasPortrait and x - uiPx(scaleBy(320, pct)) > 0:
     result.portrait = layout.Rect(x: x - uiPx(scaleBy(320, pct)), y: y,
                                   w: uiPx(scaleBy(256, pct)),
@@ -110,7 +106,7 @@ proc shopLayout*(screenWidth, screenHeight: int,
   for i in 0 ..< ShopVisibleRows:
     result.rows[i] = layout.Rect(
       x: x + uiPx(scaleBy(ShopRowX, pct)),
-      y: y + uiPx(scaleBy(ShopRowY + i * ShopRowPitch, pct)),
+      y: y + uiPx(scaleBy(ShopRowY + i * ShopRowHeight, pct)),
       w: uiPx(scaleBy(ShopRowWidth, pct)),
       h: uiPx(scaleBy(ShopRowHeight, pct)))
   result.inventoryPanel = layout.Rect(

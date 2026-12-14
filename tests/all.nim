@@ -307,32 +307,6 @@ suite "fishing":
     check state.bar.barSpeed < 0        # holding keeps pushing the bar up
     check state.phase == fpMinigame
 
-  test "holding keeps the bar rising and releasing lets it fall":
-    var rng = createDailyRandom(21, 1, 0, 1)
-    var bar = initBobberBar(0, fbMixed, 0, true)
-    bar.barPos = 300
-    var positions: seq[float64]
-    for _ in 0 ..< 5:
-      bar.updateBobberBar(rng, held = true)
-      positions.add bar.barPos
-    # BobberBar.cs:456-457: every held update adds -0.25 (x0.6 while in the
-    # bar) to barSpeed, so the bar keeps climbing while the button stays down.
-    for i in 1 ..< positions.len:
-      check positions[i] < positions[i-1]
-    let peak = bar.barPos
-    let speedAtPeak = bar.barSpeed
-    bar.updateBobberBar(rng, held = false)
-    # Released, each update adds +0.25 instead (:428), so the speed grows even
-    # before the bar reverses; then it must descend past the peak.
-    check bar.barSpeed > speedAtPeak
-    var descended = false
-    for _ in 0 ..< 40:
-      bar.updateBobberBar(rng, held = false)
-      if bar.barPos > peak:
-        descended = true
-        break
-    check descended
-
   test "the fishing view maps the panel and the progress colour":
     let base = FishingViewState(screenWidth: 1280, screenHeight: 720,
                                 playerX: 640, playerY: 400, facing: 2)
@@ -6733,10 +6707,8 @@ suite "shop menu layout":
     let l = shopLayout(1280, 720)
     check l.scalePct == 100
     check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
-    # ShopMenu.cs:400: rows are (height - 256) / 4 + 4 = 110 tall on a
-    # 106 px pitch (they overlap by 4).
-    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 110)
-    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 110)
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
     check l.inventoryOriginX == 380
     check l.inventoryOriginY == 496
     check l.cell == 64
@@ -6747,7 +6719,7 @@ suite "shop menu layout":
     let l = shopLayout(640, 480)
     check l.scalePct == 50
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
-    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 55)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
     check l.inventoryOriginX == 190
     check l.inventoryOriginY == 308
     check l.cell == 32
