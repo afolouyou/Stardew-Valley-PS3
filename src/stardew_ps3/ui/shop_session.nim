@@ -5,7 +5,7 @@
 ## the page's intents through sim/shop. Both hosts drive it, so the two shop
 ## screens cannot drift apart again.
 
-import std/[options, sets, tables]
+import std/[options, sets, strutils, tables]
 
 import ../content/data
 import ../sim/[shop, world]
@@ -17,6 +17,8 @@ type
     shopId*: string
     entries*: seq[StockEntry]
     page*: ShopPageState
+    ownerName*: string       ## first open owner's Name ("Pierre")
+    welcome*: seq[string]    ## displayable Owners[].Dialogues lines
 
 proc openShopSession*(session: var ShopSession, shopId: string,
                       world: FarmWorld, content: ContentData): bool =
@@ -33,6 +35,21 @@ proc openShopSession*(session: var ShopSession, shopId: string,
   session.open = true
   session.shopId = shopId
   session.page = ShopPageState()
+  # Welcome header: the first owner that is not the "Closed" placeholder.
+  # Dialogue lines are kept only when they are plain text; the dump carries
+  # [LocalizedText ...] tokens for most of them and no Strings table is
+  # extracted, so a token would render as garbage (same rule as crafting).
+  session.ownerName = ""
+  session.welcome = @[]
+  for owner in content.shops[shopId].owners:
+    if owner.id.len == 0 or owner.id == "Closed":
+      continue
+    session.ownerName = if owner.name.len > 0: owner.name else: owner.id
+    for line in owner.dialogues:
+      if line.text.len == 0 or line.text.startsWith("[LocalizedText"):
+        continue
+      session.welcome.add line.text
+    break
   true
 
 proc closeShopSession*(session: var ShopSession) =

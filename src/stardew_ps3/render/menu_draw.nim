@@ -47,6 +47,8 @@ type
     empty*: bool             ## whole list empty: centred "Sold out" (:1964-1968)
     scrollRow*: int          ## first visible stock row (window top)
     totalRows*: int          ## stock rows in the whole list, not just visible
+    ownerName*: string       ## welcome header title (Owners[].Name)
+    welcome*: seq[string]    ## plain-text Owners[].Dialogues lines
 
 const
   PanelColor* = 0xFFF3E6C8'u32
@@ -123,6 +125,37 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = cint(uiFill(commands,int(result),int(maxCommands),
                   cint(l.panel.x), cint(l.panel.y + l.panel.h - scaledBy(4, pct)),
                   cint(l.panel.w), cint(scaledBy(4, pct)), BorderColor))
+
+  # Welcome header (docs/ui-ref/ref-shop.png): a framed band at the panel top
+  # carrying the owner's name and any owner line that is plain text. The
+  # portrait and the localized welcome sentence are not drawn: the portrait
+  # texture is not extracted yet and the dialogue strings are still
+  # [LocalizedText] tokens (see ui/shop_session).
+  let welcome = l.welcome
+  if welcome.w > 0 and welcome.h > 0:
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                     cint(welcome.x), cint(welcome.y), cint(welcome.w),
+                     cint(welcome.h), RowBlend))
+    let edge = cint(scaleBy(2, pct))
+    result = cint(uiFill(commands, int(result), int(maxCommands),
+                    cint(welcome.x), cint(welcome.y), cint(welcome.w),
+                    edge, BorderColor))
+    result = cint(uiFill(commands, int(result), int(maxCommands),
+                    cint(welcome.x), cint(welcome.y + welcome.h - edge),
+                    cint(welcome.w), edge, BorderColor))
+    let pad = cint(scaleBy(ShopWelcomePad, pct))
+    var textY = welcome.y + pad
+    result = textCmds(commands, result, maxCommands, nameFont,
+                      cint(welcome.x + pad), cint(textY), view.ownerName,
+                      cint(nameSize), TextColor)
+    textY += lineHeight(nameFont, nameSize)
+    for line in view.welcome:
+      if textY + lineHeight(detailFont, detailSize) > welcome.y + welcome.h:
+        break
+      result = textCmds(commands, result, maxCommands, detailFont,
+                        cint(welcome.x + pad), cint(textY), line,
+                        cint(detailSize), DimTextColor)
+      textY += lineHeight(detailFont, detailSize)
 
   # Stock rows, already sliced to the visible window by the host.
   for i in 0 ..< min(view.rows.len, ShopVisibleRows):

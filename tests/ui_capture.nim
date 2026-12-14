@@ -436,7 +436,8 @@ proc shopView(cap: Capture): ShopPageView =
     moneyText: "500", currencyText: "g",
     tooltip: some("Parsnip seeds. Plant in spring."),
     hintText: "L1 x5   R1 x25",
-    hasPrev: true, hasNext: true, scrollRow: 1, totalRows: 9)
+    hasPrev: true, hasNext: true, scrollRow: 1, totalRows: 9,
+    ownerName: "Pierre", welcome: @["Hi, welcome to the shop!"])
   result.rows = @[
     ShopRowView(name: "Parsnip Seeds", priceText: "20g", stockText: "x48",
                 icon: some(icon(24)), iconScale: 1.0, scale: 1.0),

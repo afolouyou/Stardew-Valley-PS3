@@ -82,10 +82,17 @@ const
 const
   ShopRefWidth* = 1080
   ShopRefHeight* = 680
+  ## Welcome header above the stock list, matching docs/ui-ref/ref-shop.png.
+  ## The decompiled Menus/ folder is not in this container, so the band height
+  ## and the row pitch below it are reference-derived, not ShopMenu.cs numbers.
+  ShopWelcomeX* = 8
+  ShopWelcomeY* = 8
+  ShopWelcomeHeight* = 88
+  ShopWelcomePad* = 12
   ShopRowX* = 16
-  ShopRowY* = 16
+  ShopRowY* = ShopWelcomeY + ShopWelcomeHeight + 8
   ShopRowWidth* = 1048
-  ShopRowHeight* = 106
+  ShopRowHeight* = 78
   ShopVisibleRows* = 4
   ShopInventoryX* = 280
   ShopInventoryY* = 476   ## 496 absolute at 720p; 8 px margin, see header

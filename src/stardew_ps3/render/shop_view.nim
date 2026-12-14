@@ -49,7 +49,9 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
     hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
     empty: session.entries.len == 0,
     scrollRow: page.stockScroll,
-    totalRows: session.entries.len)
+    totalRows: session.entries.len,
+    ownerName: session.ownerName,
+    welcome: session.welcome)
   for i in 0 ..< ShopVisibleRows:
     let index = page.stockScroll + i
     if index >= session.entries.len:

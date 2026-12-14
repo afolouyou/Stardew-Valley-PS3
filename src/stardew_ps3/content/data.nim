@@ -77,10 +77,20 @@ type
     priceModifiers*: seq[QuantityModifier]
     actionsOnPurchase*: seq[string]
 
+  ShopDialogueDef* = object
+    ## One Owners[].Dialogues entry of Data/Shops (Id, Condition, Dialogue).
+    id*: string
+    condition*: string
+    text*: string
+
   ShopOwnerDef* = object
     id*: string
     condition*: string
     closedMessage*: string
+    # Additive fields: existing readers keep working, the welcome box reads
+    # these.
+    name*: string
+    dialogues*: seq[ShopDialogueDef]
 
   ShopDef* = object
     currency*: int
@@ -288,11 +298,22 @@ proc parseShopItem(node: JsonNode): ShopItemDef =
   result.actionsOnPurchase =
     stringArray(node, shopKey(node, "ActionsOnPurchase", "actions_on_purchase"))
 
+proc parseShopDialogue(node: JsonNode): ShopDialogueDef =
+  result.id = jsonString(node, shopKey(node, "Id", "id"))
+  result.condition = jsonStringOrNull(node, shopKey(node, "Condition", "condition"))
+  result.text = jsonString(node, shopKey(node, "Dialogue", "dialogue"))
+
 proc parseShopOwner(node: JsonNode): ShopOwnerDef =
   result.id = jsonString(node, shopKey(node, "Id", "id"))
   result.condition = jsonStringOrNull(node, shopKey(node, "Condition", "condition"))
   result.closedMessage =
     jsonStringOrNull(node, shopKey(node, "ClosedMessage", "closed_message"))
+  result.name = jsonString(node, shopKey(node, "Name", "name"))
+  let dialoguesKey = shopKey(node, "Dialogues", "dialogues")
+  if node.hasKey(dialoguesKey) and node[dialoguesKey].kind == JArray:
+    for entry in node[dialoguesKey]:
+      if entry.kind == JObject:
+        result.dialogues.add parseShopDialogue(entry)
 
 proc parseShop*(node: JsonNode): ShopDef =
   result.currency = jsonInt(node, shopKey(node, "Currency", "currency"))

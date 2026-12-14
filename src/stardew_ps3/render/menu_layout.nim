@@ -5,6 +5,9 @@
 ## container's decompilation, so the numbers are attributed, not re-verified):
 ## - menu 1080x680;
 ## - four stock rows of 106 px at (x+16, y+16+i*106, 1048, 106);
+##   the port now reserves a welcome header at the panel top (ref-shop.png)
+##   and keeps four rows of 78 px below it, so the list still ends above the
+##   backpack panel; the 106 px pitch in the notes assumed no header;
 ## - sell backpack 12x3 at (x+280, y+496);
 ## - money at (x-36, y+460);
 ## - 44x48 scroll arrows;
@@ -36,6 +39,7 @@ type
   ShopLayout* = object
     scalePct*: int                 ## 100 or 50
     panel*: layout.Rect
+    welcome*: layout.Rect          ## header band with the owner's welcome
     rows*: array[ShopVisibleRows, layout.Rect]
     inventoryPanel*: layout.Rect
     inventoryOriginX*, inventoryOriginY*: int
@@ -71,6 +75,11 @@ proc shopLayout*(screenWidth, screenHeight: int): ShopLayout =
   let x = (screenWidth - width) div 2
   let y = (screenHeight - height) div 2
   result.panel = layout.Rect(x: x, y: y, w: width, h: height)
+  result.welcome = layout.Rect(
+    x: x + uiPx(scaleBy(ShopWelcomeX, pct)),
+    y: y + uiPx(scaleBy(ShopWelcomeY, pct)),
+    w: uiPx(scaleBy(ShopRefWidth - 2 * ShopWelcomeX, pct)),
+    h: uiPx(scaleBy(ShopWelcomeHeight, pct)))
   for i in 0 ..< ShopVisibleRows:
     result.rows[i] = layout.Rect(
       x: x + uiPx(scaleBy(ShopRowX, pct)),
