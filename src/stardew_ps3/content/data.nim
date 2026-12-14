@@ -360,8 +360,12 @@ proc loadStrings*(path: string): Table[string, string] =
   ## `Asset\Path:Key` entries or nested `Asset\Path -> Key`. A missing file
   ## yields an empty table and every token falls back to itself.
   result = initTable[string, string]()
-  let stream = open(path, fmRead)
-  if stream.isNil:
+  var stream: File
+  try:
+    stream = open(path, fmRead)
+  except IOError:
+    # open(fmRead) raises IOError when the file is absent; it never returns
+    # nil. The table is optional, so a missing dump just leaves it empty.
     return
   defer: stream.close()
   let root = parseJson(stream.readAll())
