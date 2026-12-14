@@ -24,6 +24,11 @@ proc bonesRhiSrc(): string =
       return candidate & "/src"
   "../bones_rhi/src"
 
+proc bonesRhiTests(): string =
+  ## The reference rasterizer lives in the renderer repo's tests, not in src.
+  let src = bonesRhiSrc()
+  src[0 ..< max(0, src.len - 4)] & "/tests"
+
 proc bonesAudioSrc(): string =
   ## Audio source for host builds, mirroring build_ps3.sh's lookup:
   ## BONES_AUDIO_ROOT first, then the two checkout candidates. The usual local
@@ -55,6 +60,26 @@ task test, "Run the host regression suite into build/tests/all":
        "--path:src --path:" & bonesRhiSrc() & " " &
        "--nimcache:build/nimcache-budget -o:build/tests/command_budget " &
        "tests/command_budget.nim"
+
+task testconformance, "Gate the game's command streams against the reference raster":
+  ## backend_conformance.nim compiles the Vulkan backend and compares the real
+  ## title/HUD/menu streams with the bones_rhi oracle. It was cited as
+  ## migration evidence while no task ran it.
+  exec "nim c -r --hints:off --warnings:off --path:src " &
+       "--path:" & bonesRhiSrc() & " --path:" & bonesRhiTests() & " " &
+       "-d:bonesRhiVulkan -d:release --nimcache:build/nimcache-conf " &
+       "-o:build/tests/backend_conformance tests/backend_conformance.nim"
+
+task testextra, "Run the auxiliary suites the main gate does not cover":
+  ## These files existed but no task ran them, so they rotted: three of them
+  ## asserted data shapes the assetdump no longer emits. Keep them in a gate so
+  ## the next drift shows up as a failure instead of silence.
+  for suite in ["test_characterization", "test_fixtures", "test_npc",
+                "test_pathfind_npc"]:
+    exec "nim c -r --hints:off --warnings:off --path:src " &
+         "--path:" & bonesRhiSrc() & " -d:bonesRhiNull -d:bonesAudioNull " &
+         "--nimcache:build/nimcache-" & suite &
+         " -o:build/tests/" & suite & " tests/" & suite & ".nim"
 
 task testfast, "Run the host suite optimised; runtime checks stay on":
   exec "mkdir -p build/tests"

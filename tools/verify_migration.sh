@@ -18,12 +18,21 @@ AUDIO="${BONES_AUDIO_ROOT:-$ROOT/../bones_audio}"
 TMP="${TMPDIR:-/tmp}/sdv-verify"
 OUT="$TMP/out"
 FAILED=0
+SKIPPED=0
+ALLOW_SKIP=0
+[[ "${1:-}" == "--allow-skip" ]] && ALLOW_SKIP=1
 
 mkdir -p "$OUT"
 
 pass() { printf '  [PASS] %s\n' "$1"; }
 fail() { printf '  [FAIL] %s\n' "$1"; FAILED=1; }
-skip() { printf '  [SKIP] %s\n' "$1"; }
+# A skip means a gate did not run. Treating that as success is how a green
+# here stops meaning anything; only --allow-skip downgrades it.
+skip() {
+  printf '  [SKIP] %s\n' "$1"
+  SKIPPED=$((SKIPPED + 1))
+  [[ "$ALLOW_SKIP" == 1 ]] || FAILED=1
+}
 
 run() {
   local name="$1"
@@ -90,9 +99,16 @@ else
 fi
 
 echo
-if [[ "$FAILED" == 0 ]]; then
+echo "extra suites"
+run "testextra" bash -c "cd '$ROOT' && nimble testextra"
+run "testconformance" bash -c "cd '$ROOT' && nimble testconformance"
+
+echo
+if [[ "$FAILED" == 0 && "$SKIPPED" == 0 ]]; then
   echo "verify_migration: all host gates passed"
+elif [[ "$FAILED" == 0 ]]; then
+  echo "verify_migration: gates passed with $SKIPPED skipped"
 else
-  echo "verify_migration: FAILURES present (logs in $OUT)"
+  echo "verify_migration: FAILURES present ($SKIPPED skipped; logs in $OUT)"
 fi
 exit "$FAILED"
