@@ -86,6 +86,24 @@ void sdv_x11_close(void *display_ptr, unsigned long window_id) {
     XCloseDisplay(display);
 }
 
+/* Current client-area size of the game window. The window manager may have
+ * clamped the requested size, and the render target must follow it or present
+ * scales the framebuffer. */
+void sdv_x11_size(void *display_ptr, unsigned long window_id,
+                  int *out_width, int *out_height) {
+    Display *display = (Display *)display_ptr;
+    XWindowAttributes attributes;
+
+    if (out_width != NULL) *out_width = 0;
+    if (out_height != NULL) *out_height = 0;
+    if (display == NULL || window_id == 0)
+        return;
+    if (!XGetWindowAttributes(display, (Window)window_id, &attributes))
+        return;
+    if (out_width != NULL) *out_width = attributes.width;
+    if (out_height != NULL) *out_height = attributes.height;
+}
+
 int sdv_x11_keys(void) {
     return g_keys;
 }

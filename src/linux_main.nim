@@ -244,6 +244,9 @@ when defined(bonesRhiVulkan):
     {.importc: "sdv_x11_close", cdecl.}
   proc sdvX11Keys(): cint
     {.importc: "sdv_x11_keys", cdecl.}
+  proc sdvX11Size(display: pointer, window: culong,
+                  width, height: ptr cint)
+    {.importc: "sdv_x11_size", cdecl.}
   proc bvkReadPixels(dst: pointer, outWidth, outHeight: ptr cint): cint
     {.importc: "bvk_read_pixels", cdecl.}
   proc bvkEndFrame(framebufferId: cint): cint
@@ -391,15 +394,24 @@ proc keyEdges(keys, previous: int): KeyEdges =
 # driven through the extracted pure page (ui/shop_page) and drawn by
 # render/menu_draw, so the two hosts agree on navigation, purchase and sale.
 
-when defined(bonesRhiVulkan) and defined(sdvSdlHost):
-  proc applySurfaceResize(surface: uint64): bool =
-    ## Recreate the render target and swapchain at the surface's current size so
+when defined(bonesRhiVulkan):
+  proc surfaceSize(display: pointer, windowId: culong): tuple[w, h: int] =
+    ## Current drawable size of the window, from whichever host owns it.
+    when defined(sdvSdlHost):
+      (int(sdvSdlWidth()), int(sdvSdlHeight()))
+    else:
+      var w, h: cint
+      sdvX11Size(display, windowId, addr w, addr h)
+      (int(w), int(h))
+
+  proc applySurfaceResize(surface: uint64, display: pointer,
+                          windowId: culong): bool =
+    ## Recreate the render target and swapchain at the window's current size so
     ## the UI relayouts instead of stretching. rhi_add_framebuffer tears the old
     ## image down and allocates the new one; detaching first waits for the GPU so
     ## no in-flight frame references the old image. False means the size was
     ## rejected and the previous target stays valid.
-    let width = int(sdvSdlWidth())
-    let height = int(sdvSdlHeight())
+    let (width, height) = surfaceSize(display, windowId)
     if width == hostWidth and height == hostHeight:
       return true
     if width < HostMinDimension or height < HostMinDimension or
@@ -410,8 +422,12 @@ when defined(bonesRhiVulkan) and defined(sdvSdlHost):
     rhiDetachSurface()
     if not rhiAddFramebuffer(0, hostWidth, hostHeight):
       return false
-    if surface != 0 and not rhiAttachVkSurface(surface, hostWidth, hostHeight):
-      return false
+    when defined(sdvSdlHost):
+      if surface != 0 and not rhiAttachVkSurface(surface, hostWidth, hostHeight):
+        return false
+    else:
+      if not rhiAttachSurface(display, windowId, hostWidth, hostHeight):
+        return false
     echo "window: resized to ", hostWidth, "x", hostHeight
     true
 
@@ -647,7 +663,7 @@ when isMainModule:
             break
           if int(sdvSdlWidth()) != hostWidth or
              int(sdvSdlHeight()) != hostHeight:
-            if not applySurfaceResize(vkSurface):
+            if not applySurfaceResize(vkSurface, display, windowId):
               echo "window: resize to ", sdvSdlWidth(), "x",
                    sdvSdlHeight(), " rejected"
           let keys = int(sdvSdlKeys())
@@ -778,7 +794,7 @@ when isMainModule:
           pressedMask = pressedMask or keys
           if int(sdvSdlWidth()) != hostWidth or
              int(sdvSdlHeight()) != hostHeight:
-            if applySurfaceResize(vkSurface):
+            if applySurfaceResize(vkSurface, display, windowId):
               # The clock cache is keyed by content, not geometry.
               hudCache.valid = false
             else:
@@ -790,6 +806,12 @@ when isMainModule:
           let keys = int(sdvX11Keys())
           keysHeld = keys
           pressedMask = pressedMask or keys
+          let (winW, winH) = surfaceSize(display, windowId)
+          if winW > 0 and (winW != hostWidth or winH != hostHeight):
+            if applySurfaceResize(0'u64, display, windowId):
+              hudCache.valid = false
+            else:
+              echo "window: resize to ", winW, "x", winH, " rejected"
 
     var stepsToRun = 1
     if args.window:
