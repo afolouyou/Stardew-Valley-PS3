@@ -168,8 +168,17 @@ proc drawShopPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   # empty otherwise); at 720p it never fits, exactly like vanilla.
   let portrait = l.portrait
   if portrait.w > 0 and view.portrait.width > 0 and view.portrait.height > 0:
+    # Themed frame behind the face (ShopMenu.cs:2013, Cursors 603,414,74,74).
+    if view.cursors.width > 0 and view.cursors.height > 0:
+      emitIcon(commands, result, maxCommands, view.cursors,
+               portrait.x, portrait.y,
+               scaledBy(ShopPortraitBgSrcSize * ShopPortraitZoom, pct),
+               scaledBy(ShopPortraitBgSrcSize * ShopPortraitZoom, pct),
+               ShopPortraitBgSrcX, ShopPortraitBgSrcY, ShopPortraitBgSrcSize,
+               ShopPortraitBgSrcSize)
     emitIcon(commands, result, maxCommands, view.portrait,
-             portrait.x + scaledBy(20, pct), portrait.y + scaledBy(20, pct),
+             portrait.x + scaledBy(ShopPortraitInset, pct),
+             portrait.y + scaledBy(ShopPortraitInset, pct),
              scaledBy(256, pct), scaledBy(256, pct), 0, 0, 64, 64)
     var lines = view.welcome
     if view.ownerName.len > 0:

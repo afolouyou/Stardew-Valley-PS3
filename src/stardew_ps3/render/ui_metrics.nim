@@ -105,6 +105,15 @@ const
   ## Scrollbar chrome, measured from docs/ui-ref/ref-shop.png. The decompiled
   ## Menus/ folder is not in this container, so these are reference-derived
   ## (no ShopMenu.cs line to cite); they replace the old up/down arrow boxes.
+  ## Merchant portrait frame (ShopMenu.cs:2013-2016): the themed background is
+  ## a 74x74 Cursors cell at (x-320, y) drawn 4x, with the 64x64 portrait cell
+  ## inset 20 px and also 4x. Default theme rect from ShopMenu.cs:109.
+  ShopPortraitBgSrcX* = 603
+  ShopPortraitBgSrcY* = 414
+  ShopPortraitBgSrcSize* = 74
+  ShopPortraitInset* = 20
+  ShopPortraitZoom* = 4
+
   ## Currency coin drawn at the right of every price
   ## (ShopMenu.cs:1937-1938: Cursors source (193 + currency * 9, 373, 9, 10)
   ## at 4x, at row.Right - 52, row.Y + 36). Gold is currency 0.
