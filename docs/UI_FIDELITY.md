@@ -11,6 +11,14 @@ The decompiled source stays the authority for numbers (`GameMenu.cs`,
 `DayTimeMoneyBox.cs`, `InventoryMenu.cs`, `Toolbar.cs`, `ShopMenu.cs`). These
 images are the authority for what the assembled screen looks like.
 
+> **Do not measure panel geometry from these PNGs.** They are desktop captures
+> of the game window (rule 3 below: a 1920x1010 window, resampled to 1280x720),
+> and the bottom ~70 rows are window/desktop residue - a black band plus a
+> uniform dark strip - not game content. Measuring from them once produced the
+> wrong hypothesis that the GameMenu is "almost fullscreen": the real menu is
+> 800 + 2*40 = 880 px wide, i.e. 68.75% of 1280 (`GameMenu.cs:87-88`,
+> `IClickableMenu.cs:45`). For any number, read the decompiled source.
+
 ## What the reference shows, screen by screen
 
 ### GameMenu (ref-inventory)
