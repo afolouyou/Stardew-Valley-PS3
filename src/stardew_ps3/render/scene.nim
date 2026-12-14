@@ -625,30 +625,44 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    64, 128, source.x, source.y, source.w, source.h,
                    flipX = crop.flip)
 
+proc hotbarBackdropRect*(viewportWidth, viewportHeight: int):
+    tuple[x, y, w, h: int] =
+  ## Toolbar.cs:197-205: the 800x96 texture box at (W/2 - 400, H - 104).
+  (viewportWidth div 2 + HotbarBackdropXOffset,
+   viewportHeight - HotbarBackdropYOffset, HotbarBackdropW, HotbarBackdropH)
+
+proc hotbarCellRect*(viewportWidth, viewportHeight, index: int):
+    tuple[x, y, w, h: int] =
+  ## Toolbar.cs:31-36: cell i at (W/2 - 384 + 64*i, H - 96 + 8), 64x64, no gap.
+  (viewportWidth div 2 + HotbarCellXOffset + index * HotbarSlotSize,
+   viewportHeight - HotbarCellYOffset, HotbarSlotSize, HotbarSlotSize)
+
 proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
                 viewportHeight: int) =
-  let slots = min(12, state.farmer.inventory.slots.len)
-  if slots <= 0:
+  if state.farmer.inventory.slots.len <= 0:
     return
-  let slotSize = HotbarSlotSize
-  let gap = HotbarSlotGap
-  let total = slots * slotSize + (slots - 1) * gap
-  let startX = (viewportWidth - total) div 2
-  let y = viewportHeight - slotSize - HotbarBottomMargin
   let selectedIndex = state.farmer.currentToolIndex
-  view.addBlend(startX - HotbarBackdropPad, y - HotbarBackdropPad,
-                total + 2 * HotbarBackdropPad, slotSize + 2 * HotbarBackdropPad,
-                0xA0101010'u32)
+  let backdrop = hotbarBackdropRect(viewportWidth, viewportHeight)
+  view.addBlend(backdrop.x, backdrop.y, backdrop.w, backdrop.h, 0xA0101010'u32)
   # Lane A: real item icons from Maps/springobjects.rgba when the slot is bound
   # and the index resolves; otherwise keep the old colored-square placeholder so
   # scenes without the atlas still show something.
   let objectsBound = view.bank[ObjectsSlot].width > 0
-  for i in 0 ..< slots:
-    let x = startX + i * (slotSize + gap)
+  let cellArtBound = view.bank[CursorsSlot].width > 0
+  for i in 0 ..< HotbarSlotCount:
+    let cell = hotbarCellRect(viewportWidth, viewportHeight, i)
     let selected = i == selectedIndex
-    view.addBlend(x, y, slotSize, slotSize,
-                  if selected: 0xC0E8C870'u32 else: 0x80202020'u32)
-    if state.farmer.inventory.slots[i].isNone:
+    if cellArtBound:
+      # MenuTiles cell art packed into the UI atlas: normal or selected.
+      let srcX = if selected: HotbarCellSelectedSrcX else: HotbarCellSrcX
+      view.addSprite(CursorsSlot, cell.x, cell.y, cell.w, cell.h,
+                     srcX, HotbarCellSrcY, HotbarCellSrcSize,
+                     HotbarCellSrcSize)
+    else:
+      view.addBlend(cell.x, cell.y, cell.w, cell.h,
+                    if selected: 0xC0E8C870'u32 else: 0x80202020'u32)
+    if i >= state.farmer.inventory.slots.len or
+       state.farmer.inventory.slots[i].isNone:
       continue
     let item = state.farmer.inventory.slots[i].get
     var iconDrawn = false
@@ -656,13 +670,12 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
       let src = objectSourceRect(item.itemId)
       if src.isSome:
         let s = src.get
-        # Center the scaled icon inside the cell; slight overflow past the 56px
-        # border is acceptable and matches how vanilla draws oversized tool
-        # sprites in menu slots.
+        # Center the scaled icon inside the 64 px cell; vanilla lets oversized
+        # tool sprites overflow the slot.
         let dstW = s.w * HotbarIconScale
         let dstH = s.h * HotbarIconScale
-        let dstX = x + (slotSize - dstW) div 2
-        let dstY = y + (slotSize - dstH) div 2
+        let dstX = cell.x + (cell.w - dstW) div 2
+        let dstY = cell.y + (cell.h - dstH) div 2
         view.addSprite(ObjectsSlot, dstX, dstY, dstW, dstH,
                        s.x, s.y, s.w, s.h)
         iconDrawn = true
@@ -671,9 +684,10 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
         if item.itemType == "Hoe": 0xFFB08040'u32
         elif item.itemType == "WateringCan": 0xFF4080C0'u32
         else: 0xFF60B060'u32
-      view.addBlend(x + HotbarPlaceholderInset, y + HotbarPlaceholderInset,
-                    slotSize - 2 * HotbarPlaceholderInset,
-                    slotSize - 2 * HotbarPlaceholderInset, colour)
+      view.addBlend(cell.x + HotbarPlaceholderInset,
+                    cell.y + HotbarPlaceholderInset,
+                    cell.w - 2 * HotbarPlaceholderInset,
+                    cell.h - 2 * HotbarPlaceholderInset, colour)
 
 proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
   ## xTile layers are drawn by their effective Draw group. This covers

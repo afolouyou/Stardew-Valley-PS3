@@ -3,7 +3,7 @@ import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
-import stardew_ps3/render/uv
+import stardew_ps3/render/[scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
@@ -1245,6 +1245,14 @@ suite "shop counter action":
     check parseMapAction(
       map.effectiveTileProperty("Buildings", second.x, second.y,
                                 "Action")).kind == mapActionOpenShop
+
+suite "hotbar layout":
+  test "the toolbar uses the vanilla cell grid":
+    # Toolbar.cs:31-36 and :197-205 at 1280x720: twelve 64 px cells from
+    # x=256 at y=632 inside the 800x96 box at (240,616).
+    check hotbarCellRect(1280, 720, 0) == (256, 632, 64, 64)
+    check hotbarCellRect(1280, 720, 11) == (960, 632, 64, 64)
+    check hotbarBackdropRect(1280, 720) == (240, 616, 800, 96)
 
 suite "map warps":
   test "inside and edge warps match vanilla source rules":

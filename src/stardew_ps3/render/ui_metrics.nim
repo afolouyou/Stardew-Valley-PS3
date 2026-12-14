@@ -50,10 +50,23 @@ const
 # ---------------------------------------------------------------------------
 
 const
-  HotbarSlotSize* = 56
-  HotbarSlotGap* = 8
-  HotbarBottomMargin* = 14
-  HotbarBackdropPad* = 10
+  ## Toolbar.cs:31-36 / :197-205: a 800x96 box at (W/2 - 400, H - 104) with
+  ## twelve 64x64 cells at (W/2 - 384 + 64*i, H - 88), no gap.
+  HotbarSlotSize* = 64
+  HotbarSlotGap* = 0
+  HotbarSlotCount* = 12
+  HotbarBackdropW* = 800
+  HotbarBackdropH* = 96
+  HotbarBackdropXOffset* = -400   ## from the viewport centre
+  HotbarBackdropYOffset* = 104    ## from the viewport bottom
+  HotbarCellYOffset* = 88         ## from the viewport bottom
+  HotbarCellXOffset* = -384       ## from the viewport centre
+  ## Cell art in the UI atlas (ui_atlas.json rects, packed into Cursors):
+  ## MenuTiles (128,128) normal and (0,896) selected.
+  HotbarCellSrcX* = 32
+  HotbarCellSelectedSrcX* = 96
+  HotbarCellSrcY* = 2256
+  HotbarCellSrcSize* = 64
   HotbarPlaceholderInset* = 12
   HotbarIconScale* = 4        ## 16x16 source -> 64x64 drawn, matching tile zoom
 
