@@ -7014,12 +7014,12 @@ suite "FarmCave warp round trip":
     let cavePath = assets & "/maps/FarmCave.json"
     if fileExists(cavePath):
       locations.AssetRoot = assets
-      locations.gFarmMap = loadMap(assets & "/maps/Farm.json")
-      locations.gFarmCaveMap = loadMap(cavePath)
-      locations.gWarps[locationFarm] = warps.parseWarps(locations.gFarmMap)
+      locations.gMaps[locationFarm] = loadMap(assets & "/maps/Farm.json")
+      locations.gMaps[locationFarmCave] = loadMap(cavePath)
+      locations.gWarps[locationFarm] = warps.parseWarps(locations.gMaps[locationFarm])
       locations.gWarps[locationFarmCave] =
-        warps.parseWarps(locations.gFarmCaveMap)
-      let world = newFarmWorld(locations.gFarmMap, initGameSave(),
+        warps.parseWarps(locations.gMaps[locationFarmCave])
+      let world = newFarmWorld(locations.gMaps[locationFarm], initGameSave(),
                                testContent(), 7)
 
       # Into the cave from the Farmhouse porch warp tile.
@@ -7055,3 +7055,16 @@ suite "FarmCave warp round trip":
       check locations.gLocation == locationFarm
       check (int(world.state.farmer.positionX) div 64,
              int(world.state.farmer.positionY) div 64) == (34, 6)
+      # Back on the Farm it must DRAW the Farm again, not just stand there:
+      # the classic location-swap bug is the old map's texture bank staying.
+      check locations.gView.mapSlots.len ==
+        locations.gMaps[locationFarm].tileSheets.len
+      for slot in locations.gView.mapSlots:
+        check slot >= 0
+        check locations.gView.bank[slot].width > 0
+      check locations.gView.error.len == 0
+      locations.gView.buildFarmScene(world, 1280, 720,
+                                     showFarmFeatures = true,
+                                     showBuildings = true,
+                                     showFurniture = false)
+      check locations.gView.quads.len > 0

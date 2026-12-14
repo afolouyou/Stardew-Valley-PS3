@@ -12,21 +12,15 @@
 ## PS3 ABI. Sim modules never import this file.
 
 import std/options
-import ../content/[map, warps]
+import ../content/[locations_data, map, warps]
+# LocationKind and its table are part of this module's public surface.
+export locations_data
 import ../render/scene
 import ../sim/[calendar, collision, resources, types, world]
 from ../sim/movement import warpLookahead
 import ./services
 
 type
-  LocationKind* = enum
-    locationFarm
-    locationFarmHouse
-    locationBusStop
-    locationTown
-    locationSeedShop
-    locationFarmCave
-
   Sfx* = enum
     sfxNone = 0
     sfxHoe
@@ -75,12 +69,8 @@ var
   AssetRoot* = "/app_home/assets"
   gLocation* = locationFarm
   gWarps*: array[LocationKind, seq[MapWarp]]
-  gFarmMap*: GameMap
-  gHouseMap*: GameMap
-  gBusMap*: GameMap
-  gTownMap*: GameMap
-  gSeedShopMap*: GameMap
-  gFarmCaveMap*: GameMap
+  ## Maps per location, filled by the host from LocationDefs[].mapFile.
+  gMaps*: array[LocationKind, GameMap]
   gView*: FarmView
   gError* = ""
   gFade* = 0
@@ -92,43 +82,39 @@ var
   gLastTouchTileY* = -1
   locationHooks*: LocationHooks
 
+# Temporary bridges for the console host's per-map globals while the
+# table-driven map loading lands in ps3_main (that file is owned by another
+# lane right now). Assigning through them writes gMaps, so mapFor and the
+# host read the same storage. Remove them with the ps3_main loop.
+template gFarmMap*: untyped = gMaps[locationFarm]
+template gHouseMap*: untyped = gMaps[locationFarmHouse]
+template gBusMap*: untyped = gMaps[locationBusStop]
+template gTownMap*: untyped = gMaps[locationTown]
+template gSeedShopMap*: untyped = gMaps[locationSeedShop]
+template gFarmCaveMap*: untyped = gMaps[locationFarmCave]
+
 proc locationName*(location: LocationKind): string =
+  ## Display name; FarmCave keeps the warp spelling, SeedShop shows Pierre's.
   case location
-  of locationFarm: "Farm"
-  of locationFarmHouse: "FarmHouse"
-  of locationBusStop: "Bus Stop"
-  of locationTown: "Town"
   of locationSeedShop: "Pierre's"
-  of locationFarmCave: "FarmCave"
+  else: locationDef(location).name
 
 proc locationFromName*(name: string): Option[LocationKind] =
-  case name
-  of "Farm": some(locationFarm)
-  of "FarmHouse": some(locationFarmHouse)
-  of "BusStop": some(locationBusStop)
-  of "Town": some(locationTown)
-  of "SeedShop": some(locationSeedShop)
-  of "FarmCave": some(locationFarmCave)
-  else: none(LocationKind)
+  locationForName(name)
 
 proc mapFor*(location: LocationKind): GameMap =
-  case location
-  of locationFarm: gFarmMap
-  of locationFarmHouse: gHouseMap
-  of locationBusStop: gBusMap
-  of locationTown: gTownMap
-  of locationSeedShop: gSeedShopMap
-  of locationFarmCave: gFarmCaveMap
+  gMaps[location]
 
 proc ensureLocationMap*(location: LocationKind) =
   ## Town is already close to the PS3's 128 MiB heap limit during startup.
-  ## SeedShop is only needed after a successful door action, so defer its
-  ## JSON/property-table allocation until then instead of penalizing every
-  ## Farm/Town boot.
-  if location == locationSeedShop and gSeedShopMap.width == 0:
-    gSeedShopMap = loadMap(AssetRoot & "/maps/SeedShop.json")
-    gWarps[locationSeedShop] = warps.parseWarps(gSeedShopMap)
-    hostLog("seed shop map parsed")
+  ## Rows marked lazyLoad (SeedShop) are only needed after a successful door
+  ## action, so defer their JSON/property-table allocation until then instead
+  ## of penalizing every Farm/Town boot.
+  let def = locationDef(location)
+  if def.lazyLoad and gMaps[location].width == 0:
+    gMaps[location] = loadMap(AssetRoot & "/maps/" & def.mapFile)
+    gWarps[location] = warps.parseWarps(gMaps[location])
+    hostLog(def.name & " map parsed")
 
 proc safeSpawn*(map: GameMap, x, y, fallbackX, fallbackY: int):
     tuple[x, y: int] =
@@ -139,13 +125,8 @@ proc safeSpawn*(map: GameMap, x, y, fallbackX, fallbackY: int):
   (x, y)
 
 proc defaultSpawn*(location: LocationKind): tuple[x, y: int] =
-  case location
-  of locationFarm: (64 * 64, 16 * 64)
-  of locationFarmHouse: (3 * 64, 11 * 64)
-  of locationBusStop: (11 * 64, 23 * 64)
-  of locationTown: (0, 54 * 64)
-  of locationSeedShop: (6 * 64, 29 * 64)
-  of locationFarmCave: (8 * 64, 11 * 64)
+  let def = locationDef(location)
+  (def.spawnX, def.spawnY)
 
 proc presentView(view: var FarmView) =
   if not locationHooks.presentView.isNil:
@@ -188,8 +169,7 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
     world.state.farmer.facing = 2
   let farmLike = location == locationFarm or
     location == locationFarmHouse
-  let indoor = location == locationFarmHouse or
-    location == locationSeedShop or location == locationFarmCave
+  let indoor = locationDef(location).interior
   # Release the previous map's texture bank before allocating the new one.
   # Warping between large seasonal maps otherwise peaks above the 128 MiB
   # PS3 heap even though the steady-state footprint fits.

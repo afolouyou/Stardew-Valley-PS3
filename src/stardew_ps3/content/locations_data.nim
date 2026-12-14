@@ -1,0 +1,102 @@
+## One row per playable location.
+##
+## This is the single source for the host location registry: the enum, the
+## display name used by warps and logs, the map file, and the per-location
+## switches the host reads (`interior`, seasonal sheets, default spawn,
+## debug_start acceptance, lazy loading).
+##
+## Adding a location should be one row here plus its warp targets in the map
+## JSON (and the assetdump staging for its sheets). Nothing in host/locations
+## should need a new `case` branch for it.
+##
+## What does NOT generalise and stays explicit in the host:
+##   * Farm/FarmHouse load the farm texture set (`loadFarmTextures`), which is
+##     a gameplay-texture concern, not a location property;
+##   * Farm litter spawning, the FarmHouse bed action and Town festival / NPC
+##     wiring are per-location logic in ps3_main and sim.
+##
+## No imports beyond the stdlib leaf: this module is what both the host and
+## the tests read.
+
+import std/[options, strutils]
+
+type
+  LocationKind* = enum
+    ## Enum order is the array order below; appending keeps existing ordinals
+    ## (and the warp table indices) stable.
+    locationFarm
+    locationFarmHouse
+    locationBusStop
+    locationTown
+    locationSeedShop
+    locationFarmCave
+
+  LocationDef* = object
+    id*: LocationKind
+    name*: string           ## location/map name as warps spell it ("FarmCave")
+    mapFile*: string       ## file under assets/maps/
+    interior*: bool        ## indoor texture set, no seasonal sheets
+    seasonalSheets*: bool  ## tile sheets have spring/summer/fall/winter variants
+    spawnX*, spawnY*: int  ## defaultSpawn fallback, in pixels
+    debugStart*: bool      ## debug_start.txt may name this location
+    lazyLoad*: bool        ## map stays unloaded until the first use (heap)
+
+const
+  LocationDefs*: array[LocationKind, LocationDef] = [
+    # Farm and FarmHouse share the farm texture set; only FarmHouse is
+    # interior. Farm's spawn is the farmhouse porch.
+    LocationDef(id: locationFarm, name: "Farm", mapFile: "Farm.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 64 * 64, spawnY: 16 * 64, debugStart: true),
+    LocationDef(id: locationFarmHouse, name: "FarmHouse",
+                mapFile: "FarmHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 3 * 64, spawnY: 11 * 64,
+                debugStart: true),
+    LocationDef(id: locationBusStop, name: "BusStop", mapFile: "BusStop.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 11 * 64, spawnY: 23 * 64, debugStart: true),
+    LocationDef(id: locationTown, name: "Town", mapFile: "Town.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 0, spawnY: 54 * 64, debugStart: true),
+    # SeedShop is deferred: Town is already near the PS3 heap limit at boot
+    # (see ensureLocationMap in host/locations).
+    LocationDef(id: locationSeedShop, name: "SeedShop",
+                mapFile: "SeedShop.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 29 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationFarmCave, name: "FarmCave",
+                mapFile: "FarmCave.json", interior: true,
+                seasonalSheets: false, spawnX: 8 * 64, spawnY: 11 * 64,
+                debugStart: true)
+  ]
+
+static:
+  # The table is indexed by the enum, so a row in the wrong place would
+  # silently register the wrong location.
+  for i, def in LocationDefs:
+    doAssert ord(def.id) == ord(i), "LocationDefs must be in LocationKind order"
+
+proc locationDef*(kind: LocationKind): LocationDef =
+  LocationDefs[kind]
+
+proc debugKey*(def: LocationDef): string =
+  ## debug_start.txt spelling: the map file without .json, lowercased
+  ## ("FarmCave.json" -> "farmcave", "BusStop.json" -> "busstop").
+  var name = def.mapFile
+  if name.endsWith(".json"):
+    name.setLen(name.len - 5)
+  name.toLowerAscii()
+
+proc locationForName*(name: string): Option[LocationKind] =
+  ## Warp target name -> location ("FarmCave", "SeedShop", ...).
+  for def in LocationDefs:
+    if def.name == name:
+      return some(def.id)
+  none(LocationKind)
+
+proc locationForDebugName*(name: string): Option[LocationKind] =
+  ## debug_start.txt value -> location, only for rows that accept it.
+  for def in LocationDefs:
+    if def.debugStart and def.debugKey == name.toLowerAscii:
+      return some(def.id)
+  none(LocationKind)
