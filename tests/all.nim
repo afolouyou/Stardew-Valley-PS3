@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -136,6 +136,177 @@ suite "daily pre-weather draws":
       let luck = applyPreWeatherDraws(rng, step mod 4)
       check luck <= 0.1
       check luck >= -0.1
+
+suite "fishing":
+  ## FishingRod.cs bite timing (:805-836, :2094-2163) and the BobberBar
+  ## minigame (:316-633), all step-driven with the project RNG.
+
+  test "bite time is deterministic and drops with level, bait and first cast":
+    proc bite(seed: uint64, params: BiteParams, rng2 = false): float64 =
+      var r = createDailyRandom(seed, 1, 0, 1)
+      calculateTimeUntilFishingBite(r, params)
+    # Same seed, same sequence.
+    check bite(1, BiteParams(fishingLevel: 0)) ==
+          bite(1, BiteParams(fishingLevel: 0))
+    # Higher level never increases the time; always at least the 500 ms clamp.
+    for level in [5, 10]:
+      let base = bite(1, BiteParams(fishingLevel: 0))
+      let levelled = bite(1, BiteParams(fishingLevel: level))
+      check levelled <= base
+      check levelled >= 500.0
+    let plain = bite(1, BiteParams(fishingLevel: 0))
+    check bite(1, BiteParams(fishingLevel: 0, bait: "(O)685")) == plain * 0.5
+    check bite(1, BiteParams(fishingLevel: 0, isFirstCast: true)) == plain * 0.75
+    # The splash divisor applies AFTER the 500 ms clamp (FishingRod.cs:834,
+    # then :437): find a seed whose clamped time is under 2000 ms so the
+    # order is observable (clamping last would return 500, not base/4).
+    var seed = 1'u64
+    while true:
+      let base = bite(seed, BiteParams(fishingLevel: 0))
+      if base < 2000:
+        let splash = bite(seed, BiteParams(fishingLevel: 0, splashDivisor: 4))
+        check splash == base / 4
+        check splash < 500
+        break
+      inc seed
+
+  test "nibble window opens at the bite and expires after 800 ms":
+    var state = initFishingState(createDailyRandom(7, 1, 0, 1))
+    state.startCharging()
+    state.updateCastPower(500)
+    check state.phase == fpCastTiming
+    state.releaseCast(BiteParams(fishingLevel: 0))
+    check state.phase == fpWaiting
+    let biteTime = state.biteTime
+    check biteTime >= 500
+    # The comparison is strict (>), FishingRod.cs:2143.
+    state.updateWaiting(int(biteTime), BiteParams(fishingLevel: 0))
+    check state.phase == fpWaiting
+    state.updateWaiting(1, BiteParams(fishingLevel: 0))
+    check state.phase == fpNibble
+    check state.nibbleTime == MaxTimeToNibble
+    # 800 ms exactly is still inside; 801 expires and re-rolls the bite.
+    state.updateWaiting(MaxTimeToNibble, BiteParams(fishingLevel: 0))
+    check state.phase == fpNibble
+    state.updateWaiting(1, BiteParams(fishingLevel: 0))
+    check state.phase == fpWaiting
+    check state.biteTime >= 500
+
+  test "hook only works inside the nibble window":
+    var state = initFishingState(createDailyRandom(7, 1, 0, 1))
+    let fish = fishById("130").get
+    check not state.hookFish(fish, 0)
+    state.phase = fpNibble
+    check state.hookFish(fish, 0)
+    check state.phase == fpMinigame
+    check state.bar.difficulty == 70
+    check state.bar.motionType == fbSmooth
+
+  test "held is a state, not an edge":
+    # BobberBar.cs:423 reads the held pad state, so every update with the
+    # button down applies the force.
+    var rng = createDailyRandom(3, 1, 0, 1)
+    var bar = initBobberBar(0, fbMixed, 0, true)
+    bar.barPos = 300
+    bar.updateBobberBar(rng, held = true)
+    let afterFirst = bar.barPos
+    check afterFirst < 300
+    bar.updateBobberBar(rng, held = true)
+    check bar.barPos < afterFirst
+    # Holding moves the bar up, releasing moves it down (:428).
+    var up = initBobberBar(0, fbMixed, 0, true)
+    up.barPos = 300
+    up.updateBobberBar(rng, held = true)
+    check up.barPos < 300
+    var down = initBobberBar(0, fbMixed, 0, true)
+    down.barPos = 300
+    down.updateBobberBar(rng, held = false)
+    check down.barPos > 300
+
+  test "bar clamps and bounces at both ends":
+    var rng = createDailyRandom(5, 1, 0, 1)
+    var top = initBobberBar(0, fbMixed, 0, true)
+    top.barPos = 0
+    top.updateBobberBar(rng, held = true)
+    check top.barPos == 0
+    check top.barSpeed > 0            # bounced: -speed * 2/3
+    var bottom = initBobberBar(0, fbMixed, 0, true)
+    bottom.barPos = 568 - bottom.barHeight - 0.1
+    bottom.barSpeed = 5
+    bottom.updateBobberBar(rng, held = false)
+    check bottom.barPos == 568 - bottom.barHeight
+    check bottom.barSpeed < 0         # bounced: -speed * 2/3
+
+  test "progress moves only inside the bar and clamps to win/lose":
+    var rng = createDailyRandom(11, 1, 0, 1)
+    # Inside: +0.002 (:525).
+    var inside = initBobberBar(0, fbMixed, 0, true)
+    inside.fishPos = 480               # bar 472..568, in-bar span ~456..524
+    inside.progress = 0.5
+    inside.updateBobberBar(rng, held = false)
+    check abs(inside.progress - 0.502) < 1e-6
+    # Outside with a previous catch: -0.003 (:563-576).
+    var outside = initBobberBar(0, fbMixed, 0, true)
+    outside.fishPos = 100
+    outside.progress = 0.5
+    outside.updateBobberBar(rng, held = false)
+    check abs(outside.progress - 0.497) < 1e-6
+    # First catch ever: no penalty outside (:558).
+    var first = initBobberBar(0, fbMixed, 0, false)
+    check first.progress == 0.1        # :225
+    check first.difficulty == 50      # :226-228
+    first.fishPos = 100
+    first.updateBobberBar(rng, held = false)
+    check abs(first.progress - 0.1) < 1e-6
+    # Defeat clamps at zero (:589-602).
+    var lose = initBobberBar(0, fbMixed, 0, true)
+    lose.fishPos = 100
+    lose.progress = 0.001
+    lose.updateBobberBar(rng, held = false)
+    check lose.finished and not lose.won and lose.progress == 0
+    # Victory at 1.0 (:603-623).
+    var win = initBobberBar(0, fbMixed, 0, true)
+    win.fishPos = 480
+    win.progress = 0.999
+    win.updateBobberBar(rng, held = false)
+    check win.finished and win.won and win.progress == 1
+
+  test "leaving the bar clears perfect":
+    var rng = createDailyRandom(13, 1, 0, 1)
+    var bar = initBobberBar(0, fbMixed, 0, true)
+    bar.fishPos = 100
+    bar.fishShake = true              # the fish shook on the previous step
+    bar.updateBobberBar(rng, held = false)
+    check not bar.perfect
+
+  test "the minigame is deterministic for a seeded stream":
+    proc run(seed: uint64): tuple[fish, bar, progress: float64, done: bool] =
+      var rng = createDailyRandom(seed, 1, 0, 1)
+      var b = initBobberBar(70, fbSmooth, 10, true)
+      for step in 0 ..< 600:
+        b.updateBobberBar(rng, held = (step div 30) mod 2 == 0)
+      (b.fishPos, b.barPos, b.progress, b.finished)
+    check run(99) == run(99)
+    var rng = createDailyRandom(99, 1, 0, 1)
+    var bar = initBobberBar(70, fbSmooth, 10, true)
+    check bar.barHeight == 96.0 + 10.0 * 8.0   # :153
+    check bar.barPos == 568.0 - bar.barHeight
+    check bar.fishPos == 508.0          # :238
+    check bar.fishTarget == 548.0 * (100.0 - 70.0) / 100.0  # :239
+    discard rng
+
+  test "the inline MVP fish table carries the Data/Fish columns":
+    let carp = fishById("142").get
+    check carp.name == "Carp"
+    check carp.difficulty == 15
+    check carp.behavior == fbMixed
+    check carp.minSize == 15 and carp.maxSize == 50
+    check fishById("999999").isNone
+    var seen: set[FishBehavior]
+    for fish in MvpFish:
+      seen.incl fish.behavior
+      check fish.difficulty > 0
+    check seen == {fbMixed, fbDart, fbSmooth, fbSinker, fbFloater}
 
 suite "save XML preservation":
   const fixture = """<?xml version="1.0" encoding="utf-8"?>
@@ -6450,11 +6621,8 @@ suite "shop menu layout":
     let l = shopLayout(1280, 720)
     check l.scalePct == 100
     check l.panel == layout.Rect(x: 100, y: 20, w: 1080, h: 680)
-    # Welcome header at the panel top; four 78 px rows below it still end
-    # above the backpack panel.
-    check l.welcome == layout.Rect(x: 108, y: 28, w: 1064, h: 88)
-    check l.rows[0] == layout.Rect(x: 116, y: 124, w: 1048, h: 78)
-    check l.rows[3] == layout.Rect(x: 116, y: 358, w: 1048, h: 78)
+    check l.rows[0] == layout.Rect(x: 116, y: 36, w: 1048, h: 106)
+    check l.rows[3] == layout.Rect(x: 116, y: 354, w: 1048, h: 106)
     check l.inventoryOriginX == 380
     check l.inventoryOriginY == 496
     check l.cell == 64
@@ -6465,8 +6633,7 @@ suite "shop menu layout":
     let l = shopLayout(640, 480)
     check l.scalePct == 50
     check l.panel == layout.Rect(x: 50, y: 70, w: 540, h: 340)
-    check l.welcome == layout.Rect(x: 54, y: 74, w: 532, h: 44)
-    check l.rows[0] == layout.Rect(x: 58, y: 122, w: 524, h: 39)
+    check l.rows[0] == layout.Rect(x: 58, y: 78, w: 524, h: 53)
     check l.inventoryOriginX == 190
     check l.inventoryOriginY == 308
     check l.cell == 32
