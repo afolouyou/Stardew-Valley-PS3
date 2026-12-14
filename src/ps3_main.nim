@@ -9,7 +9,6 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-from bones_rhi import RhiMaxCommands
 import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view, menu_view, scene, shipping_view, slots, texture, title_view, uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
@@ -314,15 +313,28 @@ proc updateFootsteps(oldX, oldY: float32) =
     else:
       playSfx(sfxGrassStep)
 
+var
+  ## Last successfully uploaded dimensions per slot, so a successful upload is
+  ## logged only when it changes (the font slot is always logged: it is the one
+  ## the text pipeline depends on).
+  gUploadedW: array[15, int]
+  gUploadedH: array[15, int]
+
 proc uploadTextureSlot(bank: var TextureBank, slot: int) =
+  ## Uploads one slot and never fails silently: a real failure (art present but
+  ## rejected) goes to the boot log with the slot, its dimensions and the RHI
+  ## error. Unbound slots are normal and stay quiet.
   platformPump()
   if slot < 0 or slot >= bank.len:
+    platformLog("texture slot " & $slot & " skipped: outside 0..14")
     return
   let texture = bank[slot]
   if texture.width <= 0 or texture.height <= 0:
     return
   let pixelCount = texture.width * texture.height
   if texture.rgba.len < pixelCount * 4:
+    platformLog("texture slot " & $slot & " skipped: " & $texture.rgba.len &
+                " bytes for " & $texture.width & "x" & $texture.height)
     return
   var words = newSeq[uint32](pixelCount)
   for i in 0 ..< pixelCount:
@@ -334,7 +346,15 @@ proc uploadTextureSlot(bank: var TextureBank, slot: int) =
     words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
   if not rhiSetTextureSlot(slot, texture.width, texture.height,
                            addr words[0]):
+    platformLog("texture slot " & $slot & " FAILED: " & $texture.width & "x" &
+                $texture.height & ", err=" & $rhiLastError())
     setStatus("texture slot " & $slot & " failed")
+  elif slot == FontSlot or gUploadedW[slot] != texture.width or
+       gUploadedH[slot] != texture.height:
+    platformLog("texture slot " & $slot & " uploaded: " & $texture.width & "x" &
+                $texture.height)
+    gUploadedW[slot] = texture.width
+    gUploadedH[slot] = texture.height
 
 proc bindTitleAtlases(): bool =
   ## Load the painted title sheets once the splash is over: TitleButtons (sign
@@ -392,11 +412,21 @@ proc saveNow() =
   # Hardware freeze probe: stamp the write so a suspend that invalidates the
   # app_home mount shows up as "saveNow start" with no matching end.
   platformLog("saveNow start")
-  let saved = writeTextFile(SavePath, gSaveDocument.toXml())
+  let xml = gSaveDocument.toXml()
+  let saved = writeTextFile(SavePath, xml)
   platformLog("saveNow end")
   if saved:
+    # Bytes + path let the next session compare against the save on disk.
+    platformLog("save ok: " & $xml.len & " bytes -> " & SavePath)
     setStatus("Saved")
   else:
+    # writeTextFile only returns a bool, so record the surrounding evidence:
+    # the path, the expected size and what is left on disk.
+    platformLog("save FAILED: " & SavePath & " (" & $xml.len &
+                " bytes expected; target " &
+                (if pathExists(SavePath): "exists" else: "missing") &
+                ", temp file " &
+                (if pathExists(SavePath & ".tmp"): "left" else: "clean") & ")")
     setStatus("Save failed")
 
 proc showActionNotice(message: string) =
