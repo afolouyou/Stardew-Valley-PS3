@@ -12,7 +12,7 @@
 import std/options
 import bones_rhi
 import ../sim/items
-import ../ui/[game_menu, layout, ux_hints]
+import ../ui/[game_menu, layout, ui_scale, ux_hints]
 import ./[font, menu_box, scene, uv]
 export menu_box
 
@@ -193,14 +193,19 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
     let selected = tab == view.tab
     # The active tab slides 8 px down, exactly like the vanilla icon
     # (GameMenu.cs:530-538); no highlight rect is drawn behind it.
-    let ty = tr.y + (if selected: 8 else: 0)
+    let ty = tr.y + uiPx(if selected: 8 else: 0)
     if view.cursors.width > 0 and view.cursors.height > 0:
       let icon = TabIconSrc[ord(tab)]
+      # 16x16 cell drawn 4x at 720p. At 150% the edge rule gives 96x96, which
+      # is exactly the 6x integer zoom (4 * 1.5), so the atlas grid stays
+      # uniform; uiSpan is used because the destination is the 720p rect, not
+      # a zoom constant.
       emitMenuSprite(commands, result, maxCommands, view.cursors,
-                     tr.x, ty, 64, 64, icon.x, icon.y, 16, 16)
+                     tr.x, ty, uiSpan(0, 64), uiSpan(0, 64),
+                     icon.x, icon.y, 16, 16)
     else:
       # No atlas bound: keep the compact text so the strip is still usable.
-      menuLabel(commands, result, maxCommands, tr.x + 6, ty + 20,
+      menuLabel(commands, result, maxCommands, tr.x + uiPx(6), ty + uiPx(20),
                 tab.gameMenuTabShort, 1,
                 if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
 
