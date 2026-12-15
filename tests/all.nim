@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, mines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -7499,3 +7499,215 @@ suite "dialogue localized text":
     let missing = "[LocalizedText Strings\\Missing:Key]"
     check openDialogueLine(missing)
     check gDialoguePages == @[@[missing]]
+
+suite "mines":
+  test "layout formula matches MineShaft.loadLevel (MineShaft.cs:2714-2719)":
+    check mineLayoutForLevel(1) == 1
+    check mineLayoutForLevel(5) == 5
+    check mineLayoutForLevel(10) == 10
+    check mineLayoutForLevel(20) == 20
+    check mineLayoutForLevel(30) == 10
+    check mineLayoutForLevel(40) == 10
+    check mineLayoutForLevel(80) == 10
+    check mineLayoutForLevel(120) == 120
+    # Level 30 has no map asset and the formula never produces it.
+    for level in 1 .. 120:
+      check mineLayoutForLevel(level) != 30
+
+  test "area ranges match getMineArea (MineShaft.cs:3787-3858)":
+    check mineAreaForLevel(1) == 0
+    check mineAreaForLevel(10) == 0
+    check mineAreaForLevel(11) == 10
+    check mineAreaForLevel(29) == 10
+    # :3850 reads the field mineLevel, so 30-39 fall back to area 0.
+    check mineAreaForLevel(30) == 0
+    check mineAreaForLevel(39) == 0
+    check mineAreaForLevel(40) == 40
+    check mineAreaForLevel(79) == 40
+    check mineAreaForLevel(80) == 80
+    check mineAreaForLevel(120) == 80
+    check mineAreaForLevel(121) == 121
+    check mineAreaForLevel(220) == 121
+    check mineAreaForLevel(QuarryArea) == QuarryArea
+    check MineFrostLevel == 40
+    check MineLavaLevel == 80
+    check DesertArea == 121
+    check MineBottomLevel == 120
+
+  test "level names round-trip (MineShaft.cs:4864-4870, :4932-4938)":
+    check mineLevelName(40) == "UndergroundMine40"
+    check mineLevelName(40, 7) == "UndergroundMine40:7"
+    check parseMineLevelName("UndergroundMine40") == some(40)
+    check parseMineLevelName("UndergroundMine40:7") == some(40)
+    check parseMineLevelName("undergroundmine5") == some(5)
+    check parseMineLevelName("Mine") == none(int)
+    check parseMineLevelName("UndergroundMine") == none(int)
+    check parseMineLevelName("UndergroundMineX") == none(int)
+    check isGeneratedLevel(1)
+    check isGeneratedLevel(120)
+    check not isGeneratedLevel(0)
+    check not isGeneratedLevel(121)
+
+  test "elevator floors follow lowestLevelReached (MineElevatorMenu.cs:16,37-53)":
+    check elevatorFloors(0) == @[0]
+    check elevatorFloors(4) == @[0]
+    check elevatorFloors(5) == @[0, 5]
+    check elevatorFloors(7) == @[0, 5]
+    check elevatorFloors(120).len == 25
+    check elevatorFloors(120)[^1] == 120
+    check elevatorFloors(200) == elevatorFloors(120)
+
+  test "reaching a level unlocks the elevator every 5 levels (MineShaft.cs:2936-2943, :2990-2999)":
+    var state = initMineState()
+    check state.lowestLevelReached == 0
+    state.reachMineLevel(4)
+    check state.lowestLevelReached == 4
+    check not state.permanentMineChanges.hasKey(5)
+    state.reachMineLevel(5)
+    check state.lowestLevelReached == 5
+    check state.permanentMineChanges[5].elevator == 1
+    check state.permanentMineChanges[5].chestsLeft == 1
+    check state.permanentMineChanges[5].coalCartsLeft == 1
+    check not canAdd(state, 5, 3, 0)
+    state.reachMineLevel(120)
+    check state.lowestLevelReached == 120
+    check state.deepestMineLevel == 120
+    check elevatorUnlocked(state, 120)
+    # Skull Cavern levels never prepare an elevator (:2939).
+    state.reachMineLevel(125)
+    check state.lowestLevelReached == 125
+    check not state.permanentMineChanges.hasKey(125)
+
+  test "yearUpdate keeps only elevator levels and refreshes platforms (MineShaft.cs:750-765)":
+    var state = initMineState()
+    state.permanentMineChanges[5] = MineInfo(platformContainersLeft: 1)
+    state.permanentMineChanges[7] = MineInfo(platformContainersLeft: 3)
+    state.permanentMineChanges[45] = MineInfo(platformContainersLeft: 2)
+    state.permanentMineChanges[85] = MineInfo(platformContainersLeft: 0)
+    state.permanentMineChanges[130] = MineInfo(platformContainersLeft: 3)
+    state.yearUpdateMineChanges()
+    check state.permanentMineChanges.len == 3
+    check state.permanentMineChanges[5].platformContainersLeft == 6
+    check state.permanentMineChanges[45].platformContainersLeft == 6
+    check state.permanentMineChanges[85].platformContainersLeft == 6
+    check not state.permanentMineChanges.hasKey(7)
+    check not state.permanentMineChanges.hasKey(130)
+
+  test "tile actions match MineShaft.checkAction (MineShaft.cs:3053-3123)":
+    check mineActionForTile(112, 120) == maElevator
+    check mineActionForTile(112, 121) == maNone
+    check mineActionForTile(115, 40) == maExit
+    check mineActionForTile(173, 40) == maLadderDown
+    check mineActionForTile(174, 40) == maShaftPrompt
+    check mineActionForTile(194, 40) == maCoalCart
+    check mineActionForTile(284, 120) == maNone
+    check mineActionForTile(284, 121) == maChallengeStatue
+    check mineActionForTile(1, 40) == maNone
+
+  test "ladder chance formula (MineShaft.cs:3624-3633)":
+    # 0.02 + 1/stones + luckLevel/100 + dailyLuck/5
+    check abs(ladderChance(1, 0, 0.0, false, false) - 1.02) < 1e-12
+    check abs(ladderChance(10, 0, 0.0, false, false) - 0.12) < 1e-12
+    check abs(ladderChance(100, 0, 0.0, false, false) - 0.03) < 1e-12
+    # max(1, stonesLeft): zero stones behave like one.
+    check abs(ladderChance(0, 0, 0.0, false, false) - 1.02) < 1e-12
+    check abs(ladderChance(10, 2, 0.0, false, false) - 0.14) < 1e-12
+    check abs(ladderChance(10, 0, 0.1, false, false) - 0.14) < 1e-12
+    check abs(ladderChance(10, 0, 0.0, true, false) - 0.16) < 1e-12
+    check abs(ladderChance(10, 0, 0.0, false, true) - 0.15) < 1e-12
+
+  test "ladder roll is deterministic and honours the guards (MineShaft.cs:3621-3637)":
+    check rollLadderFromStone(1, 12345, 3, 4, 7, 0, 0, 0.0, true, false)
+    check rollLadderFromStone(1, 12345, 3, 4, 7, 0, 0, 0.0, true, false)
+    check not rollLadderFromStone(1, 12345, 3, 4, 7, 5, 0, 0.0, true, false)
+    check not rollLadderFromStone(1, 12345, 3, 4, 120, 0, 0, 0.0, true, false)
+    check not rollLadderFromStone(1, 12345, 3, 4, 7, 0, 0, 0.0, true, false,
+                                  ladderHasSpawned = true)
+    check not rollLadderFromStone(1, 12345, 3, 4, 7, 0, 0, 0.0, true, false,
+                                  mustKillAllMonsters = true)
+
+  test "shaft kind only in Skull Cavern (MineShaft.cs:3587-3590)":
+    for seed in 1 .. 20:
+      var r = initCompatRandom(int32(seed))
+      check rollLadderKind(r, 0) == lkLadder
+      r = initCompatRandom(int32(seed))
+      check rollLadderKind(r, 40) == lkLadder
+      r = initCompatRandom(int32(seed))
+      check rollLadderKind(r, 80) == lkLadder
+    var sawShaft = false
+    for seed in 1 .. 50:
+      var r = initCompatRandom(int32(seed))
+      if rollLadderKind(r, DesertArea) == lkShaft:
+        sawShaft = true
+    check sawShaft
+    var r = initCompatRandom(14)
+    check rollLadderKind(r, DesertArea) == lkShaft
+    r = initCompatRandom(14)
+    check rollLadderKind(r, DesertArea, mustKillAllMonsters = true) == lkLadder
+
+  test "shaft fall is deterministic, clamped and costs 3 HP per level (MineShaft.cs:3007-3034)":
+    check rollShaftFall(10, 12345, 100) == (levelsDown: 5, healthCost: 15)
+    check rollShaftFall(10, 12345, 100) == rollShaftFall(10, 12345, 100)
+    check rollShaftFall(218, 12345, 100) == (levelsDown: 2, healthCost: 6)
+    check rollShaftFall(219, 12345, 100) == (levelsDown: 1, healthCost: 3)
+    check rollShaftFall(220, 12345, 100) == (levelsDown: 8, healthCost: 24)
+    for level in 1 .. 219:
+      let fall = rollShaftFall(level, 999, 3)
+      check fall.levelsDown >= 1
+      if level + 3 <= MineMaxLevel:
+        check fall.levelsDown >= 3
+      check level + fall.levelsDown <= MineMaxLevel
+      check fall.healthCost == fall.levelsDown * 3
+    check healthAfterShaftFall(3, 15) == 1
+    check healthAfterShaftFall(100, 15) == 85
+
+  test "generated level is deterministic and stays on clear tiles":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    let first = generateMineLevel(2, 20, 20, clear, 1'u32, 12345'u64)
+    let second = generateMineLevel(2, 20, 20, clear, 1'u32, 12345'u64)
+    check first.objects == second.objects
+    check first.stonesLeft == second.stonesLeft
+    check first.ladder == second.ladder
+    check first.ladder == some((x: 10, y: 14))
+    check first.stonesLeft == 48
+    check first.objects.len == 50
+    check first.area == 0
+    for obj in first.objects:
+      check obj.x >= 0 and obj.x < 20
+      check obj.y >= 0 and obj.y < 20
+      check clear[obj.y * 20 + obj.x]
+    # The same seed at another level is a different floor.
+    let other = generateMineLevel(4, 20, 20, clear, 1'u32, 12345'u64)
+    check other.objects != first.objects
+
+  test "level 10 skips the Back-layer pass (MineShaft.cs:1404)":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    let level10 = generateMineLevel(10, 20, 20, clear, 1'u32, 12345'u64)
+    check level10.objects.len == 0
+    check level10.stonesLeft == 0
+    check level10.ladder == none(MineTile)
+
+  test "no ladder on multiples of 5 or level 120 (MineShaft.cs:1702)":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    for level in [5, 45, 85, 120]:
+      let g = generateMineLevel(level, 20, 20, clear, 1'u32, 12345'u64)
+      check g.ladder == none(MineTile)
+
+  test "ore ids follow the mine area (MineShaft.cs:1733-1808)":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    let frost = generateMineLevel(45, 20, 20, clear, 1'u32, 12345'u64)
+    check frost.area == 40
+    for obj in frost.objects:
+      check obj.itemId notin ["764", "765"]
+    let lava = generateMineLevel(85, 20, 20, clear, 1'u32, 12345'u64)
+    check lava.area == 80
+    for obj in lava.objects:
+      check obj.itemId notin ["290"]
