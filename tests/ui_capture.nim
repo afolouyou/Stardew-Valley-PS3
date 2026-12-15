@@ -294,6 +294,7 @@ proc reportLandmarks(name: string, cmds: seq[RhiCmd]) =
   var panel = (area: 0, x: 0, y: 0, w: 0, h: 0)
   var hotbar = (area: 0, x: 0, y: 0, w: 0, h: 0)
   var tab = (x: -1, y: -1, w: 0, h: 0)
+  var sign = (area: 0, x: 0, y: 0, w: 0, h: 0)
   var bands = ""
   for c in cmds:
     let area = int(c.w) * int(c.h)
@@ -307,6 +308,11 @@ proc reportLandmarks(name: string, cmds: seq[RhiCmd]) =
         # panel rect, which is what the proportion gate compares.
         if bands.len > 0: bands.add ";"
         bands.add $c.x & "," & $c.y & "," & $c.w & "," & $c.h
+    if rhiKind(c.kind) in [RhiKindTexturedQuad, RhiKindTexturedQuadUi,
+        RhiKindTexturedQuadAlpha] and rhiCmdSlot(c.kind) == TitleButtonsSlot and
+        area > sign.area:
+      # Largest TitleButtons sprite: the title sign.
+      sign = (area, int(c.x), int(c.y), int(c.w), int(c.h))
     if tab.x < 0 and rhiKind(c.kind) in [RhiKindTexturedQuad,
         RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha] and
         rhiCmdSlot(c.kind) == CursorsSlot and int(c.y) < ScreenH div 4:
@@ -318,6 +324,7 @@ proc reportLandmarks(name: string, cmds: seq[RhiCmd]) =
     " panel=", panel.x, ",", panel.y, ",", panel.w, ",", panel.h,
     " hotbar=", hotbar.x, ",", hotbar.y, ",", hotbar.w, ",", hotbar.h,
     " tab=", tab.x, ",", tab.y, ",", tab.w, ",", tab.h,
+    " sign=", sign.x, ",", sign.y, ",", sign.w, ",", sign.h,
     " bands=", (if bands.len > 0: bands else: "-")
 
 proc save(cap: Capture, name: string, cmds: seq[RhiCmd], outDir: string) =
