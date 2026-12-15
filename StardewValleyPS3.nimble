@@ -60,6 +60,11 @@ task test, "Run the host regression suite into build/tests/all":
        "--path:src --path:" & bonesRhiSrc() & " " &
        "--nimcache:build/nimcache-budget -o:build/tests/command_budget " &
        "tests/command_budget.nim"
+  # Staged assets and texture-slot policy (RHI_CONTRACT §8). Reads the map
+  # loader and the SDVTEX1 headers; no renderer, so no bones_rhi path needed.
+  exec "nim c -r --hints:off --warnings:off --path:src " &
+       "--nimcache:build/nimcache-assets -o:build/tests/asset_check " &
+       "tests/asset_check.nim"
 
 task testconformance, "Gate the game's command streams against the reference raster":
   ## backend_conformance.nim compiles the Vulkan backend and compares the real
