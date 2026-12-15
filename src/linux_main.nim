@@ -473,6 +473,11 @@ proc actionCue(kind: ActionKind): Sfx =
   of actionHarvested: sfxHarvest
   of actionChopped, actionMined: sfxHoe
   of actionShipped: sfxShip
+  of actionCast: sfxWater
+  of actionBite: sfxSelect
+  of actionHooked: sfxBigSelect
+  of actionFishCaught: sfxCoin
+  of actionFishEscaped: sfxCancel
   of actionBlocked, actionNone: sfxNone
 
 proc seasonTrack(prefix: string, day: int): string =
@@ -742,7 +747,10 @@ when isMainModule:
             of taExit:
               titleAction = taExit
             of taLoad:
-              echo "title: Load needs a save list; not available in this host"
+              # The host already loaded the one save named by --save, so the
+              # title's Load is a second way into that same world. Vanilla
+              # opens a save list; there is no list here, only this save.
+              titleAction = taLoad
             of taCoop:
               echo "title: Co-op is not available in this build"
             of taNone:
@@ -799,7 +807,7 @@ when isMainModule:
             ensureParentDir(args.screenshot)
             writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
         echo "screenshot: ", args.screenshot, " (title)"
-      if titleAction != taNew:
+      if titleAction != taNew and titleAction != taLoad:
         # Exit, or the frame budget ran out without a choice: leave instead of
         # dropping into the world without pressing New.
         rhiDetachSurface()
@@ -811,7 +819,10 @@ when isMainModule:
         echo "title: exit selected; quitting"
         quit 0
       titleState.closeTitle()
-      echo "title: new game selected; entering the world"
+      if titleAction == taLoad:
+        echo "title: load selected; entering the world with the loaded save"
+      else:
+        echo "title: new game selected; entering the world"
 
   # Fixed-step accumulator, same contract as platform/ps3/main.c:576-588: the
   # window is paced by the display (FIFO present), so the simulation runs on
@@ -983,6 +994,8 @@ when isMainModule:
           menuState.openMenu()
           menuLog(menuState)
         else:
+          farmWorld.fishingLocation = "Farm"
+          farmWorld.timeOfDay = clock.timeOfDay
           let action = farmWorld.step(frameInput)
           playSfx(actionCue(action.kind))
           if action.kind != actionNone:
@@ -1067,6 +1080,22 @@ when isMainModule:
       if args.fishing:
         count = int(drawFishingBar(addr commands[0], cint(count),
                                    cint(commands.len), fishingView))
+      elif farmWorld.fishing.phase == fpMinigame:
+        # The rod flow opened the BobberBar: same panel, state straight from
+        # the world (no harness).
+        let liveView = FishingViewState(
+          screenWidth: hostWidth, screenHeight: hostHeight,
+          cursorsSlot: CursorsSlot,
+          cursorsTexW: view.bank[CursorsSlot].width,
+          cursorsTexH: view.bank[CursorsSlot].height,
+          playerX: hostWidth div 2, playerY: hostHeight div 2,
+          facing: farmWorld.state.farmer.facing,
+          bobberInWater: farmWorld.fishing.bobberX >= 0,
+          bobberX: farmWorld.fishing.bobberX * 64,
+          bobberY: farmWorld.fishing.bobberY * 64,
+          bar: farmWorld.fishing.bar)
+        count = int(drawFishingBar(addr commands[0], cint(count),
+                                   cint(commands.len), liveView))
       if shopState.open:
         let modifier = modifierFor((keysHeld and KeyL1) != 0,
                                    (keysHeld and KeyR1) != 0)
