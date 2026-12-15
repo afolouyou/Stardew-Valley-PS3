@@ -2,7 +2,7 @@
 ## below is the same save/content/simulation/renderer core used by the host
 ## tools, driven at an exact 1/60 s step by the C frame loop.
 
-import std/[options, sets, strformat, strutils, tables]
+import std/[math, options, sets, strformat, strutils, tables]
 from std/private/oscommon import fileExists
 import stardew_ps3/fileio
 import stardew_ps3/host/[clock, dialogue, locations, services]
@@ -14,7 +14,7 @@ import stardew_ps3/render/[craft_view, dialogue_view, fishing_view, font,
                           shipping_view, shop_view, slots, texture, title_view,
                           uv]
 import bones_rhi
-import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
+import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, music_director, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/platform/ps3
 import stardew_ps3/platform/services as platform_services
@@ -46,6 +46,13 @@ type
 var
   gSaveDocument: SaveDocument
   gWorld: FarmWorld
+  ## Music director state. The pure sim picks the cue and the fade level; this
+  ## host only applies changes to bones_audio (no new audio API).
+  gMusicDirector: MusicDirector
+  gMusicStarted = false
+  gMusicPlaying = ""
+  gMusicAppliedLevel = -1
+  gMusicBaseVolume = 0.55   ## same level audioBoot sets
   ## Wave 2 NPC registry handle (opaque distinct int from sim/npc_facade).
   ## -1 means "no runtime allocated yet"; every accessor in the facade treats
   ## an invalid handle as empty, so early-return paths stay safe.
@@ -200,33 +207,46 @@ proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
     audioPlayCue(sfx)
 
-proc seasonTrack(prefix: string): string =
-  let index = ((gWorld.state.date.day - 1) mod 3) + 1
-  prefix & $index
+proc musicPlace(location: LocationKind): MusicPlace =
+  ## Host Location -> the sim director's own enum (sim never imports host).
+  case location
+  of locationFarm: placeFarm
+  of locationFarmHouse: placeFarmHouse
+  of locationTown: placeTown
+  of locationBusStop: placeBusStop
+  of locationForest: placeForest
+  of locationBackwoods: placeBackwoods
+  of locationSeedShop: placeSeedShop
+  of locationFarmCave: placeFarmCave
 
-proc musicForLocation(): string =
-  case gLocation
-  of locationFarm, locationBusStop:
-    case gWorld.state.date.season
-    of Spring: seasonTrack("spring")
-    of Summer: seasonTrack("summer")
-    of Fall: seasonTrack("fall")
-    of Winter: seasonTrack("winter")
-  of locationTown:
-    if gWorld.state.date.season == Winter:
-      "winter_day_ambient"
-    else:
-      "springtown"
-  of locationFarmHouse, locationSeedShop, locationFarmCave:
-    ""
-  of locationForest, locationBackwoods:
-    # Their tracks are not mapped in the audio manifest yet; silence is
-    # better than the wrong theme.
-    ""
+proc musicInput(): MusicInput =
+  MusicInput(place: musicPlace(gLocation), season: gWorld.state.date.season,
+             timeOfDay: gClock.timeOfDay, raining: gWorld.state.isRaining)
+
+proc driveMusic() =
+  ## One director update applied to the backend only where it changed: the
+  ## cue on a track switch, the volume on each fade step. The L2/select volume
+  ## chord keeps working because an idle director adopts the backend volume.
+  if gWorld.isNil:
+    return
+  let frame = updateMusicDirector(gMusicDirector, musicInput())
+  if frame.track != gMusicPlaying:
+    audioMusic(frame.track)
+    gMusicPlaying = frame.track
+  if gMusicDirector.phase == musicIdle and
+     abs(audioGetMusicVolume() - gMusicBaseVolume) > 0.005:
+    gMusicBaseVolume = audioGetMusicVolume()
+  if gMusicDirector.level != gMusicAppliedLevel:
+    audioSetMusicVolume(gMusicBaseVolume * frame.volume)
+    gMusicAppliedLevel = gMusicDirector.level
 
 proc refreshMusic() =
-  let track = musicForLocation()
-  audioMusic(track)
+  if gWorld.isNil:
+    return
+  if not gMusicStarted:
+    gMusicStarted = true
+    gMusicDirector = initMusicDirector(musicInput())
+  driveMusic()
 
 proc titleAmbient() =
   ## Opening loop while the valley rises. spring_day_ambient is the vanilla
@@ -1781,6 +1801,7 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
   advanceClockAndTickNpcs()
+  driveMusic()
 
 proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
