@@ -11,6 +11,7 @@
 ## callbacks come from host/services. Sim modules never import this file.
 
 import std/[math, options, tables]
+import ../content/data          # resolveLocalizedText, same resolver as the shop
 import ../sim/[calendar, dialogue, festival, npc_facade, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
@@ -29,6 +30,9 @@ type
     npcHandle*: NpcHandle
     dialogues*: Table[string, Table[string, string]]
     rainyLines*: Table[string, string]
+    strings*: Table[string, string]
+      ## The dumped Strings assets (ContentData.strings); [LocalizedText ...]
+      ## tokens are resolved through this before the line is wrapped.
     festivals*: seq[FestivalInfo]
     uniqueId*: uint64
 
@@ -82,12 +86,17 @@ proc notify(message: string) =
     dialogueHooks.notice(message)
 
 proc openDialogueLine*(line: string): bool =
-  ## Populate the modal from a decorated display line. The line is split into
+  ## Populate the modal from a decorated display line. [LocalizedText ...]
+  ## tokens resolve first (TokenParser.cs:126-156, the same resolver the shop
+  ## uses), so wrapping and the typewriter count the visible text, not the
+  ## token; a missing key keeps the token, like the shop's fallback. The line
+  ## is split into
   ## '#' pages (Dialogue.cs:597), then each page is wrapped and subdivided so
   ## it fits the box; a long page becomes several Cross-advanced pages instead
   ## of overflowing. Returns false when there is nothing to show, letting the
   ## caller fall back to the HUD notice rather than opening an empty box.
-  gDialoguePages = paginatePages(splitPages(line), DialogueInnerW,
+  let display = resolveLocalizedText(line, dialogueEnv.strings)
+  gDialoguePages = paginatePages(splitPages(display), DialogueInnerW,
                                  DialogueMaxLines, dialogueMeasure)
   gDialoguePageIndex = 0
   gDialogueCharsShown = 0

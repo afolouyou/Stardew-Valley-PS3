@@ -7302,3 +7302,23 @@ suite "Backwoods warp round trip":
       check locations.gLocation == locationFarm
       check (int(world.state.farmer.positionX) div 64,
              int(world.state.farmer.positionY) div 64) == (40, 0)
+
+import stardew_ps3/host/dialogue
+
+suite "dialogue localized text":
+  test "tokens resolve before pagination, plain text stays, unknown keys keep the token":
+    dialogueEnv = DialogueEnv()
+    dialogueEnv.strings = initTable[string, string]()
+    dialogueEnv.strings["Strings\\StringsFromCSFiles:ShopMenu.cs.11481"] =
+      "Hi, welcome!"
+    # Tokenized line -> the visible text (and the page holds only that).
+    check openDialogueLine(
+      "[LocalizedText Strings\\StringsFromCSFiles:ShopMenu.cs.11481]")
+    check gDialoguePages == @[@["Hi, welcome!"]]
+    # Already-resolved line -> untouched.
+    check openDialogueLine("Plain hello")
+    check gDialoguePages == @[@["Plain hello"]]
+    # Missing key -> the token stays, the same fallback the shop uses.
+    let missing = "[LocalizedText Strings\\Missing:Key]"
+    check openDialogueLine(missing)
+    check gDialoguePages == @[@[missing]]

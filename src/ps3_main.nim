@@ -1605,6 +1605,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     dialogueEnv.dialogues = gDialogues
     dialogueEnv.rainyLines = gRainyLines
     dialogueEnv.festivals = gFestivals
+    dialogueEnv.strings = gContent.strings
     dialogueEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
     dialogueHooks.notice = proc(message: string) = showActionNotice(message)
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
