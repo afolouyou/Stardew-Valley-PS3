@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -61,6 +61,112 @@ suite "calendar and clock":
     clock.paused = false
     check clock.advance(14.0) == 2
     check clock.timeOfDay == 630
+
+suite "music director":
+  proc outdoor(place = placeFarm, season = Spring, timeOfDay = 1200,
+               raining = false): MusicInput =
+    MusicInput(place: place, season: season, timeOfDay: timeOfDay,
+               raining: raining)
+
+  test "day ambience follows the season":
+    for (season, track) in [(Spring, "spring_day_ambient"),
+                            (Summer, "summer_day_ambient"),
+                            (Fall, "fall_day_ambient"),
+                            (Winter, "winter_day_ambient")]:
+      check chooseTrack(outdoor(season = season)).get == track
+
+  test "town theme hands over to ambience at 18:00 and to night at dark":
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 1750)).get ==
+      "springtown"
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 1800)).get ==
+      "spring_day_ambient"
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 2000)).get ==
+      "spring_night_ambient"
+    # Fall is dark at 19:00, winter at 17:00 (Game1.cs:4501-4513).
+    check chooseTrack(outdoor(place = placeTown, season = Fall,
+                              timeOfDay = 1900)).get ==
+      "spring_night_ambient"
+    # Town keeps its theme until 18:00 even after winter's 17:00 dark time.
+    check chooseTrack(outdoor(place = placeTown, season = Winter,
+                              timeOfDay = 1750)).get == "springtown"
+    check chooseTrack(outdoor(place = placeTown, season = Winter,
+                              timeOfDay = 1900)).get == "none"
+
+  test "rain replaces the outdoor ambience":
+    check chooseTrack(outdoor(raining = true)).get == "rain"
+    check chooseTrack(outdoor(place = placeTown, raining = true)).get ==
+      "rain"
+    check chooseTrack(outdoor(season = Winter, timeOfDay = 2200,
+                              raining = true)).get == "rain"
+
+  test "indoors is silent":
+    for place in [placeFarmHouse, placeSeedShop, placeFarmCave]:
+      check chooseTrack(outdoor(place = place)).get == ""
+
+  test "after 2am the current track is kept":
+    check chooseTrack(outdoor(timeOfDay = 2500)).isNone
+    check chooseTrack(outdoor(timeOfDay = 2600)).isNone
+
+  test "a track change fades out then in over 100 updates each way":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    check director.track == "springtown"
+    check director.level == 100
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for step in 1 .. 50:
+      let changed = updateMusicDirector(director, night)
+      check changed.track == "springtown"
+      check director.level == 100 - step
+    for _ in 1 .. 49:
+      discard updateMusicDirector(director, night)
+    check director.track == "springtown"
+    check director.level == 1
+    discard updateMusicDirector(director, night)
+    check director.track == "spring_night_ambient"
+    check director.level == 0
+    check director.phase == musicFadingIn
+    for _ in 1 .. 100:
+      discard updateMusicDirector(director, night)
+    check director.level == 100
+    check director.phase == musicIdle
+    check director.frame.volume == 1.0
+
+  test "fading to silence stops at zero and stays there":
+    var director = initMusicDirector(outdoor())
+    let indoors = outdoor(place = placeFarmHouse)
+    for _ in 1 .. 100:
+      discard updateMusicDirector(director, indoors)
+    check director.track == ""
+    check director.level == 0
+    check director.phase == musicIdle
+    for _ in 1 .. 20:
+      discard updateMusicDirector(director, indoors)
+    check director.level == 0
+
+  test "a newer request during the fade-out wins":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for _ in 1 .. 30:
+      discard updateMusicDirector(director, night)
+    check director.target == "spring_night_ambient"
+    let rain = outdoor(place = placeTown, raining = true)
+    for _ in 1 .. 70:
+      discard updateMusicDirector(director, rain)
+    check director.track == "rain"
+    check director.level == 0
+
+  test "reverting the request fades the current track back in":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for _ in 1 .. 40:
+      discard updateMusicDirector(director, night)
+    check director.level == 60
+    check director.phase == musicFadingOut
+    discard updateMusicDirector(director, outdoor(place = placeTown))
+    check director.phase == musicFadingIn
+    for _ in 1 .. 40:
+      discard updateMusicDirector(director, outdoor(place = placeTown))
+    check director.level == 100
+    check director.track == "springtown"
 
 suite "deterministic RNG":
   test "seeded .NET Random sequence matches the runtime":
