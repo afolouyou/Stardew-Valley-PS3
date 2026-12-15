@@ -8,6 +8,7 @@
 ##   ui_capture --sheet out.ppm a.ppm b.ppm ...
 ##   ui_capture --assets DIR --out DIR
 ##   ui_capture --size 1920x1080  # same screens at another resolution
+##   ui_capture --measure        # print landmark rects for the proportion gate
 ##
 ## Screens: title, HUD over the Farm, GameMenu (Inventory tab), crafting
 ## overlay, shop page, dialogue box and shipping summary. Each capture is
@@ -45,6 +46,7 @@ import stardew_ps3/ui/[game_menu, hud, shipping_summary, ui_scale, ux_hints]
 var
   ScreenW = 1280
   ScreenH = 720
+  Measure = false   ## --measure: print the scene landmarks after each capture
 
 const
   Clear = 0xFF000000'u32
@@ -280,6 +282,44 @@ proc record(draw: proc(buffer: ptr RhiCmd, maxCommands: cint): cint
   doAssert stats.dropped == 0
   rhiRecordedCommands()
 
+proc reportLandmarks(name: string, cmds: seq[RhiCmd]) =
+  ## One machine-readable line per scene so the 720p/1080p proportion gate can
+  ## compare the same element at both resolutions without pixel guessing:
+  ##   panel  - largest blend rect (modal panels win on modal screens)
+  ##   hotbar - largest blend rect in the lower half (the toolbar backdrop)
+  ##   tab    - the selected GameMenu tab highlight (0x50FFFFFF, menu_view)
+  ## Rect is x,y,w,h. The heuristics are deliberately dumb and identical at
+  ## both resolutions, so the ratio is meaningful even when a scene has no
+  ## "real" panel.
+  var panel = (area: 0, x: 0, y: 0, w: 0, h: 0)
+  var hotbar = (area: 0, x: 0, y: 0, w: 0, h: 0)
+  var tab = (x: -1, y: -1, w: 0, h: 0)
+  var bands = ""
+  for c in cmds:
+    let area = int(c.w) * int(c.h)
+    if rhiKind(c.kind) == RhiKindBlendRect:
+      if area > panel.area:
+        panel = (area, int(c.x), int(c.y), int(c.w), int(c.h))
+      if int(c.y) >= ScreenH div 2 and area > hotbar.area:
+        hotbar = (area, int(c.x), int(c.y), int(c.w), int(c.h))
+      if c.color == 0x70000000'u32:
+        # The dim bands around the GameMenu panel. Their inner edges are the
+        # panel rect, which is what the proportion gate compares.
+        if bands.len > 0: bands.add ";"
+        bands.add $c.x & "," & $c.y & "," & $c.w & "," & $c.h
+    if tab.x < 0 and rhiKind(c.kind) in [RhiKindTexturedQuad,
+        RhiKindTexturedQuadUi, RhiKindTexturedQuadAlpha] and
+        rhiCmdSlot(c.kind) == CursorsSlot and int(c.y) < ScreenH div 4:
+      # First Cursors sprite in the top band: the GameMenu tab icons (one per
+      # tab, 64x64 at 720p) or the HUD clock. Ignore the toolbar cursor sprite
+      # down at the bottom of the world layer.
+      tab = (int(c.x), int(c.y), int(c.w), int(c.h))
+  echo "landmark ", name, " screen=", ScreenW, "x", ScreenH,
+    " panel=", panel.x, ",", panel.y, ",", panel.w, ",", panel.h,
+    " hotbar=", hotbar.x, ",", hotbar.y, ",", hotbar.w, ",", hotbar.h,
+    " tab=", tab.x, ",", tab.y, ",", tab.w, ",", tab.h,
+    " bands=", (if bands.len > 0: bands else: "-")
+
 proc save(cap: Capture, name: string, cmds: seq[RhiCmd], outDir: string) =
   let fb = oracle.rasterize(cmds, cap.textures, ScreenW, ScreenH, Clear)
   var image = Image(width: fb.width, height: fb.height, pixels: fb.pixels)
@@ -288,6 +328,8 @@ proc save(cap: Capture, name: string, cmds: seq[RhiCmd], outDir: string) =
     colours.incl(p)
   let path = outDir / (name & ".ppm")
   image.writePpm(path)
+  if Measure:
+    reportLandmarks(name, cmds)
   echo name, ": ", cmds.len, " commands, ", colours.len, " colours -> ", path
   # The coordinator's gate is > 30 colours per screen. Without the staged
   # assets the world backdrop is a flat colour, so a modal can legitimately
@@ -548,7 +590,7 @@ proc captureAll(assetDir, outDir: string) =
   discard sheetMode(outDir / "contact.ppm", captured)
 
 proc usage() =
-  stderr.writeLine "usage: ui_capture [--assets DIR] [--out DIR] [--size WxH]"
+  stderr.writeLine "usage: ui_capture [--assets DIR] [--out DIR] [--size WxH] [--measure]"
   stderr.writeLine "       ui_capture --diff A.ppm B.ppm"
   stderr.writeLine "       ui_capture --sheet OUT.ppm A.ppm [B.ppm ...]"
 
@@ -580,6 +622,8 @@ when isMainModule:
       except ValueError:
         usage(); quit 2
       if ScreenW <= 0 or ScreenH <= 0: usage(); quit 2
+    of "--measure":
+      Measure = true
     of "--diff", "--sheet":
       mode = args[i][2 .. ^1]
     of "-h", "--help":
