@@ -1,7 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, mines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -5449,6 +5449,133 @@ suite "dialogue pages, wrapping and friendship":
     let nearCap = FriendshipState(points: MaxFriendshipPoints - 5,
                                   talkedToToday: false)
     check conversationFriendship(nearCap).points == MaxFriendshipPoints
+
+suite "gifting":
+  test "taste lookup by item id and category, then neutral":
+    let tastes = fixtureTastesFor("Abigail")
+    check tasteFor(tastes, "66", 0) == gtLove        # loved item id
+    check tasteFor(tastes, "276", 0) == gtLove
+    check tasteFor(tastes, "24", 0) == gtLike
+    check tasteFor(tastes, "999", -5) == gtLike      # liked category
+    check tasteFor(tastes, "80", 0) == gtDislike
+    check tasteFor(tastes, "283", 0) == gtHate
+    check tasteFor(tastes, "400", 0) == gtNeutral
+    # Unknown NPC: no lists, everything neutral.
+    check tasteFor(fixtureTastesFor("Nobody"), "66", 0) == gtNeutral
+
+  test "Stardrop Tea short-circuits every taste list":
+    let tastes = fixtureTastesFor("Abigail")
+    check tasteFor(tastes, "66", 0, stardropTea = true) == gtStardropTea
+    check giftPoints(gtStardropTea) == 250
+    # NPC.cs:4948-4955: min(750, 250 * multiplier), so birthday caps at 750.
+    check giftPoints(gtStardropTea, birthday = true) == 750
+
+  test "point table and quality multipliers match NPC.cs:4948-4974":
+    check giftPoints(gtLove) == 80
+    check giftPoints(gtLike) == 45
+    check giftPoints(gtNeutral) == 20
+    check giftPoints(gtDislike) == -20
+    check giftPoints(gtHate) == -40
+    # Quality only multiplies love/like (x1.1, x1.25, x1.5).
+    check giftPoints(gtLove, quality = 1) == 88
+    check giftPoints(gtLove, quality = 2) == 100
+    check giftPoints(gtLove, quality = 4) == 120
+    check giftPoints(gtLike, quality = 4) == 67
+    check giftPoints(gtNeutral, quality = 4) == 20
+    check giftPoints(gtHate, quality = 4) == -40
+
+  test "birthday is x8 and the spouse halves it":
+    check giftPoints(gtLove, birthday = true) == 640
+    check giftPoints(gtLove, quality = 1, birthday = true) == 704
+    check giftPoints(gtNeutral, birthday = true) == 160
+    check giftPoints(gtHate, birthday = true) == -320
+    check giftPoints(gtLove, birthday = true, spouse = true) == 320
+    check giftPoints(gtNeutral, spouse = true) == 10
+
+  test "one gift a day and two a week, with the vanilla exceptions":
+    check canReceiveGift(FriendshipState()) == grNone
+    check canReceiveGift(FriendshipState(giftsToday: 1)) == grDailyLimit
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2)) == grWeeklyLimit
+    # Birthday relaxes the weekly cap, Stardrop Tea both (NPC.cs:2383-2397).
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2),
+                         birthday = true) == grNone
+    check canReceiveGift(FriendshipState(giftsToday: 1, giftsThisWeek: 2),
+                         birthday = true) == grDailyLimit
+    check canReceiveGift(FriendshipState(giftsToday: 1, giftsThisWeek: 2),
+                         stardropTea = true) == grNone
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2),
+                         spouseOrChild = true) == grNone
+
+  test "receiveGift applies points, counters and the max clamp":
+    var friendship = FriendshipState(points: 100)
+    let tastes = fixtureTastesFor("Abigail")
+    let outcome = receiveGift(friendship, tastes, "66")
+    check outcome.accepted
+    check outcome.taste == gtLove
+    check outcome.points == 80
+    check outcome.newPoints == 180
+    check friendship.points == 180
+    check friendship.giftsToday == 1
+    check friendship.giftsThisWeek == 1
+    # A second gift the same day is refused and changes nothing.
+    let refused = receiveGift(friendship, tastes, "276")
+    check not refused.accepted
+    check refused.refusal == grDailyLimit
+    check friendship.points == 180
+    check friendship.giftsToday == 1
+
+  test "receiveGift clamps at the ceiling and the floor":
+    var nearCap = FriendshipState(points: MaxFriendshipPoints - 5)
+    let capped = receiveGift(nearCap, fixtureTastesFor("Abigail"), "66")
+    check capped.newPoints == MaxFriendshipPoints
+    check nearCap.points == MaxFriendshipPoints
+    var low = FriendshipState(points: 10)
+    let floored = receiveGift(low, fixtureTastesFor("Abigail"), "283")
+    check floored.points == -40
+    check floored.newPoints == 0
+    check low.points == 0
+
+  test "Stardrop Tea does not consume the gift limits":
+    var friendship = FriendshipState(giftsToday: 1, giftsThisWeek: 2)
+    let outcome = receiveGift(friendship, GiftTastes(), "773",
+                              stardropTea = true)
+    check outcome.accepted
+    check friendship.giftsToday == 1
+    check friendship.giftsThisWeek == 2
+
+  test "giveGift consumes one unit and clears the slot at zero":
+    var inventory = initInventory(36)
+    inventory.slots[0] = some(initItemStack("Object", "66", stack = 2))
+    var friendship = FriendshipState()
+    let tastes = fixtureTastesFor("Abigail")
+    let first = giveGift(friendship, inventory, 0, tastes)
+    check first.accepted and first.consumed
+    check inventory.slots[0].get.stack == 1
+    # Same day: refused, so the inventory is untouched.
+    let second = giveGift(friendship, inventory, 0, tastes)
+    check not second.accepted and not second.consumed
+    check inventory.slots[0].get.stack == 1
+    # Next day: the last unit is consumed and the slot is cleared.
+    friendship.giftsToday = 0
+    let third = giveGift(friendship, inventory, 0, tastes)
+    check third.accepted and third.consumed
+    check inventory.slots[0].isNone
+
+  test "giveGift uses the item quality unless told otherwise":
+    var inventory = initInventory(36)
+    inventory.slots[0] = some(initItemStack("Object", "66", stack = 1,
+                                           quality = 4))
+    var friendship = FriendshipState()
+    let outcome = giveGift(friendship, inventory, 0,
+                           fixtureTastesFor("Abigail"))
+    check outcome.points == 120
+    var other = FriendshipState()
+    var inventory2 = initInventory(36)
+    inventory2.slots[0] = some(initItemStack("Object", "66", stack = 1,
+                                            quality = 4))
+    let forced = giveGift(other, inventory2, 0, fixtureTastesFor("Abigail"),
+                          quality = 0)
+    check forced.points == 80
 
 suite "shop menu cancellation":
   test "Circle and the debug close both request a shop exit":
