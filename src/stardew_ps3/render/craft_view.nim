@@ -6,6 +6,7 @@
 
 import bones_rhi
 
+import ../ui/ui_scale
 import ./font
 import ./ui_metrics
 export ui_metrics
@@ -39,59 +40,67 @@ proc drawCraftMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   ## footer expands the highlighted recipe's ingredient counts. Emission order
   ## and geometry are unchanged from when this lived in ps3_main.
   result = count
-  let panelW = cint(CraftPanelW)
-  let panelH = cint(CraftPanelH)
+  # The panel is centred on the screen; its size and every inner offset are
+  # 720p values mapped once by the UI scale point (identity at 100%).
+  let panelW = cint(uiPx(CraftPanelW))
+  let panelH = cint(uiPx(CraftPanelH))
   let px = cint((view.screenWidth - int(panelW)) div 2)
   let py = cint((view.screenHeight - int(panelH)) div 2)
   result = cint(uiBlend(commands, int(result), int(maxCommands), px, py,
                         panelW, panelH, 0xE0201810'u32))
   result = cint(uiFill(commands, int(result), int(maxCommands), px, py,
-                       panelW, cint(4), 0xFFC8A050'u32))
+                       panelW, cint(uiPx(4)), 0xFFC8A050'u32))
   result = cint(uiFill(commands, int(result), int(maxCommands), px,
-                       py + panelH - cint(4), panelW, cint(4), 0xFFC8A050'u32))
+                       py + panelH - cint(uiPx(4)), panelW, cint(uiPx(4)),
+                       0xFFC8A050'u32))
   discard beginText(fontSprite)
   let titleSize = vanillaScale(fontSprite, 2)
   let rowSize = vanillaScale(fontSmall, 2)
   result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(16), view.title, cint(titleSize),
+                    px + cint(uiPx(24)), py + cint(uiPx(16)), view.title,
+                    cint(titleSize),
                     0xFFFFE0A0'u32)
   let last = min(view.scroll + CraftVisibleRows, view.rows.len)
   for i in view.scroll ..< last:
     let row = view.rows[i]
-    let y = py + cint(56 + (i - view.scroll) * CraftRowH)
+    let y = py + cint(uiPx(56 + (i - view.scroll) * CraftRowH))
     let highlighted = i == view.cursor
     if highlighted:
       result = cint(uiBlend(commands, int(result), int(maxCommands),
-                            px + cint(12), y - cint(4), panelW - cint(24),
-                            cint(36), 0x40FFFFFF'u32))
+                            px + cint(uiPx(12)), y - cint(uiPx(4)),
+                            panelW - cint(uiPx(24)), cint(uiPx(36)),
+                            0x40FFFFFF'u32))
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(24), y, row.label, cint(rowSize),
+                      px + cint(uiPx(24)), y, row.label, cint(rowSize),
                       if highlighted: 0xFFFFFFFF'u32 else: 0xFFD0C0A8'u32)
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + panelW - cint(140), y,
+                      px + panelW - cint(uiPx(140)), y,
                       if row.ready: "Ready" else: "Missing", cint(rowSize),
                       if row.ready: 0xFF80E080'u32 else: 0xFFE08080'u32)
   # Divider between the list and the selected recipe's ingredient detail.
   result = cint(uiFill(commands, int(result), int(maxCommands),
-                       px + cint(16), py + cint(330), panelW - cint(32),
-                       cint(2), 0x60C8A050'u32))
+                       px + cint(uiPx(16)), py + cint(uiPx(330)),
+                       panelW - cint(uiPx(32)), cint(uiPx(2)),
+                       0x60C8A050'u32))
   if view.detailTitle.len > 0:
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      px + cint(24), py + cint(340), view.detailTitle,
+                      px + cint(uiPx(24)), py + cint(uiPx(340)),
+                      view.detailTitle,
                       cint(titleSize), 0xFFFFE0A0'u32)
     let ingStep = lineHeight(fontSmall, rowSize)
     # Start below the "Ingredients" line box: SpriteFont1 is 42 px tall, so
     # the old fixed 368 put the first ingredient row on top of the title.
-    var lineY = py + cint(340) + cint(lineHeight(fontSprite, titleSize)) +
-                cint(2)
+    var lineY = py + cint(uiPx(340)) +
+                cint(lineHeight(fontSprite, titleSize)) + cint(uiPx(2))
     for line in view.detailLines:
       result = textCmds(commands, result, maxCommands, fontSmall,
-                        px + cint(32), lineY,
+                        px + cint(uiPx(32)), lineY,
                         line.label & "   " & $line.owned & "/" & $line.count,
                         cint(rowSize),
                         if line.owned >= line.count: 0xFF80E080'u32
                         else: 0xFFE08080'u32)
       lineY += cint(ingStep)
   result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(32), view.footer,
+                    px + cint(uiPx(24)), py + panelH - cint(uiPx(32)),
+                    view.footer,
                     cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)

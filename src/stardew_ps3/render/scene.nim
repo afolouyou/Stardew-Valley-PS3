@@ -9,6 +9,7 @@ import std/[algorithm, options, strutils]
 import ../content/map
 import ../sim/[crops, model, world]
 import ../ui/machine_ui
+import ../ui/ui_scale
 import ./[appearance, slots, texture, ui_metrics]
 export slots
 
@@ -601,15 +602,20 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
 
 proc hotbarBackdropRect*(viewportWidth, viewportHeight: int):
     tuple[x, y, w, h: int] =
-  ## Toolbar.cs:197-205: the 800x96 texture box at (W/2 - 400, H - 104).
-  (viewportWidth div 2 + HotbarBackdropXOffset,
-   viewportHeight - HotbarBackdropYOffset, HotbarBackdropW, HotbarBackdropH)
+  ## Toolbar.cs:197-205: the 800x96 texture box at (W/2 - 400, H - 104). The
+  ## centre and the bottom edge are exact anchors; the box and its offsets are
+  ## 720p and go through the UI scale point once.
+  (viewportWidth div 2 + uiPx(HotbarBackdropXOffset),
+   viewportHeight - uiPx(HotbarBackdropYOffset),
+   uiPx(HotbarBackdropW), uiPx(HotbarBackdropH))
 
 proc hotbarCellRect*(viewportWidth, viewportHeight, index: int):
     tuple[x, y, w, h: int] =
   ## Toolbar.cs:31-36: cell i at (W/2 - 384 + 64*i, H - 96 + 8), 64x64, no gap.
-  (viewportWidth div 2 + HotbarCellXOffset + index * HotbarSlotSize,
-   viewportHeight - HotbarCellYOffset, HotbarSlotSize, HotbarSlotSize)
+  ## One uiPx for the whole left offset keeps the 64 px pitch exact.
+  (viewportWidth div 2 + uiPx(HotbarCellXOffset + index * HotbarSlotSize),
+   viewportHeight - uiPx(HotbarCellYOffset),
+   uiPx(HotbarSlotSize), uiPx(HotbarSlotSize))
 
 proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
                 viewportHeight: int) =
@@ -646,8 +652,8 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
         let s = src.get
         # Center the scaled icon inside the 64 px cell; vanilla lets oversized
         # tool sprites overflow the slot.
-        let dstW = s.w * HotbarIconScale
-        let dstH = s.h * HotbarIconScale
+        let dstW = s.w * uiZoom(HotbarIconScale)
+        let dstH = s.h * uiZoom(HotbarIconScale)
         let dstX = cell.x + (cell.w - dstW) div 2
         let dstY = cell.y + (cell.h - dstH) div 2
         view.addSprite(ObjectsSlot, dstX, dstY, dstW, dstH,
@@ -658,10 +664,10 @@ proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
         if item.itemType == "Hoe": 0xFFB08040'u32
         elif item.itemType == "WateringCan": 0xFF4080C0'u32
         else: 0xFF60B060'u32
-      view.addBlend(cell.x + HotbarPlaceholderInset,
-                    cell.y + HotbarPlaceholderInset,
-                    cell.w - 2 * HotbarPlaceholderInset,
-                    cell.h - 2 * HotbarPlaceholderInset, colour)
+      view.addBlend(cell.x + uiPx(HotbarPlaceholderInset),
+                    cell.y + uiPx(HotbarPlaceholderInset),
+                    cell.w - 2 * uiPx(HotbarPlaceholderInset),
+                    cell.h - 2 * uiPx(HotbarPlaceholderInset), colour)
 
 proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
   ## xTile layers are drawn by their effective Draw group. This covers
