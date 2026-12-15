@@ -5,7 +5,10 @@
 
 import std/options
 import ../content/[data, map]
-import ./[calendar, collision, crops, items, model, rng]
+import ./[calendar, collision, crops, fishing, items, model, rng]
+# FarmWorld carries FishingState, so hosts that import sim/world also see the
+# fishing vocabulary (phases, FishEntry) without a second import.
+export fishing
 
 type
   FarmWorld* = ref object
@@ -53,6 +56,12 @@ type
     ## keeps the anchor-only roll in model.nim, which is correct for pre-dump
     ## installs and every host test.
     weatherReroll*: proc(rng: var CompatRandom): string
+    ## Fishing (runtime only, never saved): the rod state machine, the
+    ## Data/Locations name of the map ("Farm", "Town", ...) and the clock time
+    ## the spot filter reads. Hosts assign location/time each tick.
+    fishing*: FishingState
+    fishingLocation*: string
+    timeOfDay*: int
 
   PlayerInput* = object
     up*: bool
@@ -79,6 +88,13 @@ type
     actionMined         ## pickaxe broke a small stone
     actionShipped
     actionBlocked
+    ## Fishing flow events (fishing_flow.step). The bar itself runs inside
+    ## these ticks; hosts map each kind to a cue and the on-screen message.
+    actionCast          ## the bobber landed in water
+    actionBite          ## a fish is nibbling (800 ms window)
+    actionHooked        ## Cross inside the window opened the minigame
+    actionFishCaught    ## the minigame was won and the fish collected
+    actionFishEscaped   ## the fish got away (minigame lost)
 
   ActionResult* = object
     kind*: ActionKind

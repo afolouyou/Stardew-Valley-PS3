@@ -9,9 +9,10 @@ import stardew_ps3/host/[clock, dialogue, locations, services]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
-import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view, intro_view,
-                          menu_draw, menu_view, scene, shipping_view, shop_view,
-                          slots, texture, title_view, uv]
+import stardew_ps3/render/[craft_view, dialogue_view, fishing_view, font,
+                          hud_view, intro_view, menu_draw, menu_view, scene,
+                          shipping_view, shop_view, slots, texture, title_view,
+                          uv]
 import bones_rhi
 import stardew_ps3/sim/[calendar, collision, crafting, festival, items, machines, model, npc_facade, resources, rng, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
@@ -972,6 +973,15 @@ proc tickMachineInteraction(use, cancel: bool): bool =
     else: machineUxPrompt(gMachineUx, machineUxContext(index))
   confirmMode or event.consumed
 
+proc fishingLocationName(): string =
+  ## Data/Locations name of the current map for the fish spot filter; empty
+  ## indoors (no water there).
+  case gLocation
+  of locationFarm: "Farm"
+  of locationTown: "Town"
+  of locationBusStop: "BusStop"
+  else: ""
+
 proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -1303,6 +1313,16 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     playSfx(sfxHoe)
   of actionShipped:
     playSfx(sfxShip)
+  of actionCast:
+    playSfx(sfxWater)
+  of actionBite:
+    playSfx(sfxSelect)
+  of actionHooked:
+    playSfx(sfxBigSelect)
+  of actionFishCaught:
+    playSfx(sfxCoin)
+  of actionFishEscaped:
+    playSfx(sfxCancel)
   of actionBlocked, actionNone:
     discard
 
@@ -1755,6 +1775,8 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
     switchLocation(gWorld)
     advanceClockAndTickNpcs()
     return
+  gWorld.fishingLocation = fishingLocationName()
+  gWorld.timeOfDay = gClock.timeOfDay
   tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
@@ -1912,6 +1934,20 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     volumeMusicPercent: musicPercent,
     volumeSfxPercent: sfxPercent)
   count = int(drawHud(commands, cint(count), maxCommands, hudState, gHudCache))
+  if gWorld.fishing.phase == fpMinigame:
+    let liveView = FishingViewState(
+      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      cursorsSlot: CursorsSlot,
+      cursorsTexW: gView.bank[CursorsSlot].width,
+      cursorsTexH: gView.bank[CursorsSlot].height,
+      # The world camera keeps the farmer centred (same anchor the HUD uses).
+      playerX: gScreenWidth div 2, playerY: gScreenHeight div 2,
+      facing: gWorld.state.farmer.facing,
+      bobberInWater: gWorld.fishing.bobberX >= 0,
+      bobberX: gWorld.fishing.bobberX * 64,
+      bobberY: gWorld.fishing.bobberY * 64,
+      bar: gWorld.fishing.bar)
+    count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   syncMenuChrome(gShop.open or gGameMenu.open)
   if gShop.open:
     count = int(drawShop(commands, cint(count), maxCommands))

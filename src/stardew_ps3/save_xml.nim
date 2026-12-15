@@ -52,6 +52,10 @@ type
     itemNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
     dirtNodes: Table[int, XmlNode]
+    # Player fishing state: <fishCaught> dictionary and <experiencePoints>
+    # array, captured at load so sync edits only owned fields.
+    fishCaughtNode: XmlNode
+    experienceNode: XmlNode
     # S2: ROOT-level <SaveGame> fields (SaveGame.cs:110, :167). Captured at
     # load so syncState reproduces the original digits verbatim on round-trip.
     uniqueIDForThisGame*: uint64
@@ -530,6 +534,43 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.speed = parseIntOr(childNamed(result.playerNode, "Speed"), 5)
   result.state.farmer.facing = parseIntOr(childNamed(result.playerNode, "FacingDirection"), 2)
   result.state.farmer.farmingLevel = parseIntOr(childNamed(result.playerNode, "farmingLevel"), 0)
+  # Fishing skill: <fishingLevel> is the saved NetInt and experiencePoints[1]
+  # is the fishing XP (Farmer.cs:3048; index 0 is farming).
+  result.state.farmer.fishingLevel =
+    parseIntOr(childNamed(result.playerNode, "fishingLevel"), 0)
+  result.experienceNode = childNamed(result.playerNode, "experiencePoints")
+  if not result.experienceNode.isNil:
+    var skill = 0
+    for node in result.experienceNode:
+      if node.kind == xnElement and node.tag == "int":
+        if skill == 1:
+          result.state.farmer.fishingExperience = parseIntOrZero(nodeText(node))
+        inc skill
+  # <fishCaught>: Farmer.caughtFish dictionary "(O)145" -> [count, maxSize]
+  # (Farmer.cs:757-758, :2993-3024). Child order is kept for byte-exact
+  # round-trips of untouched saves.
+  result.fishCaughtNode = childNamed(result.playerNode, "fishCaught")
+  if not result.fishCaughtNode.isNil:
+    for item in result.fishCaughtNode:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let key = childNamed(item, "key")
+      let value = childNamed(item, "value")
+      let id = nodeText(childNamed(key, "string")).strip
+      let counts = childNamed(value, "ArrayOfInt")
+      if id.len == 0 or counts.isNil:
+        continue
+      var count, maxSize = 0
+      var index = 0
+      for number in counts:
+        if number.kind == xnElement and number.tag == "int":
+          if index == 0:
+            count = parseIntOrZero(nodeText(number))
+          elif index == 1:
+            maxSize = parseIntOrZero(nodeText(number))
+          inc index
+      result.state.farmer.fishCaught.add FishCaughtEntry(
+        itemId: id, count: count, maxSize: maxSize)
 
   let shirtItem = childNamed(result.playerNode, "shirtItem")
   let pantsItem = childNamed(result.playerNode, "pantsItem")
@@ -967,6 +1008,79 @@ proc syncTerrainFeatures(save: SaveDocument) =
     if index >= 0:
       save.terrainNode.delete(index)
 
+proc setNodeText(node: XmlNode, value: string) =
+  ## Replaces the text child of a leaf node (xmltree exposes the text child,
+  ## not a setter). Keeps the node's attributes and position.
+  if node.isNil:
+    return
+  for child in node:
+    if child.kind == xnText:
+      child.text = value
+      return
+  node.add newText(value)
+
+proc syncFishCaught(save: SaveDocument) =
+  ## Updates only the typed entries: existing <item> nodes keep their position
+  ## and unknown siblings, new fish append one node in the vanilla serializer
+  ## shape. The port only ever increments counts, never removes keys.
+  if save.fishCaughtNode.isNil:
+    save.fishCaughtNode = newElement("fishCaught")
+    save.playerNode.add save.fishCaughtNode
+  var entries: Table[string, XmlNode]
+  for item in save.fishCaughtNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let id = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+    if id.len > 0:
+      entries[id] = item
+  for caught in save.state.farmer.fishCaught:
+    let existing = entries.getOrDefault(caught.itemId)
+    if existing.isNil:
+      var item = newElement("item")
+      var key = newElement("key")
+      key.add newItemText("string", caught.itemId)
+      var value = newElement("value")
+      var counts = newElement("ArrayOfInt")
+      counts.add newIntText("int", caught.count)
+      counts.add newIntText("int", caught.maxSize)
+      value.add counts
+      item.add key
+      item.add value
+      save.fishCaughtNode.add item
+    else:
+      let counts = childNamed(childNamed(existing, "value"), "ArrayOfInt")
+      if counts.isNil:
+        continue
+      var index = 0
+      for number in counts:
+        if number.kind == xnElement and number.tag == "int":
+          if index == 0:
+            setNodeText(number, $caught.count)
+          elif index == 1:
+            setNodeText(number, $caught.maxSize)
+          inc index
+
+proc syncFishingSkill(save: SaveDocument) =
+  ## experiencePoints[1] and <fishingLevel> (Farmer.cs:3048, :3121-3137).
+  if save.state.farmer.fishingExperience !=
+     save.initialState.farmer.fishingExperience:
+    if save.experienceNode.isNil:
+      save.experienceNode = newElement("experiencePoints")
+      for _ in 0 ..< 5:
+        save.experienceNode.add newIntText("int", 0)
+      save.playerNode.add save.experienceNode
+    var skill = 0
+    for node in save.experienceNode:
+      if node.kind == xnElement and node.tag == "int":
+        if skill == 1:
+          setNodeText(node, $save.state.farmer.fishingExperience)
+        inc skill
+  if save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
+    if not setChildText(save.playerNode, "fishingLevel",
+                        $save.state.farmer.fishingLevel):
+      save.playerNode.add newIntText("fishingLevel",
+                                     save.state.farmer.fishingLevel)
+
 proc syncState(save: SaveDocument) =
   save.ensureTerrainNodes()
   save.syncTerrainFeatures()
@@ -1081,6 +1195,12 @@ proc syncState(save: SaveDocument) =
     save.syncFriendships()
   if save.state.farmer.knownRecipes != save.initialState.farmer.knownRecipes:
     save.syncCraftingRecipes()
+  if save.state.farmer.fishCaught != save.initialState.farmer.fishCaught:
+    save.syncFishCaught()
+  if save.state.farmer.fishingExperience !=
+       save.initialState.farmer.fishingExperience or
+     save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
+    save.syncFishingSkill()
   for dirt in save.state.farm.terrain:
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)

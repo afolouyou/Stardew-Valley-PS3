@@ -16,8 +16,8 @@
 ##
 ## Leaf module: imports only ./rng (no render, ui or platform).
 
-import std/options
-import ./rng
+import std/[options, strutils]
+import ./[calendar, rng]
 
 const
   MinFishingBiteTime* = 600      ## FishingRod.cs:45
@@ -40,13 +40,28 @@ type
     fbFloater = 4
 
   FishEntry* = object
-    ## The Data/Fish columns this delivery uses (BobberBar.cs:151-184).
+    ## The Data/Fish columns this delivery uses (BobberBar.cs:151-184 and
+    ## GameLocation.CheckGenericFishRequirements :14071-14160).
     itemId*: string
     name*: string
     difficulty*: int
     behavior*: FishBehavior
     minSize*: int
     maxSize*: int
+    timeSpans*: string     ## column 5, raw "start end ..." pairs (from-inclusive,
+                           ## to-exclusive, GameLocation.cs:14107-14122)
+    weather*: string       ## column 7: "both", "sunny" or "rainy" (:14124-14140)
+    minLevel*: int         ## column 12, minimum fishing level (:14141-14146)
+
+  FishSpot* = object
+    ## One Data/Locations fish spawn reduced to the MVP filter
+    ## (GameLocation.cs:13974-14042): location, item, chance, season mask and
+    ## minimum fishing level. Precedence order is the table order.
+    location*: string
+    itemId*: string
+    chance*: float64
+    seasonMask*: int       ## bit 0 spring, 1 summer, 2 fall, 3 winter
+    minLevel*: int
 
   FishingPhase* = enum
     ## FishingRod.cs state machine (see the table in EXPANSION_FISHING.md).
@@ -86,13 +101,21 @@ type
     power*: float64
     powerDir*: float64
     ## timeUntilFishingBite / fishingBiteAccumulator (FishingRod.cs:2094-2163).
+    ## float64 because the fixed step is 1000/60 ms, not a whole millisecond.
     biteTime*: float64
-    biteAccum*: int
+    biteAccum*: float64
     ## timeUntilFishingNibbleDone / fishingNibbleAccumulator, :2122-2163.
-    nibbleTime*: int
-    nibbleAccum*: int
+    nibbleTime*: float64
+    nibbleAccum*: float64
     firstCast*: bool
     bar*: BobberBar
+    ## Bobber in the world (tile coordinates), -1 when it is not in the water.
+    bobberX*, bobberY*: int
+    ## The fish hooked for the current cast, kept for the catch effects.
+    hookedFish*: FishEntry
+    ## Milliseconds spent in fpDone before returning to idle (200 ms recast,
+    ## FishingRod.cs:1744, :2304-2353).
+    doneMs*: float64
 
   BiteParams* = object
     ## Everything calculateTimeUntilFishingBite reads besides the RNG.
@@ -102,33 +125,102 @@ type
     isFirstCast*: bool
     splashDivisor*: int    ## 4, or 2 in a fish frenzy, FishingRod.cs:437
 
-  InlineFish* = tuple[itemId, name: string, difficulty: int,
-                      behavior: FishBehavior, minSize, maxSize: int]
-
 const
-  ## Minimal MVP sample of Data/Fish, extracted from the 1.6.15 install.
-  ## Columns are exactly BobberBar.cs:162-184 (id -> name/difficulty/
-  ## behavior/minSize/maxSize); location/season/time filtering is task 3.
-  MvpFish*: array[8, InlineFish] = [
-    ("142", "Carp", 15, fbMixed, 15, 50),
-    ("145", "Sunfish", 30, fbMixed, 5, 15),
-    ("129", "Anchovy", 30, fbDart, 1, 16),
-    ("132", "Bream", 35, fbSmooth, 12, 30),
-    ("130", "Tuna", 70, fbSmooth, 12, 60),
-    ("151", "Squid", 75, fbSinker, 12, 48),
-    ("143", "Catfish", 75, fbMixed, 12, 72),
-    ("128", "Pufferfish", 80, fbFloater, 1, 36),
+  ## Data/Fish entries referenced by the Town spawn table, extracted from the
+  ## 1.6.15 install. Fields are the columns the port reads: name/difficulty/
+  ## behavior/minSize/maxSize (:162-184), time spans (column 5), weather
+  ## (column 7) and min fishing level (column 12).
+  MvpFish*: array[13, FishEntry] = [
+    FishEntry(itemId: "137", name: "Smallmouth Bass", difficulty: 28, behavior: fbMixed, minSize: 12, maxSize: 24, timeSpans: "600 2600", weather: "both", minLevel: 0),
+    FishEntry(itemId: "132", name: "Bream", difficulty: 35, behavior: fbSmooth, minSize: 12, maxSize: 30, timeSpans: "1800 2600", weather: "both", minLevel: 0),
+    FishEntry(itemId: "143", name: "Catfish", difficulty: 75, behavior: fbMixed, minSize: 12, maxSize: 72, timeSpans: "600 2400", weather: "rainy", minLevel: 0),
+    FishEntry(itemId: "145", name: "Sunfish", difficulty: 30, behavior: fbMixed, minSize: 5, maxSize: 15, timeSpans: "600 1900", weather: "sunny", minLevel: 0),
+    FishEntry(itemId: "153", name: "Green Algae", difficulty: 5, behavior: fbFloater, minSize: 5, maxSize: 30, timeSpans: "600 2600", weather: "both", minLevel: 0),
+    FishEntry(itemId: "706", name: "Shad", difficulty: 45, behavior: fbSmooth, minSize: 20, maxSize: 48, timeSpans: "900 2600", weather: "rainy", minLevel: 0),
+    FishEntry(itemId: "138", name: "Rainbow Trout", difficulty: 45, behavior: fbMixed, minSize: 10, maxSize: 25, timeSpans: "600 1900", weather: "sunny", minLevel: 0),
+    FishEntry(itemId: "144", name: "Pike", difficulty: 60, behavior: fbDart, minSize: 15, maxSize: 60, timeSpans: "600 2600", weather: "both", minLevel: 0),
+    FishEntry(itemId: "139", name: "Salmon", difficulty: 50, behavior: fbMixed, minSize: 24, maxSize: 65, timeSpans: "600 1900", weather: "both", minLevel: 0),
+    FishEntry(itemId: "140", name: "Walleye", difficulty: 45, behavior: fbSmooth, minSize: 10, maxSize: 40, timeSpans: "1200 2600", weather: "rainy", minLevel: 0),
+    FishEntry(itemId: "699", name: "Tiger Trout", difficulty: 60, behavior: fbDart, minSize: 10, maxSize: 20, timeSpans: "600 1900", weather: "both", minLevel: 0),
+    FishEntry(itemId: "141", name: "Perch", difficulty: 35, behavior: fbDart, minSize: 10, maxSize: 24, timeSpans: "600 2600", weather: "both", minLevel: 0),
+    FishEntry(itemId: "707", name: "Lingcod", difficulty: 85, behavior: fbMixed, minSize: 30, maxSize: 50, timeSpans: "600 2600", weather: "both", minLevel: 0),
+  ]
+
+  ## Data/Locations fish spawns for Town (the port's fishing map), in data
+  ## order = precedence order. Legendaries (Angler, Ms. Angler) are excluded by
+  ## the MVP. Season masks fold spawn.Season and the LOCATION_SEASON condition.
+  MvpSpots*: array[13, FishSpot] = [
+    FishSpot(location: "Town", itemId: "137", chance: 1.0, seasonMask: 5, minLevel: 0),
+    FishSpot(location: "Town", itemId: "132", chance: 1.0, seasonMask: 15, minLevel: 0),
+    FishSpot(location: "Town", itemId: "143", chance: 1.0, seasonMask: 13, minLevel: 0),
+    FishSpot(location: "Town", itemId: "145", chance: 1.0, seasonMask: 3, minLevel: 0),
+    FishSpot(location: "Town", itemId: "153", chance: 1.0, seasonMask: 15, minLevel: 0),
+    FishSpot(location: "Town", itemId: "706", chance: 1.0, seasonMask: 7, minLevel: 0),
+    FishSpot(location: "Town", itemId: "138", chance: 1.0, seasonMask: 2, minLevel: 0),
+    FishSpot(location: "Town", itemId: "144", chance: 1.0, seasonMask: 10, minLevel: 0),
+    FishSpot(location: "Town", itemId: "139", chance: 1.0, seasonMask: 4, minLevel: 0),
+    FishSpot(location: "Town", itemId: "140", chance: 1.0, seasonMask: 12, minLevel: 0),
+    FishSpot(location: "Town", itemId: "699", chance: 1.0, seasonMask: 12, minLevel: 0),
+    FishSpot(location: "Town", itemId: "141", chance: 1.0, seasonMask: 8, minLevel: 0),
+    FishSpot(location: "Town", itemId: "707", chance: 1.0, seasonMask: 8, minLevel: 0),
   ]
 
 proc fishById*(itemId: string): Option[FishEntry] =
-  ## Looks the MVP table up by item id; none until task 3 loads the full data.
+  ## Looks the extracted Data/Fish table up by item id.
   for fish in MvpFish:
     if fish.itemId == itemId:
-      return some(FishEntry(itemId: fish.itemId, name: fish.name,
-                            difficulty: fish.difficulty,
-                            behavior: fish.behavior,
-                            minSize: fish.minSize, maxSize: fish.maxSize))
+      return some(fish)
   none(FishEntry)
+
+proc inTimeSpan*(fish: FishEntry, timeOfDay: int): bool =
+  ## Data/Fish column 5 (GameLocation.cs:14107-14122): pairs of start/end,
+  ## start inclusive and end exclusive. A blank column means any time.
+  let parts = fish.timeSpans.splitWhitespace
+  if parts.len == 0:
+    return true
+  var i = 0
+  while i + 1 < parts.len:
+    let start = parseInt(parts[i])
+    let stop = parseInt(parts[i + 1])
+    if timeOfDay >= start and timeOfDay < stop:
+      return true
+    i += 2
+  false
+
+proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
+                 timeOfDay: int, fishingLevel: int): Option[FishEntry] =
+  ## GameLocation.getFish MVP (GameLocation.cs:13974-14051): walk the spawn
+  ## rules in precedence order, keep the ones matching location/season/time/
+  ## level, and roll each chance with the project RNG. Nothing matched falls
+  ## back to the tutorial Sunfish (:14047-14051).
+  for spot in MvpSpots:
+    if spot.location != location:
+      continue
+    if (spot.seasonMask and (1 shl ord(season))) == 0:
+      continue
+    if fishingLevel < spot.minLevel:
+      continue
+    let fish = fishById(spot.itemId)
+    if fish.isNone or not fish.get.inTimeSpan(timeOfDay):
+      continue
+    if rng.nextBool(spot.chance):
+      return fish
+  fishById("145")
+
+# --- fishing skill ---------------------------------------------------------
+
+const
+  ## Cumulative XP for levels 1..10 (Farmer.getBaseExperienceForLevel,
+  ## Farmer.cs:3121-3137). Index level-1.
+  FishingLevelXp* = [100, 380, 770, 1300, 2150, 3300, 4800, 6900, 10000,
+                     15000]
+
+proc levelForFishingXp*(xp: int): int =
+  ## Highest level whose threshold the XP reached (0 below level 1).
+  result = 0
+  for level, threshold in FishingLevelXp:
+    if xp >= threshold:
+      result = level + 1
 
 # --- bite timing -----------------------------------------------------------
 
@@ -331,7 +423,7 @@ proc releaseCast*(state: var FishingState, params: BiteParams) =
   state.biteAccum = 0
   state.phase = fpWaiting
 
-proc updateWaiting*(state: var FishingState, elapsedMs: int,
+proc updateWaiting*(state: var FishingState, elapsedMs: float64,
                      params: BiteParams) =
   ## FishingRod.cs:2094-2163: accumulate until the bite, then open the
   ## 800 ms nibble window; letting it expire re-rolls the bite.

@@ -9,6 +9,12 @@ export shipping
 export machines
 
 type
+  FishCaughtEntry* = object
+    ## One <fishCaught> dictionary item: qualified id -> [count, max size].
+    itemId*: string
+    count*: int
+    maxSize*: int
+
   FarmerState* = object
     name*: string
     farmName*: string
@@ -35,6 +41,15 @@ type
                              ## (StardewValley/Stats.cs:344); never reset at
                              ## sleep, only persisted with the save.
     inventory*: Inventory
+    ## Typed view of <fishCaught> (Farmer.cs:757-758). Each entry is one
+    ## dictionary item "(O)145" -> [count, maxSize] (:2993-3024); the order is
+    ## the XML child order so an untouched save round-trips byte-for-byte.
+    fishCaught*: seq[FishCaughtEntry]
+    ## experiencePoints[1]: fishing XP (Farmer.cs:3048). Index 0 is farming.
+    fishingExperience*: int
+    ## The saved <fishingLevel> NetInt, recomputed from the XP on gain
+    ## (Farmer.getBaseExperienceForLevel, Farmer.cs:3121-3137).
+    fishingLevel*: int
     ## Wave 4 crafting: set of recipe names the farmer has learned. Populated
     ## from <craftingRecipes> at load; empty set for brand-new saves. Shop
     ## purchases with isRecipe=true add entries here instead of inventory.

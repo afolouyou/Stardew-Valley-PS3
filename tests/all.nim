@@ -180,7 +180,7 @@ suite "fishing":
     let biteTime = state.biteTime
     check biteTime >= 500
     # The comparison is strict (>), FishingRod.cs:2143.
-    state.updateWaiting(int(biteTime), BiteParams(fishingLevel: 0))
+    state.updateWaiting(biteTime, BiteParams(fishingLevel: 0))
     check state.phase == fpWaiting
     state.updateWaiting(1, BiteParams(fishingLevel: 0))
     check state.phase == fpNibble
@@ -194,12 +194,14 @@ suite "fishing":
 
   test "hook only works inside the nibble window":
     var state = initFishingState(createDailyRandom(7, 1, 0, 1))
-    let fish = fishById("130").get
+    let fish = fishById("132").get
     check not state.hookFish(fish, 0)
     state.phase = fpNibble
-    check state.hookFish(fish, 0)
+    # hasCaughtFish keeps the Data/Fish difficulty; a first catch would be
+    # raised to the 50 minimum (BobberBar.cs:222-230).
+    check state.hookFish(fish, 0, hasCaughtFish = true)
     check state.phase == fpMinigame
-    check state.bar.difficulty == 70
+    check state.bar.difficulty == 35
     check state.bar.motionType == fbSmooth
 
   test "held is a state, not an edge":
@@ -297,7 +299,7 @@ suite "fishing":
 
   test "the minigame consumes the held field, not the press edge":
     var state = initFishingState(createDailyRandom(17, 1, 0, 1))
-    state.startMinigame(fishById("142").get, 0)
+    state.startMinigame(fishById("145").get, 0)
     # Held-only input: no `use` edge, just the state a pad produces while
     # Cross stays down (BobberBar.cs:423 reads IsButtonDown).
     let input = PlayerInput(useHeld: true)
@@ -333,18 +335,61 @@ suite "fishing":
     check redToGreenLerp(0.5) == 0xFFFFFF00'u32
     check redToGreenLerp(1.0) == 0xFF00FF00'u32
 
-  test "the inline MVP fish table carries the Data/Fish columns":
-    let carp = fishById("142").get
-    check carp.name == "Carp"
-    check carp.difficulty == 15
-    check carp.behavior == fbMixed
-    check carp.minSize == 15 and carp.maxSize == 50
+  test "the extracted fish table carries the Data/Fish columns":
+    let sunfish = fishById("145").get
+    check sunfish.name == "Sunfish"
+    check sunfish.difficulty == 30
+    check sunfish.behavior == fbMixed
+    check sunfish.minSize == 5 and sunfish.maxSize == 15
+    check sunfish.timeSpans == "600 1900"
+    check sunfish.weather == "sunny"
     check fishById("999999").isNone
     var seen: set[FishBehavior]
     for fish in MvpFish:
       seen.incl fish.behavior
       check fish.difficulty > 0
-    check seen == {fbMixed, fbDart, fbSmooth, fbSinker, fbFloater}
+      check fish.timeSpans.len > 0
+    check seen == {fbMixed, fbDart, fbSmooth, fbFloater}
+
+  test "Data/Fish time spans are start-inclusive and end-exclusive":
+    # GameLocation.cs:14107-14122: timeOfDay >= start and < end.
+    let sunfish = fishById("145").get      # "600 1900"
+    check sunfish.inTimeSpan(600)
+    check sunfish.inTimeSpan(1899)
+    check not sunfish.inTimeSpan(1900)
+    check not sunfish.inTimeSpan(599)
+    let bream = fishById("132").get        # "1800 2600"
+    check not bream.inTimeSpan(1799)
+    check bream.inTimeSpan(1800)
+    check bream.inTimeSpan(2599)
+
+  test "the spot table filters by season, time and level":
+    var anyTime = createDailyRandom(1, 1, 0, 1)
+    # Spring noon: Smallmouth Bass is first (spring/fall, 600..2600).
+    check chooseFish(anyTime, "Town", Spring, 1200, 0).get.itemId == "137"
+    # Summer noon: Bass is out of season; Sunfish (spring/summer) matches.
+    var summer = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(summer, "Town", Summer, 1200, 0).get.itemId == "145"
+    # Winter noon: only the winter/spring/fall entries remain; Catfish is the
+    # first of those in data order.
+    var winter = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(winter, "Town", Winter, 1200, 0).get.itemId == "143"
+    # Summer 20:00: Sunfish ends at 1900, so Bream (1800..2600) wins.
+    var evening = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(evening, "Town", Summer, 2000, 0).get.itemId == "132"
+    # Unknown location: the tutorial Sunfish fallback (:14047-14051).
+    var nowhere = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(nowhere, "Farm", Spring, 1200, 0).get.itemId == "145"
+
+  test "fishing XP maps to the vanilla levels":
+    # Farmer.getBaseExperienceForLevel (Farmer.cs:3121-3137).
+    check levelForFishingXp(0) == 0
+    check levelForFishingXp(99) == 0
+    check levelForFishingXp(100) == 1
+    check levelForFishingXp(380) == 2
+    check levelForFishingXp(11119) == 9    # the staged save's XP
+    check levelForFishingXp(15000) == 10
+    check levelForFishingXp(99999) == 10
 
 suite "save XML preservation":
   const fixture = """<?xml version="1.0" encoding="utf-8"?>
@@ -372,6 +417,49 @@ suite "save XML preservation":
     check "<unknownPlayerField keep=\"yes\">x</unknownPlayerField>" in written
     check "<unimplemented attr=\"preserve\">" in written
     check "<child />" in written
+
+suite "save fishing persistence":
+  ## fishCaught / experiencePoints[1] / fishingLevel typed round-trip
+  ## (Farmer.cs:757-758, :3048, :3121-3137).
+  const fishingFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Wren</name><money>50</money><fishingLevel>2</fishingLevel><experiencePoints><int>0</int><int>450</int><int>0</int><int>0</int><int>0</int></experiencePoints><fishCaught><item><key><string>(O)145</string></key><value><ArrayOfInt><int>3</int><int>16</int></ArrayOfInt></value></item><item><key><string>(O)132</string></key><value><ArrayOfInt><int>1</int><int>30</int></ArrayOfInt></value></item></fishCaught><unknownPlayerField keep="yes">x</unknownPlayerField></player><dayOfMonth>5</dayOfMonth><season>spring</season><yearForSaveGame>1</yearForSaveGame></SaveGame>"""
+
+  test "fishCaught, fishing XP and level load in document order":
+    let save = loadSaveXml(fishingFixture)
+    check save.state.farmer.fishingLevel == 2
+    check save.state.farmer.fishingExperience == 450
+    check save.state.farmer.fishCaught.len == 2
+    check save.state.farmer.fishCaught[0].itemId == "(O)145"
+    check save.state.farmer.fishCaught[0].count == 3
+    check save.state.farmer.fishCaught[0].maxSize == 16
+    check save.state.farmer.fishCaught[1].itemId == "(O)132"
+
+  test "an untouched fishing save round-trips byte-for-byte":
+    let save = loadSaveXml(fishingFixture)
+    check save.toXml() == fishingFixture
+
+  test "catching a fish rewrites only the fishing nodes":
+    let save = loadSaveXml(fishingFixture)
+    save.state.farmer.fishCaught[0].count = 4
+    save.state.farmer.fishCaught[0].maxSize = 18
+    save.state.farmer.fishCaught.add FishCaughtEntry(
+      itemId: "(O)143", count: 1, maxSize: 72)
+    save.state.farmer.fishingExperience = 800
+    save.state.farmer.fishingLevel = levelForFishingXp(800)
+    let written = save.toXml()
+    check "<int>4</int><int>18</int>" in written
+    check "<string>(O)143</string>" in written
+    check "<fishingLevel>3</fishingLevel>" in written
+    check "<int>800</int>" in written
+    check "<unknownPlayerField keep=\"yes\">x</unknownPlayerField>" in written
+    check "<string>(O)145</string>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.fishCaught.len == 3
+    check reloaded.state.farmer.fishCaught[0].count == 4
+    check reloaded.state.farmer.fishCaught[0].maxSize == 18
+    check reloaded.state.farmer.fishCaught[2].itemId == "(O)143"
+    check reloaded.state.farmer.fishingExperience == 800
+    check reloaded.state.farmer.fishingLevel == 3
 
 suite "save weather and stats persistence":
   const persistenceFixture = """<?xml version="1.0" encoding="utf-8"?>
@@ -1139,6 +1227,95 @@ proc testInventory(): Inventory =
     itemType: "Object", itemId: "472", name: "Parsnip Seeds", stack: 2,
     price: 10, salePriceOverride: -1
   ))
+
+suite "fishing flow":
+  test "a full cast, bite, minigame and catch updates the farmer":
+    # Inline pond map: passable grass with a water column at x=6, so a cast
+    # from (2,3) facing Right finds water at distance 4.
+    var rows: seq[string]
+    for y in 0 ..< 8:
+      var row: seq[string]
+      for x in 0 ..< 12:
+        row.add(if x == 6: "2" else: "1")
+      rows.add row.join(",")
+    let pondJson = """{"format":"sdv-map-1","width":12,"height":8,"tileWidth":64,"tileHeight":64,"properties":{},"tileSheets":[{"id":"sheet","image":"test","sheetWidth":1,"sheetHeight":1,"tileWidth":16,"tileHeight":16,"tileCount":3,"tileProperties":{"1":{"Water":"T"}}}],"layers":[{"id":"Back","width":12,"height":8,"properties":{},"tiles":[""" & rows.join(",") & """]}]}"""
+    var state = initGameSave()
+    state.farmer.inventory = initInventory(24)
+    state.farmer.inventory.slots[0] =
+      some(initItemStack("FishingRod", "FiberglassRod", 1))
+    state.farmer.currentToolIndex = 0
+    state.farmer.positionX = 2 * 64
+    state.farmer.positionY = 3 * 64
+    state.farmer.facing = 1               # Right
+    state.farmer.fishingLevel = 5
+    state.date = initGameDate(8, Summer, 1)
+    var world = newFarmWorld(loadMapFromString(pondJson), state, testContent(),
+                             4242)
+    world.fishingLocation = "Town"
+    world.timeOfDay = 1200
+
+    # Charge: press, hold ~60 ticks (0.001/ms ping-pong), release.
+    discard world.step(PlayerInput(use: true, useHeld: true))
+    check world.fishing.phase == fpCastTiming
+    for _ in 0 ..< 59:
+      discard world.step(PlayerInput(useHeld: true))
+    check world.fishing.power > 0.9
+    let castAction = world.step(PlayerInput(useHeld: false))
+    check castAction.kind == actionCast
+    check world.fishing.phase == fpWaiting
+    check world.fishing.bobberX == 6
+    check world.map.hasTileProperty("Back", world.fishing.bobberX,
+                                    world.fishing.bobberY, "Water")
+
+    # Bite: the timer is RNG-based (600..30000 ms), so drive until nibbling.
+    var ticks = 0
+    var bit = false
+    while world.fishing.phase == fpWaiting and ticks < 2400:
+      let a = world.step(PlayerInput())
+      if a.kind == actionBite:
+        bit = true
+      inc ticks
+    check bit
+    check world.fishing.phase == fpNibble
+    check world.fishing.nibbleTime == MaxTimeToNibble
+
+    # Hook inside the 800 ms window.
+    let hooked = world.step(PlayerInput(use: true))
+    check hooked.kind == actionHooked
+    check world.fishing.phase == fpMinigame
+
+    # Play the minigame like a player: hold while the fish is above the bar.
+    ticks = 0
+    while world.fishing.phase == fpMinigame and ticks < 6000:
+      let bar = world.fishing.bar
+      let barCenter = bar.barPos - 32.0 + bar.barHeight / 2.0
+      discard world.step(PlayerInput(useHeld: bar.fishPos < barCenter))
+      inc ticks
+    check ticks < 6000
+    check world.fishing.phase == fpHeldFish
+
+    # Collect: Cross while holding the fish.
+    let xpBefore = world.state.farmer.fishingExperience
+    let caught = world.step(PlayerInput(use: true))
+    check caught.kind == actionFishCaught
+    var fishInBag = 0
+    for slot in world.state.farmer.inventory.slots:
+      if slot.isSome and slot.get.itemId == "145":
+        fishInBag += slot.get.stack
+    check fishInBag == 1
+    check world.state.farmer.fishCaught.len == 1
+    check world.state.farmer.fishCaught[0].itemId == "(O)145"
+    check world.state.farmer.fishCaught[0].count == 1
+    check world.state.farmer.fishingExperience > xpBefore
+    check world.state.farmer.fishingLevel ==
+      levelForFishingXp(world.state.farmer.fishingExperience)
+
+    # doneFishing returns to idle after the 200 ms recast pause.
+    for _ in 0 ..< 12:
+      discard world.step(PlayerInput())
+    check world.fishing.phase == fpIdle
+    check world.fishing.bobberX == -1
+
 
 suite "world daily draw order":
   ## End-to-end: advanceToNextDay must consume the pre-weather draws on the

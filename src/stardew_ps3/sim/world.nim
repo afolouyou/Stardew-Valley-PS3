@@ -16,7 +16,7 @@ import ../content/[data, map]
 import ./[calendar, collision, crops, items, model, rng, types]
 # Extracted domains. All four modules depend only on ./types + leaf sim modules,
 # so there is no circular import between them and this facade.
-import ./[interaction, movement, tools]
+import ./[fishing_flow, interaction, movement, tools]
 
 # Re-export the shared vocabulary so callers importing only stardew_ps3/sim/world
 # see FarmWorld, PlayerInput, ActionKind values, ActionResult, FixedStepSeconds,
@@ -159,6 +159,13 @@ proc fireSeasonChange*(world: FarmWorld, newSeason: Season) =
 proc step*(world: FarmWorld, input: PlayerInput,
            dt = FixedStepSeconds): ActionResult =
   ## One fixed gameplay tick. Callers must not scale the step with render FPS.
+  ## A fishing rod owns the tick while a cast is active, and consumes the use
+  ## press when it is the selected tool (FishingRod.DoFunction, :383): the
+  ## charge/cast/minigame run on this fixed step with the HELD button state.
+  if world.fishing.phase != fpIdle or (world.isRodSelected and input.use):
+    result = world.fishingStep(input)
+    world.notice = result.message
+    return result
   if input.use:
     let target = frontTile(int(world.state.farmer.positionX),
                            int(world.state.farmer.positionY),
