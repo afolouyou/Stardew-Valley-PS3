@@ -42,10 +42,6 @@ proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
 proc sdvErrorStage*(): cint {.exportc: "sdv_error_stage", cdecl.} =
   cint(gSession.errorStage)
 
-proc setStatus(message: string) =
-  gSession.status = message
-  gSession.statusTicks = 180
-
 proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
     audioPlayCue(sfx)
@@ -93,19 +89,6 @@ proc refreshMusic() =
     gSession.musicStarted = true
     gSession.musicDirector = initMusicDirector(musicInput())
   driveMusic()
-
-proc titleAmbient() =
-  ## Opening loop while the valley rises. spring_day_ambient is the vanilla
-  ## outdoor day loop; fall back to spring1 when the cue was not extracted.
-  if fileExists(gSession.assetRoot & "/audio/music/spring_day_ambient.mp3"):
-    audioMusic("spring_day_ambient")
-  elif fileExists(gSession.assetRoot & "/audio/music/spring1.mp3"):
-    audioMusic("spring1")
-
-proc titleTheme() =
-  ## The MainTheme takes over once the logo swipe ends (P1.4).
-  if fileExists(gSession.assetRoot & "/audio/music/MainTheme.mp3"):
-    audioMusic("MainTheme")
 
 proc closeTitleToWorld() =
   ## P0.2: the title has faded to black; drop the atlases, resume the world at
@@ -182,93 +165,13 @@ proc updateFootsteps(oldX, oldY: float32) =
       playSfx(sfxGrassStep)
 
 
-proc uploadTextureSlot(bank: var TextureBank, slot: int) =
-  ## Uploads one slot and never fails silently: a real failure (art present but
-  ## rejected) goes to the boot log with the slot, its dimensions and the RHI
-  ## error. Unbound slots are normal and stay quiet.
-  platformPump()
-  if slot < 0 or slot >= bank.len:
-    platformLog("texture slot " & $slot & " skipped: outside 0..14")
-    return
-  let texture = bank[slot]
-  if texture.width <= 0 or texture.height <= 0:
-    return
-  let pixelCount = texture.width * texture.height
-  if texture.rgba.len < pixelCount * 4:
-    platformLog("texture slot " & $slot & " skipped: " & $texture.rgba.len &
-                " bytes for " & $texture.width & "x" & $texture.height)
-    return
-  var words = newSeq[uint32](pixelCount)
-  for i in 0 ..< pixelCount:
-    let offset = i * 4
-    let a = uint32(texture.rgba[offset + 3])
-    let r = uint32(texture.rgba[offset])
-    let g = uint32(texture.rgba[offset + 1])
-    let b = uint32(texture.rgba[offset + 2])
-    words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-  if not rhiSetTextureSlot(slot, texture.width, texture.height,
-                           addr words[0]):
-    platformLog("texture slot " & $slot & " FAILED: " & $texture.width & "x" &
-                $texture.height & ", err=" & $rhiLastError())
-    setStatus("texture slot " & $slot & " failed")
-  elif slot == FontSlot or gSession.uploadedW[slot] != texture.width or
-       gSession.uploadedH[slot] != texture.height:
-    platformLog("texture slot " & $slot & " uploaded: " & $texture.width & "x" &
-                $texture.height)
-    gSession.uploadedW[slot] = texture.width
-    gSession.uploadedH[slot] = texture.height
-
-proc bindTitleAtlases(): bool =
-  ## Load the painted title sheets once the splash is over: TitleButtons (sign
-  ## and the four buttons) into slot 13 and Clouds into slot 12. Deferring them
-  ## keeps the boot heap peak low. Cursors (slot 9) is already resident from
-  ## the farm view. Returns false and leaves the title on its flat sky when a
-  ## sheet is missing.
-  gView.bank[TitleSlot] =
-    loadTexture(gSession.assetRoot & "/textures/Minigames_TitleButtons.rgba")
-  gView.bank[CloudsSlot] =
-    loadTexture(gSession.assetRoot & "/textures/Minigames_Clouds.rgba")
-  if gView.bank[TitleSlot].width <= 0 or gView.bank[CloudsSlot].width <= 0:
-    return false
-  uploadTextureSlot(gView.bank, TitleSlot)
-  uploadTextureSlot(gView.bank, CloudsSlot)
-  true
-
-proc uploadTextureBank(bank: var TextureBank) =
-  for slot in 0 ..< bank.len:
-    bank.uploadTextureSlot(slot)
-
-
-proc syncMenuChrome(wanted: bool) =
-  ## Binds Maps/MenuTiles on the overlay slot while the GameMenu or the shop
-  ## is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the
-  ## title/splash never inherit stale art and the slot is free when they run.
-  if wanted and not gSession.menuChromeBound:
-    gView.bank[MenuChromeSlot] =
-      loadTexture(gSession.assetRoot & "/textures/Maps_MenuTiles.rgba")
-    if gView.bank[MenuChromeSlot].width > 0:
-      uploadTextureSlot(gView.bank, MenuChromeSlot)
-      gSession.menuChromeBound = true
-  elif not wanted and gSession.menuChromeBound:
-    rhiClearTextureSlot(MenuChromeSlot)
-    gView.bank[MenuChromeSlot] = default(Texture)
-    gSession.menuChromeBound = false
-
-proc releaseTexturePixels(bank: var TextureBank) =
-  ## RGBA pixels are only needed to upload. The renderer reads width/height
-  ## from the bank afterwards, so dropping the CPU copy right after the upload
-  ## returns ~12.7 MB at the peak of the boot on the 128 MiB PS3 heap.
-  for slot in 0 ..< bank.len:
-    if bank[slot].rgba.len > 0:
-      bank[slot].rgba = @[]
-
 proc presentLocationView(view: var FarmView) =
-  uploadTextureBank(view.bank)
-  releaseTexturePixels(view.bank)
+  gSession.uploadTextureBank(view.bank)
+  gSession.releaseTexturePixels(view.bank)
 
 proc installLocationHooks() =
   locationHooks = LocationHooks(
-    setStatus: setStatus,
+    setStatus: proc(message: string) = gSession.setStatus(message),
     playSfx: playSfx,
     refreshMusic: refreshMusic,
     presentView: presentLocationView)
@@ -296,7 +199,7 @@ proc saveNow() =
   if saved:
     # Bytes + path let the next session compare against the save on disk.
     platformLog("save ok: " & $xml.len & " bytes -> " & gSession.savePath)
-    setStatus("Saved")
+    gSession.setStatus("Saved")
   else:
     # writeTextFile only returns a bool, so record the surrounding evidence:
     # the path, the expected size and what is left on disk.
@@ -305,11 +208,7 @@ proc saveNow() =
                 (if pathExists(gSession.savePath): "exists" else: "missing") &
                 ", temp file " &
                 (if pathExists(gSession.savePath & ".tmp"): "left" else: "clean") & ")")
-    setStatus("Save failed")
-
-proc showActionNotice(message: string) =
-  gSession.world.notice = message
-  gSession.noticeTicks = 150
+    gSession.setStatus("Save failed")
 
 # --- social core ---------------------------------------------------------------
 #
@@ -338,7 +237,7 @@ proc bindShopPortrait() =
     loadTexture(gSession.assetRoot & "/textures/Portraits_" & owner & ".rgba")
   if gView.bank[ShopPortraitSlot].width > 0 and
      gView.bank[ShopPortraitSlot].height > 0:
-    uploadTextureSlot(gView.bank, ShopPortraitSlot)
+    gSession.uploadTextureSlot(gView.bank, ShopPortraitSlot)
 
 proc openShopMenu(shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
@@ -347,9 +246,9 @@ proc openShopMenu(shopId: string) =
     bindShopPortrait()
     playSfx(sfxSelect)
   elif shopId.len == 0 or not gSession.content.shops.hasKey(shopId):
-    showActionNotice("Unavailable: " & shopId)
+    gSession.showActionNotice("Unavailable: " & shopId)
   else:
-    showActionNotice("Nothing in stock right now")
+    gSession.showActionNotice("Nothing in stock right now")
 
 proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
                      secondary, back: bool) =
@@ -367,21 +266,21 @@ proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
   of seBought:
     if event.isRecipe:
       playSfx(sfxSelect)
-      setStatus("Learned recipe: " & event.itemName)
+      gSession.setStatus("Learned recipe: " & event.itemName)
     else:
       playSfx(sfxCoin)
-      setStatus("Bought " & $event.units & "x " & event.itemName)
+      gSession.setStatus("Bought " & $event.units & "x " & event.itemName)
   of seSold:
     playSfx(sfxCoin)
-    setStatus("Sold " & $event.units & " item(s)")
+    gSession.setStatus("Sold " & $event.units & " item(s)")
   of seRefused:
     playSfx(sfxCancel)
     case event.outcome
-    of purchaseNoMoney: setStatus("Not enough gold")
-    of purchaseInventoryFull: setStatus("Inventory full")
-    of purchaseOutOfStock: setStatus("Out of stock")
-    of purchaseNotSellable: setStatus("Cannot buy this")
-    of purchaseOk: setStatus("Nothing to sell")
+    of purchaseNoMoney: gSession.setStatus("Not enough gold")
+    of purchaseInventoryFull: gSession.setStatus("Inventory full")
+    of purchaseOutOfStock: gSession.setStatus("Out of stock")
+    of purchaseNotSellable: gSession.setStatus("Cannot buy this")
+    of purchaseOk: gSession.setStatus("Nothing to sell")
   of seClosed:
     closeShopSession(gSession.shop)
     gView.bank[ShopPortraitSlot] = default(Texture)
@@ -416,7 +315,7 @@ proc rebuildCraftList() =
 proc openCraftMenu() =
   rebuildCraftList()
   if gSession.craftRecipes.len == 0:
-    showActionNotice("No crafting recipes learned")
+    gSession.showActionNotice("No crafting recipes learned")
     return
   gSession.craftOpen = true
   gSession.craftCursor = 0
@@ -442,16 +341,16 @@ proc craftSelected() =
   case outcome
   of craftOk:
     playSfx(sfxCoin)
-    setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
+    gSession.setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
   of craftMissingIngredients:
     playSfx(sfxCancel)
-    setStatus("Missing ingredients")
+    gSession.setStatus("Missing ingredients")
   of craftInventoryFull:
     playSfx(sfxCancel)
-    setStatus("Inventory full")
+    gSession.setStatus("Inventory full")
   of craftUnknownRecipe:
     playSfx(sfxCancel)
-    setStatus("Recipe unavailable")
+    gSession.setStatus("Recipe unavailable")
   rebuildCraftList()
 
 proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
@@ -491,12 +390,12 @@ proc tryMapAction(): bool =
     return false
   of mapActionWarp, mapActionLockedDoorWarp:
     if not action.isOpen(gClock.timeOfDay):
-      showActionNotice("Closed: " & clockLabel(action.openTime) &
+      gSession.showActionNotice("Closed: " & clockLabel(action.openTime) &
                        " - " & clockLabel(action.closeTime))
       return true
     let destination = locationFromName(action.targetName)
     if destination.isNone:
-      showActionNotice("Unsupported destination: " & action.targetName)
+      gSession.showActionNotice("Unsupported destination: " & action.targetName)
       return true
     beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
     return true
@@ -513,7 +412,7 @@ proc tryMapAction(): bool =
     openShopMenu(shopIdForLocation(ord(gLocation)))
     return true
   of mapActionUnsupported:
-    showActionNotice("Unavailable: " & action.name)
+    gSession.showActionNotice("Unavailable: " & action.name)
     return true
 
 proc tryTouchAction() =
@@ -532,36 +431,6 @@ proc tryTouchAction() =
   elif gLastTouchTileX != standing.x or gLastTouchTileY != standing.y:
     gLastTouchTileX = -1
     gLastTouchTileY = -1
-
-proc emitIntroQuad(commands: ptr RhiCmd, index: int, quad: IntroQuad) =
-  ## One splash quad, same command encoding as emitQuad. The white background
-  ## is an opaque fill; the two logo sprites use the alpha-cutout textured kind
-  ## with their own alpha byte and point-sampled texel-centre UVs.
-  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
-  var command = table[index]
-  command.x = int32(quad.dstX)
-  command.y = int32(quad.dstY)
-  command.w = int32(quad.dstW)
-  command.h = int32(quad.dstH)
-  command.u0 = 0
-  command.v0 = 0
-  command.u1 = int32(RhiUvScale)
-  command.v1 = int32(RhiUvScale)
-  case quad.kind
-  of introFill:
-    command.kind = RhiKindFillRect
-    command.color = quad.color and 0x00FFFFFF'u32
-  of introSprite:
-    command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, quad.slot)
-    command.color = (uint32(quad.alpha) shl 24) or
-      (quad.color and 0x00FFFFFF'u32)
-    let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
-                          quad.texW, quad.texH, RhiUvScale, false)
-    command.u0 = mapped.u0
-    command.v0 = mapped.v0
-    command.u1 = mapped.u1
-    command.v1 = mapped.v1
-  table[index] = command
 
 proc npcTilePassable(tx, ty: int): bool =
   ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
@@ -740,7 +609,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # finished its swipe; the buttons are still popping at this point.
     if not gSession.titleMusicSwapped and gSession.title.entranceLogoSwipe() >= 1.0:
       gSession.titleMusicSwapped = true
-      titleTheme()
+      gSession.titleTheme()
     # Buttons pop one at a time; each new cell gets the vanilla gunshot.
     let shownButtons = int(gSession.title.entranceButtonsDX() * 4.0)
     if shownButtons > gSession.titleShownButtons:
@@ -942,7 +811,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     gSession.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     gClock.resetForNewDay()
     saveNow()
-    setStatus("Advanced to " & seasonTitle(gSession.world.state.date))
+    gSession.setStatus("Advanced to " & seasonTitle(gSession.world.state.date))
     # B2: crossing a season without a warp must recompose the texture bank,
     # otherwise outdoor maps keep showing the old season's sheets until the
     # next door transition.
@@ -1311,7 +1180,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockEnv.npcTerrainBonus = npcTerrainBonus
     clockHooks.saveNow = proc() = saveNow()
     clockHooks.refreshMusic = proc() = refreshMusic()
-    clockHooks.setStatus = proc(message: string) = setStatus(message)
+    clockHooks.setStatus = proc(message: string) = gSession.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
       gSession.titleActive or gSession.shop.open or gSession.craftOpen or gSession.gameMenu.open or
         machineUxBlocksTime(gSession.machineUx)
@@ -1352,7 +1221,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     dialogueEnv.festivals = gSession.festivals
     dialogueEnv.strings = gSession.content.strings
     dialogueEnv.uniqueId = gSession.saveDocument.summary.uniqueIDForThisGame
-    dialogueHooks.notice = proc(message: string) = showActionNotice(message)
+    dialogueHooks.notice = proc(message: string) = gSession.showActionNotice(message)
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the
     # module-global gSession.npcHandle at call time rather than capturing a snapshot,
@@ -1381,7 +1250,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       gSession.introShades = (gSession.saveDocument.summary.uniqueIDForThisGame and 1) == 1
       if bindIntroTexture(gView.bank, IntroSlot, gSession.assetRoot & "/textures/"):
         gSession.introBound = true
-        uploadTextureSlot(gView.bank, IntroSlot)
+        gSession.uploadTextureSlot(gView.bank, IntroSlot)
         platformLog("intro atlas bound")
     if gView.error.len > 0:
       gSession.error = gView.error
@@ -1401,7 +1270,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     platformLog(("textures: " & $texCount & " slots, " &
             $(texBytes div 1024) & " KiB").cstring)
     platformLog("init complete")
-    setStatus("Loaded " & locationName(startLocation))
+    gSession.setStatus("Loaded " & locationName(startLocation))
     if debugCraftMenu:
       # RPCS3 smoke affordance: open the crafting page at boot so the recipe
       # list, ingredient detail and overlay draw path run without pad input.
@@ -1474,14 +1343,14 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
         gSession.introBound = false
       # The title is the next screen; load its sheets now that the splash is
       # done and hand it the pad.
-      if bindTitleAtlases():
+      if gSession.bindTitleAtlases():
         gSession.titleBound = true
         platformLog("title atlases bound")
       gSession.title.openTitle()
       gSession.titleActive = true
       gSession.titleMusicSwapped = false
       gSession.titleShownButtons = 0
-      titleAmbient()
+      gSession.titleAmbient()
       platformLog("title screen")
     return
   inc gSession.tickCount
@@ -1674,7 +1543,7 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
       bobberY: gSession.world.fishing.bobberY * 64,
       bar: gSession.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
-  syncMenuChrome(gSession.shop.open or gSession.gameMenu.open)
+  gSession.syncMenuChrome(gSession.shop.open or gSession.gameMenu.open)
   if gSession.shop.open:
     count = int(gSession.drawShop(commands, cint(count), maxCommands))
   if gSession.craftOpen:

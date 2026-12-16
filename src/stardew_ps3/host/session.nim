@@ -14,13 +14,16 @@
 ## their original initial values so module-init time behaviour is unchanged.
 
 import std/tables
+from std/private/oscommon import fileExists
 
 import bones_rhi
+import ../platform/[audio, services]
 import ../save_xml
 import ../content/[actions, data]
 import ../host/[clock, dialogue, locations]
-import ../render/[craft_view, dialogue_view, font, hud_view, menu_draw,
-                  menu_view, shipping_view, shop_view, slots]
+import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
+                  menu_draw, menu_view, shipping_view, shop_view, slots,
+                  texture, uv]
 import ../sim/[calendar, crafting, festival, machines, music_director,
                npc_facade, rng, shop, weather, world]
 import ../ui/[game_menu, intro, shipping_summary, shop_page, shop_session,
@@ -154,6 +157,16 @@ proc newSession*(): Session =
     introActive: true,
     title: initTitle(),
     machineFocus: -1)
+
+# --- status line ------------------------------------------------------------
+
+proc setStatus*(s: Session, message: string) =
+  s.status = message
+  s.statusTicks = 180
+
+proc showActionNotice*(s: Session, message: string) =
+  s.world.notice = message
+  s.noticeTicks = 150
 
 # --- draw layer -----------------------------------------------------------
 
@@ -297,3 +310,127 @@ proc drawShippingSummary*(s: Session, commands: ptr RhiCmd, count,
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
       rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len))
 
+# --- texture bank and title atlases -----------------------------------------
+
+proc uploadTextureSlot*(s: Session, bank: var TextureBank, slot: int) =
+  ## Uploads one slot and never fails silently: a real failure (art present but
+  ## rejected) goes to the boot log with the slot, its dimensions and the RHI
+  ## error. Unbound slots are normal and stay quiet.
+  platformPump()
+  if slot < 0 or slot >= bank.len:
+    platformLog("texture slot " & $slot & " skipped: outside 0..14")
+    return
+  let texture = bank[slot]
+  if texture.width <= 0 or texture.height <= 0:
+    return
+  let pixelCount = texture.width * texture.height
+  if texture.rgba.len < pixelCount * 4:
+    platformLog("texture slot " & $slot & " skipped: " & $texture.rgba.len &
+                " bytes for " & $texture.width & "x" & $texture.height)
+    return
+  var words = newSeq[uint32](pixelCount)
+  for i in 0 ..< pixelCount:
+    let offset = i * 4
+    let a = uint32(texture.rgba[offset + 3])
+    let r = uint32(texture.rgba[offset])
+    let g = uint32(texture.rgba[offset + 1])
+    let b = uint32(texture.rgba[offset + 2])
+    words[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+  if not rhiSetTextureSlot(slot, texture.width, texture.height,
+                           addr words[0]):
+    platformLog("texture slot " & $slot & " FAILED: " & $texture.width & "x" &
+                $texture.height & ", err=" & $rhiLastError())
+    s.setStatus("texture slot " & $slot & " failed")
+  elif slot == FontSlot or s.uploadedW[slot] != texture.width or
+       s.uploadedH[slot] != texture.height:
+    platformLog("texture slot " & $slot & " uploaded: " & $texture.width & "x" &
+                $texture.height)
+    s.uploadedW[slot] = texture.width
+    s.uploadedH[slot] = texture.height
+
+proc uploadTextureBank*(s: Session, bank: var TextureBank) =
+  for slot in 0 ..< bank.len:
+    s.uploadTextureSlot(bank, slot)
+
+
+proc releaseTexturePixels*(s: Session, bank: var TextureBank) =
+  ## RGBA pixels are only needed to upload. The renderer reads width/height
+  ## from the bank afterwards, so dropping the CPU copy right after the upload
+  ## returns ~12.7 MB at the peak of the boot on the 128 MiB PS3 heap.
+  for slot in 0 ..< bank.len:
+    if bank[slot].rgba.len > 0:
+      bank[slot].rgba = @[]
+
+proc syncMenuChrome*(s: Session, wanted: bool) =
+  ## Binds Maps/MenuTiles on the overlay slot while the GameMenu or the shop
+  ## is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the
+  ## title/splash never inherit stale art and the slot is free when they run.
+  if wanted and not s.menuChromeBound:
+    gView.bank[MenuChromeSlot] =
+      loadTexture(s.assetRoot & "/textures/Maps_MenuTiles.rgba")
+    if gView.bank[MenuChromeSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, MenuChromeSlot)
+      s.menuChromeBound = true
+  elif not wanted and s.menuChromeBound:
+    rhiClearTextureSlot(MenuChromeSlot)
+    gView.bank[MenuChromeSlot] = default(Texture)
+    s.menuChromeBound = false
+
+proc bindTitleAtlases*(s: Session): bool =
+  ## Load the painted title sheets once the splash is over: TitleButtons (sign
+  ## and the four buttons) into slot 13 and Clouds into slot 12. Deferring them
+  ## keeps the boot heap peak low. Cursors (slot 9) is already resident from
+  ## the farm view. Returns false and leaves the title on its flat sky when a
+  ## sheet is missing.
+  gView.bank[TitleSlot] =
+    loadTexture(s.assetRoot & "/textures/Minigames_TitleButtons.rgba")
+  gView.bank[CloudsSlot] =
+    loadTexture(s.assetRoot & "/textures/Minigames_Clouds.rgba")
+  if gView.bank[TitleSlot].width <= 0 or gView.bank[CloudsSlot].width <= 0:
+    return false
+  s.uploadTextureSlot(gView.bank, TitleSlot)
+  s.uploadTextureSlot(gView.bank, CloudsSlot)
+  true
+
+proc emitIntroQuad*(commands: ptr RhiCmd, index: int, quad: IntroQuad) =
+  ## One splash quad, same command encoding as emitQuad. The white background
+  ## is an opaque fill; the two logo sprites use the alpha-cutout textured kind
+  ## with their own alpha byte and point-sampled texel-centre UVs.
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[index]
+  command.x = int32(quad.dstX)
+  command.y = int32(quad.dstY)
+  command.w = int32(quad.dstW)
+  command.h = int32(quad.dstH)
+  command.u0 = 0
+  command.v0 = 0
+  command.u1 = int32(RhiUvScale)
+  command.v1 = int32(RhiUvScale)
+  case quad.kind
+  of introFill:
+    command.kind = RhiKindFillRect
+    command.color = quad.color and 0x00FFFFFF'u32
+  of introSprite:
+    command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, quad.slot)
+    command.color = (uint32(quad.alpha) shl 24) or
+      (quad.color and 0x00FFFFFF'u32)
+    let mapped = spriteUv(quad.srcX, quad.srcY, quad.srcW, quad.srcH,
+                          quad.texW, quad.texH, RhiUvScale, false)
+    command.u0 = mapped.u0
+    command.v0 = mapped.v0
+    command.u1 = mapped.u1
+    command.v1 = mapped.v1
+  table[index] = command
+
+proc titleAmbient*(s: Session) =
+  ## Opening loop while the valley rises. spring_day_ambient is the vanilla
+  ## outdoor day loop; fall back to spring1 when the cue was not extracted.
+  if fileExists(s.assetRoot & "/audio/music/spring_day_ambient.mp3"):
+    audioMusic("spring_day_ambient")
+  elif fileExists(s.assetRoot & "/audio/music/spring1.mp3"):
+    audioMusic("spring1")
+
+proc titleTheme*(s: Session) =
+  ## The MainTheme takes over once the logo swipe ends (P1.4).
+  if fileExists(s.assetRoot & "/audio/music/MainTheme.mp3"):
+    audioMusic("MainTheme")
