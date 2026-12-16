@@ -1273,6 +1273,12 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     let npcIndex = npcAtTile(gNpcHandle, gWorld.map.name,
                              dialogueTarget.x, dialogueTarget.y)
     if npcIndex >= 0:
+      # A gift for the villager in front owns the use button before the
+      # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
+      # giveGiftToNpc returns false when there is nothing to give, so the
+      # talk still happens for an empty hand or a refused reaction.
+      if giveGiftToNpc(npcIndex):
+        return
       talkToNpc(npcIndex)
       return
     # Nobody in front: clear the seam so a stale index from an earlier frame
