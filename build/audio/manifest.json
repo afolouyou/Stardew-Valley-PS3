@@ -1,323 +1,341 @@
 [
-  {
-    "kind": "sfx",
-    "cue": "hoeHit",
-    "file": "hoeHit.wav",
-    "track": 13,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "wateringCan",
-    "file": "wateringCan_0.wav",
-    "track": 155,
-    "sample_rate": 44107,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "wateringCan",
-    "file": "wateringCan_1.wav",
-    "track": 154,
-    "sample_rate": 44107,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "wateringCan",
-    "file": "wateringCan_2.wav",
-    "track": 153,
-    "sample_rate": 44107,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "seeds",
-    "file": "seeds.wav",
-    "track": 17,
-    "sample_rate": 44125,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "harvest",
-    "file": "harvest.wav",
-    "track": 326,
-    "sample_rate": 44205,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "pickUpItem",
-    "file": "pickUpItem.wav",
-    "track": 15,
-    "sample_rate": 44176,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "coin",
-    "file": "coin.wav",
-    "track": 5,
-    "sample_rate": 44032,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "doorOpen",
-    "file": "doorOpen.wav",
-    "track": 320,
-    "sample_rate": 44077,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "doorClose",
-    "file": "doorClose.wav",
-    "track": 9,
-    "sample_rate": 44160,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "toolSwap",
-    "file": "toolSwap.wav",
-    "track": 27,
-    "sample_rate": 44228,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "smallSelect",
-    "file": "smallSelect.wav",
-    "track": 20,
-    "sample_rate": 44234,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "Ship",
-    "file": "Ship_0.wav",
-    "track": 96,
-    "sample_rate": 44204,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "Ship",
-    "file": "Ship_1.wav",
-    "track": 97,
-    "sample_rate": 44204,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "busDoorOpen",
-    "file": "busDoorOpen.wav",
-    "track": 191,
-    "sample_rate": 44100,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "cancel",
-    "file": "cancel.wav",
-    "track": 353,
-    "sample_rate": 44020,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "grassyStep",
-    "file": "grassyStep.wav",
-    "track": 22,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "woodyStep",
-    "file": "woodyStep.wav",
-    "track": 29,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "stoneStep",
-    "file": "stoneStep.wav",
-    "track": 23,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "sandyStep",
-    "file": "sandyStep.wav",
-    "track": 16,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "sfx",
-    "cue": "thudStep",
-    "file": "thudStep.wav",
-    "track": 24,
-    "sample_rate": 44031,
-    "channels": 2
-  },
-  {
-    "kind": "music",
-    "cue": "spring1",
-    "file": "music/spring1.mp3",
-    "track": 93,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "spring2",
-    "file": "music/spring2.mp3",
-    "track": 91,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "spring3",
-    "file": "music/spring3.mp3",
-    "track": 92,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "summer1",
-    "file": "music/summer1.mp3",
-    "track": 122,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "summer2",
-    "file": "music/summer2.mp3",
-    "track": 123,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "summer3",
-    "file": "music/summer3.mp3",
-    "track": 115,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "fall1",
-    "file": "music/fall1.mp3",
-    "track": 121,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "fall2",
-    "file": "music/fall2.mp3",
-    "track": 119,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "fall3",
-    "file": "music/fall3.mp3",
-    "track": 120,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "winter1",
-    "file": "music/winter1.mp3",
-    "track": 126,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "winter2",
-    "file": "music/winter2.mp3",
-    "track": 124,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "winter3",
-    "file": "music/winter3.mp3",
-    "track": 125,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "springtown",
-    "file": "music/springtown.mp3",
-    "track": 94,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "spring_day_ambient",
-    "file": "music/spring_day_ambient.mp3",
-    "track": 179,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "summer_day_ambient",
-    "file": "music/summer_day_ambient.mp3",
-    "track": 339,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "fall_day_ambient",
-    "file": "music/fall_day_ambient.mp3",
-    "track": 338,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  },
-  {
-    "kind": "music",
-    "cue": "winter_day_ambient",
-    "file": "music/winter_day_ambient.mp3",
-    "track": 354,
-    "sample_rate": 48000,
-    "channels": 2,
-    "bitrate": "160k"
-  }
+ {
+  "kind": "sfx",
+  "cue": "hoeHit",
+  "file": "hoeHit.wav",
+  "track": 13,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "wateringCan",
+  "file": "wateringCan_0.wav",
+  "track": 155,
+  "sample_rate": 44107,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "wateringCan",
+  "file": "wateringCan_1.wav",
+  "track": 154,
+  "sample_rate": 44107,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "wateringCan",
+  "file": "wateringCan_2.wav",
+  "track": 153,
+  "sample_rate": 44107,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "seeds",
+  "file": "seeds.wav",
+  "track": 17,
+  "sample_rate": 44125,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "harvest",
+  "file": "harvest.wav",
+  "track": 326,
+  "sample_rate": 44205,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "pickUpItem",
+  "file": "pickUpItem.wav",
+  "track": 15,
+  "sample_rate": 44176,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "coin",
+  "file": "coin.wav",
+  "track": 5,
+  "sample_rate": 44032,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "doorOpen",
+  "file": "doorOpen.wav",
+  "track": 320,
+  "sample_rate": 44077,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "doorClose",
+  "file": "doorClose.wav",
+  "track": 9,
+  "sample_rate": 44160,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "toolSwap",
+  "file": "toolSwap.wav",
+  "track": 27,
+  "sample_rate": 44228,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "smallSelect",
+  "file": "smallSelect.wav",
+  "track": 20,
+  "sample_rate": 44234,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "Ship",
+  "file": "Ship_0.wav",
+  "track": 96,
+  "sample_rate": 44204,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "Ship",
+  "file": "Ship_1.wav",
+  "track": 97,
+  "sample_rate": 44204,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "busDoorOpen",
+  "file": "busDoorOpen.wav",
+  "track": 191,
+  "sample_rate": 44100,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "cancel",
+  "file": "cancel.wav",
+  "track": 353,
+  "sample_rate": 44020,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "grassyStep",
+  "file": "grassyStep.wav",
+  "track": 22,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "woodyStep",
+  "file": "woodyStep.wav",
+  "track": 29,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "stoneStep",
+  "file": "stoneStep.wav",
+  "track": 23,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "sandyStep",
+  "file": "sandyStep.wav",
+  "track": 16,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "sfx",
+  "cue": "thudStep",
+  "file": "thudStep.wav",
+  "track": 24,
+  "sample_rate": 44031,
+  "channels": 2
+ },
+ {
+  "kind": "music",
+  "cue": "spring1",
+  "file": "music/spring1.mp3",
+  "track": 93,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "spring2",
+  "file": "music/spring2.mp3",
+  "track": 91,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "spring3",
+  "file": "music/spring3.mp3",
+  "track": 92,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "summer1",
+  "file": "music/summer1.mp3",
+  "track": 122,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "summer2",
+  "file": "music/summer2.mp3",
+  "track": 123,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "summer3",
+  "file": "music/summer3.mp3",
+  "track": 115,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "fall1",
+  "file": "music/fall1.mp3",
+  "track": 121,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "fall2",
+  "file": "music/fall2.mp3",
+  "track": 119,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "fall3",
+  "file": "music/fall3.mp3",
+  "track": 120,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "winter1",
+  "file": "music/winter1.mp3",
+  "track": 126,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "winter2",
+  "file": "music/winter2.mp3",
+  "track": 124,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "winter3",
+  "file": "music/winter3.mp3",
+  "track": 125,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "springtown",
+  "file": "music/springtown.mp3",
+  "track": 94,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "spring_day_ambient",
+  "file": "music/spring_day_ambient.mp3",
+  "track": 179,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "summer_day_ambient",
+  "file": "music/summer_day_ambient.mp3",
+  "track": 339,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "fall_day_ambient",
+  "file": "music/fall_day_ambient.mp3",
+  "track": 338,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "winter_day_ambient",
+  "file": "music/winter_day_ambient.mp3",
+  "track": 354,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "rain",
+  "file": "music/rain.mp3",
+  "track": 116,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ },
+ {
+  "kind": "music",
+  "cue": "spring_night_ambient",
+  "file": "music/spring_night_ambient.mp3",
+  "track": 345,
+  "sample_rate": 48000,
+  "channels": 2,
+  "bitrate": "160k"
+ }
 ]
