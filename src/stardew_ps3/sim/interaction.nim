@@ -7,7 +7,7 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils, tables]
-import ./[bed, calendar, collision, crops, daily_rng, model, resources, rng, types]
+import ./[bed, calendar, collision, crops, daily_rng, gifting, items, model, resources, rng, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -246,3 +246,57 @@ proc passOut*(world: FarmWorld, locationName: string,
   # it so the caller can distinguish a collapse from a normal sleep.
   world.passedOut = true
   true
+
+# --- gift giving ----------------------------------------------------------
+
+type
+  GiftResult* = object
+    ## One offering of the selected inventory item to an NPC.
+    attempted*: bool      ## there was an item in the selected slot
+    outcome*: GiftOutcome
+    npcName*: string
+    itemName*: string
+    reaction*: string     ## dialogue line to show ("" when nothing to say)
+
+proc giftReaction*(taste: GiftTaste): string =
+  ## Stand-in reaction lines until assetdump emits Data/NPCGiftTastes: in
+  ## vanilla the reaction is the even entry of each NPC's taste string
+  ## (NPC.cs:5039-5059) plus AcceptGift_* dialogue overrides, neither of which
+  ## the port has yet. A case, not an array: GiftTaste carries vanilla's
+  ## non-consecutive codes and cannot index an array.
+  case taste
+  of gtLove: "This is exactly what I hoped for! Thank you!"
+  of gtLike: "Oh, that's a lovely gift. Thank you!"
+  of gtDislike: "Hmm... I'm not sure what to do with this."
+  of gtHate: "Why would you give me this?"
+  of gtStardropTea: "Stardrop tea! I feel warmer already."
+  of gtNeutral: "A gift? Thank you."
+
+proc giftToNpc*(world: FarmWorld, npcName: string, tastes: GiftTastes,
+                birthday = false, spouse = false): GiftResult =
+  ## Offers the item in the selected slot to `npcName`: applies the gift
+  ## through sim/gifting, consumes the item when accepted and returns the
+  ## reaction line. Mirrors NPC.tryToReceiveActiveObject's gift branch
+  ## (NPC.cs:2383-2402, :2781-2786); the caller gives it priority over the
+  ## conversation, like the vanilla checkAction order.
+  result.npcName = npcName
+  let slot = world.state.farmer.currentToolIndex
+  if slot < 0 or slot >= world.state.farmer.inventory.slots.len or
+     world.state.farmer.inventory.slots[slot].isNone:
+    return
+  result.attempted = true
+  result.itemName = world.state.farmer.inventory.slots[slot].get.name
+  var friendship = world.state.friendships.getOrDefault(npcName)
+  result.outcome = giveGift(friendship, world.state.farmer.inventory, slot,
+                            tastes, birthday = birthday, spouse = spouse)
+  if result.outcome.accepted:
+    # Written only on acceptance: vanilla creates the entry after the limit
+    # check passes (NPC.cs:2391-2394).
+    world.state.friendships[npcName] = friendship
+    result.reaction = giftReaction(result.outcome.taste)
+  else:
+    result.reaction =
+      case result.outcome.refusal
+      of grDailyLimit: npcName & " already got a gift today."
+      of grWeeklyLimit: npcName & " already got two gifts this week."
+      else: ""

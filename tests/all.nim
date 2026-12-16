@@ -1,6 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
+from stardew_ps3/sim/interaction import giftToNpc
 import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
@@ -5685,6 +5686,65 @@ suite "gifting":
     let forced = giveGift(other, inventory2, 0, fixtureTastesFor("Abigail"),
                           quality = 0)
     check forced.points == 80
+
+suite "gift integration":
+  test "the selected item is gifted, consumed and written to the friendship":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 2))
+    world.state.farmer.currentToolIndex = 0
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check r.attempted
+    check r.outcome.accepted
+    check r.outcome.taste == gtLove
+    check r.outcome.points == 80
+    check r.reaction.len > 0
+    check world.state.friendships["Abigail"].points == 80
+    check world.state.friendships["Abigail"].giftsToday == 1
+    check world.state.friendships["Abigail"].giftsThisWeek == 1
+    check world.state.farmer.inventory.slots[0].get.stack == 1
+
+  test "a second gift the same day is refused and the item stays":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 1))
+    world.state.farmer.currentToolIndex = 0
+    world.state.friendships["Abigail"] = FriendshipState(giftsToday: 1)
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check r.attempted
+    check not r.outcome.accepted
+    check r.outcome.refusal == grDailyLimit
+    check r.reaction.contains("already got a gift")
+    check world.state.farmer.inventory.slots[0].get.stack == 1
+    check world.state.friendships["Abigail"].points == 0
+
+  test "an empty selected slot attempts nothing":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.currentToolIndex = 0
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check not r.attempted
+    check world.state.friendships.len == 0
+
+  test "the gift reaches the save writer":
+    const giftSaveFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><friendshipData><item><key><string>Abigail</string></key><value><Friendship><Points>0</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><Status>Friendly</Status></Friendship></value></item></friendshipData></player><locations /></SaveGame>"""
+    var save = loadSaveXml(giftSaveFixture)
+    let world = FarmWorld(state: initGameSave())
+    # GameSave is a value: hand it to the world, gift, hand it back.
+    world.state = save.state
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 1))
+    world.state.farmer.currentToolIndex = 0
+    discard giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    save.state = world.state
+    let xml = save.toXml()
+    check xml.contains("<Points>80</Points>")
+    check xml.contains("<GiftsToday>1</GiftsToday>")
+    check xml.contains("<GiftsThisWeek>1</GiftsThisWeek>")
 
 suite "shop menu cancellation":
   test "Circle and the debug close both request a shop exit":
