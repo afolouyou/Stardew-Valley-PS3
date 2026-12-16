@@ -83,6 +83,15 @@ MUSIC_CUES = [
     "summer_day_ambient",
     "fall_day_ambient",
     "winter_day_ambient",
+    # Rain and night ambience (GameLocation.cs:3363-3399; EXPANSION_AUDIO
+    # task #2). Summer/fall night ambience reuses the spring asset in
+    # vanilla, and winter is "none", but all four cues are requested so a
+    # missing cue is reported instead of silently substituted.
+    "rain",
+    "spring_night_ambient",
+    "summer_night_ambient",
+    "fall_night_ambient",
+    "winter_night_ambient",
     # Title screen loop (XACT track 335). The host plays it over the painted
     # title and returns to the seasonal track when Load resumes the world.
     "MainTheme",
