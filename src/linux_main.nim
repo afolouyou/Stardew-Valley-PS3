@@ -18,7 +18,8 @@ import std/[algorithm, options, os, sets, strutils, tables]
 import bones_rhi
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
-import stardew_ps3/render/[fishing_view, font, hud_view, menu_draw, menu_layout, menu_view, scene, texture, title_view]
+import stardew_ps3/render/[fishing_view, font, hud_view, menu_draw, menu_layout,
+                          menu_view, scene, slots, texture, title_view]
 from stardew_ps3/host/clock import gClock
 import stardew_ps3/host/[locations, services, session]
 import stardew_ps3/platform/[audio, linux]
@@ -45,10 +46,8 @@ var
   ## 1280x720 for determinism; --window applies --size and follows resizes.
   hostWidth = DefaultHostWidth
   hostHeight = DefaultHostHeight
-  ## Same texture slots as the console host: the world owns 0..11, the title
-  ## takes 12/13 and the splash 14.
-  TitleSlot = 13
-  CloudsSlot = 12
+  ## Texture slots come from render/slots, the same table the console host and
+  ## the session use.
 
 proc usage() =
   stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--clock HHMM] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
@@ -621,11 +620,12 @@ when isMainModule:
     let spawn = safeSpawn(farmWorld.map, 64 * 64, 16 * 64, 64 * 64, 16 * 64)
     farmWorld.state.farmer.positionX = float32(spawn.x)
     farmWorld.state.farmer.positionY = float32(spawn.y)
+  # Harness seam: --fishing opens the BobberBar for the chosen fish so a PPM
+  # can show the real physics state. The live fishing flow is owned by the
+  # session; this flag only drives the standalone minigame widget.
   var fishingState: FishingState
   if args.fishing:
-    # Harness entry point: open the BobberBar for the chosen fish so a PPM can
-    # show the real physics state. Fishing skill is not modelled yet (task 9).
-    fishingState = initFishingState(farmWorld.rng)
+    fishingState = initFishingState(game.world.rng)
     let fish = fishById(args.fishId)
     if fish.isNone:
       stderr.writeLine "unknown fish id: " & args.fishId
@@ -634,34 +634,31 @@ when isMainModule:
     echo "fishing: ", fish.get.name, " difficulty=", fish.get.difficulty,
          " behavior=", fish.get.behavior
   let useRender = args.renderFrames > 0 or args.window or args.fishing
-  var view = gView
+
+  # --title is the harness adapter for the session's title state: skip the
+  # splash, open the title and bind the atlases the session draws with.
+  if args.showTitle and args.window:
+    game.title.openTitle()
+    game.titleActive = true
+    game.titleMusicSwapped = false
+    game.titleShownButtons = 0
+    if game.bindTitleAtlases():
+      game.titleBound = true
+    game.titleAmbient()
+
   if useRender:
     if args.fishing:
       # Bobber atlas into its reserved slot (slots.nim: BobbersSlot=13).
       # Title and shop never draw while fishing, so sharing 13 is safe.
-      view.bank[BobbersSlot] = loadTexture(assetRoot &
+      gView.bank[BobbersSlot] = loadTexture(assetRoot &
         "/textures/TileSheets_bobbers.rgba")
-      let bobbers = view.bank[BobbersSlot]
+      let bobbers = gView.bank[BobbersSlot]
       if bobbers.width > 0 and bobbers.height > 0:
         var words = argbWords(bobbers)
         if not rhiSetTextureSlot(BobbersSlot, bobbers.width, bobbers.height,
                                  addr words[0]):
           stderr.writeLine "rhi bobber slot upload failed"
-      view.bank[BobbersSlot].rgba = @[]
-    if args.showTitle:
-      # Same slots as the console host: TitleButtons 13, Clouds 12; Cursors 9
-      # is already resident from the farm view.
-      view.bank[TitleSlot] = loadTexture(assetRoot &
-        "/textures/Minigames_TitleButtons.rgba")
-      view.bank[CloudsSlot] = loadTexture(assetRoot &
-        "/textures/Minigames_Clouds.rgba")
-      for slot in [TitleSlot, CloudsSlot]:
-        let texture = view.bank[slot]
-        if texture.width > 0 and texture.height > 0:
-          var words = argbWords(texture)
-          discard rhiSetTextureSlot(slot, texture.width, texture.height,
-                                    addr words[0])
-        view.bank[slot].rgba = @[]
+      gView.bank[BobbersSlot].rgba = @[]
     if not rhiAddFramebuffer(0, hostWidth, hostHeight):
       stderr.writeLine "rhi framebuffer allocation failed"
       rhiShutdown()
@@ -694,160 +691,12 @@ when isMainModule:
 
   var commands = newSeq[RhiCmd](RhiMaxCommands)
   var presentIntervals: seq[int64]
-  var menuState: GameMenuState
-  var hudCache: HudClockCache
   var previousKeys = 0
   let started = platformMonotonicMillis()
   var lastPresent = started
-  var shopState: ShopSession
-  var menuChromeLoaded = false
   var keysHeld = 0
+  var pressedMask = 0
   var fishingHeld = false
-  # The director owns track choice and the fade envelope. The backend state
-  # starts empty so the first update issues the opening cue.
-  var musicCtl = initMusicDirector(MusicInput(
-    place: placeFarm, season: farmWorld.state.date.season,
-    timeOfDay: gameClock.timeOfDay, raining: farmWorld.state.isRaining))
-  var currentMusic = ""
-  var appliedMusicLevel = -1
-  var loggedMusicTrack = ""
-  var loggedMusicDecile = -1
-  when defined(bonesRhiVulkan):
-    if args.showTitle and args.window:
-      # Same pure state as ps3_main (ui/title.nim): the entrance runs on the
-      # fixed step, Cross/Start skips it, arrows move the four rows and Cross
-      # activates. New enters the world, Exit leaves cleanly; Load needs a save
-      # list and Co-op does not exist in this build.
-      var titleState = initTitle()
-      titleState.openTitle()
-      var titleAction = taNone
-      var titleMusic = false
-      for titleFrame in 0 ..< totalFrames:
-        audioUpdate()
-        var edges = KeyEdges()
-        when defined(sdvSdlHost):
-          for (at, button, down) in args.padScript:
-            if at == titleFrame:
-              if button == PadRemoved:
-                sdvSdlTestPadEvent(cint(0))
-              elif button == PadAdded:
-                sdvSdlTestPadEvent(cint(1))
-              else:
-                sdvSdlTestPadButton(cint(button), cint(ord(down)))
-        when defined(sdvSdlHost):
-          if sdvSdlPoll() != 0:
-            titleAction = taExit
-            break
-          if int(sdvSdlWidth()) != hostWidth or
-             int(sdvSdlHeight()) != hostHeight:
-            if not applySurfaceResize(vkSurface, display, windowId):
-              echo "window: resize to ", sdvSdlWidth(), "x",
-                   sdvSdlHeight(), " rejected"
-          let keys = int(sdvSdlKeys())
-          edges = keyEdges(keys, previousKeys)
-          previousKeys = keys
-        else:
-          if sdvX11Poll(display, windowId) != 0:
-            titleAction = taExit
-            break
-          let keys = int(sdvX11Keys())
-          edges = keyEdges(keys, previousKeys)
-          previousKeys = keys
-        if not titleMusic:
-          titleMusic = true
-          audioMusic("MainTheme")
-        titleState.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
-        if not titleState.titleReady():
-          if edges.cross or edges.start:
-            titleState.skipTitleEntrance()
-        else:
-          if edges.up or edges.left:
-            titleState.moveTitleCursor(-1)
-          elif edges.down or edges.right:
-            titleState.moveTitleCursor(1)
-          if edges.cross or edges.start:
-            case titleState.activate()
-            of taNew:
-              titleAction = taNew
-            of taExit:
-              titleAction = taExit
-            of taLoad:
-              # The host already loaded the one save named by --save, so the
-              # title's Load is a second way into that same world. Vanilla
-              # opens a save list; there is no list here, only this save.
-              titleAction = taLoad
-            of taCoop:
-              echo "title: Co-op is not available in this build"
-            of taNone:
-              discard
-        if titleAction != taNone:
-          break
-        rhiBeginFrame()
-        rhiBindFramebuffer(0)
-        rhiClear(0x00101418'u32)
-        let titleView = TitleView(
-          screenWidth: hostWidth, screenHeight: hostHeight,
-          selected: titleState.cursor,
-          titleButtons: TitleAtlas(slot: TitleSlot,
-            width: view.bank[TitleSlot].width,
-            height: view.bank[TitleSlot].height),
-          clouds: TitleAtlas(slot: CloudsSlot,
-            width: view.bank[CloudsSlot].width,
-            height: view.bank[CloudsSlot].height),
-          cursors: TitleAtlas(slot: CursorsSlot,
-            width: view.bank[CursorsSlot].width,
-            height: view.bank[CursorsSlot].height),
-          viewportY: titleState.entranceViewportY(),
-          logoSwipe: titleState.entranceLogoSwipe(),
-          buttonsDX: titleState.entranceButtonsDX(),
-          ready: titleState.titleReady(),
-          whiteAlpha: titleState.entranceWhiteAlpha(),
-          cloudPhaseMs: titleState.entranceCloudPhaseMs())
-        let titleCount = int(drawTitle(addr commands[0], cint(0),
-                                       cint(commands.len), titleView))
-        discard rhiDraw(addr commands[0], titleCount)
-        if args.verifyPresent and titleFrame == totalFrames - 1:
-          if not verifyPresentFrame():
-            presentFidelityFailed = true
-        elif not rhiPresent(0):
-          stderr.writeLine "title present failed"
-          break
-        let now = platformMonotonicMillis()
-        presentIntervals.add(now - lastPresent)
-        lastPresent = now
-      if presentIntervals.len > 0:
-        var titleIntervals = presentIntervals
-        sort(titleIntervals)
-        let n = titleIntervals.len
-        echo "title presents: n=", n, " min=", titleIntervals[0], "ms",
-             " median=", titleIntervals[n div 2], "ms",
-             " max=", titleIntervals[^1], "ms"
-      # One readback after the title loop, not per frame: the framebuffer still
-      # holds the last presented title frame (the world loop does the same).
-      if args.screenshot.len > 0:
-        when defined(bonesRhiVulkan):
-          var pixels = newSeq[uint8](hostWidth * hostHeight * 4)
-          var readW, readH: cint
-          if bvkReadPixels(addr pixels[0], addr readW, addr readH) != 0:
-            ensureParentDir(args.screenshot)
-            writePpmRgba(args.screenshot, pixels, int(readW), int(readH))
-        echo "screenshot: ", args.screenshot, " (title)"
-      if titleAction != taNew and titleAction != taLoad:
-        # Exit, or the frame budget ran out without a choice: leave instead of
-        # dropping into the world without pressing New.
-        rhiDetachSurface()
-        when defined(sdvSdlHost):
-          sdvSdlClose()
-        else:
-          sdvX11Close(display, windowId)
-        rhiShutdown()
-        echo "title: exit selected; quitting"
-        quit 0
-      titleState.closeTitle()
-      if titleAction == taLoad:
-        echo "title: load selected; entering the world with the loaded save"
-      else:
-        echo "title: new game selected; entering the world"
 
   # Fixed-step accumulator, same contract as platform/ps3/main.c:576-588: the
   # window is paced by the display (FIFO present), so the simulation runs on
@@ -860,41 +709,45 @@ when isMainModule:
   var simStep = 0
   var accumulatorMs = 0.0
   var lastTimeMs = platformMonotonicMillis()
-  var pressedMask = 0
-  while simStep < totalFrames:
+  var quitNow = false
+  while simStep < totalFrames and not game.exitRequested and not quitNow:
     # bones_audio's ba_update: pump the voice pool and the music ring exactly
     # once per present, the same place platform/ps3/main.c calls ba_update
     # around sdv_tick. A missing device makes every call a no-op.
     audioUpdate()
-    var frameInput = platformPollInput()
     if args.window:
       when defined(bonesRhiVulkan):
         when defined(sdvSdlHost):
           if sdvSdlPoll() != 0:
-            break
-          let keys = int(sdvSdlKeys())
-          keysHeld = keys
-          pressedMask = pressedMask or keys
-          if int(sdvSdlWidth()) != hostWidth or
-             int(sdvSdlHeight()) != hostHeight:
-            if applySurfaceResize(vkSurface, display, windowId):
-              # The gameClock cache is keyed by content, not geometry.
-              hudCache.valid = false
-            else:
-              echo "window: resize to ", sdvSdlWidth(), "x",
-                   sdvSdlHeight(), " rejected"
+            quitNow = true
+          else:
+            keysHeld = int(sdvSdlKeys())
+            pressedMask = pressedMask or keysHeld
+            if int(sdvSdlWidth()) != hostWidth or
+               int(sdvSdlHeight()) != hostHeight:
+              if applySurfaceResize(vkSurface, display, windowId):
+                game.screenWidth = hostWidth
+                game.screenHeight = hostHeight
+                setUiScaleForScreenHeight(hostHeight)
+                game.hudCache.valid = false
+              else:
+                echo "window: resize to ", sdvSdlWidth(), "x",
+                     sdvSdlHeight(), " rejected"
         else:
           if sdvX11Poll(display, windowId) != 0:
-            break
-          let keys = int(sdvX11Keys())
-          keysHeld = keys
-          pressedMask = pressedMask or keys
-          let (winW, winH) = surfaceSize(display, windowId)
-          if winW > 0 and (winW != hostWidth or winH != hostHeight):
-            if applySurfaceResize(0'u64, display, windowId):
-              hudCache.valid = false
-            else:
-              echo "window: resize to ", winW, "x", winH, " rejected"
+            quitNow = true
+          else:
+            keysHeld = int(sdvX11Keys())
+            pressedMask = pressedMask or keysHeld
+            let (winW, winH) = surfaceSize(display, windowId)
+            if winW > 0 and (winW != hostWidth or winH != hostHeight):
+              if applySurfaceResize(0'u64, display, windowId):
+                game.screenWidth = hostWidth
+                game.screenHeight = hostHeight
+                setUiScaleForScreenHeight(hostHeight)
+                game.hudCache.valid = false
+              else:
+                echo "window: resize to ", winW, "x", winH, " rejected"
 
     var stepsToRun = 1
     if args.window:
@@ -909,9 +762,8 @@ when isMainModule:
         # Too far behind (suspend, debugger, slow present): discard the
         # backlog, keeping only the fraction under one tick.
         accumulatorMs -= TickMs * float(int(accumulatorMs / TickMs))
-    var quitNow = false
     for _ in 0 ..< stepsToRun:
-      if simStep >= totalFrames:
+      if simStep >= totalFrames or game.exitRequested:
         break
       when defined(sdvSdlHost):
         if args.window:
@@ -935,220 +787,80 @@ when isMainModule:
       pressedMask = 0
       let edges = keyEdges(effective, previousKeys)
       previousKeys = effective
+
+      var up, down, left, right, use, useHeld, prevSlot, nextSlot: bool
+      var menu, craft, craftTab, secondary, audioModifier: bool
       if args.window:
-        frameInput = PlayerInput(
-          up: (effective and KeyUp) != 0,
-          down: (effective and KeyDown) != 0,
-          left: (effective and KeyLeft) != 0,
-          right: (effective and KeyRight) != 0,
-          use: edges.cross and not menuState.open and not shopState.open,
-          useHeld: (keysHeld and KeyCross) != 0,
-          running: false)
-      if not args.fishing and args.menuAt >= 0 and simStep == args.menuAt and
-         not menuState.open:
-        menuState.openMenu()
-        menuLog(menuState)
-      if not menuState.open and not shopState.open and
-         (edges.l1 or edges.r1):
-        # Q/E (L1/R1) cycle the hotbar like ps3_main's prev/next slot; without
-        # this the window harness could only ever use slot 0.
-        farmWorld.setSelectedSlot(
-          farmWorld.selectedSlot + (if edges.r1: 1 else: -1))
-        playSfx(sfxToolSwap)
-      if not args.fishing and args.shopId.len > 0 and simStep == 0 and
-         not shopState.open:
-        if openShopSession(shopState, args.shopId, farmWorld, content):
-          echo "shop: open ", args.shopId, " rows=", shopState.entries.len
-          # Same portrait binding as the console host: the merchant sheet
-          # goes into the shop slot while the shop is open.
-          if shopState.ownerName.len > 0:
-            let portrait = loadTexture(
-              assets / "textures" / ("Portraits_" & shopState.ownerName & ".rgba"))
-            if portrait.width > 0 and portrait.height > 0:
-              view.bank[ShopPortraitSlot] = portrait
-              if not rhiSetTextureSlot(ShopPortraitSlot, portrait.width,
-                                       portrait.height, addr portrait.rgba[0]):
-                stderr.writeLine "shop portrait upload failed"
-        else:
-          echo "shop: nothing in stock for ", args.shopId
+        up = (effective and KeyUp) != 0
+        down = (effective and KeyDown) != 0
+        left = (effective and KeyLeft) != 0
+        right = (effective and KeyRight) != 0
+        use = edges.cross
+        useHeld = (keysHeld and KeyCross) != 0
+        prevSlot = edges.l1
+        nextSlot = edges.r1
+        menu = edges.start
+        craft = edges.circle
+        craftTab = edges.triangle
+        secondary = edges.square
+        audioModifier = (keysHeld and (KeyL2 or KeySelect)) != 0
+
+      # Harness adapters on top of the session.
+      if args.menuAt >= 0 and simStep == args.menuAt and not game.gameMenu.open:
+        menu = true
+      if args.shopId.len > 0 and simStep == 0 and not game.shop.open and
+         not menu:
+        game.openShopMenu(args.shopId)
+
       if args.fishing:
         # BobberBar.update: one fixed 60 Hz step per tick, consuming the HELD
         # Cross state (window) or the scripted hold (offscreen PPM evidence).
         let held =
-          if args.window: frameInput.useHeld
+          if args.window: useHeld
           else: simStep < args.fishingHold
         if held != fishingHeld:
           echo "fishing hold: ", held
           fishingHeld = held
         fishingState.updateMinigame(held)
-      elif menuState.open:
-        # Same rules as ps3_main's GameMenu branch: Cross confirms, Square is
-        # the secondary click, Start/Circle go back (closing when the hand is
-        # empty), L1/R1 shift the tab.
-        let action = menuState.handle(
-          farmWorld.state.farmer.inventory,
-          GameMenuInput(up: edges.up, down: edges.down,
-                        left: edges.left, right: edges.right,
-                        confirm: edges.cross, secondary: edges.square,
-                        back: edges.start or edges.circle,
-                        prevTab: edges.l1, nextTab: edges.r1))
-        case action
-        of gmaClose, gmaCloseBlocked, gmaRequestExit, gmaChanged:
-          menuLog(menuState)
-        of gmaNone:
-          discard
-      elif shopState.open:
-        let event = tickShopSession(
-          shopState, farmWorld,
-          ShopPageInput(up: edges.up, down: edges.down, left: edges.left,
-                        right: edges.right, confirm: edges.cross,
-                        secondary: edges.square,
-                        back: edges.circle or edges.start),
-          modifierFor(edges.l1, edges.r1))
-        if event.note.len > 0:
-          echo "shop: ", event.note, " money=", farmWorld.state.farmer.money,
-               " cursor=", shopState.page.stockCursor,
-               " stock=", (if shopState.page.stockCursor >= 0 and
-                              shopState.page.stockCursor < shopState.entries.len:
-                             $shopState.entries[shopState.page.stockCursor].stock
-                           else: "-")
-        discard farmWorld.advanceWorldClock(gameClock, FixedStepSeconds)
       else:
-        if edges.start or edges.circle:
-          playSfx(sfxSelect)
-          menuState.openMenu()
-          menuLog(menuState)
-        else:
-          farmWorld.fishingLocation = "Farm"
-          farmWorld.timeOfDay = gameClock.timeOfDay
-          let action = farmWorld.step(frameInput)
-          playSfx(actionCue(action.kind))
-          if action.kind != actionNone:
-            echo "action: ", action.kind, " tile=", action.tileX, ",",
-                 action.tileY, " ", action.message
-          discard farmWorld.advanceWorldClock(gameClock, FixedStepSeconds)
+        game.tickSession(cint(up), cint(down), cint(left), cint(right),
+          cint(use), cint(useHeld), cint(prevSlot), cint(nextSlot),
+          cint(false), cint(false), cint(false), cint(craft), cint(menu),
+          cint(craftTab), cint(secondary), cint(audioModifier))
       inc simStep
+
     if quitNow:
       break
-    # Music director: time/rain/season decide the cue and the per-update
-    # fade. The backend is only touched when the cue or the fade level moves.
-    driveMusic(musicCtl, MusicInput(
-      place: placeFarm, season: farmWorld.state.date.season,
-      timeOfDay: gameClock.timeOfDay, raining: farmWorld.state.isRaining),
-      currentMusic, appliedMusicLevel, loggedMusicTrack, loggedMusicDecile)
+
     if useRender:
-      view.buildFarmScene(farmWorld, hostWidth, hostHeight,
-                          showFarmFeatures = true,
-                          showBuildings = true,
-                          showFurniture = false)
       rhiBeginFrame()
       rhiBindFramebuffer(0)
       rhiClear(0x00101418'u32)
-      var count = 0
-      for quad in view.quads:
-        if count >= commands.len:
-          break
-        emitSceneQuad(addr commands[0], count, quad)
-        inc count
-      let fishingView = FishingViewState(
-        screenWidth: hostWidth, screenHeight: hostHeight,
-        cursorsSlot: CursorsSlot,
-        cursorsTexW: view.bank[CursorsSlot].width,
-        cursorsTexH: view.bank[CursorsSlot].height,
-        # The world camera keeps the farmer centred in this host.
-        playerX: hostWidth div 2, playerY: hostHeight div 2,
-        facing: farmWorld.state.farmer.facing,
-        bobberX: hostWidth div 2 + 80, bobberY: hostHeight div 2 + 160,
-        bobberInWater: args.fishing,
-        bobbersSlot: BobbersSlot,
-        bobbersTexW: view.bank[BobbersSlot].width,
-        bobbersTexH: view.bank[BobbersSlot].height,
-        bobberStyle: 0,   # Farmer.bobberStyle is not in the save model yet
-        bar: fishingState.bar,
-        # BobberBar's pulse is driven by the real-time millisecond gameClock
-        # (BobberBar.cs:669-671); the host already tracks monotonic millis.
-        pulseMs: int(platformMonotonicMillis() - started))
+      var count = int(game.drawFrame(addr commands[0], cint(commands.len)))
       if args.fishing:
-        count = int(drawBobber(addr commands[0], cint(count),
-                               cint(commands.len), fishingView))
-      let hudState = HudViewState(
-        screenWidth: hostWidth, screenHeight: hostHeight,
-        cursorsSlot: CursorsSlot,
-        cursorsTexW: view.bank[CursorsSlot].width,
-        cursorsTexH: view.bank[CursorsSlot].height,
-        timeOfDay: gameClock.timeOfDay,
-        day: farmWorld.state.date.day,
-        season: ord(farmWorld.state.date.season),
-        money: farmWorld.state.farmer.money,
-        stamina: farmWorld.state.farmer.stamina,
-        maxStamina: farmWorld.state.farmer.maxStamina,
-        raining: farmWorld.state.isRaining,
-        timePassing: not menuState.open,
-        machinePrompt: "", machineNoticeTicks: 0,
-        volumeHudTicks: 0,
-        volumeMasterPercent: 0, volumeMusicPercent: 0, volumeSfxPercent: 0)
-      count = int(drawHud(addr commands[0], cint(count),
-                          cint(commands.len), hudState, hudCache))
-      # Maps/MenuTiles on the overlay slot while a menu is open; released after
-      # (RHI_CONTRACT §8.3 R2/R5) so the title never inherits stale art.
-      let chromeWanted = shopState.open or menuState.open
-      if chromeWanted and not menuChromeLoaded:
-        view.bank[MenuChromeSlot] = loadTexture(assetRoot &
-          "/textures/Maps_MenuTiles.rgba")
-        if view.bank[MenuChromeSlot].width > 0:
-          var chromeWords = argbWords(view.bank[MenuChromeSlot])
-          discard rhiSetTextureSlot(MenuChromeSlot,
-            view.bank[MenuChromeSlot].width,
-            view.bank[MenuChromeSlot].height, addr chromeWords[0])
-          menuChromeLoaded = true
-      elif not chromeWanted and menuChromeLoaded:
-        rhiClearTextureSlot(MenuChromeSlot)
-        view.bank[MenuChromeSlot] = default(Texture)
-        menuChromeLoaded = false
-      if args.fishing:
-        count = int(drawFishingBar(addr commands[0], cint(count),
-                                   cint(commands.len), fishingView))
-      elif farmWorld.fishing.phase == fpMinigame:
-        # The rod flow opened the BobberBar: same panel, state straight from
-        # the world (no harness).
-        let liveView = FishingViewState(
+        # Harness-only minigame widget over the session's world/HUD frame.
+        let fishingView = FishingViewState(
           screenWidth: hostWidth, screenHeight: hostHeight,
           cursorsSlot: CursorsSlot,
-          cursorsTexW: view.bank[CursorsSlot].width,
-          cursorsTexH: view.bank[CursorsSlot].height,
+          cursorsTexW: gView.bank[CursorsSlot].width,
+          cursorsTexH: gView.bank[CursorsSlot].height,
+          # The world camera keeps the farmer centred in this host.
           playerX: hostWidth div 2, playerY: hostHeight div 2,
-          facing: farmWorld.state.farmer.facing,
-          bobberInWater: farmWorld.fishing.bobberX >= 0,
-          bobberX: farmWorld.fishing.bobberX * 64,
-          bobberY: farmWorld.fishing.bobberY * 64,
-          bar: farmWorld.fishing.bar)
+          facing: game.world.state.farmer.facing,
+          bobberX: hostWidth div 2 + 80, bobberY: hostHeight div 2 + 160,
+          bobberInWater: true,
+          bobbersSlot: BobbersSlot,
+          bobbersTexW: gView.bank[BobbersSlot].width,
+          bobbersTexH: gView.bank[BobbersSlot].height,
+          bobberStyle: 0,   # Farmer.bobberStyle is not in the save model yet
+          bar: fishingState.bar,
+          # BobberBar's pulse is driven by the real-time millisecond clock
+          # (BobberBar.cs:669-671); the host already tracks monotonic millis.
+          pulseMs: int(platformMonotonicMillis() - started))
+        count = int(drawBobber(addr commands[0], cint(count),
+                               cint(commands.len), fishingView))
         count = int(drawFishingBar(addr commands[0], cint(count),
-                                   cint(commands.len), liveView))
-      if shopState.open:
-        let modifier = modifierFor((keysHeld and KeyL1) != 0,
-                                   (keysHeld and KeyR1) != 0)
-        count = int(drawShopPage(addr commands[0], cint(count),
-                                 cint(commands.len),
-                                 shopPageView(shopState, farmWorld,
-                                              view.bank, modifier,
-                                              hostWidth, hostHeight)))
-      if menuState.open:
-        let inventory = farmWorld.state.farmer.inventory
-        let objects = view.bank[ObjectsSlot]
-        count = int(menu_view.drawGameMenu(
-          addr commands[0], cint(count), cint(commands.len),
-          menu_view.GameMenuView(
-            open: true, screenWidth: hostWidth, screenHeight: hostHeight,
-            tab: menuState.tab,
-            selected: menuState.cursorClamp(inventory),
-            notice: menuState.notice, noticeTicks: menuState.noticeTicks,
-            inventory: inventory, held: menuState.held,
-            menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
-              width: view.bank[MenuChromeSlot].width,
-              height: view.bank[MenuChromeSlot].height),
-            objects: menu_view.MenuIconTex(
-              slot: ObjectsSlot, width: objects.width,
-              height: objects.height))))
+                                   cint(commands.len), fishingView))
       discard rhiDraw(addr commands[0], count)
       if args.verifyPresent and simStep >= totalFrames:
         if not verifyPresentFrame():
@@ -1228,12 +940,12 @@ when isMainModule:
              " median=", median, "ms",
              " max=", presentIntervals[^1], "ms"
 
-  document.setGameState(farmWorld.state)
-  let written = document.toXml()
+  game.saveDocument.setGameState(game.world.state)
+  let written = game.saveDocument.toXml()
   let identical = written == originalXml
 
-  echo "game date: ", seasonTitle(farmWorld.state.date)
-  echo "game time: ", gameClock.timeString(), " (", gameClock.timeOfDay, ")"
+  echo "game date: ", seasonTitle(game.world.state.date)
+  echo "game time: ", timeString(gClock), " (", gClock.timeOfDay, ")"
   echo "loop millis: ", platformMonotonicMillis() - started
 
   if args.writeSave:
@@ -1244,8 +956,8 @@ when isMainModule:
       quit 1
   else:
     echo "save write: skipped (use --write-save)"
-  echo "farmer: x=", farmWorld.state.farmer.positionX,
-       " y=", farmWorld.state.farmer.positionY
+  echo "farmer: x=", game.world.state.farmer.positionX,
+       " y=", game.world.state.farmer.positionY
   echo "save bytes: ", written.len
   echo "save hash: 0x", toHex(fnv1a64(written), 16)
   echo "save roundtrip: ", (if identical: "identical" else: "changed")
