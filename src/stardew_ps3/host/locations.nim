@@ -16,7 +16,7 @@ import ../content/[locations_data, map, warps]
 # LocationKind and its table are part of this module's public surface.
 export locations_data
 import ../render/scene
-import ../sim/[calendar, collision, resources, types, world]
+import ../sim/[calendar, collision, mines, resources, types, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -80,6 +80,9 @@ var
   gStepDistance* = 0.0'f32
   gLastTouchTileX* = -1
   gLastTouchTileY* = -1
+  ## Mine progress (lowestLevelReached/permanentMineChanges). Generated
+  ## UndergroundMine floors are not wired yet; the lobby actions update this.
+  gMineState* = initMineState()
   locationHooks*: LocationHooks
 
 proc locationName*(location: LocationKind): string =
@@ -258,6 +261,8 @@ proc switchLocation*(world: FarmWorld) =
     useLocation(world, locationBackwoods, 14 * 64, 39 * 64)
   of locationBackwoods:
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
+  of locationMine:
+    useLocation(world, locationFarm, 64 * 64, 16 * 64)
 
 proc advanceFade*(world: FarmWorld) =
   if gFadeDirection > 0:
@@ -292,3 +297,55 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput): bool =
       # have are ignored like vanilla's unsupported locations, but loud.
       hostLog("warp ignored: unsupported target " & found.get.targetName)
   false
+
+proc buildingTileIndexAt*(x, y: int): int =
+  ## Buildings-layer tile index at a tile, or -1 when the tile is empty.
+  let tile = gMaps[gLocation].tileAt("Buildings", x, y)
+  if tile.present: tile.index else: -1
+
+proc mineActionAt*(x, y: int): MineAction =
+  ## The pure switch is sim/mines.mineActionForTile (MineShaft.cs:3053-3123).
+  mineActionForTile(buildingTileIndexAt(x, y), gMineState.mineLevel)
+
+proc enterMineLevel*(level: int) =
+  ## Game1.enterMine(level) equivalent (Game1.cs:10569-10571). Generated
+  ## UndergroundMine floors are not implemented in this round, so this records
+  ## the mine state and logs instead of warping to a new location.
+  gMineState.mineLevel = max(0, level)
+  if gMineState.mineLevel >= 1:
+    gMineState.reachMineLevel(gMineState.mineLevel)
+  hostLog("mine: enter level " & $gMineState.mineLevel &
+          " (generated floors not implemented)")
+  notifyStatus("Mine level " & $gMineState.mineLevel)
+
+proc handleMineAction*(world: FarmWorld, x, y: int): bool =
+  ## Resolves the Buildings tile in front of the farmer through the pure mine
+  ## switch and applies the MVP state effects (no generated floor, no monsters).
+  ## Returns true when the tile was a mine tile.
+  let action = mineActionAt(x, y)
+  case action
+  of maNone:
+    return false
+  of maElevator:
+    let floors = elevatorFloors(gMineState.lowestLevelReached)
+    hostLog("mine: elevator " & $floors.len & " floors, top " & $floors[^1])
+    notifyStatus("Elevator: floor " & $floors[^1] & " unlocked")
+  of maExit:
+    # The lobby exits are Warp tiles to Mountain (Maps/Mine Warp property);
+    # Mountain is not a ported location, so log instead of warping.
+    hostLog("mine: exit requested; Mountain is not a ported location")
+    notifyStatus("Leave mine (Mountain not available)")
+  of maLadderDown:
+    enterMineLevel(gMineState.mineLevel + 1)
+  of maShaftPrompt:
+    let fall = rollShaftFall(gMineState.mineLevel,
+                             world.state.uniqueIdForThisGame,
+                             world.state.daysPlayed)
+    hostLog("mine: shaft fall " & $fall.levelsDown & " levels, health cost " &
+            $fall.healthCost)
+    enterMineLevel(gMineState.mineLevel + fall.levelsDown)
+  of maCoalCart:
+    hostLog("mine: coal cart (containers not implemented)")
+  of maChallengeStatue:
+    hostLog("mine: challenge statue (Skull Cavern only)")
+  true

@@ -7711,3 +7711,70 @@ suite "mines":
     check lava.area == 80
     for obj in lava.objects:
       check obj.itemId notin ["290"]
+
+suite "mine lobby location":
+  test "Mine is registered and accepted by debug_start":
+    let def = locationDef(locationMine)
+    check def.name == "Mine"
+    check def.mapFile == "Mine.json"
+    check def.interior
+    check not def.seasonalSheets
+    check def.spawnX == 18 * 64
+    check def.spawnY == 13 * 64
+    check def.debugKey == "mine"
+    check def.debugStart
+    check locationForDebugName("mine") == some(locationMine)
+    check locationForName("Mine") == some(locationMine)
+    # The lobby map is a cave interior with no seasonal sheet.
+    check locationName(locationMine) == "Mine"
+
+  test "Mine lobby tiles resolve to mine actions":
+    let assets = "build/ps3/run/assets"
+    if fileExists(assets & "/maps/Mine.json"):
+      locations.AssetRoot = assets
+      locations.gMaps[locationMine] = loadMap(assets & "/maps/Mine.json")
+      locations.gWarps[locationMine] =
+        warps.parseWarps(locations.gMaps[locationMine])
+      let world = newFarmWorld(locations.gMaps[locationMine],
+                               initGameSave(), testContent(), 7)
+      locations.gLocation = locationMine
+      locations.gMineState = initMineState()
+
+      # Staged Mine.json: elevator 112 at (17,3), ladders 173 at (23,9) and
+      # (67,9); no 115/174 tiles in the lobby.
+      check locations.mineActionAt(17, 3) == maElevator
+      check locations.mineActionAt(23, 9) == maLadderDown
+      check locations.mineActionAt(67, 9) == maLadderDown
+      check locations.mineActionAt(18, 13) == maNone
+
+      # Elevator only reports the unlocked floors; it never changes the level.
+      check locations.handleMineAction(world, 17, 3)
+      check locations.gMineState.mineLevel == 0
+      check elevatorFloors(locations.gMineState.lowestLevelReached) == @[0]
+
+      # Ladder 173 -> enterMine(mineLevel + 1) (MineShaft.cs:3083-3086).
+      check locations.handleMineAction(world, 23, 9)
+      check locations.gMineState.mineLevel == 1
+      check locations.gMineState.lowestLevelReached == 1
+      check locations.handleMineAction(world, 67, 9)
+      check locations.gMineState.mineLevel == 2
+      check locations.gMineState.lowestLevelReached == 2
+
+      # A plain tile is not handled.
+      check not locations.handleMineAction(world, 18, 13)
+
+      # The default spawn is the Mountain arrival tile and is walkable.
+      let spawn = locations.defaultSpawn(locationMine)
+      check spawn == (18 * 64, 13 * 64)
+      check locations.safeSpawn(world.map, spawn.x, spawn.y,
+                                spawn.x, spawn.y) == spawn
+
+      # The lobby warp targets Mountain, which the port does not have; the
+      # host must ignore it (logged) instead of warping.
+      let toMountain = warps.findWarp(locations.gWarps[locationMine],
+                                      77, 20, 18 * 64, 14 * 64,
+                                      false, true, false, false)
+      check toMountain.isSome
+      check toMountain.get.targetName == "Mountain"
+      check not locations.tryMapWarp(world,
+        PlayerInput(up: false, down: true, left: false, right: false))

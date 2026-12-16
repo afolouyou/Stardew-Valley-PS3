@@ -32,6 +32,7 @@ type
     locationFarmCave
     locationForest
     locationBackwoods
+    locationMine
 
   LocationDef* = object
     id*: LocationKind
@@ -80,7 +81,14 @@ const
     LocationDef(id: locationBackwoods, name: "Backwoods",
                 mapFile: "Backwoods.json", interior: false,
                 seasonalSheets: true, spawnX: 14 * 64, spawnY: 39 * 64,
-                debugStart: true)
+                debugStart: true),
+    # Mine is the lobby of the regular mine (Maps/Mine, 77x20). The generated
+    # UndergroundMine<level> floors are not locations in the port yet. It is a
+    # cave interior: the map uses Maps/Mines/mine and Maps/paths, no seasonal
+    # sheets. The default spawn is the tile Mountain warps to (Mine 18 13).
+    LocationDef(id: locationMine, name: "Mine", mapFile: "Mine.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 18 * 64, spawnY: 13 * 64, debugStart: true)
   ]
 
 static:
