@@ -12,7 +12,7 @@
 
 import std/[math, options, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
-import ../sim/[calendar, dialogue, festival, npc_facade, types, world]
+import ../sim/[calendar, dialogue, festival, gifting, interaction, npc_facade, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
@@ -108,6 +108,25 @@ proc openDialogueLine*(line: string): bool =
   gDialoguePageLines = gDialoguePages[0]
   gDialoguePageChars = pageLength(gDialoguePageLines)
   true
+
+proc giveGiftToNpc*(index: int): bool =
+  ## Offers the selected inventory item to the villager at spawn index
+  ## `index` and opens the reaction box. The caller gives this priority over
+  ## the conversation, exactly like NPC.tryToReceiveActiveObject
+  ## (NPC.cs:2781-2786). Returns false when there is nothing to give or to
+  ## say, so the caller can fall back to talking.
+  let world = dialogueEnv.world
+  if int(dialogueEnv.npcHandle) == -1:
+    return false
+  let internalName = npcInternalName(dialogueEnv.npcHandle, index)
+  if internalName.len == 0:
+    return false
+  let result = interaction.giftToNpc(world, internalName,
+                                    fixtureTastesFor(internalName))
+  if not result.attempted or result.reaction.len == 0:
+    return false
+  emitSfx(sfxSelect)
+  openDialogueLine(result.reaction)
 
 proc talkToNpc*(index: int) =
   ## Grant the daily first-talk friendship bonus and open the speech modal for

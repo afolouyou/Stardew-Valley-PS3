@@ -22,7 +22,8 @@ import stardew_ps3/render/[fishing_view, font, hud_view, menu_draw, menu_layout,
 import stardew_ps3/host/[locations, services]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
-import stardew_ps3/sim/[calendar, fishing, items, model, shop, types, world]
+import stardew_ps3/sim/[calendar, fishing, items, model, music_director, shop,
+                        types, world]
 import stardew_ps3/ui/[game_menu, layout, shop_page, shop_session, title, ui_scale]
 import stardew_ps3/render/shop_view
 
@@ -49,7 +50,7 @@ var
   CloudsSlot = 12
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--clock HHMM] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
@@ -91,14 +92,14 @@ proc padButtonByName(name: string): int =
   of "added": PadAdded
   else: PadUnknown
 
-proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
+proc parseArgs(): tuple[frames, renderFrames, menuAt, clock: int,
                         save, assets, ppm, screenshot, shopId, fishId: string,
                         fishingHold: int,
                         padScript: seq[(int, int, bool)],
                         sizeW, sizeH: int,
                         expect, window, writeSave, spawn, showTitle,
                         verifyPresent, fishing: bool] =
-  result = (DefaultFrames, 0, -1, "", "", "build/linux/frame.ppm", "",
+  result = (DefaultFrames, 0, -1, 0, "", "", "build/linux/frame.ppm", "",
             "", "130", 0,
             @[], DefaultHostWidth, DefaultHostHeight,
             false, false, false, false, false, false, false)
@@ -157,6 +158,19 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt: int,
         usage(); quit 2
       inc i
       result.screenshot = paramStr(i)
+    of "--clock":
+      ## Test hook: start the game clock at HHMM instead of 6:00, so a short
+      ## run can cross a music transition (e.g. 1950 -> 2000 at 1080).
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      try:
+        result.clock = parseInt(paramStr(i))
+      except ValueError:
+        usage(); quit 2
+      if result.clock < 600 or result.clock > 2600:
+        stderr.writeLine "--clock must be between 600 and 2600"
+        usage(); quit 2
     of "--write-save":
       result.writeSave = true
     of "--spawn":
@@ -480,24 +494,29 @@ proc actionCue(kind: ActionKind): Sfx =
   of actionFishEscaped: sfxCancel
   of actionBlocked, actionNone: sfxNone
 
-proc seasonTrack(prefix: string, day: int): string =
-  ## Same day-of-month rotation as ps3_main's Farm music.
-  prefix & $(((day - 1) mod 3) + 1)
+const MusicBaseVolume = 0.55
+  ## The music level audioBoot sets; the director's 0..1 envelope multiplies
+  ## it, so a completed fade lands exactly on today's loudness.
 
-proc musicForFarm(date: GameDate): string =
-  case date.season
-  of Spring: seasonTrack("spring", date.day)
-  of Summer: seasonTrack("summer", date.day)
-  of Fall: seasonTrack("fall", date.day)
-  of Winter: seasonTrack("winter", date.day)
-
-proc refreshMusic(date: GameDate, current: var string) =
-  ## Only calls into the audio backend when the track actually changes, so a
-  ## steady map does not restart the stream every frame.
-  let track = musicForFarm(date)
-  if track != current:
-    audioMusic(track)
-    current = track
+proc driveMusic(director: var MusicDirector, input: MusicInput,
+                playing: var string, appliedLevel: var int,
+                loggedTrack: var string, loggedDecile: var int) =
+  ## One update of the pure director, applied to the backend only when
+  ## something changed. Logs the cue and volume at track changes and every
+  ## 10% of the fade, never once per steady frame.
+  let frame = updateMusicDirector(director, input)
+  if frame.track != playing:
+    audioMusic(frame.track)
+    playing = frame.track
+  if director.level != appliedLevel:
+    audioSetMusicVolume(MusicBaseVolume * frame.volume)
+    appliedLevel = director.level
+  let decile = director.level div 10
+  if frame.track != loggedTrack or decile != loggedDecile:
+    echo "music: ", (if frame.track.len == 0: "(silence)" else: frame.track),
+         " vol=", formatFloat(frame.volume, ffDecimal, 2)
+    loggedTrack = frame.track
+    loggedDecile = decile
 
 when isMainModule:
   let args = parseArgs()
@@ -586,6 +605,8 @@ when isMainModule:
     farmWorld.state.farmer.positionX = float32(spawn.x)
     farmWorld.state.farmer.positionY = float32(spawn.y)
   var clock = newGameClock()
+  if args.clock > 0:
+    clock.timeOfDay = args.clock
   var fishingState: FishingState
   if args.fishing:
     # Harness entry point: open the BobberBar for the chosen fish so a PPM can
@@ -686,7 +707,15 @@ when isMainModule:
   var menuChromeLoaded = false
   var keysHeld = 0
   var fishingHeld = false
+  # The director owns track choice and the fade envelope. The backend state
+  # starts empty so the first update issues the opening cue.
+  var musicCtl = initMusicDirector(MusicInput(
+    place: placeFarm, season: farmWorld.state.date.season,
+    timeOfDay: clock.timeOfDay, raining: farmWorld.state.isRaining))
   var currentMusic = ""
+  var appliedMusicLevel = -1
+  var loggedMusicTrack = ""
+  var loggedMusicDecile = -1
   when defined(bonesRhiVulkan):
     if args.showTitle and args.window:
       # Same pure state as ps3_main (ui/title.nim): the entrance runs on the
@@ -1005,9 +1034,12 @@ when isMainModule:
       inc simStep
     if quitNow:
       break
-    # Seasonal Farm track, re-issued only when the season/day rollover
-    # changes it (the console host does the same from location hooks).
-    refreshMusic(farmWorld.state.date, currentMusic)
+    # Music director: time/rain/season decide the cue and the per-update
+    # fade. The backend is only touched when the cue or the fade level moves.
+    driveMusic(musicCtl, MusicInput(
+      place: placeFarm, season: farmWorld.state.date.season,
+      timeOfDay: clock.timeOfDay, raining: farmWorld.state.isRaining),
+      currentMusic, appliedMusicLevel, loggedMusicTrack, loggedMusicDecile)
     if useRender:
       view.buildFarmScene(farmWorld, hostWidth, hostHeight,
                           showFarmFeatures = true,

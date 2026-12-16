@@ -1,7 +1,8 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, items, machines, mines, model, npc_runtime, resources, rng, shipping, shop, weather, world]
+from stardew_ps3/sim/interaction import giftToNpc
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -61,6 +62,115 @@ suite "calendar and clock":
     clock.paused = false
     check clock.advance(14.0) == 2
     check clock.timeOfDay == 630
+
+suite "music director":
+  proc outdoor(place = placeFarm, season = Spring, timeOfDay = 1200,
+               raining = false): MusicInput =
+    MusicInput(place: place, season: season, timeOfDay: timeOfDay,
+               raining: raining)
+
+  test "day ambience follows the season":
+    # Forest and Backwoods are outdoor maps too; their own themes are not in
+    # the audio manifest yet, so they share the seasonal ambience.
+    check chooseTrack(outdoor(place = placeForest)).get == "spring_day_ambient"
+    for (season, track) in [(Spring, "spring_day_ambient"),
+                            (Summer, "summer_day_ambient"),
+                            (Fall, "fall_day_ambient"),
+                            (Winter, "winter_day_ambient")]:
+      check chooseTrack(outdoor(season = season)).get == track
+
+  test "town theme hands over to ambience at 18:00 and to night at dark":
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 1750)).get ==
+      "springtown"
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 1800)).get ==
+      "spring_day_ambient"
+    check chooseTrack(outdoor(place = placeTown, timeOfDay = 2000)).get ==
+      "spring_night_ambient"
+    # Fall is dark at 19:00, winter at 17:00 (Game1.cs:4501-4513).
+    check chooseTrack(outdoor(place = placeTown, season = Fall,
+                              timeOfDay = 1900)).get ==
+      "spring_night_ambient"
+    # Town keeps its theme until 18:00 even after winter's 17:00 dark time.
+    check chooseTrack(outdoor(place = placeTown, season = Winter,
+                              timeOfDay = 1750)).get == "springtown"
+    check chooseTrack(outdoor(place = placeTown, season = Winter,
+                              timeOfDay = 1900)).get == "none"
+
+  test "rain replaces the outdoor ambience":
+    check chooseTrack(outdoor(raining = true)).get == "rain"
+    check chooseTrack(outdoor(place = placeTown, raining = true)).get ==
+      "rain"
+    check chooseTrack(outdoor(season = Winter, timeOfDay = 2200,
+                              raining = true)).get == "rain"
+
+  test "indoors is silent":
+    for place in [placeFarmHouse, placeSeedShop, placeFarmCave]:
+      check chooseTrack(outdoor(place = place)).get == ""
+
+  test "after 2am the current track is kept":
+    check chooseTrack(outdoor(timeOfDay = 2500)).isNone
+    check chooseTrack(outdoor(timeOfDay = 2600)).isNone
+
+  test "a track change fades out then in over 100 updates each way":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    check director.track == "springtown"
+    check director.level == 100
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for step in 1 .. 50:
+      let changed = updateMusicDirector(director, night)
+      check changed.track == "springtown"
+      check director.level == 100 - step
+    for _ in 1 .. 49:
+      discard updateMusicDirector(director, night)
+    check director.track == "springtown"
+    check director.level == 1
+    discard updateMusicDirector(director, night)
+    check director.track == "spring_night_ambient"
+    check director.level == 0
+    check director.phase == musicFadingIn
+    for _ in 1 .. 100:
+      discard updateMusicDirector(director, night)
+    check director.level == 100
+    check director.phase == musicIdle
+    check director.frame.volume == 1.0
+
+  test "fading to silence stops at zero and stays there":
+    var director = initMusicDirector(outdoor())
+    let indoors = outdoor(place = placeFarmHouse)
+    for _ in 1 .. 100:
+      discard updateMusicDirector(director, indoors)
+    check director.track == ""
+    check director.level == 0
+    check director.phase == musicIdle
+    for _ in 1 .. 20:
+      discard updateMusicDirector(director, indoors)
+    check director.level == 0
+
+  test "a newer request during the fade-out wins":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for _ in 1 .. 30:
+      discard updateMusicDirector(director, night)
+    check director.target == "spring_night_ambient"
+    let rain = outdoor(place = placeTown, raining = true)
+    for _ in 1 .. 70:
+      discard updateMusicDirector(director, rain)
+    check director.track == "rain"
+    check director.level == 0
+
+  test "reverting the request fades the current track back in":
+    var director = initMusicDirector(outdoor(place = placeTown))
+    let night = outdoor(place = placeTown, timeOfDay = 2000)
+    for _ in 1 .. 40:
+      discard updateMusicDirector(director, night)
+    check director.level == 60
+    check director.phase == musicFadingOut
+    discard updateMusicDirector(director, outdoor(place = placeTown))
+    check director.phase == musicFadingIn
+    for _ in 1 .. 40:
+      discard updateMusicDirector(director, outdoor(place = placeTown))
+    check director.level == 100
+    check director.track == "springtown"
 
 suite "deterministic RNG":
   test "seeded .NET Random sequence matches the runtime":
@@ -5449,6 +5559,192 @@ suite "dialogue pages, wrapping and friendship":
     let nearCap = FriendshipState(points: MaxFriendshipPoints - 5,
                                   talkedToToday: false)
     check conversationFriendship(nearCap).points == MaxFriendshipPoints
+
+suite "gifting":
+  test "taste lookup by item id and category, then neutral":
+    let tastes = fixtureTastesFor("Abigail")
+    check tasteFor(tastes, "66", 0) == gtLove        # loved item id
+    check tasteFor(tastes, "276", 0) == gtLove
+    check tasteFor(tastes, "24", 0) == gtLike
+    check tasteFor(tastes, "999", -5) == gtLike      # liked category
+    check tasteFor(tastes, "80", 0) == gtDislike
+    check tasteFor(tastes, "283", 0) == gtHate
+    check tasteFor(tastes, "400", 0) == gtNeutral
+    # Unknown NPC: no lists, everything neutral.
+    check tasteFor(fixtureTastesFor("Nobody"), "66", 0) == gtNeutral
+
+  test "Stardrop Tea short-circuits every taste list":
+    let tastes = fixtureTastesFor("Abigail")
+    check tasteFor(tastes, "66", 0, stardropTea = true) == gtStardropTea
+    check giftPoints(gtStardropTea) == 250
+    # NPC.cs:4948-4955: min(750, 250 * multiplier), so birthday caps at 750.
+    check giftPoints(gtStardropTea, birthday = true) == 750
+
+  test "point table and quality multipliers match NPC.cs:4948-4974":
+    check giftPoints(gtLove) == 80
+    check giftPoints(gtLike) == 45
+    check giftPoints(gtNeutral) == 20
+    check giftPoints(gtDislike) == -20
+    check giftPoints(gtHate) == -40
+    # Quality only multiplies love/like (x1.1, x1.25, x1.5).
+    check giftPoints(gtLove, quality = 1) == 88
+    check giftPoints(gtLove, quality = 2) == 100
+    check giftPoints(gtLove, quality = 4) == 120
+    check giftPoints(gtLike, quality = 4) == 67
+    check giftPoints(gtNeutral, quality = 4) == 20
+    check giftPoints(gtHate, quality = 4) == -40
+
+  test "birthday is x8 and the spouse halves it":
+    check giftPoints(gtLove, birthday = true) == 640
+    check giftPoints(gtLove, quality = 1, birthday = true) == 704
+    check giftPoints(gtNeutral, birthday = true) == 160
+    check giftPoints(gtHate, birthday = true) == -320
+    check giftPoints(gtLove, birthday = true, spouse = true) == 320
+    check giftPoints(gtNeutral, spouse = true) == 10
+
+  test "one gift a day and two a week, with the vanilla exceptions":
+    check canReceiveGift(FriendshipState()) == grNone
+    check canReceiveGift(FriendshipState(giftsToday: 1)) == grDailyLimit
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2)) == grWeeklyLimit
+    # Birthday relaxes the weekly cap, Stardrop Tea both (NPC.cs:2383-2397).
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2),
+                         birthday = true) == grNone
+    check canReceiveGift(FriendshipState(giftsToday: 1, giftsThisWeek: 2),
+                         birthday = true) == grDailyLimit
+    check canReceiveGift(FriendshipState(giftsToday: 1, giftsThisWeek: 2),
+                         stardropTea = true) == grNone
+    check canReceiveGift(FriendshipState(giftsThisWeek: 2),
+                         spouseOrChild = true) == grNone
+
+  test "receiveGift applies points, counters and the max clamp":
+    var friendship = FriendshipState(points: 100)
+    let tastes = fixtureTastesFor("Abigail")
+    let outcome = receiveGift(friendship, tastes, "66")
+    check outcome.accepted
+    check outcome.taste == gtLove
+    check outcome.points == 80
+    check outcome.newPoints == 180
+    check friendship.points == 180
+    check friendship.giftsToday == 1
+    check friendship.giftsThisWeek == 1
+    # A second gift the same day is refused and changes nothing.
+    let refused = receiveGift(friendship, tastes, "276")
+    check not refused.accepted
+    check refused.refusal == grDailyLimit
+    check friendship.points == 180
+    check friendship.giftsToday == 1
+
+  test "receiveGift clamps at the ceiling and the floor":
+    var nearCap = FriendshipState(points: MaxFriendshipPoints - 5)
+    let capped = receiveGift(nearCap, fixtureTastesFor("Abigail"), "66")
+    check capped.newPoints == MaxFriendshipPoints
+    check nearCap.points == MaxFriendshipPoints
+    var low = FriendshipState(points: 10)
+    let floored = receiveGift(low, fixtureTastesFor("Abigail"), "283")
+    check floored.points == -40
+    check floored.newPoints == 0
+    check low.points == 0
+
+  test "Stardrop Tea does not consume the gift limits":
+    var friendship = FriendshipState(giftsToday: 1, giftsThisWeek: 2)
+    let outcome = receiveGift(friendship, GiftTastes(), "773",
+                              stardropTea = true)
+    check outcome.accepted
+    check friendship.giftsToday == 1
+    check friendship.giftsThisWeek == 2
+
+  test "giveGift consumes one unit and clears the slot at zero":
+    var inventory = initInventory(36)
+    inventory.slots[0] = some(initItemStack("Object", "66", stack = 2))
+    var friendship = FriendshipState()
+    let tastes = fixtureTastesFor("Abigail")
+    let first = giveGift(friendship, inventory, 0, tastes)
+    check first.accepted and first.consumed
+    check inventory.slots[0].get.stack == 1
+    # Same day: refused, so the inventory is untouched.
+    let second = giveGift(friendship, inventory, 0, tastes)
+    check not second.accepted and not second.consumed
+    check inventory.slots[0].get.stack == 1
+    # Next day: the last unit is consumed and the slot is cleared.
+    friendship.giftsToday = 0
+    let third = giveGift(friendship, inventory, 0, tastes)
+    check third.accepted and third.consumed
+    check inventory.slots[0].isNone
+
+  test "giveGift uses the item quality unless told otherwise":
+    var inventory = initInventory(36)
+    inventory.slots[0] = some(initItemStack("Object", "66", stack = 1,
+                                           quality = 4))
+    var friendship = FriendshipState()
+    let outcome = giveGift(friendship, inventory, 0,
+                           fixtureTastesFor("Abigail"))
+    check outcome.points == 120
+    var other = FriendshipState()
+    var inventory2 = initInventory(36)
+    inventory2.slots[0] = some(initItemStack("Object", "66", stack = 1,
+                                            quality = 4))
+    let forced = giveGift(other, inventory2, 0, fixtureTastesFor("Abigail"),
+                          quality = 0)
+    check forced.points == 80
+
+suite "gift integration":
+  test "the selected item is gifted, consumed and written to the friendship":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 2))
+    world.state.farmer.currentToolIndex = 0
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check r.attempted
+    check r.outcome.accepted
+    check r.outcome.taste == gtLove
+    check r.outcome.points == 80
+    check r.reaction.len > 0
+    check world.state.friendships["Abigail"].points == 80
+    check world.state.friendships["Abigail"].giftsToday == 1
+    check world.state.friendships["Abigail"].giftsThisWeek == 1
+    check world.state.farmer.inventory.slots[0].get.stack == 1
+
+  test "a second gift the same day is refused and the item stays":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 1))
+    world.state.farmer.currentToolIndex = 0
+    world.state.friendships["Abigail"] = FriendshipState(giftsToday: 1)
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check r.attempted
+    check not r.outcome.accepted
+    check r.outcome.refusal == grDailyLimit
+    check r.reaction.contains("already got a gift")
+    check world.state.farmer.inventory.slots[0].get.stack == 1
+    check world.state.friendships["Abigail"].points == 0
+
+  test "an empty selected slot attempts nothing":
+    let world = FarmWorld(state: initGameSave())
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.currentToolIndex = 0
+    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    check not r.attempted
+    check world.state.friendships.len == 0
+
+  test "the gift reaches the save writer":
+    const giftSaveFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><friendshipData><item><key><string>Abigail</string></key><value><Friendship><Points>0</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><Status>Friendly</Status></Friendship></value></item></friendshipData></player><locations /></SaveGame>"""
+    var save = loadSaveXml(giftSaveFixture)
+    let world = FarmWorld(state: initGameSave())
+    # GameSave is a value: hand it to the world, gift, hand it back.
+    world.state = save.state
+    world.state.farmer.inventory = initInventory(36)
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 1))
+    world.state.farmer.currentToolIndex = 0
+    discard giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    save.state = world.state
+    let xml = save.toXml()
+    check xml.contains("<Points>80</Points>")
+    check xml.contains("<GiftsToday>1</GiftsToday>")
+    check xml.contains("<GiftsThisWeek>1</GiftsThisWeek>")
 
 suite "shop menu cancellation":
   test "Circle and the debug close both request a shop exit":
