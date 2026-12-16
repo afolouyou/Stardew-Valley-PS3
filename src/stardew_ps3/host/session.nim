@@ -1849,3 +1849,87 @@ proc initSession*(s: Session): bool =
     s.error = "defect: " & error.msg
     s.errorStage = 4
     false
+
+# --- the tick routing ---------------------------------------------------------
+
+proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
+                   nextSlot, saveIt, advanceDay, warp, openCraft, menu,
+                   craftTab, secondary, audioModifier: cint) =
+  if s.world.isNil:
+    return
+  if s.introActive:
+    # The splash runs on the fixed step; Cross or Start ends it early
+    # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
+    # addition). L2+Cross pokes the logo instead (the vanilla easter egg).
+    # The press is consumed here and never reaches the world.
+    if use != 0:
+      if audioModifier != 0:
+        # Easter egg (TitleMenu.cs:912-945): L2+Cross pokes the logo instead of
+        # skipping. The roll picks Duck, fishSlap or the 2% special.
+        if not s.introRngReady:
+          s.introRngReady = true
+          s.introRng = initCompatRandom(int32(s.intro.elapsedMs * 7919 + 0x5D5A1))
+        case s.intro.introPoke(s.introRng.nextDouble())
+        of ipDuck:
+          s.playSfx(sfxDuck)
+        of ipFishSlap:
+          s.playSfx(sfxFishSlap)
+        of ipSpecial:
+          s.playSfx(sfxMossCut)
+        of ipNone:
+          discard
+      else:
+        introSkip(s.intro)
+    elif menu != 0:
+      introSkip(s.intro)
+    introStep(s.intro, int(FixedStepSeconds * 1000.0))
+    # The logo ticks at 1.0/2.5/3.0 s; a skipped splash plays none of them.
+    if s.intro.skipped:
+      s.introClickIdx = 3
+    while s.introClickIdx < 3 and
+        s.intro.elapsedMs >= [1000, 2500, 3000][s.introClickIdx]:
+      s.playSfx(sfxMouseClick)
+      inc s.introClickIdx
+    if introDone(s.intro):
+      s.introActive = false
+      platformLog("intro finished")
+      if s.introBound:
+        # Release the CPU-side atlas; the RSX slot stays allocated but is not
+        # referenced by anything after this point.
+        gView.bank[IntroSlot] = default(Texture)
+        s.introBound = false
+      # The title is the next screen; load its sheets now that the splash is
+      # done and hand it the pad.
+      if s.bindTitleAtlases():
+        s.titleBound = true
+        platformLog("title atlases bound")
+      s.title.openTitle()
+      s.titleActive = true
+      s.titleMusicSwapped = false
+      s.titleShownButtons = 0
+      s.titleAmbient()
+      platformLog("title screen")
+    return
+  inc s.tickCount
+  if s.tickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
+    platformLog(("tick " & $s.tickCount).cstring)
+  if not s.loggedFirstWorldTick:
+    s.loggedFirstWorldTick = true
+    platformLog("first world tick")
+  if audioModifier != 0:
+    s.volumeHudTicks = 180
+    return
+  if gFadeDirection != 0:
+    advanceFade(s.world)
+    return
+  if warp != 0:
+    switchLocation(s.world)
+    advanceClockAndTickNpcs()
+    return
+  s.world.fishingLocation = s.fishingLocationName()
+  s.world.timeOfDay = gClock.timeOfDay
+  s.tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
+       prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
+       openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
+  advanceClockAndTickNpcs()
+  s.driveMusic()

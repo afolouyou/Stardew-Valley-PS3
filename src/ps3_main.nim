@@ -117,84 +117,10 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
               saveIt, advanceDay, warp, openCraft, menu, craftTab, secondary,
               audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
-  if gSession.world.isNil:
-    return
-  if gSession.introActive:
-    # The splash runs on the fixed step; Cross or Start ends it early
-    # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
-    # addition). L2+Cross pokes the logo instead (the vanilla easter egg).
-    # The press is consumed here and never reaches the world.
-    if use != 0:
-      if audioModifier != 0:
-        # Easter egg (TitleMenu.cs:912-945): L2+Cross pokes the logo instead of
-        # skipping. The roll picks Duck, fishSlap or the 2% special.
-        if not gSession.introRngReady:
-          gSession.introRngReady = true
-          gSession.introRng = initCompatRandom(int32(gSession.intro.elapsedMs * 7919 + 0x5D5A1))
-        case gSession.intro.introPoke(gSession.introRng.nextDouble())
-        of ipDuck:
-          gSession.playSfx(sfxDuck)
-        of ipFishSlap:
-          gSession.playSfx(sfxFishSlap)
-        of ipSpecial:
-          gSession.playSfx(sfxMossCut)
-        of ipNone:
-          discard
-      else:
-        introSkip(gSession.intro)
-    elif menu != 0:
-      introSkip(gSession.intro)
-    introStep(gSession.intro, int(FixedStepSeconds * 1000.0))
-    # The logo ticks at 1.0/2.5/3.0 s; a skipped splash plays none of them.
-    if gSession.intro.skipped:
-      gSession.introClickIdx = 3
-    while gSession.introClickIdx < 3 and
-        gSession.intro.elapsedMs >= [1000, 2500, 3000][gSession.introClickIdx]:
-      gSession.playSfx(sfxMouseClick)
-      inc gSession.introClickIdx
-    if introDone(gSession.intro):
-      gSession.introActive = false
-      platformLog("intro finished")
-      if gSession.introBound:
-        # Release the CPU-side atlas; the RSX slot stays allocated but is not
-        # referenced by anything after this point.
-        gView.bank[IntroSlot] = default(Texture)
-        gSession.introBound = false
-      # The title is the next screen; load its sheets now that the splash is
-      # done and hand it the pad.
-      if gSession.bindTitleAtlases():
-        gSession.titleBound = true
-        platformLog("title atlases bound")
-      gSession.title.openTitle()
-      gSession.titleActive = true
-      gSession.titleMusicSwapped = false
-      gSession.titleShownButtons = 0
-      gSession.titleAmbient()
-      platformLog("title screen")
-    return
-  inc gSession.tickCount
-  if gSession.tickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
-    platformLog(("tick " & $gSession.tickCount).cstring)
-  if not gSession.loggedFirstWorldTick:
-    gSession.loggedFirstWorldTick = true
-    platformLog("first world tick")
-  if audioModifier != 0:
-    gSession.volumeHudTicks = 180
-    return
-  if gFadeDirection != 0:
-    advanceFade(gSession.world)
-    return
-  if warp != 0:
-    switchLocation(gSession.world)
-    advanceClockAndTickNpcs()
-    return
-  gSession.world.fishingLocation = gSession.fishingLocationName()
-  gSession.world.timeOfDay = gClock.timeOfDay
-  gSession.tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
-       prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
-       openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
-  advanceClockAndTickNpcs()
-  gSession.driveMusic()
+  ## ABI adapter: the tick routing lives in the shared session.
+  gSession.tickSession(up, down, left, right, use, useHeld, prevSlot, nextSlot,
+                       saveIt, advanceDay, warp, openCraft, menu, craftTab,
+                       secondary, audioModifier)
 
 proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
