@@ -33,6 +33,7 @@ type
     locationForest
     locationBackwoods
     locationMine
+    locationMountain
 
   LocationDef* = object
     id*: LocationKind
@@ -88,7 +89,15 @@ const
     # sheets. The default spawn is the tile Mountain warps to (Mine 18 13).
     LocationDef(id: locationMine, name: "Mine", mapFile: "Mine.json",
                 interior: true, seasonalSheets: false,
-                spawnX: 18 * 64, spawnY: 13 * 64, debugStart: true)
+                spawnX: 18 * 64, spawnY: 13 * 64, debugStart: true),
+    # Mountain is the outdoor hub north of Town: Town, Mine and Backwoods
+    # warps land here. Its sheets are the spring outdoor/paths/shadows/
+    # waterfalls set already staged, so it is seasonal like Forest. The
+    # default spawn is the Town entrance tile (Town.json warps to 15,40).
+    LocationDef(id: locationMountain, name: "Mountain",
+                mapFile: "Mountain.json", interior: false,
+                seasonalSheets: true, spawnX: 15 * 64, spawnY: 40 * 64,
+                debugStart: true)
   ]
 
 static:

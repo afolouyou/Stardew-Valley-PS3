@@ -7747,9 +7747,9 @@ suite "Forest warp round trip":
       check backToTown.isSome
       check backToTown.get.targetName == "Town"
       check backToTown.get.targetX == 0 and backToTown.get.targetY == 90
-      # A Mountain warp on another map would be ignored loudly; Forest itself
-      # only points at Woods, so check the log path is reachable from data.
-      check locations.locationFromName("Mountain").isNone
+      # Mountain is a registered location now; Forest itself only points at
+      # Woods, so the unsupported-target log path stays reachable from data.
+      check locations.locationFromName("Mountain") == some(locationMountain)
 
 suite "Backwoods warp round trip":
   ## Asset-backed. Backwoods is the Farm <-> BusStop corridor; the Mountain
@@ -7808,6 +7808,51 @@ suite "Backwoods warp round trip":
       check locations.gLocation == locationFarm
       check (int(world.state.farmer.positionX) div 64,
              int(world.state.farmer.positionY) div 64) == (40, 0)
+
+suite "Mountain warp round trip":
+  ## Asset-backed. Mountain (135x41, 5 spring sheets) is the outdoor hub
+  ## north of Town. Two neighbours are exercised in both directions and the
+  ## arrival TILE is checked, not just the location.
+  test "Town and Backwoods land on the recorded tiles":
+    let assets = "build/ps3/run/assets"
+    if fileExists(assets & "/maps/Mountain.json"):
+      locations.AssetRoot = assets
+      for (kind, file) in [(locationFarm, "Farm.json"),
+                           (locationTown, "Town.json"),
+                           (locationBackwoods, "Backwoods.json"),
+                           (locationMountain, "Mountain.json")]:
+        locations.gMaps[kind] = loadMap(assets & "/maps/" & file)
+        locations.gWarps[kind] = warps.parseWarps(locations.gMaps[kind])
+      let world = newFarmWorld(locations.gMaps[locationFarm],
+                               initGameSave(), testContent(), 7)
+
+      proc warpTo(kind: LocationKind, target: string): warps.MapWarp =
+        for warp in locations.gWarps[kind]:
+          if warp.targetName == target:
+            return warp
+        doAssert false, "no warp from " & $kind & " to " & target
+
+      template travel(src, dst: LocationKind, targetName: string,
+                      wantX, wantY: int) =
+        let warp = warpTo(src, targetName)
+        check warp.targetX == wantX and warp.targetY == wantY
+        locations.beginWarp(dst, warp.targetX, warp.targetY)
+        for _ in 0 ..< 40:
+          locations.advanceFade(world)
+        check locations.gLocation == dst
+        check (int(world.state.farmer.positionX) div 64,
+               int(world.state.farmer.positionY) div 64) == (wantX, wantY)
+
+      # Town north edge <-> Mountain south entrance.
+      travel(locationTown, locationMountain, "Mountain", 15, 40)
+      travel(locationMountain, locationTown, "Town", 81, 0)
+      # Backwoods west edge <-> Mountain west edge.
+      travel(locationBackwoods, locationMountain, "Mountain", 0, 13)
+      travel(locationMountain, locationBackwoods, "Backwoods", 49, 14)
+
+      # Tent and Railroad have no port location: their warps stay ignored.
+      check locations.locationFromName("Tent").isNone
+      check locations.locationFromName("Railroad").isNone
 
 import stardew_ps3/host/dialogue
 
