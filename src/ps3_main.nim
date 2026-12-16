@@ -218,6 +218,9 @@ proc musicPlace(location: LocationKind): MusicPlace =
   of locationBackwoods: placeBackwoods
   of locationSeedShop: placeSeedShop
   of locationFarmCave: placeFarmCave
+  # The mine lobby has no track yet; a non-outdoor place is silent, like the
+  # farm cave, until the mine music is extracted and mapped.
+  of locationMine: placeMine
 
 proc musicInput(): MusicInput =
   MusicInput(place: musicPlace(gLocation), season: gWorld.state.date.season,

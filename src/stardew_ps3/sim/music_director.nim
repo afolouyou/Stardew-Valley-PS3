@@ -32,7 +32,7 @@ type
     ## The locations the port loads today (host/locations.nim), kept as a
     ## sim-local enum so the director never imports the host layer.
     placeFarm, placeFarmHouse, placeTown, placeBusStop, placeForest,
-    placeBackwoods, placeSeedShop, placeFarmCave
+    placeBackwoods, placeSeedShop, placeFarmCave, placeMine
 
   MusicInput* = object
     ## One frame's worth of world state the director reacts to.
