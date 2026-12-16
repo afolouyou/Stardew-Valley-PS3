@@ -1,27 +1,27 @@
 ## Gift giving for the friendship MVP: taste, points, limits and item use.
 ##
-## Pure presentation-free sim: no renderer, no save layer, no NPC front-end.
-## The caller owns the dialogue reaction and the persistence.
+## Pure presentation-free sim: no renderer, no save layer, no NPC front-end,
+## no file IO. The caller owns the dialogue reaction and the persistence; the
+## taste table comes from content/data (Data/NPCGiftTastes dump).
 ##
 ## Vanilla references:
 ##   NPC.cs:2383-2397     1 gift per day, 2 per week, except spouse/child,
 ##                        birthday (weekly) and Stardrop Tea (both)
 ##   NPC.cs:4899-4975     receiveGift: quality multiplier, x8 birthday,
 ##                        /2 spouse, points per taste, limit counters
-##   NPC.cs:1390-1417     getGiftTasteForThisItem: Stardrop Tea, universal
-##                        lists by category, then per-NPC item/category
+##   NPC.cs:1393-1510     getGiftTasteForThisItem: Stardrop Tea, the NPC's
+##                        own lists, Universal_* by category/tag, then the
+##                        edibility/price fallbacks
 ##   Farmer.cs:5581-5595  changeFriendship clamps to [0, (hearts+1)*250-1]
 ##   DataLoader.cs:395-405  Data/NPCGiftTastes is a Dictionary<npc, string>
-##
-## The taste table here is FIXED: assetdump does not emit
-## Data/NPCGiftTastes yet (task #1 of the friendship plan). When it does,
-## replace `fixtureTastes` with the loaded table; the lookup and the point
-## rules do not change.
 
 import std/options
 
+import ./gift_data
 import ./model
 import ./items
+
+export gift_data
 
 type
   GiftTaste* = enum
@@ -33,12 +33,6 @@ type
     gtHate = 6
     gtStardropTea = 7
     gtNeutral = 8
-
-  GiftTastes* = object
-    ## One NPC's taste lists. Tokens are item ids ("66") or category numbers
-    ## ("-5"), exactly like the slash-separated groups of Data/NPCGiftTastes
-    ## (order love/like/dislike/hate/neutral, DataLoader.cs:399-405).
-    loves*, likes*, dislikes*, hates*: seq[string]
 
   GiftRefusal* = enum
     ## Why a gift was not taken. grNone means it was.
@@ -103,31 +97,64 @@ proc giftPoints*(taste: GiftTaste, quality = 0, birthday = false,
   of gtHate:
     GiftHatePoints * multNum div multDen
 
-proc containsToken(list: openArray[string], itemId: string,
-                   category: int): bool =
-  ## A token matches the item id ("66") or the category ("-5"), like
-  ## ArgUtility.SplitBySpace(...).Contains(value) in NPC.cs:1398-1417.
+proc matchesToken(list: openArray[string], itemId: string, category: int,
+                  tags: openArray[string]): bool =
+  ## A token matches the item id ("66"), the numeric category ("-5") or one of
+  ## the item's context tags ("book_item"), like CheckTaste /
+  ## CheckTasteContextTags in NPC.cs:1393-1510.
   let cat = $category
-  itemId in list or cat in list
+  if itemId in list or cat in list:
+    return true
+  for tag in tags:
+    if tag in list:
+      return true
+  false
 
-proc tasteFor*(tastes: GiftTastes, itemId: string, category: int,
-               stardropTea = false): GiftTaste =
-  ## getGiftTasteForThisItem (NPC.cs:1393-1417): Stardrop Tea first, then the
-  ## NPC's own lists (love, like, dislike, hate), then neutral. The port has no
-  ## context-tag universal table yet (out of the MVP), so `tastes` carries only
-  ## the per-NPC lists.
+proc tasteFor*(table: GiftTable, npcName: string, item: ItemStack,
+               stardropTea = false,
+               tags: openArray[string] = []): GiftTaste =
+  ## getGiftTasteForThisItem (NPC.cs:1393-1510), MVP subset:
+  ##   1. Stardrop Tea is always taste 7.
+  ##   2. The NPC's own lists win over the universal ones: vanilla RETURNS
+  ##      from the specific block, so a specific neutral beats a universal
+  ##      love. Order love, hate, like, dislike, neutral (:1512-1538).
+  ##   3. Universal_* lists by category or tag: love, hate, like, dislike,
+  ##      then neutral (:1398-1445).
+  ##   4. Still neutral: a negative-edibility item is hated and anything
+  ##      cheaper than 20g is disliked (:1475-1486).
+  ## Deferred: the Arch override, dwarfish/egg rules and per-item dialogue
+  ## overrides; the port has no context-tag registry, so callers pass `tags`.
   if stardropTea:
     return gtStardropTea
-  if containsToken(tastes.loves, itemId, category):
-    gtLove
-  elif containsToken(tastes.likes, itemId, category):
-    gtLike
-  elif containsToken(tastes.dislikes, itemId, category):
-    gtDislike
-  elif containsToken(tastes.hates, itemId, category):
-    gtHate
-  else:
-    gtNeutral
+  let specific = table.tastesFor(npcName)
+  if matchesToken(specific.loves, item.itemId, item.category, tags):
+    return gtLove
+  if matchesToken(specific.hates, item.itemId, item.category, tags):
+    return gtHate
+  if matchesToken(specific.likes, item.itemId, item.category, tags):
+    return gtLike
+  if matchesToken(specific.dislikes, item.itemId, item.category, tags):
+    return gtDislike
+  if matchesToken(specific.neutral, item.itemId, item.category, tags):
+    return gtNeutral
+  let universal = table.universal
+  var neutralMatched = false
+  if matchesToken(universal.loves, item.itemId, item.category, tags):
+    return gtLove
+  if matchesToken(universal.hates, item.itemId, item.category, tags):
+    return gtHate
+  if matchesToken(universal.likes, item.itemId, item.category, tags):
+    return gtLike
+  if matchesToken(universal.dislikes, item.itemId, item.category, tags):
+    return gtDislike
+  if matchesToken(universal.neutral, item.itemId, item.category, tags):
+    neutralMatched = true
+  if not neutralMatched:
+    if item.edibility != -300 and item.edibility < 0:
+      return gtHate
+    if item.price < 20:
+      return gtDislike
+  gtNeutral
 
 proc canReceiveGift*(friendship: FriendshipState, birthday = false,
                      stardropTea = false,
@@ -142,21 +169,22 @@ proc canReceiveGift*(friendship: FriendshipState, birthday = false,
     return grDailyLimit
   grNone
 
-proc receiveGift*(friendship: var FriendshipState, tastes: GiftTastes,
-                  itemId: string, category = 0, quality = 0,
+proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
+                  npcName: string, item: ItemStack, quality = -1,
                   birthday = false, stardropTea = false,
                   spouse = false): GiftOutcome =
   ## Applies one gift to a friendship entry: taste, limits, points clamped to
-  ## [0, MaxFriendshipPoints] and the daily/weekly counters. The item is not
-  ## touched here (see giveGift); `stardropTea` gifts do not count against the
-  ## limits (NPC.cs:4926-4931 with updateGiftLimitInfo = false).
-  result.taste = tasteFor(tastes, itemId, category, stardropTea)
+  ## [0, FriendshipCap] and the daily/weekly counters. The item is not touched
+  ## here (see giveGift); `stardropTea` gifts do not count against the limits
+  ## (NPC.cs:4926-4931 with updateGiftLimitInfo = false).
+  result.taste = tasteFor(table, npcName, item, stardropTea)
   result.refusal = canReceiveGift(friendship, birthday, stardropTea, spouse)
   if result.refusal != grNone:
     result.newPoints = friendship.points
     return
   result.accepted = true
-  result.points = giftPoints(result.taste, quality, birthday, spouse)
+  let effectiveQuality = if quality >= 0: quality else: item.quality
+  result.points = giftPoints(result.taste, effectiveQuality, birthday, spouse)
   friendship.points =
     max(0, min(friendship.points + result.points, FriendshipCap))
   result.newPoints = friendship.points
@@ -176,8 +204,8 @@ proc consumeOne*(inventory: var Inventory, slot: int): bool =
   true
 
 proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
-               slot: int, tastes: GiftTastes, quality = -1,
-               birthday = false, stardropTea = false,
+               slot: int, table: GiftTable, npcName: string,
+               quality = -1, birthday = false, stardropTea = false,
                spouse = false): GiftOutcome =
   ## The whole action for one inventory slot: a gift that the NPC accepts is
   ## consumed by one unit; a refused one leaves the inventory untouched.
@@ -185,27 +213,7 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
   if slot < 0 or slot >= inventory.slots.len or inventory.slots[slot].isNone:
     return
   let item = inventory.slots[slot].get
-  let effectiveQuality = if quality >= 0: quality else: item.quality
-  result = receiveGift(friendship, tastes, item.itemId, item.category,
-                       effectiveQuality, birthday, stardropTea, spouse)
+  result = receiveGift(friendship, table, npcName, item, quality,
+                       birthday, stardropTea, spouse)
   if result.accepted:
     result.consumed = consumeOne(inventory, slot)
-
-# --- fixed taste table (stand-in for Data/NPCGiftTastes) -------------------
-
-const
-  ## Fixture table until assetdump emits Data/NPCGiftTastes (friendship plan
-  ## task #1). Tokens are item ids or category numbers; the values only pin the
-  ## LOOKUP rules in the host tests, they are not a fidelity claim.
-  FixtureTastes* = [
-    ("Abigail", GiftTastes(loves: @["66", "276"], likes: @["24", "-5"],
-                           dislikes: @["80"], hates: @["283"])),
-    ("Lewis", GiftTastes(loves: @["72"], likes: @["24"],
-                         dislikes: @["168"], hates: @["169"]))]
-
-proc fixtureTastesFor*(npcName: string): GiftTastes =
-  ## The fixture entry for `npcName`, or empty lists (everything neutral).
-  for (name, tastes) in FixtureTastes:
-    if name == npcName:
-      return tastes
-  GiftTastes()

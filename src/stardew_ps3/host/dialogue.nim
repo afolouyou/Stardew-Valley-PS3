@@ -10,7 +10,7 @@
 ## dialogue flag and the clock time). The platform text-width/log/pump
 ## callbacks come from host/services. Sim modules never import this file.
 
-import std/[math, options, tables]
+import std/[math, options, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
 import ../sim/[calendar, dialogue, festival, gifting, interaction, npc_facade, types, world]
 import ../render/dialogue_view
@@ -121,8 +121,13 @@ proc giveGiftToNpc*(index: int): bool =
   let internalName = npcInternalName(dialogueEnv.npcHandle, index)
   if internalName.len == 0:
     return false
-  let result = interaction.giftToNpc(world, internalName,
-                                    fixtureTastesFor(internalName))
+  # Birthday comes from Data/Characters (birthdaySeason/birthdayDay) compared
+  # with the world date; the season strings are lowercase in the data.
+  let birthday = npcBirthday(dialogueEnv.npcHandle, index)
+  let isBirthday = birthday.day > 0 and
+    birthday.season == seasonName(world.state.date.season).toLowerAscii and
+    birthday.day == world.state.date.day
+  let result = interaction.giftToNpc(world, internalName, birthday = isBirthday)
   if not result.attempted or result.reaction.len == 0:
     return false
   emitSfx(sfxSelect)

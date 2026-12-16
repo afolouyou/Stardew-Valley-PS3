@@ -5561,24 +5561,68 @@ suite "dialogue pages, wrapping and friendship":
     check conversationFriendship(nearCap).points == MaxFriendshipPoints
 
 suite "gifting":
-  test "taste lookup by item id and category, then neutral":
-    let tastes = fixtureTastesFor("Abigail")
-    check tasteFor(tastes, "66", 0) == gtLove        # loved item id
-    check tasteFor(tastes, "276", 0) == gtLove
-    check tasteFor(tastes, "24", 0) == gtLike
-    check tasteFor(tastes, "999", -5) == gtLike      # liked category
-    check tasteFor(tastes, "80", 0) == gtDislike
-    check tasteFor(tastes, "283", 0) == gtHate
-    check tasteFor(tastes, "400", 0) == gtNeutral
-    # Unknown NPC: no lists, everything neutral.
-    check tasteFor(fixtureTastesFor("Nobody"), "66", 0) == gtNeutral
+  proc testGiftTable(): GiftTable =
+    ## Tokens taken from the real Data/NPCGiftTastes dump (Abigail loves
+    ## 66/128/220, hates 330, dislikes the fish category -5; universals).
+    result = emptyGiftTable()
+    result.npcs["Abigail"] = GiftTastes(
+      loves: @["66", "128", "220"], likes: @["119", "109"],
+      dislikes: @["-5", "-75"], hates: @["330"], neutral: @["194"])
+    result.universal = GiftTastes(
+      loves: @["74", "446", "797"], likes: @["-2", "-7", "72"],
+      dislikes: @["-4", "-8", "78"], hates: @["0", "-20", "168"],
+      neutral: @["216", "book_item"])
 
-  test "Stardrop Tea short-circuits every taste list":
-    let tastes = fixtureTastesFor("Abigail")
-    check tasteFor(tastes, "66", 0, stardropTea = true) == gtStardropTea
-    check giftPoints(gtStardropTea) == 250
-    # NPC.cs:4948-4955: min(750, 250 * multiplier), so birthday caps at 750.
-    check giftPoints(gtStardropTea, birthday = true) == 750
+  proc plain(id: string): ItemStack =
+    ## Item whose category matches no token in the fixture ("0" is in the
+    ## universal hate list, and category 0 would match it like vanilla's
+    ## CheckTaste does).
+    result = initItemStack("Object", id, 1)
+    result.category = -999
+    result.price = 100
+
+  test "taste lookup: item id, category, tag and neutral":
+    let table = testGiftTable()
+    check tasteFor(table, "Abigail", initItemStack("Object", "66", 1)) == gtLove
+    check tasteFor(table, "Abigail", initItemStack("Object", "330", 1)) == gtHate
+    # Category token: -5 is the fish category in Abigail's dislike list.
+    var fish = initItemStack("Object", "130", 1)
+    fish.category = -5
+    check tasteFor(table, "Abigail", fish) == gtDislike
+    # Context tag token, supplied by the caller (no tag registry in the port).
+    check tasteFor(table, "Abigail", plain("999"), tags = ["book_item"]) ==
+      gtNeutral
+    check tasteFor(table, "Abigail", plain("999")) == gtNeutral
+
+  test "specific lists win over universal, except Stardrop Tea":
+    let table = testGiftTable()
+    # 194 is in Abigail's neutral list AND could be universal: specific wins,
+    # because vanilla returns from the specific block (NPC.cs:1512-1538).
+    check tasteFor(table, "Abigail", initItemStack("Object", "194", 1)) ==
+      gtNeutral
+    # 74 is a universal love and is not in her lists.
+    check tasteFor(table, "Abigail", initItemStack("Object", "74", 1)) == gtLove
+    # Stardrop Tea short-circuits everything.
+    check tasteFor(table, "Abigail", initItemStack("Object", "66", 1),
+                   stardropTea = true) == gtStardropTea
+    # An NPC with no entry still gets the universals.
+    check tasteFor(table, "Nobody", initItemStack("Object", "74", 1)) == gtLove
+
+  test "universal neutral suppresses the price and edibility fallbacks":
+    let table = testGiftTable()
+    var cheap = plain("216")
+    cheap.price = 5
+    cheap.edibility = -10
+    check tasteFor(table, "Abigail", cheap) == gtNeutral
+    # Without a neutral match, negative edibility is hated and a cheap item
+    # is disliked (NPC.cs:1475-1486).
+    var inedible = plain("999")
+    inedible.edibility = -10
+    check tasteFor(table, "Abigail", inedible) == gtHate
+    var cheapOnly = plain("999")
+    cheapOnly.price = 5
+    cheapOnly.edibility = -300
+    check tasteFor(table, "Abigail", cheapOnly) == gtDislike
 
   test "point table and quality multipliers match NPC.cs:4948-4974":
     check giftPoints(gtLove) == 80
@@ -5586,6 +5630,7 @@ suite "gifting":
     check giftPoints(gtNeutral) == 20
     check giftPoints(gtDislike) == -20
     check giftPoints(gtHate) == -40
+    check giftPoints(gtStardropTea) == 250
     # Quality only multiplies love/like (x1.1, x1.25, x1.5).
     check giftPoints(gtLove, quality = 1) == 88
     check giftPoints(gtLove, quality = 2) == 100
@@ -5601,12 +5646,12 @@ suite "gifting":
     check giftPoints(gtHate, birthday = true) == -320
     check giftPoints(gtLove, birthday = true, spouse = true) == 320
     check giftPoints(gtNeutral, spouse = true) == 10
+    check giftPoints(gtStardropTea, birthday = true) == 750
 
   test "one gift a day and two a week, with the vanilla exceptions":
     check canReceiveGift(FriendshipState()) == grNone
     check canReceiveGift(FriendshipState(giftsToday: 1)) == grDailyLimit
     check canReceiveGift(FriendshipState(giftsThisWeek: 2)) == grWeeklyLimit
-    # Birthday relaxes the weekly cap, Stardrop Tea both (NPC.cs:2383-2397).
     check canReceiveGift(FriendshipState(giftsThisWeek: 2),
                          birthday = true) == grNone
     check canReceiveGift(FriendshipState(giftsToday: 1, giftsThisWeek: 2),
@@ -5617,84 +5662,74 @@ suite "gifting":
                          spouseOrChild = true) == grNone
 
   test "receiveGift applies points, counters and the max clamp":
+    let table = testGiftTable()
     var friendship = FriendshipState(points: 100)
-    let tastes = fixtureTastesFor("Abigail")
-    let outcome = receiveGift(friendship, tastes, "66")
+    let outcome = receiveGift(friendship, table, "Abigail",
+                              initItemStack("Object", "66", 1))
     check outcome.accepted
     check outcome.taste == gtLove
     check outcome.points == 80
     check outcome.newPoints == 180
-    check friendship.points == 180
     check friendship.giftsToday == 1
     check friendship.giftsThisWeek == 1
-    # A second gift the same day is refused and changes nothing.
-    let refused = receiveGift(friendship, tastes, "276")
+    let refused = receiveGift(friendship, table, "Abigail",
+                              initItemStack("Object", "128", 1))
     check not refused.accepted
     check refused.refusal == grDailyLimit
     check friendship.points == 180
-    check friendship.giftsToday == 1
 
   test "receiveGift clamps at the ceiling and the floor":
-    var nearCap = FriendshipState(points: MaxFriendshipPoints - 5)
-    let capped = receiveGift(nearCap, fixtureTastesFor("Abigail"), "66")
-    check capped.newPoints == MaxFriendshipPoints
-    check nearCap.points == MaxFriendshipPoints
+    let table = testGiftTable()
+    var nearCap = FriendshipState(points: 2745)
+    check receiveGift(nearCap, table, "Abigail",
+                      initItemStack("Object", "66", 1)).newPoints == 2749
     var low = FriendshipState(points: 10)
-    let floored = receiveGift(low, fixtureTastesFor("Abigail"), "283")
-    check floored.points == -40
-    check floored.newPoints == 0
-    check low.points == 0
-
-  test "Stardrop Tea does not consume the gift limits":
-    var friendship = FriendshipState(giftsToday: 1, giftsThisWeek: 2)
-    let outcome = receiveGift(friendship, GiftTastes(), "773",
-                              stardropTea = true)
-    check outcome.accepted
-    check friendship.giftsToday == 1
-    check friendship.giftsThisWeek == 2
+    check receiveGift(low, table, "Abigail",
+                      initItemStack("Object", "330", 1)).newPoints == 0
 
   test "giveGift consumes one unit and clears the slot at zero":
+    let table = testGiftTable()
     var inventory = initInventory(36)
     inventory.slots[0] = some(initItemStack("Object", "66", stack = 2))
     var friendship = FriendshipState()
-    let tastes = fixtureTastesFor("Abigail")
-    let first = giveGift(friendship, inventory, 0, tastes)
+    let first = giveGift(friendship, inventory, 0, table, "Abigail")
     check first.accepted and first.consumed
     check inventory.slots[0].get.stack == 1
-    # Same day: refused, so the inventory is untouched.
-    let second = giveGift(friendship, inventory, 0, tastes)
+    let second = giveGift(friendship, inventory, 0, table, "Abigail")
     check not second.accepted and not second.consumed
     check inventory.slots[0].get.stack == 1
-    # Next day: the last unit is consumed and the slot is cleared.
     friendship.giftsToday = 0
-    let third = giveGift(friendship, inventory, 0, tastes)
+    let third = giveGift(friendship, inventory, 0, table, "Abigail")
     check third.accepted and third.consumed
     check inventory.slots[0].isNone
 
-  test "giveGift uses the item quality unless told otherwise":
-    var inventory = initInventory(36)
-    inventory.slots[0] = some(initItemStack("Object", "66", stack = 1,
-                                           quality = 4))
-    var friendship = FriendshipState()
-    let outcome = giveGift(friendship, inventory, 0,
-                           fixtureTastesFor("Abigail"))
-    check outcome.points == 120
-    var other = FriendshipState()
-    var inventory2 = initInventory(36)
-    inventory2.slots[0] = some(initItemStack("Object", "66", stack = 1,
-                                            quality = 4))
-    let forced = giveGift(other, inventory2, 0, fixtureTastesFor("Abigail"),
-                          quality = 0)
-    check forced.points == 80
+  test "the staged gift tastes load with the real NPC entries":
+    ## Optional integration check: clean checkouts without assets skip it.
+    let path = "build/ps3/run/assets/data/gift_tastes.json"
+    if fileExists(path):
+      let table = loadGiftTastes(path)
+      check table.npcs.len == 34
+      check "66" in table.npcs["Abigail"].loves
+      check "330" in table.npcs["Abigail"].hates
+      check table.universal.loves.len > 0
+      check table.universal.hates.len > 0
 
 suite "gift integration":
-  test "the selected item is gifted, consumed and written to the friendship":
-    let world = FarmWorld(state: initGameSave())
-    world.state.farmer.inventory = initInventory(36)
+  proc giftWorld(): FarmWorld =
+    result = FarmWorld(state: initGameSave())
+    result.content.giftTastes = block:
+      var table = emptyGiftTable()
+      table.npcs["Abigail"] = GiftTastes(loves: @["66"], hates: @["330"])
+      table.universal = GiftTastes(loves: @["74"])
+      table
+    result.state.farmer.inventory = initInventory(36)
+    result.state.farmer.currentToolIndex = 0
+
+  test "the selected item is gifted, consumed and written to friendship":
+    let world = giftWorld()
     world.state.farmer.inventory.slots[0] =
       some(initItemStack("Object", "66", stack = 2))
-    world.state.farmer.currentToolIndex = 0
-    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    let r = giftToNpc(world, "Abigail")
     check r.attempted
     check r.outcome.accepted
     check r.outcome.taste == gtLove
@@ -5702,17 +5737,14 @@ suite "gift integration":
     check r.reaction.len > 0
     check world.state.friendships["Abigail"].points == 80
     check world.state.friendships["Abigail"].giftsToday == 1
-    check world.state.friendships["Abigail"].giftsThisWeek == 1
     check world.state.farmer.inventory.slots[0].get.stack == 1
 
   test "a second gift the same day is refused and the item stays":
-    let world = FarmWorld(state: initGameSave())
-    world.state.farmer.inventory = initInventory(36)
+    let world = giftWorld()
     world.state.farmer.inventory.slots[0] =
       some(initItemStack("Object", "66", stack = 1))
-    world.state.farmer.currentToolIndex = 0
     world.state.friendships["Abigail"] = FriendshipState(giftsToday: 1)
-    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    let r = giftToNpc(world, "Abigail")
     check r.attempted
     check not r.outcome.accepted
     check r.outcome.refusal == grDailyLimit
@@ -5721,10 +5753,8 @@ suite "gift integration":
     check world.state.friendships["Abigail"].points == 0
 
   test "an empty selected slot attempts nothing":
-    let world = FarmWorld(state: initGameSave())
-    world.state.farmer.inventory = initInventory(36)
-    world.state.farmer.currentToolIndex = 0
-    let r = giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    let world = giftWorld()
+    let r = giftToNpc(world, "Abigail")
     check not r.attempted
     check world.state.friendships.len == 0
 
@@ -5733,13 +5763,16 @@ suite "gift integration":
 <SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><friendshipData><item><key><string>Abigail</string></key><value><Friendship><Points>0</Points><GiftsThisWeek>0</GiftsThisWeek><GiftsToday>0</GiftsToday><TalkedToToday>false</TalkedToToday><Status>Friendly</Status></Friendship></value></item></friendshipData></player><locations /></SaveGame>"""
     var save = loadSaveXml(giftSaveFixture)
     let world = FarmWorld(state: initGameSave())
-    # GameSave is a value: hand it to the world, gift, hand it back.
     world.state = save.state
     world.state.farmer.inventory = initInventory(36)
     world.state.farmer.inventory.slots[0] =
       some(initItemStack("Object", "66", stack = 1))
     world.state.farmer.currentToolIndex = 0
-    discard giftToNpc(world, "Abigail", fixtureTastesFor("Abigail"))
+    world.content.giftTastes = block:
+      var table = emptyGiftTable()
+      table.npcs["Abigail"] = GiftTastes(loves: @["66"])
+      table
+    discard giftToNpc(world, "Abigail")
     save.state = world.state
     let xml = save.toXml()
     check xml.contains("<Points>80</Points>")

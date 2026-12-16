@@ -131,6 +131,19 @@ proc npcInternalName*(handle: NpcHandle, index: int): string =
   let found = runtime.npcAt(index)
   if found.isNone: "" else: npcdoc.internalNameFor(found.get.data)
 
+proc npcBirthday*(handle: NpcHandle, index: int):
+    tuple[season: string, day: int] =
+  ## Data/Characters birthday ("fall", 13) of the villager at `index`.
+  ## ("", 0) when out of range or not in the data; the gift caller then
+  ## treats the day as an ordinary one.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return ("", 0)
+  let found = runtime.npcAt(index)
+  if found.isNone:
+    return ("", 0)
+  (found.get.data.birthdaySeason, found.get.data.birthdayDay)
+
 proc npcSpritePath*(handle: NpcHandle, index: int): string =
   ## Texture-relative path such as "Characters/Pierre"; renderer maps it to
   ## Characters_<name>.rgba at load time. Empty when out of range.

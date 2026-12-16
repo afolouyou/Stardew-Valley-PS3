@@ -272,7 +272,7 @@ proc giftReaction*(taste: GiftTaste): string =
   of gtStardropTea: "Stardrop tea! I feel warmer already."
   of gtNeutral: "A gift? Thank you."
 
-proc giftToNpc*(world: FarmWorld, npcName: string, tastes: GiftTastes,
+proc giftToNpc*(world: FarmWorld, npcName: string,
                 birthday = false, spouse = false): GiftResult =
   ## Offers the item in the selected slot to `npcName`: applies the gift
   ## through sim/gifting, consumes the item when accepted and returns the
@@ -288,7 +288,8 @@ proc giftToNpc*(world: FarmWorld, npcName: string, tastes: GiftTastes,
   result.itemName = world.state.farmer.inventory.slots[slot].get.name
   var friendship = world.state.friendships.getOrDefault(npcName)
   result.outcome = giveGift(friendship, world.state.farmer.inventory, slot,
-                            tastes, birthday = birthday, spouse = spouse)
+                            world.content.giftTastes, npcName,
+                            birthday = birthday, spouse = spouse)
   if result.outcome.accepted:
     # Written only on acceptance: vanilla creates the entry after the limit
     # check passes (NPC.cs:2391-2394).

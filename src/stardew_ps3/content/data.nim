@@ -4,6 +4,7 @@
 
 import std/[json, options, strutils, tables]
 import ../sim/calendar
+import ../sim/gift_data
 
 type
   CropData* = object
@@ -120,6 +121,9 @@ type
     ## so the menu wants the asset's own order instead of hash-table order.
     craftingRecipeOrder*: seq[string]
     strings*: Table[string, string]
+    giftTastes*: GiftTable
+    ## Data/NPCGiftTastes: per-NPC lists plus Universal_*. Empty when the
+    ## install has no gift_tastes.json (every gift is then neutral).
     ## Translated text from the game's Strings assets, keyed the way
     ## [LocalizedText ...] tokens name them (either flat
     ## `Asset\Path:Key` or nested `Asset\Path -> Key`).
@@ -351,6 +355,45 @@ proc loadShops*(path: string): Table[string, ShopDef] =
   for key, node in root:
     if node.kind == JObject:
       result[key] = parseShop(node)
+
+proc parseGiftTastes(node: JsonNode): GiftTastes =
+  ## One entry: an object of love/like/dislike/hate/neutral -> token list.
+  if node.kind != JObject:
+    return
+  proc tokens(key: string): seq[string] =
+    if node.hasKey(key) and node[key].kind == JArray:
+      for value in node[key]:
+        if value.kind == JString:
+          result.add value.getStr
+  GiftTastes(loves: tokens("love"), likes: tokens("like"),
+             dislikes: tokens("dislike"), hates: tokens("hate"),
+             neutral: tokens("neutral"))
+
+proc mergeUniversal(dst: var GiftTastes, src: GiftTastes) =
+  dst.loves.add src.loves
+  dst.likes.add src.likes
+  dst.dislikes.add src.dislikes
+  dst.hates.add src.hates
+  dst.neutral.add src.neutral
+
+proc loadGiftTastes*(path: string): GiftTable =
+  ## gift_tastes.json is optional at runtime: an install without it simply has
+  ## no taste data, exactly like a missing Data/NPCGiftTastes row. Entries are
+  ## keyed by NPC name; the five Universal_* keys are merged into one set that
+  ## applies to every NPC (NPC.cs:1393-1445).
+  result = emptyGiftTable()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/NPCGiftTastes must be an object: " & path)
+  for key, node in root:
+    if key.startsWith("Universal_"):
+      result.universal.mergeUniversal(parseGiftTastes(node))
+    else:
+      result.npcs[key] = parseGiftTastes(node)
 
 proc loadStrings*(path: string): Table[string, string] =
   ## Optional string table. Each [LocalizedText Asset\Path:Key] token in the
@@ -589,6 +632,7 @@ proc loadContent*(dataDirectory: string): ContentData =
   result.strings = loadStrings(dataDirectory & "/strings.json")
   result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
                                                result.craftingRecipeOrder)
+  result.giftTastes = loadGiftTastes(dataDirectory & "/gift_tastes.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):
