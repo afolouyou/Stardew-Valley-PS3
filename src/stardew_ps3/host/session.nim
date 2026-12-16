@@ -23,15 +23,17 @@ import ./services as host_services
 import ../save_xml
 import ../content/[actions, data, map]
 import ../host/[clock, dialogue, locations]
-import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
+import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
+                  intro_view,
                   menu_draw, menu_view, scene, shipping_view, shop_view,
-                  slots, texture, uv]
+                  slots, texture, title_view, uv]
 import ../sim/[calendar, collision, crafting, festival, items, machines,
                model, movement, music_director, npc_facade, rng, shop,
                weather,
                world]
-import ../ui/[game_menu, intro, shipping_summary, shop_helpers, shop_page,
-              shop_session, sleep_prompt, title, ux_hints, ux_machine]
+import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
+              shop_helpers, shop_page, shop_session, sleep_prompt, title,
+              ux_hints, ux_machine]
 
 const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
@@ -1314,4 +1316,193 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.tryTouchAction()
     discard tryMapWarp(s.world, PlayerInput(up: up, down: down, left: left,
                                           right: right, running: s.autoRun))
+
+# --- the frame -----------------------------------------------------------------
+
+proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
+  if s.world.isNil or commands.isNil or maxCommands <= 1:
+    return 0
+  if not s.loggedFirstFrame:
+    s.loggedFirstFrame = true
+    platformLog("first frame")
+  inc s.frameCount
+  if s.frameCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
+    platformLog(("frame " & $s.frameCount).cstring)
+  if s.introActive:
+    # The splash owns the whole screen until introDone: no world, HUD or modal
+    # is drawn underneath it (TitleMenu is a full screen in vanilla, :1974).
+    var introCount = 0
+    let quads = buildIntroScene(gView.bank, IntroSlot, s.intro,
+                                s.screenWidth, s.screenHeight,
+                                shades = s.introShades,
+                                surprisedMs = s.intro.surprisedMs,
+                                special = s.intro.special,
+                                leavesSlot = CursorsSlot)
+    for quad in quads:
+      if introCount >= int(maxCommands):
+        break
+      emitIntroQuad(commands, introCount, quad)
+      inc introCount
+    return cint(introCount)
+  if s.titleActive:
+    # The title is opaque (painted valley), so the world frame is not built at
+    # all: fewer commands and the still-under-debug world path stays out.
+    let titleView = TitleView(
+      screenWidth: s.screenWidth,
+      screenHeight: s.screenHeight,
+      selected: s.title.cursor,
+      titleButtons: TitleAtlas(slot: TitleSlot,
+        width: gView.bank[TitleSlot].width,
+        height: gView.bank[TitleSlot].height),
+      clouds: TitleAtlas(slot: CloudsSlot,
+        width: gView.bank[CloudsSlot].width,
+        height: gView.bank[CloudsSlot].height),
+      cursors: TitleAtlas(slot: CursorsSlot,
+        width: gView.bank[CursorsSlot].width,
+        height: gView.bank[CursorsSlot].height),
+      viewportY: s.title.entranceViewportY(),
+      logoSwipe: s.title.entranceLogoSwipe(),
+      buttonsDX: s.title.entranceButtonsDX(),
+      ready: s.title.titleReady(),
+      whiteAlpha: s.title.entranceWhiteAlpha(),
+      cloudPhaseMs: s.title.entranceCloudPhaseMs())
+    var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
+    titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
+                                s.status, s.world.notice,
+                                s.screenWidth, s.screenHeight))
+    let titleShade = max(gFade, s.titleFade)
+    if titleShade > 0:
+      titleCount = int(uiBlend(commands,int(titleCount),int(maxCommands),
+                               cint(0), cint(0), cint(s.screenWidth),
+                               cint(s.screenHeight), uint32(titleShade) shl 24))
+    return cint(titleCount)
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var count = 0
+  table[0] = RhiCmd(kind: RhiKindFillRect, x: 0, y: 0,
+                      w: int32(s.screenWidth), h: int32(s.screenHeight),
+                      color: 0xFF101418'u32)
+  count = 1
+
+  # Wave 2 NPC draw. Build the flat list once per frame from the facade's
+  # primitive accessors; scene.nim never sees NpcEntity/Table/Option so the
+  # explicit cint discipline stays intact. Filtered to the current location so
+  # an NPC teleported off-map does not draw on the wrong screen.
+  var npcList: seq[NpcDrawInfo] = @[]
+  if int(s.npcHandle) != -1:
+    let liveCount = npcCount(s.npcHandle)
+    for i in 0 ..< liveCount:
+      if npcLocationName(s.npcHandle, i) == locationName(gLocation):
+        npcList.add NpcDrawInfo(
+          positionX: npcPositionX(s.npcHandle, i),
+          positionY: npcPositionY(s.npcHandle, i),
+          facing: npcFacing(s.npcHandle, i),
+          srcX: npcSrcX(s.npcHandle, i),
+          srcY: npcSrcY(s.npcHandle, i),
+          sheet: npcAtlasSheet(s.npcHandle, i))
+  var machineList: seq[MachineDrawInfo] = @[]
+  if gLocation == locationFarm:
+    # Big craftables are placed only on the Farm in this slice. machineFrame
+    # applies the vanilla base/next-index precedence; the saved showNextIndex is
+    # authoritative (Object.cs:5505-5522), and scene.nim turns the final index
+    # into the 16x32 sheet rect.
+    for machine in s.world.state.machines:
+      let snapshot = machineSnapshotOf(machine)
+      let flags = s.machineRules.machineFlags(machine.kind)
+      let spriteData = MachineSpriteData(
+        spriteIndex: some(machine.spriteIndex),
+        showNextIndexWhileWorking: flags.showNextIndexWhileWorking,
+        showNextIndexWhenReady: flags.showNextIndexWhenReady)
+      # Object.cs:2606-2609 uses ShowNextIndexWhileWorking for a working
+      # machine; the persisted flag is authoritative once ready
+      # (Object.cs:4963). Forwarding some(false) while working would suppress
+      # the Furnace's next frame, so only ready hands the saved flag through.
+      let persisted =
+        if snapshot.machinePhase == machineReady: some(machine.showNextIndex)
+        else: none(bool)
+      let frame = machineFrame(snapshot, machine.spriteIndex, spriteData,
+                               showNextIndex = persisted)
+      machineList.add MachineDrawInfo(
+        tileX: machine.tileX, tileY: machine.tileY,
+        spriteIndex: frame.spriteIndex, offset: frame.offset,
+        flipX: machine.flipped)
+  gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
+                       showFarmFeatures = gLocation == locationFarm,
+                       showBuildings = gLocation == locationFarm,
+                       showFurniture = gLocation == locationFarmHouse,
+                       npcs = npcList, machines = machineList,
+                       farmerWalkFrame = WalkPhaseFrames[s.walkPhase])
+  for quad in gView.quads:
+    if count >= int(maxCommands):
+      break
+    emitSceneQuad(commands, count, quad)
+    inc count
+  # Audio percentages are only sampled while the volume overlay is visible,
+  # matching the old drawHud, which read them inside its volume branch.
+  var masterPercent = 0
+  var musicPercent = 0
+  var sfxPercent = 0
+  if s.volumeHudTicks > 0:
+    masterPercent = int(float64(audioGetMasterVolume()) * 100.0 + 0.5)
+    musicPercent = int(float64(audioGetMusicVolume()) * 100.0 + 0.5)
+    sfxPercent = int(float64(audioGetSfxVolume()) * 100.0 + 0.5)
+  let hudState = HudViewState(
+    screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+    cursorsSlot: CursorsSlot,
+    cursorsTexW: gView.bank[CursorsSlot].width,
+    cursorsTexH: gView.bank[CursorsSlot].height,
+    timeOfDay: gClock.timeOfDay,
+    day: s.world.state.date.day,
+    season: ord(s.world.state.date.season),
+    money: s.world.state.farmer.money,
+    stamina: s.world.state.farmer.stamina,
+    maxStamina: s.world.state.farmer.maxStamina,
+    raining: s.world.state.isRaining,
+    timePassing: shouldTimePass(),
+    machinePrompt: s.machinePrompt,
+    machineNoticeTicks: s.machineUx.noticeTicks,
+    volumeHudTicks: s.volumeHudTicks,
+    volumeMasterPercent: masterPercent,
+    volumeMusicPercent: musicPercent,
+    volumeSfxPercent: sfxPercent)
+  count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
+  if s.world.fishing.phase == fpMinigame:
+    let liveView = FishingViewState(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      cursorsSlot: CursorsSlot,
+      cursorsTexW: gView.bank[CursorsSlot].width,
+      cursorsTexH: gView.bank[CursorsSlot].height,
+      # The world camera keeps the farmer centred (same anchor the HUD uses).
+      playerX: s.screenWidth div 2, playerY: s.screenHeight div 2,
+      facing: s.world.state.farmer.facing,
+      bobberInWater: s.world.fishing.bobberX >= 0,
+      bobberX: s.world.fishing.bobberX * 64,
+      bobberY: s.world.fishing.bobberY * 64,
+      bar: s.world.fishing.bar)
+    count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
+  s.syncMenuChrome(s.shop.open or s.gameMenu.open)
+  if s.shop.open:
+    count = int(s.drawShop(commands, cint(count), maxCommands))
+  if s.craftOpen:
+    count = int(s.drawCraftMenu(commands, cint(count), maxCommands))
+  if gDialogueNpcIndex >= 0:
+    # The dialogue modal sits above the HUD/shop chrome but below the fade so a
+    # day-end or warp transition still washes it out cleanly.
+    count = int(s.drawDialogueBox(commands, cint(count), maxCommands))
+  if gSleepConfirmOpen:
+    count = int(s.drawSleepConfirm(commands, cint(count), maxCommands))
+  if gShippingOpen.open:
+    count = int(s.drawShippingSummary(commands, cint(count), maxCommands))
+  count = int(drawNotice(commands, cint(count), maxCommands,
+                         s.status, s.world.notice, s.screenWidth, s.screenHeight))
+  if s.gameMenu.open:
+    # The GameMenu is the topmost opaque screen; draw it after the notice so a
+    # stale world message cannot bleed through the cream panel.
+    count = int(s.drawGameMenu(commands, cint(count), maxCommands))
+  if gFade > 0:
+    # Same explicit-cint discipline as drawHud/drawShop: the selective
+    # std/tables import no longer guarantees implicit int->cint coercion here.
+    count = int(uiBlend(commands,int(count),int(maxCommands), cint(0), cint(0),
+                        cint(s.screenWidth), cint(s.screenHeight),
+                        uint32(gFade) shl 24))
+  cint(count)
 
