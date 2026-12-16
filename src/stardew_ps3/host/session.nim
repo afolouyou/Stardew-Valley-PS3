@@ -13,7 +13,7 @@
 ## Field names are the old globals without the `g` prefix. `newSession` keeps
 ## their original initial values so module-init time behaviour is unchanged.
 
-import std/[options, sets, tables]
+import std/[options, sets, strutils, tables]
 from std/private/oscommon import fileExists
 
 import bones_rhi
@@ -21,7 +21,8 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, data, map]
+import ../content/[actions, data, map, warps]
+import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view,
@@ -1506,3 +1507,345 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                         uint32(gFade) shl 24))
   cint(count)
 
+# --- game boot ---------------------------------------------------------------
+
+proc initSession*(s: Session): bool =
+  ## The game-boot half of sdv_init: save, content, maps, world, view, fonts.
+  ## The host has already set the paths, the screen size and the platform
+  ## services. Kept as one proc so both hosts boot through the same code.
+  try:
+    platformLog("reading save")
+    platformPump()
+    platformLog("save read start")
+    var saveXml = readTextFile(s.savePath)
+    if saveXml.len == 0:
+      # A packaged build has no writable save until the first launch. Adopt the
+      # seed save shipped next to EBOOT.BIN so a fresh install boots instead of
+      # exiting with "cannot read /app_home/save.xml"; later saves land in
+      # s.savePath and the seed is never touched again.
+      saveXml = readTextFile(s.defaultSavePath)
+      if saveXml.len > 0:
+        # Do not write here: the installed app home is not a save location on
+        # hardware (writes can fail or block before the first frame). The seed
+        # is adopted in memory; saving goes through the regular save action.
+        platformLog("adopted save_default.xml in memory")
+    if saveXml.len == 0:
+      platformLog("save read end: 0 bytes")
+      s.error = "cannot read " & s.savePath
+      s.errorStage = 1
+      return false
+    platformLog(("save read end: " & $saveXml.len & " bytes").cstring)
+    platformPump()
+    s.saveDocument = loadSaveXml(saveXml)
+    saveXml = ""            # free the 3.7 MB XML string; the DOM owns the state
+    platformLog("save parsed")
+    platformPump()
+    platformLog(("known recipes: " & $s.saveDocument.state.farmer.knownRecipes.len).cstring)
+    platformLog(("stats daysPlayed: " & $s.saveDocument.state.daysPlayed &
+            " gameId: " & $s.saveDocument.state.uniqueIdForThisGame).cstring)
+    platformLog(("farm litter loaded: " &
+            $s.saveDocument.state.farm.objects.len).cstring)
+    platformPump()
+    s.content = loadContent(s.assetRoot & "/data")
+    platformPump()
+    s.machineRules = machine_content.loadMachineRuleSet(
+      s.assetRoot & "/data/machines.json")
+    platformLog("content parsed")
+    platformLog(("crafting recipes loaded: " & $s.content.craftingRecipes.len).cstring)
+    platformLog(("big craftables loaded: " & $s.content.bigCraftables.len).cstring)
+    # Wave 2 social core: try loading real dialogue from dialogues.json first;
+    # fall back to hand-authored placeholders when the asset dump has not been
+    # run yet (or produced an empty table). Either way s.dialogues ends up as
+    # Table[string, Table[string, string]] keyed by NPC name, shaped like
+    # vanilla's Characters/Dialogue/<Name> payload (NPC.cs:438-472).
+    let loadedDialogues = loadDialogues(s.assetRoot & "/data/dialogues.json")
+    if loadedDialogues.len > 0:
+      s.dialogues = loadedDialogues
+      platformLog(("dialogues loaded: " & $loadedDialogues.len & " NPCs").cstring)
+    else:
+      # Hand-authored placeholders so Town still speaks before the dump runs.
+      s.dialogues["Lewis"] = {
+        "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
+        "Town_Mon": "The museum could use a new donation.$h",
+        "Town_Tue": "My back ${hurts^aches}$ something fierce.",
+        "Town_16_10": "Mind watching where you step near my office?$u"
+      }.toTable
+      s.dialogues["Pierre"] = {
+        "$neutral": "Need any seeds today, @?||Our stock is fresh every morning.",
+        "SeedShop_Mon": "Spring planting starts soon - parsnips are reliable."
+      }.toTable
+      s.dialogues["Marnie"] = {
+        "$neutral": "Hello dear. The animals send their regards.",
+        "Town_Wed": "If you find a duck wandering loose, bring her home."
+      }.toTable
+      platformLog("dialogues: using built-in placeholders")
+    # Wave 3 weather seam: load the flat rainy payload. Optional like every
+    # other dump artifact; an empty table disables the override entirely,
+    # matching a missing Characters/Dialogue/rainy XNB in vanilla.
+    s.rainyLines = loadRainyDialogue(s.assetRoot & "/data/rainy.json")
+    platformLog(("rainy dialogue loaded: " & $s.rainyLines.len & " NPCs").cstring)
+    # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table.
+    # Optional like every other dump artifact; an empty table keeps the
+    # anchor-only roll in sim/model.nim's applyWeatherForNewDay so a pre-dump
+    # install still produces correct early-game skies. Once loaded, the
+    # world's weatherReroll hook overrides that result with vanilla's
+    # condition ladder (LocationWeather.cs:171-178).
+    s.locationContexts = loadLocationContexts(s.assetRoot & "/data/location_contexts.json")
+    var condTotal = 0
+    for _, lc in s.locationContexts:
+      inc condTotal, lc.conditions.len
+    platformLog(("location contexts loaded: " & $s.locationContexts.len & " contexts, " &
+            $condTotal & " conditions").cstring)
+    # Wave 3 festivals + birthdays: the two tables feeding the short-circuits
+    # that run BEFORE WeatherConditions in vanilla's daily roll
+    # (LocationWeather.cs:158-170). Optional like every other dump artifact;
+    # empty tables disable both gates without changing any other behavior,
+    # which is why pre-dump installs still get correct early-game skies.
+    s.festivals = loadFestivals(s.assetRoot & "/data/festivals.json")
+    s.passiveFestivals = loadPassiveFestivals(s.assetRoot & "/data/passive_festivals.json")
+    platformLog(("festivals loaded: " & $s.festivals.len & " dates, " &
+            $s.passiveFestivals.len & " passives").cstring)
+    # One pass over the location table: a new location is a row in
+    # content/locations_data, not a new load line here. Lazy rows (SeedShop,
+    # see ensureLocationMap) stay unloaded until their first use.
+    for def in LocationDefs:
+      if def.lazyLoad:
+        continue
+      gMaps[def.id] = loadMap(s.assetRoot & "/maps/" & def.mapFile)
+      gWarps[def.id] = warps.parseWarps(gMaps[def.id])
+      platformLog(("map parsed: " & def.name).cstring)
+    gClock = newGameClock()
+
+    let debugStart = readTextFile(s.installRoot & "/debug_start.txt").strip
+    platformLog(("debug start " & debugStart).cstring)
+    let debugShipping = debugStart == "shipping"
+    let debugDoor = debugStart == "door"
+    let debugTown = debugStart == "town"
+    let debugTownBridge = debugStart == "townbridge"
+    let debugTownWater = debugStart == "townwater"
+    let debugTownPierre = debugStart == "townpierre"
+    let debugSeedShop = debugStart == "seedshop"
+    let debugBusStop = debugStart == "busstop"
+    let debugFarmGate = debugStart == "farmgate"
+    let debugBusGate = debugStart == "busgate"
+    # Generic debug entry: any row with debugStart accepts its debugKey
+    # ("farmcave", "forest", ...) and spawns at its default spawn.
+    let debugGeneric = locationForDebugName(debugStart)
+    let debugCraftMenu = debugStart == "craftmenu"
+    let forceFarm = debugStart == "farm" or debugShipping or debugDoor
+    let savedLocation = locationFromName(
+      s.saveDocument.summary.currentLocation)
+    var startLocation = locationFarm
+    if debugTown or debugTownBridge or debugTownWater or debugTownPierre:
+      startLocation = locationTown
+    elif debugSeedShop:
+      startLocation = locationSeedShop
+    elif debugBusStop:
+      startLocation = locationBusStop
+    elif debugFarmGate:
+      startLocation = locationFarm
+    elif debugBusGate:
+      startLocation = locationBusStop
+    elif debugGeneric.isSome:
+      startLocation = debugGeneric.get
+    elif not forceFarm and savedLocation.isSome:
+      startLocation = savedLocation.get
+    ensureLocationMap(startLocation)
+    let startMap = mapFor(startLocation)
+    let startX = int(s.saveDocument.state.farmer.positionX)
+    let startY = int(s.saveDocument.state.farmer.positionY)
+    let houseSpawnX =
+      if s.saveDocument.state.farmer.lastSleepPointX > 0:
+        s.saveDocument.state.farmer.lastSleepPointX * 64
+      else: 9 * 64
+    let houseSpawnY =
+      if s.saveDocument.state.farmer.lastSleepPointY > 0:
+        s.saveDocument.state.farmer.lastSleepPointY * 64
+      else: 9 * 64
+    let spawn =
+      if debugTown:
+        safeSpawn(startMap, 0, 54 * 64, 0, 54 * 64)
+      elif debugTownPierre:
+        safeSpawn(startMap, 43 * 64, 57 * 64, 43 * 64, 58 * 64)
+      elif debugTownBridge:
+        safeSpawn(startMap, 54 * 64, 99 * 64, 53 * 64, 99 * 64)
+      elif debugTownWater:
+        safeSpawn(startMap, 58 * 64, 99 * 64, 57 * 64, 99 * 64)
+      elif debugBusStop:
+        safeSpawn(startMap, 11 * 64, 23 * 64, 11 * 64, 23 * 64)
+      elif debugFarmGate:
+        safeSpawn(startMap, 79 * 64, 17 * 64, 78 * 64, 17 * 64)
+      elif debugBusGate:
+        safeSpawn(startMap, 43 * 64, 23 * 64, 42 * 64, 23 * 64)
+      elif debugGeneric.isSome:
+        let def = locationDef(debugGeneric.get)
+        safeSpawn(startMap, def.spawnX, def.spawnY, def.spawnX, def.spawnY)
+      elif debugSeedShop:
+        safeSpawn(startMap, 6 * 64, 29 * 64, 6 * 64, 28 * 64)
+      elif debugShipping:
+        safeSpawn(startMap, 71 * 64, 15 * 64, 70 * 64, 15 * 64)
+      elif debugDoor:
+        safeSpawn(startMap, 64 * 64, 15 * 64, 64 * 64, 16 * 64)
+      elif forceFarm:
+        safeSpawn(startMap, 64 * 64, 16 * 64, 64 * 64, 15 * 64)
+      elif startLocation == locationFarmHouse:
+        safeSpawn(startMap, houseSpawnX, houseSpawnY, 9 * 64, 9 * 64)
+      elif startX > 0 or startY > 0:
+        let fallback = defaultSpawn(startLocation)
+        safeSpawn(startMap, startX, startY, fallback.x, fallback.y)
+      else:
+        defaultSpawn(startLocation)
+    # B1: seed the world RNG from the save's uniqueIDForThisGame (root-level
+    # <SaveGame> field, SaveGame.cs:110/:403). Two fresh saves now diverge;
+    # reloads are deterministic because the ID is persisted and re-read by
+    # loadSaveXml (lane S). The int32 fold matches how newFarmWorld consumes a
+    # seed today; when sim/rng.nim exposes a full createDaySaveRandom path
+    # (:205-211, mirroring Utility.CreateDaySaveRandom), swap this line for it.
+    let uid = s.saveDocument.summary.uniqueIDForThisGame
+    # Fold the two root IDs into one int32 deterministically. latestID is a
+    # large signed value, so mask both sides to 32 bits before mixing. The
+    # final reinterpretation uses a bit-level cast (not int32(...), which
+    # raises RangeDefect above 0x7FFFFFFF) because newFarmWorld only needs a
+    # stable non-zero seed, not a mathematically meaningful integer.
+    let mixed = cast[uint32](uid) xor cast[uint32](s.saveDocument.summary.latestID)
+    let rngSeed = if uid != 0:
+        cast[int32](mixed)
+      else:
+        # Defensive fallback for legacy/unversioned test saves that lack the
+        # root IDs: derive a stable non-zero seed from farmer name + date
+        # instead of the old constant 12345.
+        var h = 0'i32
+        for ch in s.saveDocument.state.farmer.name:
+          h = int32(h * 31 + ord(ch))
+        int32(h) * 11'i32 + int32(s.saveDocument.state.date.day) *
+            int32(s.saveDocument.state.date.year + 1)
+    s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
+    # Day updates always run against the Farm location, even when the player
+    # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
+    s.world.farmMap = locations.mapFor(locationFarm)
+    # Host clock layer: hand it the live world and the loaded data tables, and
+    # wire the glue that stays in this file (save, music, status, the menus the
+    # clock does not own). installWeatherReroll below uses clockEnv.
+    clockEnv.world = s.world
+    clockEnv.uniqueId = s.saveDocument.summary.uniqueIDForThisGame
+    clockEnv.festivals = s.festivals
+    clockEnv.passiveFestivals = s.passiveFestivals
+    clockEnv.locationContexts = s.locationContexts
+    clockEnv.npcTilePassable = proc(tx, ty: int): bool = s.npcTilePassable(tx, ty)
+    clockEnv.npcTerrainBonus = proc(tx, ty: int): int = s.npcTerrainBonus(tx, ty)
+    clockHooks.saveNow = proc() = s.saveNow()
+    clockHooks.refreshMusic = proc() = s.refreshMusic()
+    clockHooks.setStatus = proc(message: string) = s.setStatus(message)
+    clockHooks.otherModalsOpen = proc(): bool =
+      s.titleActive or s.shop.open or s.craftOpen or s.gameMenu.open or
+        machineUxBlocksTime(s.machineUx)
+    installWeatherReroll()
+    # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
+    # the assetdump. A dump without it leaves none and passOut charges nothing.
+    s.world.maxPassOutCost = s.locationContexts.getOrDefault("Default").maxPassOutCost
+    platformLog("world built")
+    # Vanilla ApplyWakeUpPosition (BedFurniture.cs): a FarmHouse resume places
+    # the farmer on ShiftPositionForBed, not raw lastSleepPoint * 64. Reuse the
+    # persisted bed and the same bedside predicate as sleep; a missing bed or
+    # sleep point keeps the legacy spawn/fallback below.
+    var finalX = spawn.x
+    var finalY = spawn.y
+    var finalFacing = -1
+    if startLocation == locationFarmHouse:
+      let wake = s.world.wakePositionForLastSleep
+      if wake.isSome:
+        finalX = wake.get.x
+        finalY = wake.get.y
+        finalFacing = wake.get.facing
+    # Wave 2: allocate the NPC registry and spawn every Town-home character
+    # resolved for today's season. The characters JSON ships with the staged
+    # assets (tools/assetdump writes data/characters.json); a missing file is
+    # not fatal - npcSpawnCharacters returns 0 and the world runs without NPCs,
+    # matching the pre-Wave-2 behavior exactly.
+    s.npcHandle = npcCreate()
+    let npcLive = npcSpawnCharacters(s.npcHandle,
+      s.assetRoot & "/data/characters.json",
+      ord(s.world.state.date.season))
+    platformLog(("npcs spawned: " & $npcLive).cstring)
+    # Host dialogue layer and the clock's NPC handle (created above).
+    clockEnv.npcHandle = s.npcHandle
+    dialogueEnv.world = s.world
+    dialogueEnv.npcHandle = s.npcHandle
+    dialogueEnv.dialogues = s.dialogues
+    dialogueEnv.rainyLines = s.rainyLines
+    dialogueEnv.festivals = s.festivals
+    dialogueEnv.strings = s.content.strings
+    dialogueEnv.uniqueId = s.saveDocument.summary.uniqueIDForThisGame
+    dialogueHooks.notice = proc(message: string) = s.showActionNotice(message)
+    # Wave 2 NPC collision hook. movement.isTilePassable consults this
+    # predicate before letting the player step onto a tile; it reads the
+    # module-global s.npcHandle at call time rather than capturing a snapshot,
+    # because NpcHandle is a distinct int copied by value - a captured copy
+    # taken before npcCreate() would stay frozen at -1 forever and no NPC
+    # would ever block. Closing over the global keeps the hook valid across
+    # respawnForSeason too. The sim layer still never imports npc_facade (and
+    # therefore never pulls std/json + std/tables transitively through
+    # content/npc); an empty registry returns false for every tile, matching
+    # pre-Wave-2 behavior exactly.
+    s.world.npcBlocker = proc(tx, ty: int): bool =
+      npcBlocksTile(s.npcHandle, s.world.map.name, tx, ty)
+    s.world.state.farmer.positionX = float32(finalX)
+    s.world.state.farmer.positionY = float32(finalY)
+    if finalFacing >= 0:
+      s.world.state.farmer.facing = finalFacing
+    elif debugShipping or debugDoor or debugTownPierre:
+      s.world.state.farmer.facing = 0
+    if debugTownPierre:
+      gClock.timeOfDay = 900
+    useLocation(s.world, startLocation, finalX, finalY, initial = true)
+    platformLog("view built")
+    if s.introActive:
+      # The intro owns the first frames; load its atlas into the spare slot and
+      # upload just that one. A missing dump leaves the white splash only.
+      s.introShades = (s.saveDocument.summary.uniqueIDForThisGame and 1) == 1
+      if bindIntroTexture(gView.bank, IntroSlot, s.assetRoot & "/textures/"):
+        s.introBound = true
+        s.uploadTextureSlot(gView.bank, IntroSlot)
+        platformLog("intro atlas bound")
+    if gView.error.len > 0:
+      s.error = gView.error
+      s.errorStage = 2
+      return false
+    platformLog("textures uploaded")
+    # SpriteFont metrics and atlas pixels. The atlas itself is uploaded to the
+    # shared font slot on the first text pass (beginText).
+    let fontCount = loadFonts(s.assetRoot & "/textures", s.assetRoot & "/fonts")
+    platformLog(("fonts loaded: " & $fontCount).cstring)
+    var texBytes = 0
+    var texCount = 0
+    for texture in gView.bank:
+      if texture.width > 0 and texture.height > 0:
+        inc texCount
+        texBytes += texture.width * texture.height * 4
+    platformLog(("textures: " & $texCount & " slots, " &
+            $(texBytes div 1024) & " KiB").cstring)
+    platformLog("init complete")
+    s.setStatus("Loaded " & locationName(startLocation))
+    if debugCraftMenu:
+      # RPCS3 smoke affordance: open the crafting page at boot so the recipe
+      # list, ingredient detail and overlay draw path run without pad input.
+      s.openCraftMenu()
+      var readyCount = 0
+      for ready in s.craftReady:
+        if ready:
+          inc readyCount
+      platformLog(("craft menu built: " & $s.craftRecipes.len & " recipes, " &
+              $readyCount & " craftable").cstring)
+    return true
+    true
+  except CatchableError as error:
+    s.error = "init: " & error.msg
+    s.errorStage = 3
+    false
+  except Defect as error:
+    ## OutOfMemoryDefect/IndexDefect abort the process when uncaught, which is
+    ## exactly a black screen with no colour on hardware. Catch it so main.c
+    ## can paint the stage instead.
+    s.error = "defect: " & error.msg
+    s.errorStage = 4
+    false
