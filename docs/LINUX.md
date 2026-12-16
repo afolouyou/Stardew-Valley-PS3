@@ -77,11 +77,13 @@ Other host tasks that exist: `nimble checkhost`, `nimble preview`, `nimble cli`
 | Title screen (SDL3) | `build/linux/sdv_linuxsdl` | `./build/linux/sdv_linuxsdl --window --title --frames 600` |
 | Scripted gamepad run | `build/linux/sdv_linuxsdl` | `./build/linux/sdv_linuxsdl --window --frames 600 --pad-script 30:south:1\;31:south:0` |
 
-`--title` runs the same pure entrance state as the console (`ui/title.nim`) and
-only exists with `--window`: arrows move the four rows, Cross/Return confirms,
-New enters the world, Exit closes cleanly. Load needs a save list and Co-op does
-not exist, so both only print a notice. The full entrance is 18.8 s of vanilla
-timeline (`TitleEntranceTotalMs`); Cross/Return skips it.
+`--title` runs the session's own title state (`host/session.nim`, the same code
+as the console) and only exists with `--window`: arrows move the four rows,
+Cross/Return confirms, Load fades into the already-loaded save, Exit requests a
+clean quit. New and Co-op print a notice because the port has no new-game or
+co-op flow. The full entrance is 18.8 s of vanilla timeline
+(`TitleEntranceTotalMs`); Cross/Return skips it. Without `--title` the host
+skips the splash and the title and starts in the world.
 
 `--window` on the null build prints `window: SKIP (needs the Vulkan build,
 buildlinuxvk)` and exits 0 (`src/linux_main.nim:184-185`). `--window` with no
@@ -147,9 +149,9 @@ Both C shims fold input into the same held-key bitmask (`SDL` and `X11`), and
 | --- | --- | --- |
 | Up / Down / Left / Right | 0x01 / 0x02 / 0x04 / 0x08 | movement; menu and shop cursor; title row |
 | `X` | 0x10 | Cross: use the tool, confirm, open the menu, confirm in the title |
-| `C` | 0x20 | Circle: back / close the menu |
+| `C` | 0x20 | Circle: back / close, or the crafting shortcut, matching the pad |
 | `Z` | 0x40 | Square: secondary click in the menu |
-| `V` | 0x80 | Triangle |
+| `V` | 0x80 | Triangle: crafting tab shortcut |
 | `Q` / `E` | 0x100 / 0x200 | L1 / R1: previous / next hotbar slot, and menu tabs |
 | `Return` | 0x400 | Start: open the menu, confirm in the title, skip the entrance |
 | `Space` | 0x800 | Select |
@@ -157,8 +159,10 @@ Both C shims fold input into the same held-key bitmask (`SDL` and `X11`), and
 | `F11` | — | SDL3 only: toggle fullscreen |
 
 `platform/linux/x11_window.c:12-30` and `platform/linux/sdl_host.c:57-73` decode
-the same keysyms; the host consumes them in `src/linux_main.nim:758-775` (world)
-and `:650-680` (title).
+the same keysyms; `src/linux_main.nim` maps the mask to the arguments of
+`Session.tickSession` (up/down/left/right, use/useHeld, prev/next slot, menu,
+craft, craft tab, secondary, audio modifier). The key effect column above is
+that mapping, not a separate desktop state machine.
 
 The SDL3 host also reads a real gamepad (`platform/linux/sdl_host.c:77-124`):
 
@@ -206,21 +210,20 @@ volume chord on this host.
   Sfx table and the loop calls `audioUpdate` once per frame;
   `-- --no-audio` links the null backend instead. Without a device the run
   continues muted and exits 77.
-- **Music never changes on the Linux harness.** It only runs the Farm and has
-  no warp, so the seasonal track is selected at boot (and would refresh on a
-  season/day rollover); "music on map change" is only exercisable in the
-  device gate, where warps exist.
-- **The Linux menu handles cursors, tabs and the shop**, but not item moves
-  beyond the secondary click: Cross confirms, Square is the secondary action,
-  Start/Circle back out, L1/R1 change tabs (`src/linux_main.nim:786-808`).
-- **Window mode steps the simulation once per presented frame.** The console
-  drives the fixed 1/60 s step from an accumulator with catch-up
-  (`platform/ps3/main.c:576-588`); the Linux loop has no accumulator yet, so on
-  a 100 Hz panel the game runs 1.67x fast. Headless `--frames N` is unaffected
-  and stays deterministic.
-- **`src/linux_main.nim`'s header comment is stale**: it still says "nothing is
-  drawn and no input is read" (`src/linux_main.nim:1-16`), which stopped being
-  true when the Vulkan/window paths landed.
+- **The desktop host is a Session shim, not a second game.** `linux_main.nim`
+  resolves the Linux paths, maps input and calls `Session.initSession`,
+  `tickSession` and `drawFrame`; menus, dialogue, NPCs, crafting, sleeping,
+  shipping, machines, warps and every location therefore behave the same on
+  desktop and console. Only the harness flags (`--fishing`, `--pad-script`,
+  `--menu-at`, `--shop`, `--clock`, `--spawn`, `--title`) are adapters around
+  that session.
+- **`--fishing` is a harness widget.** It drives the standalone BobberBar
+  minigame and draws it over the session frame for PPM evidence; the live rod
+  flow is the session's own fishing state.
+- **Window mode runs on real time.** With `--window` the loop keeps the same
+  fixed 1/60 s accumulator as `platform/ps3/main.c:576-588` (0..30 steps per
+  present, backlog dropped); headless `--frames N` stays one deterministic step
+  per iteration.
 - **Vulkan clear is deferred** to the next `rhi_begin_frame`
   (`bones_rhi/src/vk/device.c:2222-2225`); do not write tests that clear
   mid-frame.

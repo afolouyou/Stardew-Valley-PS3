@@ -1,10 +1,15 @@
-## Headless Linux host: the same simulation/save/clock core the PS3 entry point
-## drives, without a pad, sysutil or a window.
+## Desktop Linux host for the same game session the PS3 entry point drives.
+##
+## The host only resolves the Linux platform roots, reads keyboard/gamepad
+## input and calls the shared Session (host/session.nim): initSession boots
+## save/content/maps/world/view/fonts and tickSession/drawFrame own the game
+## loop and the command stream. The PS3 ABI shim in ps3_main.nim is the mirror
+## image of this file.
 ##
 ## The renderer and audio backends are bones_rhi's null backend
-## (-d:bonesRhiNull) and bones_audio's null backend (-d:bonesAudioNull); this
-## entry point only initialises them so the headless link is exercised.
-## Nothing is drawn and no input is read.
+## (-d:bonesRhiNull) and bones_audio's null backend (-d:bonesAudioNull) for the
+## headless target; the Vulkan targets link the real backends and can present to
+## an X11 or SDL3 window.
 ##
 ## Usage:
 ##   build/linux/sdv_linux --frames 600 --save /tmp/sdv/save.xml \
@@ -12,7 +17,7 @@
 ##
 ## Exit codes: 0 = frames ran and (when requested) the save round-tripped
 ## byte-for-byte; 1 = bad arguments, missing assets/save, or a changed save
-## under --expect-identical.
+## under --expect-identical; 77 = desktop audio had no output device.
 
 import std/[algorithm, options, os, sets, strutils, tables]
 import bones_rhi
