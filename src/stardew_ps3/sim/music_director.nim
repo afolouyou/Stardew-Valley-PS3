@@ -32,7 +32,7 @@ type
     ## The locations the port loads today (host/locations.nim), kept as a
     ## sim-local enum so the director never imports the host layer.
     placeFarm, placeFarmHouse, placeTown, placeBusStop, placeForest,
-    placeBackwoods, placeSeedShop, placeFarmCave, placeMine
+    placeBackwoods, placeSeedShop, placeFarmCave, placeMine, placeMountain
 
   MusicInput* = object
     ## One frame's worth of world state the director reacts to.
@@ -79,7 +79,8 @@ const
 
 proc isOutdoor*(place: MusicPlace): bool =
   ## Maps on the outdoor side of GameLocation.IsOutdoors for the port's maps.
-  place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods}
+  place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods,
+            placeMountain}
 
 proc startingToGetDarkTime*(season: Season): int =
   ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513).
