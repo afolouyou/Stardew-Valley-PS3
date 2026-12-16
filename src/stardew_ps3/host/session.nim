@@ -17,13 +17,15 @@ import std/[options, sets, tables]
 from std/private/oscommon import fileExists
 
 import bones_rhi
+import ../fileio
 import ../platform/[audio, services]
+import ./services as host_services
 import ../save_xml
 import ../content/[actions, data, map]
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
-                  menu_draw, menu_view, shipping_view, shop_view, slots,
-                  texture, uv]
+                  menu_draw, menu_view, scene, shipping_view, shop_view,
+                  slots, texture, uv]
 import ../sim/[calendar, collision, crafting, festival, items, machines,
                model, movement, music_director, npc_facade, rng, shop,
                weather,
@@ -32,6 +34,11 @@ import ../ui/[game_menu, intro, shipping_summary, shop_helpers, shop_page,
               shop_session, sleep_prompt, title, ux_hints, ux_machine]
 
 const
+  ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
+  ## each. Presentation only; the sim owns the position.
+  WalkFrameTicks* = 10
+  WalkPhaseFrames* = [0, 1, 2, 1]
+
   ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
   ## while the installed content is readable by absolute path. Resolved once
   ## at boot so saves, assets and debug_start work on hardware.
@@ -843,4 +850,107 @@ proc tryTouchAction*(s: Session, ) =
   elif gLastTouchTileX != standing.x or gLastTouchTileY != standing.y:
     gLastTouchTileX = -1
     gLastTouchTileY = -1
+
+# --- host glue: hooks, save and walk presentation ---------------------------
+
+proc advanceWalkAnimation*(s: Session, up, down, left, right: bool) =
+  ## Presentation-only walk cycle. A held direction keeps animating even when
+  ## a wall blocks the step, mirroring Farmer.updateMovementAnimation, which
+  ## keys off movementDirections rather than a successful MovePositionImpl.
+  if not (up or down or left or right):
+    s.walkTicks = 0
+    s.walkPhase = 1
+    return
+  inc s.walkTicks
+  if s.walkTicks >= WalkFrameTicks:
+    s.walkTicks = 0
+    s.walkPhase = (s.walkPhase + 1) mod WalkPhaseFrames.len
+
+proc updateFootsteps*(s: Session, oldX, oldY: float32) =
+  ## Integrate actual movement instead of counting ticks.  The test harness
+  ## sends repeated short arrow taps, so a tick-counted step would reset during
+  ## each release gap even though the farmer is walking.
+  gStepDistance += abs(s.world.state.farmer.positionX - oldX) +
+                   abs(s.world.state.farmer.positionY - oldY)
+  if gStepDistance >= 80.0'f32:
+    gStepDistance = 0.0'f32
+    # One completed walk step feeds Game1.stats.StepsTaken, the cumulative
+    # component of tomorrow's weather seed (_newDayAfterFade, Game1.cs:7854).
+    inc s.world.state.farmer.stepsTaken
+    case gLocation
+    of locationFarmHouse, locationSeedShop:
+      s.playSfx(sfxWoodStep)
+    of locationTown, locationFarmCave:
+      s.playSfx(sfxStoneStep)
+    else:
+      s.playSfx(sfxGrassStep)
+
+
+proc presentLocationView*(s: Session, view: var FarmView) =
+  s.uploadTextureBank(view.bank)
+  s.releaseTexturePixels(view.bank)
+
+proc installLocationHooks*(s: Session, ) =
+  locationHooks = LocationHooks(
+    setStatus: proc(message: string) = s.setStatus(message),
+    playSfx: proc(sfx: Sfx) = s.playSfx(sfx),
+    refreshMusic: proc() = s.refreshMusic(),
+    presentView: proc(view: var FarmView) = s.presentLocationView(view))
+
+proc installHostCallbacks*(s: Session, ) =
+  ## Adapters from the platform ABI into host/services, so host/* keeps zero
+  ## ps3_api imports. Sfx cues cross as ints (Sfx is declared in locations).
+  host_services.installHostServices(host_services.HostServices(
+    log: proc(message: string) = platformLog(message),
+    pump: platformPump,
+    playSfx: proc(cue: int) = s.playSfx(Sfx(cue)),
+    textWidth: proc(text: string, scale: int): int =
+      textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
+
+proc saveNow*(s: Session, ) =
+  if s.saveDocument.isNil or s.world.isNil:
+    return
+  s.saveDocument.setGameState(s.world.state)
+  # Hardware freeze probe: stamp the write so a suspend that invalidates the
+  # app_home mount shows up as "saveNow start" with no matching end.
+  platformLog("saveNow start")
+  let xml = s.saveDocument.toXml()
+  let saved = writeTextFile(s.savePath, xml)
+  platformLog("saveNow end")
+  if saved:
+    # Bytes + path let the next session compare against the save on disk.
+    platformLog("save ok: " & $xml.len & " bytes -> " & s.savePath)
+    s.setStatus("Saved")
+  else:
+    # writeTextFile only returns a bool, so record the surrounding evidence:
+    # the path, the expected size and what is left on disk.
+    platformLog("save FAILED: " & s.savePath & " (" & $xml.len &
+                " bytes expected; target " &
+                (if pathExists(s.savePath): "exists" else: "missing") &
+                ", temp file " &
+                (if pathExists(s.savePath & ".tmp"): "left" else: "clean") & ")")
+    s.setStatus("Save failed")
+
+# --- social core ---------------------------------------------------------------
+#
+# NPC.checkAction's first-conversation-of-the-day grant lives in
+# sim/dialogue.conversationFriendship (grantConversationFriendship,
+# NPC.cs:2923-2937; Farmer.changeFriendship clamps the total, Farmer.cs:5589).
+# talkToNpc below applies it and then opens the modal, so a repeat conversation
+# the same day still shows the line but awards no extra points.
+
+
+#
+# Shop overlay: ui/shop_session owns the state and the rules (the same session
+# the Linux host drives) and render/shop_view + drawShopPage draw it. One
+# implementation for both hosts, so the two screens cannot drift apart.
+
+proc fishingLocationName*(s: Session, ): string =
+  ## Data/Locations name of the current map for the fish spot filter; empty
+  ## indoors (no water there).
+  case gLocation
+  of locationFarm: "Farm"
+  of locationTown: "Town"
+  of locationBusStop: "BusStop"
+  else: ""
 

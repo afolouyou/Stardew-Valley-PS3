@@ -66,110 +66,7 @@ const
   ## Vanilla walk animations advance every 200 ms scaled by intervalModifier
   ## (FarmerSprite.cs:1183-1211, Farmer.cs:8551). At run speed the modifier
   ## lands near 165 ms, i.e. ten 60 Hz ticks.
-  WalkFrameTicks = 10
   ## The four-phase sprite cycle interleaves steps with the neutral frame.
-  WalkPhaseFrames = [0, 1, 2, 1]
-
-proc advanceWalkAnimation(up, down, left, right: bool) =
-  ## Presentation-only walk cycle. A held direction keeps animating even when
-  ## a wall blocks the step, mirroring Farmer.updateMovementAnimation, which
-  ## keys off movementDirections rather than a successful MovePositionImpl.
-  if not (up or down or left or right):
-    gSession.walkTicks = 0
-    gSession.walkPhase = 1
-    return
-  inc gSession.walkTicks
-  if gSession.walkTicks >= WalkFrameTicks:
-    gSession.walkTicks = 0
-    gSession.walkPhase = (gSession.walkPhase + 1) mod WalkPhaseFrames.len
-
-proc updateFootsteps(oldX, oldY: float32) =
-  ## Integrate actual movement instead of counting ticks.  The test harness
-  ## sends repeated short arrow taps, so a tick-counted step would reset during
-  ## each release gap even though the farmer is walking.
-  gStepDistance += abs(gSession.world.state.farmer.positionX - oldX) +
-                   abs(gSession.world.state.farmer.positionY - oldY)
-  if gStepDistance >= 80.0'f32:
-    gStepDistance = 0.0'f32
-    # One completed walk step feeds Game1.stats.StepsTaken, the cumulative
-    # component of tomorrow's weather seed (_newDayAfterFade, Game1.cs:7854).
-    inc gSession.world.state.farmer.stepsTaken
-    case gLocation
-    of locationFarmHouse, locationSeedShop:
-      gSession.playSfx(sfxWoodStep)
-    of locationTown, locationFarmCave:
-      gSession.playSfx(sfxStoneStep)
-    else:
-      gSession.playSfx(sfxGrassStep)
-
-
-proc presentLocationView(view: var FarmView) =
-  gSession.uploadTextureBank(view.bank)
-  gSession.releaseTexturePixels(view.bank)
-
-proc installLocationHooks() =
-  locationHooks = LocationHooks(
-    setStatus: proc(message: string) = gSession.setStatus(message),
-    playSfx: proc(sfx: Sfx) = gSession.playSfx(sfx),
-    refreshMusic: proc() = gSession.refreshMusic(),
-    presentView: presentLocationView)
-
-proc installHostCallbacks() =
-  ## Adapters from the platform ABI into host/services, so host/* keeps zero
-  ## ps3_api imports. Sfx cues cross as ints (Sfx is declared in locations).
-  services.installHostServices(HostServices(
-    log: proc(message: string) = platformLog(message),
-    pump: platformPump,
-    playSfx: proc(cue: int) = gSession.playSfx(Sfx(cue)),
-    textWidth: proc(text: string, scale: int): int =
-      textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
-
-proc saveNow() =
-  if gSession.saveDocument.isNil or gSession.world.isNil:
-    return
-  gSession.saveDocument.setGameState(gSession.world.state)
-  # Hardware freeze probe: stamp the write so a suspend that invalidates the
-  # app_home mount shows up as "saveNow start" with no matching end.
-  platformLog("saveNow start")
-  let xml = gSession.saveDocument.toXml()
-  let saved = writeTextFile(gSession.savePath, xml)
-  platformLog("saveNow end")
-  if saved:
-    # Bytes + path let the next session compare against the save on disk.
-    platformLog("save ok: " & $xml.len & " bytes -> " & gSession.savePath)
-    gSession.setStatus("Saved")
-  else:
-    # writeTextFile only returns a bool, so record the surrounding evidence:
-    # the path, the expected size and what is left on disk.
-    platformLog("save FAILED: " & gSession.savePath & " (" & $xml.len &
-                " bytes expected; target " &
-                (if pathExists(gSession.savePath): "exists" else: "missing") &
-                ", temp file " &
-                (if pathExists(gSession.savePath & ".tmp"): "left" else: "clean") & ")")
-    gSession.setStatus("Save failed")
-
-# --- social core ---------------------------------------------------------------
-#
-# NPC.checkAction's first-conversation-of-the-day grant lives in
-# sim/dialogue.conversationFriendship (grantConversationFriendship,
-# NPC.cs:2923-2937; Farmer.changeFriendship clamps the total, Farmer.cs:5589).
-# talkToNpc below applies it and then opens the modal, so a repeat conversation
-# the same day still shows the line but awards no extra points.
-
-
-#
-# Shop overlay: ui/shop_session owns the state and the rules (the same session
-# the Linux host drives) and render/shop_view + drawShopPage draw it. One
-# implementation for both hosts, so the two screens cannot drift apart.
-
-proc fishingLocationName(): string =
-  ## Data/Locations name of the current map for the fish spot filter; empty
-  ## indoors (no water there).
-  case gLocation
-  of locationFarm: "Farm"
-  of locationTown: "Town"
-  of locationBusStop: "BusStop"
-  else: ""
 
 proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
@@ -397,7 +294,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     gSession.playSfx(sfxToolSwap)
 
   if saveIt:
-    saveNow()
+    gSession.saveNow()
   if advanceDay:
     let previousSeason = gSession.world.state.date.season
     # The weatherReroll hook installed at boot re-rolls tomorrow's forecast
@@ -411,7 +308,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # because this button advances from whatever time the day is currently at.
     gSession.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     gClock.resetForNewDay()
-    saveNow()
+    gSession.saveNow()
     gSession.setStatus("Advanced to " & seasonTitle(gSession.world.state.date))
     # B2: crossing a season without a warp must recompose the texture bank,
     # otherwise outdoor maps keep showing the old season's sheets until the
@@ -489,9 +386,9 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     action = gSession.world.step(PlayerInput(up: up, down: down, left: left,
                                      right: right, running: gSession.autoRun,
                                      useHeld: useHeld))
-    updateFootsteps(oldX, oldY)
+    gSession.updateFootsteps(oldX, oldY)
 
-  advanceWalkAnimation(up, down, left, right)
+  gSession.advanceWalkAnimation(up, down, left, right)
 
   case action.kind
   of actionHoed:
@@ -552,8 +449,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       platformLog(("tex fail: " & path & " " & reason).cstring)
     fontLogHook = proc(message: string) =
       platformLog(("[font] " & message).cstring)
-    installLocationHooks()
-    installHostCallbacks()
+    gSession.installLocationHooks()
+    gSession.installHostCallbacks()
     if width > 0 and height > 0:
       gSession.screenWidth = int(width)
       gSession.screenHeight = int(height)
@@ -779,7 +676,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockEnv.locationContexts = gSession.locationContexts
     clockEnv.npcTilePassable = proc(tx, ty: int): bool = gSession.npcTilePassable(tx, ty)
     clockEnv.npcTerrainBonus = proc(tx, ty: int): int = gSession.npcTerrainBonus(tx, ty)
-    clockHooks.saveNow = proc() = saveNow()
+    clockHooks.saveNow = proc() = gSession.saveNow()
     clockHooks.refreshMusic = proc() = gSession.refreshMusic()
     clockHooks.setStatus = proc(message: string) = gSession.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
@@ -970,7 +867,7 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
     switchLocation(gSession.world)
     advanceClockAndTickNpcs()
     return
-  gSession.world.fishingLocation = fishingLocationName()
+  gSession.world.fishingLocation = gSession.fishingLocationName()
   gSession.world.timeOfDay = gClock.timeOfDay
   tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
@@ -1179,7 +1076,7 @@ proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
   if fileExists("/dev_hdd0/tmp/sdv-nosave"):
     platformLog("save skipped by sdv-nosave")
   else:
-    saveNow()
+    gSession.saveNow()
   gView = default(FarmView)
   gSession.world = nil
   gSession.saveDocument = nil
