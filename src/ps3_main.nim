@@ -388,14 +388,6 @@ proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
   of seMoved, seCollected, seNone:
     discard
 
-proc drawShop(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  drawShopPage(commands, count, maxCommands,
-               shopPageView(gSession.shop, gSession.world, gView.bank, gSession.shopModifier,
-                            gSession.screenWidth, gSession.screenHeight))
-
-const
-  CraftVisibleRows = craft_view.CraftVisibleRows
-
 proc clampCraftCursor() =
   ## Same window arithmetic as the shop list; the pure helper works on any
   ## (entriesLen, cursor, scroll, visibleRows) tuple.
@@ -483,138 +475,6 @@ proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
     playSfx(sfxSelect)
   if use:
     craftSelected()
-
-proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Host adapter: resolve the live crafting state into flat view values and
-  ## let render/craft_view own the geometry and emission (same split as
-  ## drawGameMenu -> menu_view). Readiness and ingredient ownership stay here
-  ## because they are game rules, not presentation.
-  var view = craft_view.CraftMenuView(
-    screenWidth: gSession.screenWidth,
-    screenHeight: gSession.screenHeight,
-    title: "Crafting  (" & $gSession.craftRecipes.len & " recipes)",
-    cursor: gSession.craftCursor,
-    scroll: gSession.craftScroll,
-    footer: flowHintText(flowCrafting))
-  for i, name in gSession.craftRecipes:
-    var label = name
-    if gSession.content.craftingRecipes.hasKey(name) and
-       gSession.content.craftingRecipes[name].outputs.len > 0:
-      let produced = gSession.content.craftingRecipes[name].outputs[0].count
-      if produced > 1:
-        label.add "  x" & $produced
-    view.rows.add craft_view.CraftRowView(label: label, ready: gSession.craftReady[i])
-  if gSession.craftCursor >= 0 and gSession.craftCursor < gSession.craftRecipes.len:
-    let name = gSession.craftRecipes[gSession.craftCursor]
-    if gSession.content.craftingRecipes.hasKey(name):
-      view.detailTitle = "Ingredients: " & name
-      for ing in gSession.content.craftingRecipes[name].ingredients:
-        view.detailLines.add craft_view.CraftIngredientView(
-          label: ingredientLabel(ing.itemId, gSession.content),
-          owned: countMatching(gSession.world.state.farmer.inventory, ing.itemId,
-                               gSession.content),
-          count: ing.count)
-  craft_view.drawCraftMenu(commands, count, maxCommands, view)
-
-proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Thin host adapter for the stage-3 refactor: hand the pure view the current
-  ## menu state and the Objects atlas dimensions. All geometry and emission
-  ## live in render/menu_view.
-  let inv = gSession.world.state.farmer.inventory
-  let objects = gView.bank[ObjectsSlot]
-  menu_view.drawGameMenu(commands, count, maxCommands,
-    menu_view.GameMenuView(
-      open: gSession.gameMenu.open,
-      screenWidth: gSession.screenWidth,
-      screenHeight: gSession.screenHeight,
-      tab: gSession.gameMenu.tab,
-      selected: gSession.gameMenu.cursorClamp(inv),
-      notice: gSession.gameMenu.notice,
-      noticeTicks: gSession.gameMenu.noticeTicks,
-      inventory: inv,
-      held: gSession.gameMenu.held,
-      objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
-                                     height: objects.height),
-      # Tab icons plus the InventoryPage info column (InventoryPage.cs:864-872).
-      cursors: menu_view.MenuIconTex(slot: CursorsSlot,
-        width: gView.bank[CursorsSlot].width,
-        height: gView.bank[CursorsSlot].height),
-      menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
-        width: gView.bank[MenuChromeSlot].width,
-        height: gView.bank[MenuChromeSlot].height),
-      playerName: gSession.world.state.farmer.name,
-      farmName: gSession.world.state.farmer.farmName,
-      money: gSession.world.state.farmer.money,
-      dateText: seasonName(gSession.world.state.date.season) & " " &
-                $gSession.world.state.date.day & ", Year " & $gSession.world.state.date.year))
-
-proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Host adapter: resolve the live dialogue state into the flat view. The
-  ## typewriter progress, page split and wrapping stay in host/dialogue;
-  ## render/dialogue_view owns the box geometry and emission.
-  var speaker = ""
-  if int(gSession.npcHandle) != -1 and gDialogueNpcIndex >= 0:
-    speaker = npcName(gSession.npcHandle, gDialogueNpcIndex)
-  dialogue_view.drawDialogueBox(commands, count, maxCommands,
-    dialogue_view.DialogueView(
-      screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
-      speaker: speaker, lines: gDialoguePageLines,
-      charsShown: gDialogueCharsShown, pageChars: gDialoguePageChars,
-      pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len))
-
-proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
-  ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
-  ## QuestionDialogue with Yes/No responses (GameLocation.cs:3786); the port
-  ## draws the same two choices over the map without the event/question engine.
-  result = count
-  let panelW = cint(460)
-  let panelH = cint(190)
-  let px = cint((gSession.screenWidth - int(panelW)) div 2)
-  let py = cint((gSession.screenHeight - int(panelH)) div 2)
-  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
-                   0xE0201810'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
-                  0xFFC8A060'u32))
-  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
-                  panelW, cint(4), 0xFFC8A060'u32))
-  discard beginText(fontSprite)
-  let promptSize = vanillaScale(fontSprite, 2)
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(20), "Go to sleep?",
-                    cint(promptSize), 0xFFFFFFFF'u32)
-  let yesX = px + cint(90)
-  let noX = px + cint(280)
-  let choiceY = py + cint(100)
-  if gSleepChoice == sleepYes:
-    result = cint(uiBlend(commands,int(result),int(maxCommands), yesX - cint(14),
-                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
-  else:
-    result = cint(uiBlend(commands,int(result),int(maxCommands), noX - cint(14),
-                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
-  result = textCmds(commands, result, maxCommands, fontSprite, yesX, choiceY,
-                    "Yes", cint(promptSize), 0xFFFFFFFF'u32)
-  result = textCmds(commands, result, maxCommands, fontSprite, noX, choiceY,
-                    "No", cint(promptSize), 0xFFFFFFFF'u32)
-  result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(34),
-                    "Cross confirm   Circle cancel",
-                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
-
-proc drawShippingSummary(commands: ptr RhiCmd, count,
-                         maxCommands: cint): cint =
-  ## Host adapter: pick the current page and hand its rows to the view. The
-  ## report rows are already built by ui/shipping_summary; the money was
-  ## credited in the day advance, so nothing here mutates the save.
-  let pageIndex =
-    if gShippingPages.len == 0: 0
-    else: min(max(0, gShippingOpen.page), gShippingPages.len - 1)
-  var rows: seq[ShippingRow] = @[]
-  if gShippingPages.len > 0:
-    rows = gShippingPages[pageIndex]
-  shipping_view.drawShippingSummary(commands, count, maxCommands,
-    shipping_view.ShippingView(
-      screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
-      rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len))
 
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
@@ -1816,23 +1676,23 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   syncMenuChrome(gSession.shop.open or gSession.gameMenu.open)
   if gSession.shop.open:
-    count = int(drawShop(commands, cint(count), maxCommands))
+    count = int(gSession.drawShop(commands, cint(count), maxCommands))
   if gSession.craftOpen:
-    count = int(drawCraftMenu(commands, cint(count), maxCommands))
+    count = int(gSession.drawCraftMenu(commands, cint(count), maxCommands))
   if gDialogueNpcIndex >= 0:
     # The dialogue modal sits above the HUD/shop chrome but below the fade so a
     # day-end or warp transition still washes it out cleanly.
-    count = int(drawDialogueBox(commands, cint(count), maxCommands))
+    count = int(gSession.drawDialogueBox(commands, cint(count), maxCommands))
   if gSleepConfirmOpen:
-    count = int(drawSleepConfirm(commands, cint(count), maxCommands))
+    count = int(gSession.drawSleepConfirm(commands, cint(count), maxCommands))
   if gShippingOpen.open:
-    count = int(drawShippingSummary(commands, cint(count), maxCommands))
+    count = int(gSession.drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands,
                          gSession.status, gSession.world.notice, gSession.screenWidth, gSession.screenHeight))
   if gSession.gameMenu.open:
     # The GameMenu is the topmost opaque screen; draw it after the notice so a
     # stale world message cannot bleed through the cream panel.
-    count = int(drawGameMenu(commands, cint(count), maxCommands))
+    count = int(gSession.drawGameMenu(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
