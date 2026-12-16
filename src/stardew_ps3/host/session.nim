@@ -463,6 +463,7 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   # The mine lobby has no track yet; a non-outdoor place is silent, like the
   # farm cave, until the mine music is extracted and mapped.
   of locationMine: placeMine
+  of locationMountain: placeMountain
 
 proc musicInput*(s: Session): MusicInput =
   MusicInput(place: s.musicPlace(gLocation), season: s.world.state.date.season,

@@ -260,8 +260,10 @@ proc switchLocation*(world: FarmWorld) =
   of locationForest:
     useLocation(world, locationBackwoods, 14 * 64, 39 * 64)
   of locationBackwoods:
-    useLocation(world, locationFarm, 64 * 64, 16 * 64)
+    useLocation(world, locationMountain, 15 * 64, 40 * 64)
   of locationMine:
+    useLocation(world, locationFarm, 64 * 64, 16 * 64)
+  of locationMountain:
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
 
 proc advanceFade*(world: FarmWorld) =
