@@ -19,7 +19,8 @@ import bones_rhi
 import stardew_ps3/[fileio, save_xml]
 import stardew_ps3/content/[data, map]
 import stardew_ps3/render/[fishing_view, font, hud_view, menu_draw, menu_layout, menu_view, scene, texture, title_view]
-import stardew_ps3/host/[locations, services]
+from stardew_ps3/host/clock import gClock
+import stardew_ps3/host/[locations, services, session]
 import stardew_ps3/platform/[audio, linux]
 import stardew_ps3/platform/services as platform_services
 import stardew_ps3/sim/[calendar, fishing, items, model, music_director, shop,
@@ -537,11 +538,6 @@ when isMainModule:
   # then point host/services at the same log/pump callbacks.
   installLinuxPlatformServices(assets, savePath)
   let assetRoot = platformAssetRoot()
-  installHostServices(HostServices(
-    log: proc(message: string) = platformLog(message),
-    pump: platformPump,
-    playSfx: proc(cue: int) = playSfx(Sfx(cue)),
-    textWidth: proc(text: string, scale: int): int = 0))
   platformPresentHint(60)
 
   if args.window:
@@ -589,24 +585,42 @@ when isMainModule:
   if not audioReady:
     stderr.writeLine "audio: SKIP (no output device); continuing muted"
   fontLogHook = proc(message: string) = platformLog("[font] " & message)
-  let fontCount = loadFonts(assetRoot & "/textures", assetRoot & "/fonts")
-  echo "fonts loaded: ", fontCount
-  let content = loadContent(assetRoot / "data")
-  let farmMap = loadMap(assetRoot / "maps" / "Farm.json")
-  let document = loadSaveXml(originalXml)
-  let summary = document.summary()
-  let seed = int32(summary.uniqueIDForThisGame and 0x7fff_ffff'u64)
-  let farmWorld = newFarmWorld(farmMap, document.state, content, seed)
+
+  # Boot the game through the same session the console host uses: the Linux
+  # entry point only resolves its platform paths, installs the services and
+  # hands the session the save/content/map/view work.
+  var game = newSession()
+  game.installRoot = parentDir(assets)
+  game.assetRoot = assets
+  locations.AssetRoot = assets
+  game.savePath = savePath
+  game.defaultSavePath = parentDir(savePath) / "save_default.xml"
+  game.screenWidth = hostWidth
+  game.screenHeight = hostHeight
+  game.installLocationHooks()
+  game.installHostCallbacks()
+  if not game.initSession():
+    stderr.writeLine "session init failed (stage ", game.errorStage, "): ",
+      game.error
+    rhiShutdown()
+    quit 1
+  # The Linux harness starts in the world unless --title asks for the title.
+  game.introActive = false
+  game.titleActive = false
+  var farmWorld = game.world
+  let content = game.content
+  let document = game.saveDocument
+  var gameClock = gClock
+  if args.clock > 0:
+    gameClock.timeOfDay = args.clock
+    gClock.timeOfDay = args.clock
   if args.spawn and farmWorld.state.farmer.positionX == 0 and
      farmWorld.state.farmer.positionY == 0:
     # A fixture without a Position node would sit on the Farm corner; use the
     # same safe default spawn the console host applies on location entry.
-    let spawn = safeSpawn(farmMap, 64 * 64, 16 * 64, 64 * 64, 16 * 64)
+    let spawn = safeSpawn(farmWorld.map, 64 * 64, 16 * 64, 64 * 64, 16 * 64)
     farmWorld.state.farmer.positionX = float32(spawn.x)
     farmWorld.state.farmer.positionY = float32(spawn.y)
-  var clock = newGameClock()
-  if args.clock > 0:
-    clock.timeOfDay = args.clock
   var fishingState: FishingState
   if args.fishing:
     # Harness entry point: open the BobberBar for the chosen fish so a PPM can
@@ -620,26 +634,8 @@ when isMainModule:
     echo "fishing: ", fish.get.name, " difficulty=", fish.get.difficulty,
          " behavior=", fish.get.behavior
   let useRender = args.renderFrames > 0 or args.window or args.fishing
-  var view: FarmView
+  var view = gView
   if useRender:
-    view = loadFarmView(assetRoot, farmMap,
-                        indoor = false,
-                        farmer = farmWorld.state.farmer,
-                        mapSlotStart = 2,
-                        loadFarmTextures = true,
-                        season = seasonName(farmWorld.state.date.season))
-    for slot in 0 ..< view.bank.len:
-      let texture = view.bank[slot]
-      if texture.width > 0 and texture.height > 0 and
-         texture.rgba.len >= texture.width * texture.height * 4:
-        # rhiSetTextureSlot wants 0xAARRGGBB words; the file holds RGBA bytes.
-        var words = argbWords(texture)
-        if not rhiSetTextureSlot(slot, texture.width, texture.height,
-                                 addr words[0]):
-          stderr.writeLine "rhi texture slot " & $slot & " upload failed"
-          rhiShutdown()
-          quit 1
-      view.bank[slot].rgba = @[]
     if args.fishing:
       # Bobber atlas into its reserved slot (slots.nim: BobbersSlot=13).
       # Title and shop never draw while fishing, so sharing 13 is safe.
@@ -711,7 +707,7 @@ when isMainModule:
   # starts empty so the first update issues the opening cue.
   var musicCtl = initMusicDirector(MusicInput(
     place: placeFarm, season: farmWorld.state.date.season,
-    timeOfDay: clock.timeOfDay, raining: farmWorld.state.isRaining))
+    timeOfDay: gameClock.timeOfDay, raining: farmWorld.state.isRaining))
   var currentMusic = ""
   var appliedMusicLevel = -1
   var loggedMusicTrack = ""
@@ -882,7 +878,7 @@ when isMainModule:
           if int(sdvSdlWidth()) != hostWidth or
              int(sdvSdlHeight()) != hostHeight:
             if applySurfaceResize(vkSurface, display, windowId):
-              # The clock cache is keyed by content, not geometry.
+              # The gameClock cache is keyed by content, not geometry.
               hudCache.valid = false
             else:
               echo "window: resize to ", sdvSdlWidth(), "x",
@@ -1016,7 +1012,7 @@ when isMainModule:
                               shopState.page.stockCursor < shopState.entries.len:
                              $shopState.entries[shopState.page.stockCursor].stock
                            else: "-")
-        discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+        discard farmWorld.advanceWorldClock(gameClock, FixedStepSeconds)
       else:
         if edges.start or edges.circle:
           playSfx(sfxSelect)
@@ -1024,13 +1020,13 @@ when isMainModule:
           menuLog(menuState)
         else:
           farmWorld.fishingLocation = "Farm"
-          farmWorld.timeOfDay = clock.timeOfDay
+          farmWorld.timeOfDay = gameClock.timeOfDay
           let action = farmWorld.step(frameInput)
           playSfx(actionCue(action.kind))
           if action.kind != actionNone:
             echo "action: ", action.kind, " tile=", action.tileX, ",",
                  action.tileY, " ", action.message
-          discard farmWorld.advanceWorldClock(clock, FixedStepSeconds)
+          discard farmWorld.advanceWorldClock(gameClock, FixedStepSeconds)
       inc simStep
     if quitNow:
       break
@@ -1038,7 +1034,7 @@ when isMainModule:
     # fade. The backend is only touched when the cue or the fade level moves.
     driveMusic(musicCtl, MusicInput(
       place: placeFarm, season: farmWorld.state.date.season,
-      timeOfDay: clock.timeOfDay, raining: farmWorld.state.isRaining),
+      timeOfDay: gameClock.timeOfDay, raining: farmWorld.state.isRaining),
       currentMusic, appliedMusicLevel, loggedMusicTrack, loggedMusicDecile)
     if useRender:
       view.buildFarmScene(farmWorld, hostWidth, hostHeight,
@@ -1069,7 +1065,7 @@ when isMainModule:
         bobbersTexH: view.bank[BobbersSlot].height,
         bobberStyle: 0,   # Farmer.bobberStyle is not in the save model yet
         bar: fishingState.bar,
-        # BobberBar's pulse is driven by the real-time millisecond clock
+        # BobberBar's pulse is driven by the real-time millisecond gameClock
         # (BobberBar.cs:669-671); the host already tracks monotonic millis.
         pulseMs: int(platformMonotonicMillis() - started))
       if args.fishing:
@@ -1080,7 +1076,7 @@ when isMainModule:
         cursorsSlot: CursorsSlot,
         cursorsTexW: view.bank[CursorsSlot].width,
         cursorsTexH: view.bank[CursorsSlot].height,
-        timeOfDay: clock.timeOfDay,
+        timeOfDay: gameClock.timeOfDay,
         day: farmWorld.state.date.day,
         season: ord(farmWorld.state.date.season),
         money: farmWorld.state.farmer.money,
@@ -1237,7 +1233,7 @@ when isMainModule:
   let identical = written == originalXml
 
   echo "game date: ", seasonTitle(farmWorld.state.date)
-  echo "game time: ", clock.timeString(), " (", clock.timeOfDay, ")"
+  echo "game time: ", gameClock.timeString(), " (", gameClock.timeOfDay, ")"
   echo "loop millis: ", platformMonotonicMillis() - started
 
   if args.writeSave:
