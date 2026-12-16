@@ -69,6 +69,9 @@ suite "music director":
                raining: raining)
 
   test "day ambience follows the season":
+    # Forest and Backwoods are outdoor maps too; their own themes are not in
+    # the audio manifest yet, so they share the seasonal ambience.
+    check chooseTrack(outdoor(place = placeForest)).get == "spring_day_ambient"
     for (season, track) in [(Spring, "spring_day_ambient"),
                             (Summer, "summer_day_ambient"),
                             (Fall, "fall_day_ambient"),
