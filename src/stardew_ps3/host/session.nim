@@ -19,7 +19,7 @@ from std/private/oscommon import fileExists
 import bones_rhi
 import ../platform/[audio, services]
 import ../save_xml
-import ../content/[actions, data]
+import ../content/[actions, data, map]
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
                   menu_draw, menu_view, shipping_view, shop_view, slots,
@@ -761,4 +761,86 @@ proc tickMachineInteraction*(s: Session, use, cancel: bool): bool =
     elif event.notice.len > 0: event.notice
     else: machineUxPrompt(s.machineUx, s.machineUxContext(index))
   confirmMode or event.consumed
+
+# --- map actions, warps and NPC collision -----------------------------------
+
+proc npcTilePassable*(s: Session, tx, ty: int): bool =
+  ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
+  ## isPositionImpassableForNPCSchedule (PathFindController.cs:513-536)
+  ## through map.tilePassableForNpcSchedule, then blocks the location's warp
+  ## source tiles the same way vanilla walks loc.warps (:531-534). The
+  ## NPC-vs-NPC test stays out: two characters sharing a tile is tolerated
+  ## here because schedules are authored so Town NPCs never collide, and
+  ## blocking each other would deadlock routes that only exist for one frame.
+  if not (tx >= 0 and ty >= 0 and tx < s.world.map.width and
+          ty < s.world.map.height and
+          s.world.map.tilePassableForNpcSchedule(tx, ty)):
+    return false
+  let warps = gWarps[gLocation]
+  for warp in warps:
+    if warp.sourceX == tx and warp.sourceY == ty:
+      return false
+  true
+
+proc npcTerrainBonus*(s: Session, tx, ty: int): int =
+  ## getPreferenceValueForTerrainType for the live map
+  ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
+  s.world.map.scheduleTerrainBonus(tx, ty)
+
+proc tryMapAction*(s: Session, ): bool =
+  ## GameLocation.checkAction resolves Buildings.Action on the tile in front
+  ## of the farmer. Layer-tile properties take precedence over tilesheet
+  ## properties, matching GameLocation's PickTile/doesTileHaveProperty path.
+  let target = frontTile(int(s.world.state.farmer.positionX),
+                         int(s.world.state.farmer.positionY),
+                         movement.facing(s.world))
+  let value = s.world.map.effectiveTileProperty("Buildings", target.x,
+                                                target.y, "Action")
+  let action = parseMapAction(value)
+  case action.kind
+  of mapActionNone:
+    return false
+  of mapActionWarp, mapActionLockedDoorWarp:
+    if not action.isOpen(gClock.timeOfDay):
+      s.showActionNotice("Closed: " & clockLabel(action.openTime) &
+                       " - " & clockLabel(action.closeTime))
+      return true
+    let destination = locationFromName(action.targetName)
+    if destination.isNone:
+      s.showActionNotice("Unsupported destination: " & action.targetName)
+      return true
+    beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionOpenShop:
+    # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
+    # stock hint on the tile only distinguishes counters within one building.
+    # HandleBuyAction first requires the customer side of the counter
+    # (who.TilePoint.Y >= tileLocation.Y, GameLocation.cs:9905-9916): from
+    # behind it does nothing.
+    let standing = tileForStanding(int(s.world.state.farmer.positionX),
+                                   int(s.world.state.farmer.positionY))
+    if not shopActionAllowed(standing.y, target.y):
+      return false
+    s.openShopMenu(shopIdForLocation(ord(gLocation)))
+    return true
+  of mapActionUnsupported:
+    s.showActionNotice("Unavailable: " & action.name)
+    return true
+
+proc tryTouchAction*(s: Session, ) =
+  let standing = tileForStanding(int(s.world.state.farmer.positionX),
+                                 int(s.world.state.farmer.positionY))
+  if gLastTouchTileX < 0 or gLastTouchTileY < 0:
+    gLastTouchTileX = standing.x
+    gLastTouchTileY = standing.y
+    let value = s.world.map.effectiveTileProperty("Back", standing.x,
+                                                  standing.y, "TouchAction")
+    let action = parseTouchAction(value)
+    if action.kind == mapActionWarp:
+      let destination = locationFromName(action.targetName)
+      if destination.isSome:
+        beginWarp(destination.get, action.targetX, action.targetY)
+  elif gLastTouchTileX != standing.x or gLastTouchTileY != standing.y:
+    gLastTouchTileX = -1
+    gLastTouchTileY = -1
 

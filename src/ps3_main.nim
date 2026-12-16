@@ -162,86 +162,6 @@ proc saveNow() =
 # the Linux host drives) and render/shop_view + drawShopPage draw it. One
 # implementation for both hosts, so the two screens cannot drift apart.
 
-proc tryMapAction(): bool =
-  ## GameLocation.checkAction resolves Buildings.Action on the tile in front
-  ## of the farmer. Layer-tile properties take precedence over tilesheet
-  ## properties, matching GameLocation's PickTile/doesTileHaveProperty path.
-  let target = frontTile(int(gSession.world.state.farmer.positionX),
-                         int(gSession.world.state.farmer.positionY),
-                         gSession.world.facing)
-  let value = gSession.world.map.effectiveTileProperty("Buildings", target.x,
-                                                target.y, "Action")
-  let action = parseMapAction(value)
-  case action.kind
-  of mapActionNone:
-    return false
-  of mapActionWarp, mapActionLockedDoorWarp:
-    if not action.isOpen(gClock.timeOfDay):
-      gSession.showActionNotice("Closed: " & clockLabel(action.openTime) &
-                       " - " & clockLabel(action.closeTime))
-      return true
-    let destination = locationFromName(action.targetName)
-    if destination.isNone:
-      gSession.showActionNotice("Unsupported destination: " & action.targetName)
-      return true
-    beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
-    return true
-  of mapActionOpenShop:
-    # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
-    # stock hint on the tile only distinguishes counters within one building.
-    # HandleBuyAction first requires the customer side of the counter
-    # (who.TilePoint.Y >= tileLocation.Y, GameLocation.cs:9905-9916): from
-    # behind it does nothing.
-    let standing = tileForStanding(int(gSession.world.state.farmer.positionX),
-                                   int(gSession.world.state.farmer.positionY))
-    if not shopActionAllowed(standing.y, target.y):
-      return false
-    gSession.openShopMenu(shopIdForLocation(ord(gLocation)))
-    return true
-  of mapActionUnsupported:
-    gSession.showActionNotice("Unavailable: " & action.name)
-    return true
-
-proc tryTouchAction() =
-  let standing = tileForStanding(int(gSession.world.state.farmer.positionX),
-                                 int(gSession.world.state.farmer.positionY))
-  if gLastTouchTileX < 0 or gLastTouchTileY < 0:
-    gLastTouchTileX = standing.x
-    gLastTouchTileY = standing.y
-    let value = gSession.world.map.effectiveTileProperty("Back", standing.x,
-                                                  standing.y, "TouchAction")
-    let action = parseTouchAction(value)
-    if action.kind == mapActionWarp:
-      let destination = locationFromName(action.targetName)
-      if destination.isSome:
-        beginWarp(destination.get, action.targetX, action.targetY)
-  elif gLastTouchTileX != standing.x or gLastTouchTileY != standing.y:
-    gLastTouchTileX = -1
-    gLastTouchTileY = -1
-
-proc npcTilePassable(tx, ty: int): bool =
-  ## Passability predicate handed to the NPC pathfinder. Mirrors vanilla's
-  ## isPositionImpassableForNPCSchedule (PathFindController.cs:513-536)
-  ## through map.tilePassableForNpcSchedule, then blocks the location's warp
-  ## source tiles the same way vanilla walks loc.warps (:531-534). The
-  ## NPC-vs-NPC test stays out: two characters sharing a tile is tolerated
-  ## here because schedules are authored so Town NPCs never collide, and
-  ## blocking each other would deadlock routes that only exist for one frame.
-  if not (tx >= 0 and ty >= 0 and tx < gSession.world.map.width and
-          ty < gSession.world.map.height and
-          gSession.world.map.tilePassableForNpcSchedule(tx, ty)):
-    return false
-  let warps = gWarps[gLocation]
-  for warp in warps:
-    if warp.sourceX == tx and warp.sourceY == ty:
-      return false
-  true
-
-proc npcTerrainBonus(tx, ty: int): int =
-  ## getPreferenceValueForTerrainType for the live map
-  ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
-  gSession.world.map.scheduleTerrainBonus(tx, ty)
-
 proc fishingLocationName(): string =
   ## Data/Locations name of the current map for the fish spot filter; empty
   ## indoors (no water there).
@@ -533,7 +453,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # Nobody in front: clear the seam so a stale index from an earlier frame
     # cannot leak into the next tick's routing once DialogueBox lands.
     gDialogueNpcIndex = -1
-    if tryMapAction():
+    if gSession.tryMapAction():
       discard
     elif doorAhead(gSession.world):
       beginDoorWarp()
@@ -606,7 +526,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
   if not (up or down or left or right):
     gWarpArmed = true
   if gWarpArmed:
-    tryTouchAction()
+    gSession.tryTouchAction()
     discard tryMapWarp(gSession.world, PlayerInput(up: up, down: down, left: left,
                                           right: right, running: gSession.autoRun))
 
@@ -857,8 +777,8 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockEnv.festivals = gSession.festivals
     clockEnv.passiveFestivals = gSession.passiveFestivals
     clockEnv.locationContexts = gSession.locationContexts
-    clockEnv.npcTilePassable = npcTilePassable
-    clockEnv.npcTerrainBonus = npcTerrainBonus
+    clockEnv.npcTilePassable = proc(tx, ty: int): bool = gSession.npcTilePassable(tx, ty)
+    clockEnv.npcTerrainBonus = proc(tx, ty: int): int = gSession.npcTerrainBonus(tx, ty)
     clockHooks.saveNow = proc() = saveNow()
     clockHooks.refreshMusic = proc() = gSession.refreshMusic()
     clockHooks.setStatus = proc(message: string) = gSession.setStatus(message)
