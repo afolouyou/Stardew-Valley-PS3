@@ -5,7 +5,7 @@
 import std/[math, options, sets, strformat, strutils, tables]
 from std/private/oscommon import fileExists
 import stardew_ps3/fileio
-import stardew_ps3/host/[clock, dialogue, locations, services]
+import stardew_ps3/host/[clock, dialogue, locations, services, session]
 import stardew_ps3/save_xml
 import stardew_ps3/content/[actions, data, map, warps]
 import stardew_ps3/content/machines as machine_content
@@ -29,179 +29,22 @@ type
     shopSell     ## scrolling the player's inventory to sell
 
 const
-  ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
-  ## while the installed content is readable by absolute path. Resolve the
-  ## roots once in sdvInit so saves, assets and debug_start work on hardware.
-  AppHomeRoot = "/app_home"
-  InstalledRoot = "/dev_hdd0/game/SDVPS3000/USRDIR"
-  DefaultScreenWidth = 1280
-  DefaultScreenHeight = 720
   MaxCommands = RhiMaxCommands   ## Owned by bones_rhi (RhiMaxCommands).
 
-type
-  ## Title actions that wait for the black fade (P0.2 Load, P1.3 Exit).
-  TitlePending = enum
-    tpendNone, tpendLoad, tpendExit
 
-var
-  gSaveDocument: SaveDocument
-  gWorld: FarmWorld
-  ## Music director state. The pure sim picks the cue and the fade level; this
-  ## host only applies changes to bones_audio (no new audio API).
-  gMusicDirector: MusicDirector
-  gMusicStarted = false
-  gMusicPlaying = ""
-  gMusicAppliedLevel = -1
-  gMusicBaseVolume = 0.55   ## same level audioBoot sets
-  ## Wave 2 NPC registry handle (opaque distinct int from sim/npc_facade).
-  ## -1 means "no runtime allocated yet"; every accessor in the facade treats
-  ## an invalid handle as empty, so early-return paths stay safe.
-  gNpcHandle = NpcHandle(-1)
-  gContent: ContentData
-  # Wave 2 social core: per-NPC dialogue tables keyed by character name,
-  # each holding the Dictionary<string,string> shape vanilla loads from
-  # Characters/Dialogue/<Name> (NPC.cs:438-472). Populated with hand-authored
-  # placeholders until tools/assetdump extracts the real XNB payloads; the
-  # resolver falls back to $neutral when a contextual key is missing, exactly
-  # as loadCurrentDialogue does (NPC.cs:3940-3950).
-  gDialogues: Table[string, Table[string, string]]
-  # Wave 3 weather seam: flat Characters/Dialogue/rainy payload keyed by NPC
-  # name (loadCurrentDialogue consults it before the season/bare ladder when
-  # isRaining && NextBool, NPC.cs:3868-3880). Empty table disables the override
-  # entirely, matching a missing rainy.xnb in vanilla.
-  gRainyLines: Table[string, string]
-  # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table
-  # dumped by tools/assetdump into data/location_contexts.json. Empty table
-  # keeps the anchor-only roll in sim/model.nim's applyWeatherForNewDay, so a
-  # pre-dump install still produces correct early-game skies; once loaded,
-  # the world's weatherReroll hook overrides that result with vanilla's
-  # declarative condition ladder (LocationWeather.cs:171-178) on every new
-  # day, sleep or debug advance alike.
-  gLocationContexts: Table[string, LocationContext]
-  # Wave 3 festivals + birthdays: Data/Festivals/FestivalDates joined with each
-  # per-id "conditions" row (Event.tryToLoadFestivalData, Event.cs:4312+), and
-  # Data/PassiveFestivals flattened by tools/assetdump's dynamic-dispatch
-  # block. Both optional like every other dump artifact; empty tables disable
-  # the two short-circuits that run BEFORE WeatherConditions in vanilla
-  # (LocationWeather.cs:158-170) without changing any other behavior.
-  gFestivals: seq[FestivalInfo]
-  gPassiveFestivals: Table[string, PassiveFestivalInfo]
-  gError = ""
-  ## Init failure stage for hardware diagnosis: 1 = save unreadable,
-  ## 2 = asset/view error, 3 = exception, 4 = Defect. main.c paints the colour.
-  gErrorStage = 0
-  ## Roots resolved in sdvInit. /app_home is not mounted for a fake-package
-  ## title on this HEN, while the installed USRDIR is readable by absolute
-  ## path, so both save and assets hang off the resolved root.
-  gInstallRoot = AppHomeRoot
-  AssetRoot = AppHomeRoot & "/assets"
-  SavePath = AppHomeRoot & "/save.xml"
-  DefaultSavePath = AppHomeRoot & "/save_default.xml"
-  gStatus = ""
-  gStatusTicks = 0
-  gNoticeTicks = 0
-  gPresentationHz = 60
-  gScreenWidth = DefaultScreenWidth
-  gScreenHeight = DefaultScreenHeight
-  # D-pad edges for menu navigation. Vanilla menus act on key/button *presses*
-  # (IClickableMenu.receiveKeyPress / receiveGamePadButton, Game1.cs:4885),
-  # never on a held direction, so the shop and crafting lists move one row per
-  # tap instead of once per 60 Hz frame.
-  gPrevHeldUp = false
-  gPrevHeldDown = false
-  gPrevHeldLeft = false
-  gPrevHeldRight = false
-  # Farmer walk cycle, presentation only. The sim owns position; this phase
-  # only selects the sprite cell (three atlas frames interleaved [A,N,B,N]).
-  gWalkTicks = 0
-  gWalkPhase = 1
-  # Auto-run is the vanilla option default (Options.cs:679), so the farmer
-  # moves at speed 5 unless a walk modifier is wired later.
-  gAutoRun = true
-  gVolumeHudTicks = 0
-  # Shop overlay state, owned by the shared ui/shop_session (the Linux host
-  # drives the same one). gShopModifier only feeds the page's hint text.
-  gShop: ShopSession
-  gShopModifier = smOne
-  # Wave 2 social core. The dialogue trigger is a one-shot interaction, not a
-  # modal menu yet (no DialogueBox render exists), so it lives as two globals
-  # rather than one boolean per screen. gDialogueNpcIndex is -1 whenever no
-  # conversation is in flight; the tick() early-return below owns routing.
-  # Wave 4 crafting menu. gCraftRecipes mirrors CraftingPage.GetRecipesToDisplay
-  # (known recipes in Data/CraftingRecipes order); gCraftReady caches the
-  # ingredient probe so row drawing stays allocation-free. Both rebuild on open
-  # and after every craft, because crafting is the only thing that can change
-  # readiness while the menu is up.
-  gCraftOpen = false
-  gCraftRecipes: seq[string]
-  gCraftReady: seq[bool]
-  gCraftCursor = 0
-  gCraftScroll = 0
-  # GameMenu (Start/Circle). Pure state lives in ui/game_menu; this is only the
-  # live instance. gExitRequested is the Nim->C hand-off for the Exit tab's
-  # Quit row (Start no longer quits directly).
-  gGameMenu: GameMenuState
-  gExitRequested = false
-  # ConcernedApe splash. It owns the screen until the 5 s timeline ends or the
-  # player skips it with Cross/Start; the world does not tick while it shows.
-  # Slot 14 is the intro atlas (Minigames_TitleButtons_intro.rgba); it is
-  # uploaded once at boot and released from the bank when the splash ends.
-  gIntro = initIntro()
-  gIntroActive = true
-  gIntroBound = false
-  gIntroShades = false
-  # Title screen (after the splash, before the world). render/title_view paints
-  # the opaque valley and the four buttons; this is only the selection and
-  # whether the title currently owns the pad.
-  gTitle = initTitle()
-  gTitleActive = false
-  gTitleBound = false
-  # Title P0.2/P1.3: Load and Exit darken the screen before acting. Input is
-  # frozen while gTitlePending is set; the action runs at full black.
-  gTitlePending: TitlePending
-  gTitleFade = 0
-  gTitleMusicSwapped = false
-  # Title UI audio: one gunshot per button that pops, one footstep per cursor
-  # move, and the splash's three logo clicks (elapsed 1.0/2.5/3.0 s).
-  gTitleShownButtons = 0
-  gIntroClickIdx = 0
-  # Splash easter egg roll. A private generator seeded lazily from the poke
-  # time, deliberately separate from the save/game RNG so a poke never shifts
-  # world outcomes and every session does not open on the same 2% special.
-  gIntroRng: CompatRandom
-  gIntroRngReady = false
-  ## Boot breadcrumbs written to /app_home/boot.log (sdv_log) so a hardware
-  ## launch that dies before the first visible frame still shows how far it
-  ## got. Each flag keeps the log to one line per phase.
-  gLoggedFirstFrame = false
-  gLoggedFirstWorldTick = false
-  gFrameCount = 0
-  gTickCount = 0
-  # Machine interaction session. The pure ux_machine flow owns the mode,
-  # pending confirmation and notice lifetime; ps3_main only tracks which
-  # placed machine is currently faced and caches the line to draw.
-  gMachineUx: MachineUxState
-  gMachineFocus = -1
-  gMachineRules: MachineRuleSet
-  gMachinePrompt = ""
-  # Vanilla clock HUD cache (DayTimeMoneyBox). The face, date, time, money dial
-  # and season/weather icons are static between clock ticks / day rollovers /
-  # purchases / season changes, so the command list is rebuilt only when one of
-  # those inputs changes and copied verbatim into the frame buffer otherwise.
-  # The transient overlays (volume, status notice) still draw every frame.
-  # Vanilla clock HUD cache (DayTimeMoneyBox). The drawing state lives in
-  # render/hud_view; this is only the live cache instance.
-  gHudCache: HudClockCache
+
+
+var gSession = newSession()
 
 proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
-  gError.cstring
+  gSession.error.cstring
 
 proc sdvErrorStage*(): cint {.exportc: "sdv_error_stage", cdecl.} =
-  cint(gErrorStage)
+  cint(gSession.errorStage)
 
 proc setStatus(message: string) =
-  gStatus = message
-  gStatusTicks = 180
+  gSession.status = message
+  gSession.statusTicks = 180
 
 proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
@@ -223,63 +66,63 @@ proc musicPlace(location: LocationKind): MusicPlace =
   of locationMine: placeMine
 
 proc musicInput(): MusicInput =
-  MusicInput(place: musicPlace(gLocation), season: gWorld.state.date.season,
-             timeOfDay: gClock.timeOfDay, raining: gWorld.state.isRaining)
+  MusicInput(place: musicPlace(gLocation), season: gSession.world.state.date.season,
+             timeOfDay: gClock.timeOfDay, raining: gSession.world.state.isRaining)
 
 proc driveMusic() =
   ## One director update applied to the backend only where it changed: the
   ## cue on a track switch, the volume on each fade step. The L2/select volume
   ## chord keeps working because an idle director adopts the backend volume.
-  if gWorld.isNil:
+  if gSession.world.isNil:
     return
-  let frame = updateMusicDirector(gMusicDirector, musicInput())
-  if frame.track != gMusicPlaying:
+  let frame = updateMusicDirector(gSession.musicDirector, musicInput())
+  if frame.track != gSession.musicPlaying:
     audioMusic(frame.track)
-    gMusicPlaying = frame.track
-  if gMusicDirector.phase == musicIdle and
-     abs(audioGetMusicVolume() - gMusicBaseVolume) > 0.005:
-    gMusicBaseVolume = audioGetMusicVolume()
-  if gMusicDirector.level != gMusicAppliedLevel:
-    audioSetMusicVolume(gMusicBaseVolume * frame.volume)
-    gMusicAppliedLevel = gMusicDirector.level
+    gSession.musicPlaying = frame.track
+  if gSession.musicDirector.phase == musicIdle and
+     abs(audioGetMusicVolume() - gSession.musicBaseVolume) > 0.005:
+    gSession.musicBaseVolume = audioGetMusicVolume()
+  if gSession.musicDirector.level != gSession.musicAppliedLevel:
+    audioSetMusicVolume(gSession.musicBaseVolume * frame.volume)
+    gSession.musicAppliedLevel = gSession.musicDirector.level
 
 proc refreshMusic() =
-  if gWorld.isNil:
+  if gSession.world.isNil:
     return
-  if not gMusicStarted:
-    gMusicStarted = true
-    gMusicDirector = initMusicDirector(musicInput())
+  if not gSession.musicStarted:
+    gSession.musicStarted = true
+    gSession.musicDirector = initMusicDirector(musicInput())
   driveMusic()
 
 proc titleAmbient() =
   ## Opening loop while the valley rises. spring_day_ambient is the vanilla
   ## outdoor day loop; fall back to spring1 when the cue was not extracted.
-  if fileExists(AssetRoot & "/audio/music/spring_day_ambient.mp3"):
+  if fileExists(gSession.assetRoot & "/audio/music/spring_day_ambient.mp3"):
     audioMusic("spring_day_ambient")
-  elif fileExists(AssetRoot & "/audio/music/spring1.mp3"):
+  elif fileExists(gSession.assetRoot & "/audio/music/spring1.mp3"):
     audioMusic("spring1")
 
 proc titleTheme() =
   ## The MainTheme takes over once the logo swipe ends (P1.4).
-  if fileExists(AssetRoot & "/audio/music/MainTheme.mp3"):
+  if fileExists(gSession.assetRoot & "/audio/music/MainTheme.mp3"):
     audioMusic("MainTheme")
 
 proc closeTitleToWorld() =
   ## P0.2: the title has faded to black; drop the atlases, resume the world at
   ## full black and let advanceFade fade it in.
-  gTitleActive = false
-  gTitle.closeTitle()
+  gSession.titleActive = false
+  gSession.title.closeTitle()
   gView.bank[TitleSlot] = default(Texture)
   gView.bank[CloudsSlot] = default(Texture)
-  gTitleBound = false
-  gTitlePending = tpendNone
-  gTitleFade = 0
+  gSession.titleBound = false
+  gSession.titlePending = tpendNone
+  gSession.titleFade = 0
   refreshMusic()
   gFade = 255
   gFadeDirection = -1
 
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
-  if not gWorld.isNil:
+  if not gSession.world.isNil:
     refreshMusic()
 
 proc sdvAudioBoot*(root: cstring): cint {.exportc: "sdv_audio_boot", cdecl.} =
@@ -296,7 +139,7 @@ proc sdvCueSelect*(): cint {.exportc: "sdv_cue_select", cdecl.} =
 proc sdvIntroActive*(): cint {.exportc: "sdv_intro_active", cdecl.} =
   ## Lets the pad shim keep L2+Cross for the splash poke instead of treating
   ## it as the audio volume chord.
-  (if gIntroActive: 1 else: 0)
+  (if gSession.introActive: 1 else: 0)
 
 const
   ## Vanilla walk animations advance every 200 ms scaled by intervalModifier
@@ -311,25 +154,25 @@ proc advanceWalkAnimation(up, down, left, right: bool) =
   ## a wall blocks the step, mirroring Farmer.updateMovementAnimation, which
   ## keys off movementDirections rather than a successful MovePositionImpl.
   if not (up or down or left or right):
-    gWalkTicks = 0
-    gWalkPhase = 1
+    gSession.walkTicks = 0
+    gSession.walkPhase = 1
     return
-  inc gWalkTicks
-  if gWalkTicks >= WalkFrameTicks:
-    gWalkTicks = 0
-    gWalkPhase = (gWalkPhase + 1) mod WalkPhaseFrames.len
+  inc gSession.walkTicks
+  if gSession.walkTicks >= WalkFrameTicks:
+    gSession.walkTicks = 0
+    gSession.walkPhase = (gSession.walkPhase + 1) mod WalkPhaseFrames.len
 
 proc updateFootsteps(oldX, oldY: float32) =
   ## Integrate actual movement instead of counting ticks.  The test harness
   ## sends repeated short arrow taps, so a tick-counted step would reset during
   ## each release gap even though the farmer is walking.
-  gStepDistance += abs(gWorld.state.farmer.positionX - oldX) +
-                   abs(gWorld.state.farmer.positionY - oldY)
+  gStepDistance += abs(gSession.world.state.farmer.positionX - oldX) +
+                   abs(gSession.world.state.farmer.positionY - oldY)
   if gStepDistance >= 80.0'f32:
     gStepDistance = 0.0'f32
     # One completed walk step feeds Game1.stats.StepsTaken, the cumulative
     # component of tomorrow's weather seed (_newDayAfterFade, Game1.cs:7854).
-    inc gWorld.state.farmer.stepsTaken
+    inc gSession.world.state.farmer.stepsTaken
     case gLocation
     of locationFarmHouse, locationSeedShop:
       playSfx(sfxWoodStep)
@@ -338,12 +181,6 @@ proc updateFootsteps(oldX, oldY: float32) =
     else:
       playSfx(sfxGrassStep)
 
-var
-  ## Last successfully uploaded dimensions per slot, so a successful upload is
-  ## logged only when it changes (the font slot is always logged: it is the one
-  ## the text pipeline depends on).
-  gUploadedW: array[15, int]
-  gUploadedH: array[15, int]
 
 proc uploadTextureSlot(bank: var TextureBank, slot: int) =
   ## Uploads one slot and never fails silently: a real failure (art present but
@@ -374,12 +211,12 @@ proc uploadTextureSlot(bank: var TextureBank, slot: int) =
     platformLog("texture slot " & $slot & " FAILED: " & $texture.width & "x" &
                 $texture.height & ", err=" & $rhiLastError())
     setStatus("texture slot " & $slot & " failed")
-  elif slot == FontSlot or gUploadedW[slot] != texture.width or
-       gUploadedH[slot] != texture.height:
+  elif slot == FontSlot or gSession.uploadedW[slot] != texture.width or
+       gSession.uploadedH[slot] != texture.height:
     platformLog("texture slot " & $slot & " uploaded: " & $texture.width & "x" &
                 $texture.height)
-    gUploadedW[slot] = texture.width
-    gUploadedH[slot] = texture.height
+    gSession.uploadedW[slot] = texture.width
+    gSession.uploadedH[slot] = texture.height
 
 proc bindTitleAtlases(): bool =
   ## Load the painted title sheets once the splash is over: TitleButtons (sign
@@ -388,9 +225,9 @@ proc bindTitleAtlases(): bool =
   ## the farm view. Returns false and leaves the title on its flat sky when a
   ## sheet is missing.
   gView.bank[TitleSlot] =
-    loadTexture(AssetRoot & "/textures/Minigames_TitleButtons.rgba")
+    loadTexture(gSession.assetRoot & "/textures/Minigames_TitleButtons.rgba")
   gView.bank[CloudsSlot] =
-    loadTexture(AssetRoot & "/textures/Minigames_Clouds.rgba")
+    loadTexture(gSession.assetRoot & "/textures/Minigames_Clouds.rgba")
   if gView.bank[TitleSlot].width <= 0 or gView.bank[CloudsSlot].width <= 0:
     return false
   uploadTextureSlot(gView.bank, TitleSlot)
@@ -401,22 +238,21 @@ proc uploadTextureBank(bank: var TextureBank) =
   for slot in 0 ..< bank.len:
     bank.uploadTextureSlot(slot)
 
-var gMenuChromeBound = false
 
 proc syncMenuChrome(wanted: bool) =
   ## Binds Maps/MenuTiles on the overlay slot while the GameMenu or the shop
   ## is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the
   ## title/splash never inherit stale art and the slot is free when they run.
-  if wanted and not gMenuChromeBound:
+  if wanted and not gSession.menuChromeBound:
     gView.bank[MenuChromeSlot] =
-      loadTexture(AssetRoot & "/textures/Maps_MenuTiles.rgba")
+      loadTexture(gSession.assetRoot & "/textures/Maps_MenuTiles.rgba")
     if gView.bank[MenuChromeSlot].width > 0:
       uploadTextureSlot(gView.bank, MenuChromeSlot)
-      gMenuChromeBound = true
-  elif not wanted and gMenuChromeBound:
+      gSession.menuChromeBound = true
+  elif not wanted and gSession.menuChromeBound:
     rhiClearTextureSlot(MenuChromeSlot)
     gView.bank[MenuChromeSlot] = default(Texture)
-    gMenuChromeBound = false
+    gSession.menuChromeBound = false
 
 proc releaseTexturePixels(bank: var TextureBank) =
   ## RGBA pixels are only needed to upload. The renderer reads width/height
@@ -448,32 +284,32 @@ proc installHostCallbacks() =
       textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
 
 proc saveNow() =
-  if gSaveDocument.isNil or gWorld.isNil:
+  if gSession.saveDocument.isNil or gSession.world.isNil:
     return
-  gSaveDocument.setGameState(gWorld.state)
+  gSession.saveDocument.setGameState(gSession.world.state)
   # Hardware freeze probe: stamp the write so a suspend that invalidates the
   # app_home mount shows up as "saveNow start" with no matching end.
   platformLog("saveNow start")
-  let xml = gSaveDocument.toXml()
-  let saved = writeTextFile(SavePath, xml)
+  let xml = gSession.saveDocument.toXml()
+  let saved = writeTextFile(gSession.savePath, xml)
   platformLog("saveNow end")
   if saved:
     # Bytes + path let the next session compare against the save on disk.
-    platformLog("save ok: " & $xml.len & " bytes -> " & SavePath)
+    platformLog("save ok: " & $xml.len & " bytes -> " & gSession.savePath)
     setStatus("Saved")
   else:
     # writeTextFile only returns a bool, so record the surrounding evidence:
     # the path, the expected size and what is left on disk.
-    platformLog("save FAILED: " & SavePath & " (" & $xml.len &
+    platformLog("save FAILED: " & gSession.savePath & " (" & $xml.len &
                 " bytes expected; target " &
-                (if pathExists(SavePath): "exists" else: "missing") &
+                (if pathExists(gSession.savePath): "exists" else: "missing") &
                 ", temp file " &
-                (if pathExists(SavePath & ".tmp"): "left" else: "clean") & ")")
+                (if pathExists(gSession.savePath & ".tmp"): "left" else: "clean") & ")")
     setStatus("Save failed")
 
 proc showActionNotice(message: string) =
-  gWorld.notice = message
-  gNoticeTicks = 150
+  gSession.world.notice = message
+  gSession.noticeTicks = 150
 
 # --- social core ---------------------------------------------------------------
 #
@@ -495,11 +331,11 @@ proc bindShopPortrait() =
   ## bound for as long as the shop is open and cleared when it closes (the
   ## title owns the same slot number and never draws with the shop).
   gView.bank[ShopPortraitSlot] = default(Texture)
-  let owner = gShop.ownerName
+  let owner = gSession.shop.ownerName
   if owner.len == 0:
     return
   gView.bank[ShopPortraitSlot] =
-    loadTexture(AssetRoot & "/textures/Portraits_" & owner & ".rgba")
+    loadTexture(gSession.assetRoot & "/textures/Portraits_" & owner & ".rgba")
   if gView.bank[ShopPortraitSlot].width > 0 and
      gView.bank[ShopPortraitSlot].height > 0:
     uploadTextureSlot(gView.bank, ShopPortraitSlot)
@@ -507,10 +343,10 @@ proc bindShopPortrait() =
 proc openShopMenu(shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
   ## the current date/gold and take over input until the player backs out.
-  if openShopSession(gShop, shopId, gWorld, gContent):
+  if openShopSession(gSession.shop, shopId, gSession.world, gSession.content):
     bindShopPortrait()
     playSfx(sfxSelect)
-  elif shopId.len == 0 or not gContent.shops.hasKey(shopId):
+  elif shopId.len == 0 or not gSession.content.shops.hasKey(shopId):
     showActionNotice("Unavailable: " & shopId)
   else:
     showActionNotice("Nothing in stock right now")
@@ -519,12 +355,12 @@ proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
                      secondary, back: bool) =
   ## One shop tick through the shared page rules. prevSlot/nextSlot are the
   ## x5/x25 modifiers, secondary is Square (held stack), back is Circle.
-  gShopModifier = modifierFor(prevSlot, nextSlot)
+  gSession.shopModifier = modifierFor(prevSlot, nextSlot)
   let event = tickShopSession(
-    gShop, gWorld,
+    gSession.shop, gSession.world,
     ShopPageInput(up: up, down: down, left: left, right: right,
                   confirm: use, secondary: secondary, back: back),
-    gShopModifier)
+    gSession.shopModifier)
   # The session owns the rules; the host owns the cue and the status line,
   # exactly like the manual overlay did before the unification.
   case event.kind
@@ -547,15 +383,15 @@ proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
     of purchaseNotSellable: setStatus("Cannot buy this")
     of purchaseOk: setStatus("Nothing to sell")
   of seClosed:
-    closeShopSession(gShop)
+    closeShopSession(gSession.shop)
     gView.bank[ShopPortraitSlot] = default(Texture)
   of seMoved, seCollected, seNone:
     discard
 
 proc drawShop(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   drawShopPage(commands, count, maxCommands,
-               shopPageView(gShop, gWorld, gView.bank, gShopModifier,
-                            gScreenWidth, gScreenHeight))
+               shopPageView(gSession.shop, gSession.world, gView.bank, gSession.shopModifier,
+                            gSession.screenWidth, gSession.screenHeight))
 
 const
   CraftVisibleRows = craft_view.CraftVisibleRows
@@ -564,40 +400,40 @@ proc clampCraftCursor() =
   ## Same window arithmetic as the shop list; the pure helper works on any
   ## (entriesLen, cursor, scroll, visibleRows) tuple.
   let clamped = shop_helpers.clampShopCursor(
-    gCraftRecipes.len, gCraftCursor, gCraftScroll, CraftVisibleRows)
-  gCraftCursor = clamped.cursor
-  gCraftScroll = clamped.scroll
+    gSession.craftRecipes.len, gSession.craftCursor, gSession.craftScroll, CraftVisibleRows)
+  gSession.craftCursor = clamped.cursor
+  gSession.craftScroll = clamped.scroll
 
 proc rebuildCraftList() =
   ## CraftingPage.GetRecipesToDisplay (CraftingPage.cs:110-123): walk
   ## Data/CraftingRecipes in data order and keep the keys present in
   ## Farmer.craftingRecipes. Readiness is cached per row because
   ## hasIngredients allocates a token table.
-  gCraftRecipes.setLen(0)
-  gCraftReady.setLen(0)
-  for name in gContent.craftingRecipeOrder:
-    if not gWorld.state.farmer.knownRecipes.contains(name):
+  gSession.craftRecipes.setLen(0)
+  gSession.craftReady.setLen(0)
+  for name in gSession.content.craftingRecipeOrder:
+    if not gSession.world.state.farmer.knownRecipes.contains(name):
       continue
-    if not gContent.craftingRecipes.hasKey(name):
+    if not gSession.content.craftingRecipes.hasKey(name):
       continue
-    gCraftRecipes.add name
-    gCraftReady.add hasIngredients(gWorld.state.farmer.inventory,
-                                   gContent.craftingRecipes[name], gContent)
+    gSession.craftRecipes.add name
+    gSession.craftReady.add hasIngredients(gSession.world.state.farmer.inventory,
+                                   gSession.content.craftingRecipes[name], gSession.content)
   clampCraftCursor()
 
 proc openCraftMenu() =
   rebuildCraftList()
-  if gCraftRecipes.len == 0:
+  if gSession.craftRecipes.len == 0:
     showActionNotice("No crafting recipes learned")
     return
-  gCraftOpen = true
-  gCraftCursor = 0
-  gCraftScroll = 0
+  gSession.craftOpen = true
+  gSession.craftCursor = 0
+  gSession.craftScroll = 0
   clampCraftCursor()
   playSfx(sfxSelect)
 
 proc closeCraftMenu() =
-  gCraftOpen = false
+  gSession.craftOpen = false
   playSfx(sfxCancel)
 
 proc craftSelected() =
@@ -605,12 +441,12 @@ proc craftSelected() =
   ## consume the ingredients, add the product straight to the inventory and
   ## play "coin". tryCraft stays atomic, so a full backpack refuses before
   ## anything is consumed (vanilla would hold the item on the cursor instead).
-  let recipeName = gCraftRecipes[gCraftCursor]
+  let recipeName = gSession.craftRecipes[gSession.craftCursor]
   # Game1.random is the shared per-session stream on the PC (recreated each
   # morning, Game1.cs:7854-7865); the port's equivalent is the world stream.
-  let (outcome, crafted) = tryCraft(gWorld.state.farmer.inventory, recipeName,
-                                    gContent.craftingRecipes, gContent,
-                                    gWorld.rng)
+  let (outcome, crafted) = tryCraft(gSession.world.state.farmer.inventory, recipeName,
+                                    gSession.content.craftingRecipes, gSession.content,
+                                    gSession.world.rng)
   case outcome
   of craftOk:
     playSfx(sfxCoin)
@@ -630,19 +466,19 @@ proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
   ## D-pad moves the highlighted recipe, L1/R1 page by a window, Cross crafts.
   ## The clock keeps running underneath, matching an open vanilla CraftingPage.
   if up:
-    dec gCraftCursor
+    dec gSession.craftCursor
     clampCraftCursor()
     playSfx(sfxSelect)
   elif down:
-    inc gCraftCursor
+    inc gSession.craftCursor
     clampCraftCursor()
     playSfx(sfxSelect)
   if prevSlot:
-    gCraftCursor -= CraftVisibleRows
+    gSession.craftCursor -= CraftVisibleRows
     clampCraftCursor()
     playSfx(sfxSelect)
   elif nextSlot:
-    gCraftCursor += CraftVisibleRows
+    gSession.craftCursor += CraftVisibleRows
     clampCraftCursor()
     playSfx(sfxSelect)
   if use:
@@ -654,29 +490,29 @@ proc drawCraftMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## drawGameMenu -> menu_view). Readiness and ingredient ownership stay here
   ## because they are game rules, not presentation.
   var view = craft_view.CraftMenuView(
-    screenWidth: gScreenWidth,
-    screenHeight: gScreenHeight,
-    title: "Crafting  (" & $gCraftRecipes.len & " recipes)",
-    cursor: gCraftCursor,
-    scroll: gCraftScroll,
+    screenWidth: gSession.screenWidth,
+    screenHeight: gSession.screenHeight,
+    title: "Crafting  (" & $gSession.craftRecipes.len & " recipes)",
+    cursor: gSession.craftCursor,
+    scroll: gSession.craftScroll,
     footer: flowHintText(flowCrafting))
-  for i, name in gCraftRecipes:
+  for i, name in gSession.craftRecipes:
     var label = name
-    if gContent.craftingRecipes.hasKey(name) and
-       gContent.craftingRecipes[name].outputs.len > 0:
-      let produced = gContent.craftingRecipes[name].outputs[0].count
+    if gSession.content.craftingRecipes.hasKey(name) and
+       gSession.content.craftingRecipes[name].outputs.len > 0:
+      let produced = gSession.content.craftingRecipes[name].outputs[0].count
       if produced > 1:
         label.add "  x" & $produced
-    view.rows.add craft_view.CraftRowView(label: label, ready: gCraftReady[i])
-  if gCraftCursor >= 0 and gCraftCursor < gCraftRecipes.len:
-    let name = gCraftRecipes[gCraftCursor]
-    if gContent.craftingRecipes.hasKey(name):
+    view.rows.add craft_view.CraftRowView(label: label, ready: gSession.craftReady[i])
+  if gSession.craftCursor >= 0 and gSession.craftCursor < gSession.craftRecipes.len:
+    let name = gSession.craftRecipes[gSession.craftCursor]
+    if gSession.content.craftingRecipes.hasKey(name):
       view.detailTitle = "Ingredients: " & name
-      for ing in gContent.craftingRecipes[name].ingredients:
+      for ing in gSession.content.craftingRecipes[name].ingredients:
         view.detailLines.add craft_view.CraftIngredientView(
-          label: ingredientLabel(ing.itemId, gContent),
-          owned: countMatching(gWorld.state.farmer.inventory, ing.itemId,
-                               gContent),
+          label: ingredientLabel(ing.itemId, gSession.content),
+          owned: countMatching(gSession.world.state.farmer.inventory, ing.itemId,
+                               gSession.content),
           count: ing.count)
   craft_view.drawCraftMenu(commands, count, maxCommands, view)
 
@@ -684,19 +520,19 @@ proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
   ## menu state and the Objects atlas dimensions. All geometry and emission
   ## live in render/menu_view.
-  let inv = gWorld.state.farmer.inventory
+  let inv = gSession.world.state.farmer.inventory
   let objects = gView.bank[ObjectsSlot]
   menu_view.drawGameMenu(commands, count, maxCommands,
     menu_view.GameMenuView(
-      open: gGameMenu.open,
-      screenWidth: gScreenWidth,
-      screenHeight: gScreenHeight,
-      tab: gGameMenu.tab,
-      selected: gGameMenu.cursorClamp(inv),
-      notice: gGameMenu.notice,
-      noticeTicks: gGameMenu.noticeTicks,
+      open: gSession.gameMenu.open,
+      screenWidth: gSession.screenWidth,
+      screenHeight: gSession.screenHeight,
+      tab: gSession.gameMenu.tab,
+      selected: gSession.gameMenu.cursorClamp(inv),
+      notice: gSession.gameMenu.notice,
+      noticeTicks: gSession.gameMenu.noticeTicks,
       inventory: inv,
-      held: gGameMenu.held,
+      held: gSession.gameMenu.held,
       objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
                                      height: objects.height),
       # Tab icons plus the InventoryPage info column (InventoryPage.cs:864-872).
@@ -706,22 +542,22 @@ proc drawGameMenu(commands: ptr RhiCmd, count, maxCommands: cint): cint =
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
-      playerName: gWorld.state.farmer.name,
-      farmName: gWorld.state.farmer.farmName,
-      money: gWorld.state.farmer.money,
-      dateText: seasonName(gWorld.state.date.season) & " " &
-                $gWorld.state.date.day & ", Year " & $gWorld.state.date.year))
+      playerName: gSession.world.state.farmer.name,
+      farmName: gSession.world.state.farmer.farmName,
+      money: gSession.world.state.farmer.money,
+      dateText: seasonName(gSession.world.state.date.season) & " " &
+                $gSession.world.state.date.day & ", Year " & $gSession.world.state.date.year))
 
 proc drawDialogueBox(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Host adapter: resolve the live dialogue state into the flat view. The
   ## typewriter progress, page split and wrapping stay in host/dialogue;
   ## render/dialogue_view owns the box geometry and emission.
   var speaker = ""
-  if int(gNpcHandle) != -1 and gDialogueNpcIndex >= 0:
-    speaker = npcName(gNpcHandle, gDialogueNpcIndex)
+  if int(gSession.npcHandle) != -1 and gDialogueNpcIndex >= 0:
+    speaker = npcName(gSession.npcHandle, gDialogueNpcIndex)
   dialogue_view.drawDialogueBox(commands, count, maxCommands,
     dialogue_view.DialogueView(
-      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
       speaker: speaker, lines: gDialoguePageLines,
       charsShown: gDialogueCharsShown, pageChars: gDialoguePageChars,
       pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len))
@@ -733,8 +569,8 @@ proc drawSleepConfirm(commands: ptr RhiCmd, count, maxCommands: cint): cint =
   result = count
   let panelW = cint(460)
   let panelH = cint(190)
-  let px = cint((gScreenWidth - int(panelW)) div 2)
-  let py = cint((gScreenHeight - int(panelH)) div 2)
+  let px = cint((gSession.screenWidth - int(panelW)) div 2)
+  let py = cint((gSession.screenHeight - int(panelH)) div 2)
   result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
                    0xE0201810'u32))
   result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
@@ -777,17 +613,17 @@ proc drawShippingSummary(commands: ptr RhiCmd, count,
     rows = gShippingPages[pageIndex]
   shipping_view.drawShippingSummary(commands, count, maxCommands,
     shipping_view.ShippingView(
-      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
       rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len))
 
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
   ## properties, matching GameLocation's PickTile/doesTileHaveProperty path.
-  let target = frontTile(int(gWorld.state.farmer.positionX),
-                         int(gWorld.state.farmer.positionY),
-                         gWorld.facing)
-  let value = gWorld.map.effectiveTileProperty("Buildings", target.x,
+  let target = frontTile(int(gSession.world.state.farmer.positionX),
+                         int(gSession.world.state.farmer.positionY),
+                         gSession.world.facing)
+  let value = gSession.world.map.effectiveTileProperty("Buildings", target.x,
                                                 target.y, "Action")
   let action = parseMapAction(value)
   case action.kind
@@ -810,8 +646,8 @@ proc tryMapAction(): bool =
     # HandleBuyAction first requires the customer side of the counter
     # (who.TilePoint.Y >= tileLocation.Y, GameLocation.cs:9905-9916): from
     # behind it does nothing.
-    let standing = tileForStanding(int(gWorld.state.farmer.positionX),
-                                   int(gWorld.state.farmer.positionY))
+    let standing = tileForStanding(int(gSession.world.state.farmer.positionX),
+                                   int(gSession.world.state.farmer.positionY))
     if not shopActionAllowed(standing.y, target.y):
       return false
     openShopMenu(shopIdForLocation(ord(gLocation)))
@@ -821,12 +657,12 @@ proc tryMapAction(): bool =
     return true
 
 proc tryTouchAction() =
-  let standing = tileForStanding(int(gWorld.state.farmer.positionX),
-                                 int(gWorld.state.farmer.positionY))
+  let standing = tileForStanding(int(gSession.world.state.farmer.positionX),
+                                 int(gSession.world.state.farmer.positionY))
   if gLastTouchTileX < 0 or gLastTouchTileY < 0:
     gLastTouchTileX = standing.x
     gLastTouchTileY = standing.y
-    let value = gWorld.map.effectiveTileProperty("Back", standing.x,
+    let value = gSession.world.map.effectiveTileProperty("Back", standing.x,
                                                   standing.y, "TouchAction")
     let action = parseTouchAction(value)
     if action.kind == mapActionWarp:
@@ -875,9 +711,9 @@ proc npcTilePassable(tx, ty: int): bool =
   ## NPC-vs-NPC test stays out: two characters sharing a tile is tolerated
   ## here because schedules are authored so Town NPCs never collide, and
   ## blocking each other would deadlock routes that only exist for one frame.
-  if not (tx >= 0 and ty >= 0 and tx < gWorld.map.width and
-          ty < gWorld.map.height and
-          gWorld.map.tilePassableForNpcSchedule(tx, ty)):
+  if not (tx >= 0 and ty >= 0 and tx < gSession.world.map.width and
+          ty < gSession.world.map.height and
+          gSession.world.map.tilePassableForNpcSchedule(tx, ty)):
     return false
   let warps = gWarps[gLocation]
   for warp in warps:
@@ -888,46 +724,46 @@ proc npcTilePassable(tx, ty: int): bool =
 proc npcTerrainBonus(tx, ty: int): int =
   ## getPreferenceValueForTerrainType for the live map
   ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
-  gWorld.map.scheduleTerrainBonus(tx, ty)
+  gSession.world.map.scheduleTerrainBonus(tx, ty)
 
 proc hydrateMachineHeld(index: int) =
   ## The sim's outputItem() intentionally carries only the local item id
   ## (sim/machines.outputItem); Data/Objects fields such as the name are applied
   ## by the caller, exactly like crops/shop/crafting do. Without this the
   ## prompt and the collected stack would show "(O)334" instead of "Copper Bar".
-  if index < 0 or index >= gWorld.state.machines.len:
+  if index < 0 or index >= gSession.world.state.machines.len:
     return
-  if gWorld.state.machines[index].heldObject.isNone:
+  if gSession.world.state.machines[index].heldObject.isNone:
     return
-  var item = gWorld.state.machines[index].heldObject.get
+  var item = gSession.world.state.machines[index].heldObject.get
   if item.name.len > 0:
     return
-  if gContent.objects.hasKey(item.itemId):
-    item.applyObjectData(gContent.objects[item.itemId])
-    gWorld.state.machines[index].heldObject = some(item)
+  if gSession.content.objects.hasKey(item.itemId):
+    item.applyObjectData(gSession.content.objects[item.itemId])
+    gSession.world.state.machines[index].heldObject = some(item)
 
 proc consumeSelectedItems(count: int) =
   if count <= 0:
     return
-  let index = gWorld.selectedSlot
-  if index < 0 or index >= gWorld.state.farmer.inventory.slots.len:
+  let index = gSession.world.selectedSlot
+  if index < 0 or index >= gSession.world.state.farmer.inventory.slots.len:
     return
-  if gWorld.state.farmer.inventory.slots[index].isNone:
+  if gSession.world.state.farmer.inventory.slots[index].isNone:
     return
-  var item = gWorld.state.farmer.inventory.slots[index].get
+  var item = gSession.world.state.farmer.inventory.slots[index].get
   item.stack -= count
   if item.stack <= 0:
-    gWorld.state.farmer.inventory.slots[index] = none(ItemStack)
+    gSession.world.state.farmer.inventory.slots[index] = none(ItemStack)
   else:
-    gWorld.state.farmer.inventory.slots[index] = some(item)
+    gSession.world.state.farmer.inventory.slots[index] = some(item)
 
 proc machineUxContext(index: int): MachineUxContext =
   hydrateMachineHeld(index)
   MachineUxContext(
-    machine: gWorld.state.machines[index],
-    rules: gMachineRules,
-    inventory: gWorld.state.farmer.inventory,
-    held: gWorld.selectedItem,
+    machine: gSession.world.state.machines[index],
+    rules: gSession.machineRules,
+    inventory: gSession.world.state.farmer.inventory,
+    held: gSession.world.selectedItem,
     invalidMessage: "")
 
 proc applyMachineUxEvent(index: int, event: MachineUxEvent): string =
@@ -936,31 +772,31 @@ proc applyMachineUxEvent(index: int, event: MachineUxEvent): string =
   ## (the flow already re-probed, so this is a stale-snapshot guard). ps3_main
   ## owns no machine strings; machineStatusNotice is the single source.
   result = ""
-  if index < 0 or index >= gWorld.state.machines.len:
+  if index < 0 or index >= gSession.world.state.machines.len:
     return
   case event.action
   of machineUxLoad:
-    let held = gWorld.selectedItem
+    let held = gSession.world.selectedItem
     if held.isNone:
       return
-    let load = loadIntoMachine(gWorld.state.machines[index], held.get,
-                               gMachineRules)
+    let load = loadIntoMachine(gSession.world.state.machines[index], held.get,
+                               gSession.machineRules)
     if load.status == machineUseSuccess:
       consumeSelectedItems(event.itemCount)
     else:
       result = machineStatusNotice(load.status,
         requiredCount = event.itemCount,
         itemName = held.get.name,
-        machineName = gWorld.state.machines[index].name)
+        machineName = gSession.world.state.machines[index].name)
   of machineUxCollect:
     # Hydrate before moving the stack: collectMachineOutput copies heldObject
     # into the inventory verbatim.
     hydrateMachineHeld(index)
-    let collected = collectMachineOutput(gWorld.state.machines[index],
-                                         gWorld.state.farmer.inventory)
+    let collected = collectMachineOutput(gSession.world.state.machines[index],
+                                         gSession.world.state.farmer.inventory)
     if collected.status != machineUseSuccess:
       result = machineStatusNotice(collected.status,
-        machineName = gWorld.state.machines[index].name)
+        machineName = gSession.world.state.machines[index].name)
   of machineUxDismiss, machineUxNothing:
     discard
 
@@ -971,29 +807,29 @@ proc tickMachineInteraction(use, cancel: bool): bool =
   ## empty/no-held press return false so the tool path still runs.
   var index = -1
   if gLocation == locationFarm:
-    let target = frontTile(int(gWorld.state.farmer.positionX),
-                           int(gWorld.state.farmer.positionY), gWorld.facing)
-    index = gWorld.state.machineIndexAt(target.x, target.y)
-  if index != gMachineFocus:
-    gMachineFocus = index
-    machineUxDismiss(gMachineUx)
+    let target = frontTile(int(gSession.world.state.farmer.positionX),
+                           int(gSession.world.state.farmer.positionY), gSession.world.facing)
+    index = gSession.world.state.machineIndexAt(target.x, target.y)
+  if index != gSession.machineFocus:
+    gSession.machineFocus = index
+    machineUxDismiss(gSession.machineUx)
     if index >= 0:
-      machineUxBegin(gMachineUx)
-    gMachinePrompt = ""
+      machineUxBegin(gSession.machineUx)
+    gSession.machinePrompt = ""
   if index < 0:
     return false
-  let confirmMode = gMachineUx.mode == machineUxConfirm
-  let event = machineUxStep(gMachineUx, machineUxContext(index),
+  let confirmMode = gSession.machineUx.mode == machineUxConfirm
+  let event = machineUxStep(gSession.machineUx, machineUxContext(index),
                             MachineUxInput(confirm: use,
                                            cancel: cancel and confirmMode))
   let actionNotice = applyMachineUxEvent(index, event)
   # The flow's notice and the stale-mutation fallback both come from
   # ui/ux_machine's machineStatusNotice; otherwise rebuild from the post-action
   # machine so a load/collect immediately shows the new state.
-  gMachinePrompt =
+  gSession.machinePrompt =
     if actionNotice.len > 0: actionNotice
     elif event.notice.len > 0: event.notice
-    else: machineUxPrompt(gMachineUx, machineUxContext(index))
+    else: machineUxPrompt(gSession.machineUx, machineUxContext(index))
   confirmMode or event.consumed
 
 proc fishingLocationName(): string =
@@ -1010,27 +846,27 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
   # Menus navigate on press edges; the world keeps using the held state. The
   # previous state is updated before any early return so an open modal and the
   # world below it always see the same edge.
-  let upPressed = up and not gPrevHeldUp
-  let downPressed = down and not gPrevHeldDown
-  let leftPressed = left and not gPrevHeldLeft
-  let rightPressed = right and not gPrevHeldRight
-  gPrevHeldUp = up
-  gPrevHeldDown = down
-  gPrevHeldLeft = left
-  gPrevHeldRight = right
+  let upPressed = up and not gSession.prevHeldUp
+  let downPressed = down and not gSession.prevHeldDown
+  let leftPressed = left and not gSession.prevHeldLeft
+  let rightPressed = right and not gSession.prevHeldRight
+  gSession.prevHeldUp = up
+  gSession.prevHeldDown = down
+  gSession.prevHeldLeft = left
+  gSession.prevHeldRight = right
 
-  if gStatusTicks > 0:
-    dec gStatusTicks
-    if gStatusTicks == 0:
-      gStatus = ""
-  if gNoticeTicks > 0:
-    dec gNoticeTicks
-    if gNoticeTicks == 0:
-      gWorld.notice = ""
-  if gVolumeHudTicks > 0:
-    dec gVolumeHudTicks
+  if gSession.statusTicks > 0:
+    dec gSession.statusTicks
+    if gSession.statusTicks == 0:
+      gSession.status = ""
+  if gSession.noticeTicks > 0:
+    dec gSession.noticeTicks
+    if gSession.noticeTicks == 0:
+      gSession.world.notice = ""
+  if gSession.volumeHudTicks > 0:
+    dec gSession.volumeHudTicks
 
-  if gTitleActive:
+  if gSession.titleActive:
     # Title screen owns the pad. The entrance runs on the fixed step (16 ms,
     # same truncation as the splash); Cross/Start during it skips to the
     # finished menu, exactly the vanilla click. Once ready, New/Co-op explain
@@ -1039,51 +875,51 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # sdv_exit_requested. Circle only skips the entrance; after that it is
     # consumed with no action (there is no previous screen). Time stays frozen
     # because shouldTimePass treats the title as an open modal.
-    gTitle.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+    gSession.title.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
     # P1.4: the ambient loop hands over to the MainTheme when the sign has
     # finished its swipe; the buttons are still popping at this point.
-    if not gTitleMusicSwapped and gTitle.entranceLogoSwipe() >= 1.0:
-      gTitleMusicSwapped = true
+    if not gSession.titleMusicSwapped and gSession.title.entranceLogoSwipe() >= 1.0:
+      gSession.titleMusicSwapped = true
       titleTheme()
     # Buttons pop one at a time; each new cell gets the vanilla gunshot.
-    let shownButtons = int(gTitle.entranceButtonsDX() * 4.0)
-    if shownButtons > gTitleShownButtons:
-      gTitleShownButtons = shownButtons
+    let shownButtons = int(gSession.title.entranceButtonsDX() * 4.0)
+    if shownButtons > gSession.titleShownButtons:
+      gSession.titleShownButtons = shownButtons
       playSfx(sfxGunshot)
-    if not gTitle.titleReady():
+    if not gSession.title.titleReady():
       # P1.1: Circle (craft/back) skips the entrance too; the press is eaten.
       if use or menu or openCraft:
-        gTitle.skipTitleEntrance()
+        gSession.title.skipTitleEntrance()
       return
-    if gTitlePending != tpendNone:
+    if gSession.titlePending != tpendNone:
       # P0.2/P1.3: hold the pad while the screen darkens; act at full black.
-      gTitleFade = min(255, gTitleFade +
-        (if gTitlePending == tpendLoad: 17 else: 9))
-      if gTitleFade >= 255:
-        if gTitlePending == tpendLoad:
+      gSession.titleFade = min(255, gSession.titleFade +
+        (if gSession.titlePending == tpendLoad: 17 else: 9))
+      if gSession.titleFade >= 255:
+        if gSession.titlePending == tpendLoad:
           closeTitleToWorld()
         else:
-          gExitRequested = true
+          gSession.exitRequested = true
       return
-    let cursorBefore = gTitle.cursor
+    let cursorBefore = gSession.title.cursor
     if upPressed or leftPressed:      # P1.2: L/R work like up/down.
-      gTitle.moveTitleCursor(-1)
+      gSession.title.moveTitleCursor(-1)
     elif downPressed or rightPressed:
-      gTitle.moveTitleCursor(1)
-    if gTitle.cursor != cursorBefore:
+      gSession.title.moveTitleCursor(1)
+    if gSession.title.cursor != cursorBefore:
       playSfx(sfxFootstep)
     if use or menu:
-      case gTitle.activate()
+      case gSession.title.activate()
       of taNew, taCoop:
-        gWorld.notice = "Not available in this build"
-        gNoticeTicks = 150
+        gSession.world.notice = "Not available in this build"
+        gSession.noticeTicks = 150
         playSfx(sfxCancel)
       of taLoad:
-        gTitlePending = tpendLoad
+        gSession.titlePending = tpendLoad
         playSfx(sfxSelect)
       of taExit:
         playSfx(sfxBigSelect)
-        gTitlePending = tpendExit
+        gSession.titlePending = tpendExit
       of taNone:
         discard
     return
@@ -1106,7 +942,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     advanceClockAndTickNpcs()
     return
 
-  if gGameMenu.open:
+  if gSession.gameMenu.open:
     # The GameMenu owns the pad. Start (menu) and Circle both close it like
     # vanilla's B; Cross/face buttons stay inside the page.
     let menuInput = GameMenuInput(
@@ -1114,30 +950,30 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       confirm: use, secondary: secondary,
       back: menu or openCraft,
       prevTab: prevSlot, nextTab: nextSlot)
-    case gGameMenu.handle(gWorld.state.farmer.inventory, menuInput)
+    case gSession.gameMenu.handle(gSession.world.state.farmer.inventory, menuInput)
     of gmaClose:
       playSfx(sfxCancel)
     of gmaCloseBlocked:
       # The bag cannot take the held stack: say so inside the menu instead of
       # swallowing the press (vanilla keeps the page open with the item in
       # hand). The line lives in the menu state so drawGameMenu can show it.
-      gGameMenu.notice = MachineInventoryFullMessage
-      gGameMenu.noticeTicks = MachineNoticeTicks
+      gSession.gameMenu.notice = MachineInventoryFullMessage
+      gSession.gameMenu.noticeTicks = MachineNoticeTicks
       playSfx(sfxCancel)
     of gmaRequestExit:
-      gExitRequested = true
+      gSession.exitRequested = true
     of gmaChanged:
       playSfx(sfxToolSwap)
     of gmaNone:
       discard
     return
 
-  if gShop.open:
+  if gSession.shop.open:
     # An open shop owns the pad. Triangle stays the debug hard-close; Circle is
     # the page's own back (drop the held stack, then close), so it goes through
     # the shared rules instead of closing blindly.
     if advanceDay:
-      closeShopSession(gShop)
+      closeShopSession(gSession.shop)
       gView.bank[ShopPortraitSlot] = default(Texture)
       return
     handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
@@ -1145,7 +981,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     advanceClockAndTickNpcs()
     return
 
-  if gCraftOpen:
+  if gSession.craftOpen:
     # An open crafting page owns the pad. Circle or the debug Triangle close
     # it; the rest navigates or crafts.
     if advanceDay or openCraft:
@@ -1195,7 +1031,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     if shippingCloseRequested(use, advanceDay or openCraft):
       closeShippingSummary(gShippingOpen)
       gShippingPages = @[]
-      gWorld.state.clearShippingSummary()
+      gSession.world.state.clearShippingSummary()
       playSfx(sfxCancel)
       return
     if prevSlot or nextSlot:
@@ -1218,22 +1054,22 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     if craftTab:
       openCraftMenu()
     else:
-      gGameMenu.openMenu(gmInventory)
+      gSession.gameMenu.openMenu(gmInventory)
     playSfx(sfxSelect)
     return
 
-  let oldSlot = gWorld.selectedSlot
+  let oldSlot = gSession.world.selectedSlot
   if prevSlot:
-    gWorld.setSelectedSlot(gWorld.selectedSlot - 1)
+    gSession.world.setSelectedSlot(gSession.world.selectedSlot - 1)
   if nextSlot:
-    gWorld.setSelectedSlot(gWorld.selectedSlot + 1)
-  if gWorld.selectedSlot != oldSlot:
+    gSession.world.setSelectedSlot(gSession.world.selectedSlot + 1)
+  if gSession.world.selectedSlot != oldSlot:
     playSfx(sfxToolSwap)
 
   if saveIt:
     saveNow()
   if advanceDay:
-    let previousSeason = gWorld.state.date.season
+    let previousSeason = gSession.world.state.date.season
     # The weatherReroll hook installed at boot re-rolls tomorrow's forecast
     # through vanilla's declarative condition ladder inside advanceToNextDay
     # itself, consuming the same morning stream as Farm.DayUpdate
@@ -1243,17 +1079,17 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # The debug path uses the live clock for the same
     # CalculateMinutesUntilMorning pass the normal sleep uses; it is coherent
     # because this button advances from whatever time the day is currently at.
-    gWorld.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
+    gSession.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     gClock.resetForNewDay()
     saveNow()
-    setStatus("Advanced to " & seasonTitle(gWorld.state.date))
+    setStatus("Advanced to " & seasonTitle(gSession.world.state.date))
     # B2: crossing a season without a warp must recompose the texture bank,
     # otherwise outdoor maps keep showing the old season's sheets until the
     # next door transition.
-    if gWorld.state.date.season != previousSeason and
+    if gSession.world.state.date.season != previousSeason and
        (gLocation == locationFarm or gLocation == locationBusStop or
         gLocation == locationTown):
-      rebindSeasonalView(gWorld, false)
+      rebindSeasonalView(gSession.world, false)
     else:
       refreshMusic()
 
@@ -1270,10 +1106,10 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # changeFriendship clamps to (maxHearts + 1) * 250 - 1 (Farmer.cs:5589). The port approximates
     # the bbox test with the same frontTile lookup tryMapAction already uses, so
     # the trigger fires exactly when the farmer faces an occupied tile.
-    let dialogueTarget = frontTile(int(gWorld.state.farmer.positionX),
-                                   int(gWorld.state.farmer.positionY),
-                                   gWorld.facing)
-    let npcIndex = npcAtTile(gNpcHandle, gWorld.map.name,
+    let dialogueTarget = frontTile(int(gSession.world.state.farmer.positionX),
+                                   int(gSession.world.state.farmer.positionY),
+                                   gSession.world.facing)
+    let npcIndex = npcAtTile(gSession.npcHandle, gSession.world.map.name,
                              dialogueTarget.x, dialogueTarget.y)
     if npcIndex >= 0:
       # A gift for the villager in front owns the use button before the
@@ -1289,9 +1125,9 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     gDialogueNpcIndex = -1
     if tryMapAction():
       discard
-    elif doorAhead(gWorld):
+    elif doorAhead(gSession.world):
       beginDoorWarp()
-    elif gLocation == locationFarmHouse and gWorld.canSleep():
+    elif gLocation == locationFarmHouse and gSession.world.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue
       # (GameLocation.cs:3786); only Sleep_Yes reaches startSleep (:12380).
       # The tick is consumed so the same Cross press cannot confirm the prompt.
@@ -1308,20 +1144,20 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       playSfx(sfxSelect)
       return
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
-      let previousNotice = gWorld.notice
-      action = gWorld.step(PlayerInput(up: up, down: down, left: left,
-                                       right: right, running: gAutoRun,
+      let previousNotice = gSession.world.notice
+      action = gSession.world.step(PlayerInput(up: up, down: down, left: left,
+                                       right: right, running: gSession.autoRun,
                                        use: true, useHeld: useHeld))
-      if gWorld.notice != previousNotice:
-        gNoticeTicks = 150
+      if gSession.world.notice != previousNotice:
+        gSession.noticeTicks = 150
     else:
-      gWorld.notice = "Nothing to use here"
-      gNoticeTicks = 150
+      gSession.world.notice = "Nothing to use here"
+      gSession.noticeTicks = 150
   else:
-    let oldX = gWorld.state.farmer.positionX
-    let oldY = gWorld.state.farmer.positionY
-    action = gWorld.step(PlayerInput(up: up, down: down, left: left,
-                                     right: right, running: gAutoRun,
+    let oldX = gSession.world.state.farmer.positionX
+    let oldY = gSession.world.state.farmer.positionY
+    action = gSession.world.step(PlayerInput(up: up, down: down, left: left,
+                                     right: right, running: gSession.autoRun,
                                      useHeld: useHeld))
     updateFootsteps(oldX, oldY)
 
@@ -1361,8 +1197,8 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     gWarpArmed = true
   if gWarpArmed:
     tryTouchAction()
-    discard tryMapWarp(gWorld, PlayerInput(up: up, down: down, left: left,
-                                          right: right, running: gAutoRun))
+    discard tryMapWarp(gSession.world, PlayerInput(up: up, down: down, left: left,
+                                          right: right, running: gSession.autoRun))
 
 proc resolveInstallRoot(): string =
   if pathExists(AppHomeRoot & "/assets/data/shops.json"):
@@ -1375,13 +1211,13 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
   try:
     installPs3PlatformServices()
     platformLog("sdv_init begin")
-    gInstallRoot = resolveInstallRoot()
-    AssetRoot = gInstallRoot & "/assets"
-    locations.AssetRoot = AssetRoot
-    SavePath = gInstallRoot & "/save.xml"
-    DefaultSavePath = gInstallRoot & "/save_default.xml"
-    setPs3Paths(AssetRoot, SavePath)
-    platformLog(("install root: " & gInstallRoot).cstring)
+    gSession.installRoot = resolveInstallRoot()
+    gSession.assetRoot = gSession.installRoot & "/assets"
+    locations.AssetRoot = gSession.assetRoot
+    gSession.savePath = gSession.installRoot & "/save.xml"
+    gSession.defaultSavePath = gSession.installRoot & "/save_default.xml"
+    setPs3Paths(gSession.assetRoot, gSession.savePath)
+    platformLog(("install root: " & gSession.installRoot).cstring)
     textureFailureHook = proc(path, reason: string) =
       platformLog(("tex fail: " & path & " " & reason).cstring)
     fontLogHook = proc(message: string) =
@@ -1389,21 +1225,21 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     installLocationHooks()
     installHostCallbacks()
     if width > 0 and height > 0:
-      gScreenWidth = int(width)
-      gScreenHeight = int(height)
+      gSession.screenWidth = int(width)
+      gSession.screenHeight = int(height)
       # The UI is authored at 720p; 1080-line modes draw it at 150%. One call
       # sets the scale every ui_* coordinate goes through (ui/ui_scale.nim).
-      setUiScaleForScreenHeight(gScreenHeight)
+      setUiScaleForScreenHeight(gSession.screenHeight)
     platformLog("reading save")
     platformPump()
     platformLog("save read start")
-    var saveXml = readTextFile(SavePath)
+    var saveXml = readTextFile(gSession.savePath)
     if saveXml.len == 0:
       # A packaged build has no writable save until the first launch. Adopt the
       # seed save shipped next to EBOOT.BIN so a fresh install boots instead of
       # exiting with "cannot read /app_home/save.xml"; later saves land in
-      # SavePath and the seed is never touched again.
-      saveXml = readTextFile(DefaultSavePath)
+      # gSession.savePath and the seed is never touched again.
+      saveXml = readTextFile(gSession.defaultSavePath)
       if saveXml.len > 0:
         # Do not write here: the installed app home is not a save location on
         # hardware (writes can fail or block before the first frame). The seed
@@ -1411,50 +1247,50 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         platformLog("adopted save_default.xml in memory")
     if saveXml.len == 0:
       platformLog("save read end: 0 bytes")
-      gError = "cannot read " & SavePath
-      gErrorStage = 1
+      gSession.error = "cannot read " & gSession.savePath
+      gSession.errorStage = 1
       return 0
     platformLog(("save read end: " & $saveXml.len & " bytes").cstring)
     platformPump()
-    gSaveDocument = loadSaveXml(saveXml)
+    gSession.saveDocument = loadSaveXml(saveXml)
     saveXml = ""            # free the 3.7 MB XML string; the DOM owns the state
     platformLog("save parsed")
     platformPump()
-    platformLog(("known recipes: " & $gSaveDocument.state.farmer.knownRecipes.len).cstring)
-    platformLog(("stats daysPlayed: " & $gSaveDocument.state.daysPlayed &
-            " gameId: " & $gSaveDocument.state.uniqueIdForThisGame).cstring)
+    platformLog(("known recipes: " & $gSession.saveDocument.state.farmer.knownRecipes.len).cstring)
+    platformLog(("stats daysPlayed: " & $gSession.saveDocument.state.daysPlayed &
+            " gameId: " & $gSession.saveDocument.state.uniqueIdForThisGame).cstring)
     platformLog(("farm litter loaded: " &
-            $gSaveDocument.state.farm.objects.len).cstring)
+            $gSession.saveDocument.state.farm.objects.len).cstring)
     platformPump()
-    gContent = loadContent(AssetRoot & "/data")
+    gSession.content = loadContent(gSession.assetRoot & "/data")
     platformPump()
-    gMachineRules = machine_content.loadMachineRuleSet(
-      AssetRoot & "/data/machines.json")
+    gSession.machineRules = machine_content.loadMachineRuleSet(
+      gSession.assetRoot & "/data/machines.json")
     platformLog("content parsed")
-    platformLog(("crafting recipes loaded: " & $gContent.craftingRecipes.len).cstring)
-    platformLog(("big craftables loaded: " & $gContent.bigCraftables.len).cstring)
+    platformLog(("crafting recipes loaded: " & $gSession.content.craftingRecipes.len).cstring)
+    platformLog(("big craftables loaded: " & $gSession.content.bigCraftables.len).cstring)
     # Wave 2 social core: try loading real dialogue from dialogues.json first;
     # fall back to hand-authored placeholders when the asset dump has not been
-    # run yet (or produced an empty table). Either way gDialogues ends up as
+    # run yet (or produced an empty table). Either way gSession.dialogues ends up as
     # Table[string, Table[string, string]] keyed by NPC name, shaped like
     # vanilla's Characters/Dialogue/<Name> payload (NPC.cs:438-472).
-    let loadedDialogues = loadDialogues(AssetRoot & "/data/dialogues.json")
+    let loadedDialogues = loadDialogues(gSession.assetRoot & "/data/dialogues.json")
     if loadedDialogues.len > 0:
-      gDialogues = loadedDialogues
+      gSession.dialogues = loadedDialogues
       platformLog(("dialogues loaded: " & $loadedDialogues.len & " NPCs").cstring)
     else:
       # Hand-authored placeholders so Town still speaks before the dump runs.
-      gDialogues["Lewis"] = {
+      gSession.dialogues["Lewis"] = {
         "$neutral": "Morning, @. The valley looks peaceful today.||Hi there, %farm!||Welcome to the valley!",
         "Town_Mon": "The museum could use a new donation.$h",
         "Town_Tue": "My back ${hurts^aches}$ something fierce.",
         "Town_16_10": "Mind watching where you step near my office?$u"
       }.toTable
-      gDialogues["Pierre"] = {
+      gSession.dialogues["Pierre"] = {
         "$neutral": "Need any seeds today, @?||Our stock is fresh every morning.",
         "SeedShop_Mon": "Spring planting starts soon - parsnips are reliable."
       }.toTable
-      gDialogues["Marnie"] = {
+      gSession.dialogues["Marnie"] = {
         "$neutral": "Hello dear. The animals send their regards.",
         "Town_Wed": "If you find a duck wandering loose, bring her home."
       }.toTable
@@ -1462,41 +1298,41 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # Wave 3 weather seam: load the flat rainy payload. Optional like every
     # other dump artifact; an empty table disables the override entirely,
     # matching a missing Characters/Dialogue/rainy XNB in vanilla.
-    gRainyLines = loadRainyDialogue(AssetRoot & "/data/rainy.json")
-    platformLog(("rainy dialogue loaded: " & $gRainyLines.len & " NPCs").cstring)
+    gSession.rainyLines = loadRainyDialogue(gSession.assetRoot & "/data/rainy.json")
+    platformLog(("rainy dialogue loaded: " & $gSession.rainyLines.len & " NPCs").cstring)
     # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table.
     # Optional like every other dump artifact; an empty table keeps the
     # anchor-only roll in sim/model.nim's applyWeatherForNewDay so a pre-dump
     # install still produces correct early-game skies. Once loaded, the
     # world's weatherReroll hook overrides that result with vanilla's
     # condition ladder (LocationWeather.cs:171-178).
-    gLocationContexts = loadLocationContexts(AssetRoot & "/data/location_contexts.json")
+    gSession.locationContexts = loadLocationContexts(gSession.assetRoot & "/data/location_contexts.json")
     var condTotal = 0
-    for _, lc in gLocationContexts:
+    for _, lc in gSession.locationContexts:
       inc condTotal, lc.conditions.len
-    platformLog(("location contexts loaded: " & $gLocationContexts.len & " contexts, " &
+    platformLog(("location contexts loaded: " & $gSession.locationContexts.len & " contexts, " &
             $condTotal & " conditions").cstring)
     # Wave 3 festivals + birthdays: the two tables feeding the short-circuits
     # that run BEFORE WeatherConditions in vanilla's daily roll
     # (LocationWeather.cs:158-170). Optional like every other dump artifact;
     # empty tables disable both gates without changing any other behavior,
     # which is why pre-dump installs still get correct early-game skies.
-    gFestivals = loadFestivals(AssetRoot & "/data/festivals.json")
-    gPassiveFestivals = loadPassiveFestivals(AssetRoot & "/data/passive_festivals.json")
-    platformLog(("festivals loaded: " & $gFestivals.len & " dates, " &
-            $gPassiveFestivals.len & " passives").cstring)
+    gSession.festivals = loadFestivals(gSession.assetRoot & "/data/festivals.json")
+    gSession.passiveFestivals = loadPassiveFestivals(gSession.assetRoot & "/data/passive_festivals.json")
+    platformLog(("festivals loaded: " & $gSession.festivals.len & " dates, " &
+            $gSession.passiveFestivals.len & " passives").cstring)
     # One pass over the location table: a new location is a row in
     # content/locations_data, not a new load line here. Lazy rows (SeedShop,
     # see ensureLocationMap) stay unloaded until their first use.
     for def in LocationDefs:
       if def.lazyLoad:
         continue
-      gMaps[def.id] = loadMap(AssetRoot & "/maps/" & def.mapFile)
+      gMaps[def.id] = loadMap(gSession.assetRoot & "/maps/" & def.mapFile)
       gWarps[def.id] = warps.parseWarps(gMaps[def.id])
       platformLog(("map parsed: " & def.name).cstring)
     gClock = newGameClock()
 
-    let debugStart = readTextFile(gInstallRoot & "/debug_start.txt").strip
+    let debugStart = readTextFile(gSession.installRoot & "/debug_start.txt").strip
     platformLog(("debug start " & debugStart).cstring)
     let debugShipping = debugStart == "shipping"
     let debugDoor = debugStart == "door"
@@ -1514,7 +1350,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     let debugCraftMenu = debugStart == "craftmenu"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
-      gSaveDocument.summary.currentLocation)
+      gSession.saveDocument.summary.currentLocation)
     var startLocation = locationFarm
     if debugTown or debugTownBridge or debugTownWater or debugTownPierre:
       startLocation = locationTown
@@ -1532,15 +1368,15 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       startLocation = savedLocation.get
     ensureLocationMap(startLocation)
     let startMap = mapFor(startLocation)
-    let startX = int(gSaveDocument.state.farmer.positionX)
-    let startY = int(gSaveDocument.state.farmer.positionY)
+    let startX = int(gSession.saveDocument.state.farmer.positionX)
+    let startY = int(gSession.saveDocument.state.farmer.positionY)
     let houseSpawnX =
-      if gSaveDocument.state.farmer.lastSleepPointX > 0:
-        gSaveDocument.state.farmer.lastSleepPointX * 64
+      if gSession.saveDocument.state.farmer.lastSleepPointX > 0:
+        gSession.saveDocument.state.farmer.lastSleepPointX * 64
       else: 9 * 64
     let houseSpawnY =
-      if gSaveDocument.state.farmer.lastSleepPointY > 0:
-        gSaveDocument.state.farmer.lastSleepPointY * 64
+      if gSession.saveDocument.state.farmer.lastSleepPointY > 0:
+        gSession.saveDocument.state.farmer.lastSleepPointY * 64
       else: 9 * 64
     let spawn =
       if debugTown:
@@ -1581,13 +1417,13 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # loadSaveXml (lane S). The int32 fold matches how newFarmWorld consumes a
     # seed today; when sim/rng.nim exposes a full createDaySaveRandom path
     # (:205-211, mirroring Utility.CreateDaySaveRandom), swap this line for it.
-    let uid = gSaveDocument.summary.uniqueIDForThisGame
+    let uid = gSession.saveDocument.summary.uniqueIDForThisGame
     # Fold the two root IDs into one int32 deterministically. latestID is a
     # large signed value, so mask both sides to 32 bits before mixing. The
     # final reinterpretation uses a bit-level cast (not int32(...), which
     # raises RangeDefect above 0x7FFFFFFF) because newFarmWorld only needs a
     # stable non-zero seed, not a mathematically meaningful integer.
-    let mixed = cast[uint32](uid) xor cast[uint32](gSaveDocument.summary.latestID)
+    let mixed = cast[uint32](uid) xor cast[uint32](gSession.saveDocument.summary.latestID)
     let rngSeed = if uid != 0:
         cast[int32](mixed)
       else:
@@ -1595,34 +1431,34 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
         # root IDs: derive a stable non-zero seed from farmer name + date
         # instead of the old constant 12345.
         var h = 0'i32
-        for ch in gSaveDocument.state.farmer.name:
+        for ch in gSession.saveDocument.state.farmer.name:
           h = int32(h * 31 + ord(ch))
-        int32(h) * 11'i32 + int32(gSaveDocument.state.date.day) *
-            int32(gSaveDocument.state.date.year + 1)
-    gWorld = newFarmWorld(startMap, gSaveDocument.state, gContent, rngSeed)
+        int32(h) * 11'i32 + int32(gSession.saveDocument.state.date.day) *
+            int32(gSession.saveDocument.state.date.year + 1)
+    gSession.world = newFarmWorld(startMap, gSession.saveDocument.state, gSession.content, rngSeed)
     # Day updates always run against the Farm location, even when the player
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
-    gWorld.farmMap = locations.mapFor(locationFarm)
+    gSession.world.farmMap = locations.mapFor(locationFarm)
     # Host clock layer: hand it the live world and the loaded data tables, and
     # wire the glue that stays in this file (save, music, status, the menus the
     # clock does not own). installWeatherReroll below uses clockEnv.
-    clockEnv.world = gWorld
-    clockEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
-    clockEnv.festivals = gFestivals
-    clockEnv.passiveFestivals = gPassiveFestivals
-    clockEnv.locationContexts = gLocationContexts
+    clockEnv.world = gSession.world
+    clockEnv.uniqueId = gSession.saveDocument.summary.uniqueIDForThisGame
+    clockEnv.festivals = gSession.festivals
+    clockEnv.passiveFestivals = gSession.passiveFestivals
+    clockEnv.locationContexts = gSession.locationContexts
     clockEnv.npcTilePassable = npcTilePassable
     clockEnv.npcTerrainBonus = npcTerrainBonus
     clockHooks.saveNow = proc() = saveNow()
     clockHooks.refreshMusic = proc() = refreshMusic()
     clockHooks.setStatus = proc(message: string) = setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
-      gTitleActive or gShop.open or gCraftOpen or gGameMenu.open or
-        machineUxBlocksTime(gMachineUx)
+      gSession.titleActive or gSession.shop.open or gSession.craftOpen or gSession.gameMenu.open or
+        machineUxBlocksTime(gSession.machineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.
-    gWorld.maxPassOutCost = gLocationContexts.getOrDefault("Default").maxPassOutCost
+    gSession.world.maxPassOutCost = gSession.locationContexts.getOrDefault("Default").maxPassOutCost
     platformLog("world built")
     # Vanilla ApplyWakeUpPosition (BedFurniture.cs): a FarmHouse resume places
     # the farmer on ShiftPositionForBed, not raw lastSleepPoint * 64. Reuse the
@@ -1632,7 +1468,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     var finalY = spawn.y
     var finalFacing = -1
     if startLocation == locationFarmHouse:
-      let wake = gWorld.wakePositionForLastSleep
+      let wake = gSession.world.wakePositionForLastSleep
       if wake.isSome:
         finalX = wake.get.x
         finalY = wake.get.y
@@ -1642,24 +1478,24 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # assets (tools/assetdump writes data/characters.json); a missing file is
     # not fatal - npcSpawnCharacters returns 0 and the world runs without NPCs,
     # matching the pre-Wave-2 behavior exactly.
-    gNpcHandle = npcCreate()
-    let npcLive = npcSpawnCharacters(gNpcHandle,
-      AssetRoot & "/data/characters.json",
-      ord(gWorld.state.date.season))
+    gSession.npcHandle = npcCreate()
+    let npcLive = npcSpawnCharacters(gSession.npcHandle,
+      gSession.assetRoot & "/data/characters.json",
+      ord(gSession.world.state.date.season))
     platformLog(("npcs spawned: " & $npcLive).cstring)
     # Host dialogue layer and the clock's NPC handle (created above).
-    clockEnv.npcHandle = gNpcHandle
-    dialogueEnv.world = gWorld
-    dialogueEnv.npcHandle = gNpcHandle
-    dialogueEnv.dialogues = gDialogues
-    dialogueEnv.rainyLines = gRainyLines
-    dialogueEnv.festivals = gFestivals
-    dialogueEnv.strings = gContent.strings
-    dialogueEnv.uniqueId = gSaveDocument.summary.uniqueIDForThisGame
+    clockEnv.npcHandle = gSession.npcHandle
+    dialogueEnv.world = gSession.world
+    dialogueEnv.npcHandle = gSession.npcHandle
+    dialogueEnv.dialogues = gSession.dialogues
+    dialogueEnv.rainyLines = gSession.rainyLines
+    dialogueEnv.festivals = gSession.festivals
+    dialogueEnv.strings = gSession.content.strings
+    dialogueEnv.uniqueId = gSession.saveDocument.summary.uniqueIDForThisGame
     dialogueHooks.notice = proc(message: string) = showActionNotice(message)
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the
-    # module-global gNpcHandle at call time rather than capturing a snapshot,
+    # module-global gSession.npcHandle at call time rather than capturing a snapshot,
     # because NpcHandle is a distinct int copied by value - a captured copy
     # taken before npcCreate() would stay frozen at -1 forever and no NPC
     # would ever block. Closing over the global keeps the hook valid across
@@ -1667,34 +1503,34 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     # therefore never pulls std/json + std/tables transitively through
     # content/npc); an empty registry returns false for every tile, matching
     # pre-Wave-2 behavior exactly.
-    gWorld.npcBlocker = proc(tx, ty: int): bool =
-      npcBlocksTile(gNpcHandle, gWorld.map.name, tx, ty)
-    gWorld.state.farmer.positionX = float32(finalX)
-    gWorld.state.farmer.positionY = float32(finalY)
+    gSession.world.npcBlocker = proc(tx, ty: int): bool =
+      npcBlocksTile(gSession.npcHandle, gSession.world.map.name, tx, ty)
+    gSession.world.state.farmer.positionX = float32(finalX)
+    gSession.world.state.farmer.positionY = float32(finalY)
     if finalFacing >= 0:
-      gWorld.state.farmer.facing = finalFacing
+      gSession.world.state.farmer.facing = finalFacing
     elif debugShipping or debugDoor or debugTownPierre:
-      gWorld.state.farmer.facing = 0
+      gSession.world.state.farmer.facing = 0
     if debugTownPierre:
       gClock.timeOfDay = 900
-    useLocation(gWorld, startLocation, finalX, finalY, initial = true)
+    useLocation(gSession.world, startLocation, finalX, finalY, initial = true)
     platformLog("view built")
-    if gIntroActive:
+    if gSession.introActive:
       # The intro owns the first frames; load its atlas into the spare slot and
       # upload just that one. A missing dump leaves the white splash only.
-      gIntroShades = (gSaveDocument.summary.uniqueIDForThisGame and 1) == 1
-      if bindIntroTexture(gView.bank, IntroSlot, AssetRoot & "/textures/"):
-        gIntroBound = true
+      gSession.introShades = (gSession.saveDocument.summary.uniqueIDForThisGame and 1) == 1
+      if bindIntroTexture(gView.bank, IntroSlot, gSession.assetRoot & "/textures/"):
+        gSession.introBound = true
         uploadTextureSlot(gView.bank, IntroSlot)
         platformLog("intro atlas bound")
     if gView.error.len > 0:
-      gError = gView.error
-      gErrorStage = 2
+      gSession.error = gView.error
+      gSession.errorStage = 2
       return 0
     platformLog("textures uploaded")
     # SpriteFont metrics and atlas pixels. The atlas itself is uploaded to the
     # shared font slot on the first text pass (beginText).
-    let fontCount = loadFonts(AssetRoot & "/textures", AssetRoot & "/fonts")
+    let fontCount = loadFonts(gSession.assetRoot & "/textures", gSession.assetRoot & "/fonts")
     platformLog(("fonts loaded: " & $fontCount).cstring)
     var texBytes = 0
     var texCount = 0
@@ -1711,31 +1547,31 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
       # list, ingredient detail and overlay draw path run without pad input.
       openCraftMenu()
       var readyCount = 0
-      for ready in gCraftReady:
+      for ready in gSession.craftReady:
         if ready:
           inc readyCount
-      platformLog(("craft menu built: " & $gCraftRecipes.len & " recipes, " &
+      platformLog(("craft menu built: " & $gSession.craftRecipes.len & " recipes, " &
               $readyCount & " craftable").cstring)
     return 1
   except CatchableError as error:
-    gError = "init: " & error.msg
-    gErrorStage = 3
+    gSession.error = "init: " & error.msg
+    gSession.errorStage = 3
     return 0
   except Defect as error:
     ## OutOfMemoryDefect/IndexDefect abort the process when uncaught, which is
     ## exactly a black screen with no colour on hardware. Catch it so main.c
     ## can paint the stage instead.
-    gError = "defect: " & error.msg
-    gErrorStage = 4
+    gSession.error = "defect: " & error.msg
+    gSession.errorStage = 4
     return 0
 
 proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
               saveIt, advanceDay, warp, openCraft, menu, craftTab, secondary,
               audioModifier: cint)
     {.exportc: "sdv_tick", cdecl.} =
-  if gWorld.isNil:
+  if gSession.world.isNil:
     return
-  if gIntroActive:
+  if gSession.introActive:
     # The splash runs on the fixed step; Cross or Start ends it early
     # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
     # addition). L2+Cross pokes the logo instead (the vanilla easter egg).
@@ -1744,10 +1580,10 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
       if audioModifier != 0:
         # Easter egg (TitleMenu.cs:912-945): L2+Cross pokes the logo instead of
         # skipping. The roll picks Duck, fishSlap or the 2% special.
-        if not gIntroRngReady:
-          gIntroRngReady = true
-          gIntroRng = initCompatRandom(int32(gIntro.elapsedMs * 7919 + 0x5D5A1))
-        case gIntro.introPoke(gIntroRng.nextDouble())
+        if not gSession.introRngReady:
+          gSession.introRngReady = true
+          gSession.introRng = initCompatRandom(int32(gSession.intro.elapsedMs * 7919 + 0x5D5A1))
+        case gSession.intro.introPoke(gSession.introRng.nextDouble())
         of ipDuck:
           playSfx(sfxDuck)
         of ipFishSlap:
@@ -1757,55 +1593,55 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
         of ipNone:
           discard
       else:
-        introSkip(gIntro)
+        introSkip(gSession.intro)
     elif menu != 0:
-      introSkip(gIntro)
-    introStep(gIntro, int(FixedStepSeconds * 1000.0))
+      introSkip(gSession.intro)
+    introStep(gSession.intro, int(FixedStepSeconds * 1000.0))
     # The logo ticks at 1.0/2.5/3.0 s; a skipped splash plays none of them.
-    if gIntro.skipped:
-      gIntroClickIdx = 3
-    while gIntroClickIdx < 3 and
-        gIntro.elapsedMs >= [1000, 2500, 3000][gIntroClickIdx]:
+    if gSession.intro.skipped:
+      gSession.introClickIdx = 3
+    while gSession.introClickIdx < 3 and
+        gSession.intro.elapsedMs >= [1000, 2500, 3000][gSession.introClickIdx]:
       playSfx(sfxMouseClick)
-      inc gIntroClickIdx
-    if introDone(gIntro):
-      gIntroActive = false
+      inc gSession.introClickIdx
+    if introDone(gSession.intro):
+      gSession.introActive = false
       platformLog("intro finished")
-      if gIntroBound:
+      if gSession.introBound:
         # Release the CPU-side atlas; the RSX slot stays allocated but is not
         # referenced by anything after this point.
         gView.bank[IntroSlot] = default(Texture)
-        gIntroBound = false
+        gSession.introBound = false
       # The title is the next screen; load its sheets now that the splash is
       # done and hand it the pad.
       if bindTitleAtlases():
-        gTitleBound = true
+        gSession.titleBound = true
         platformLog("title atlases bound")
-      gTitle.openTitle()
-      gTitleActive = true
-      gTitleMusicSwapped = false
-      gTitleShownButtons = 0
+      gSession.title.openTitle()
+      gSession.titleActive = true
+      gSession.titleMusicSwapped = false
+      gSession.titleShownButtons = 0
       titleAmbient()
       platformLog("title screen")
     return
-  inc gTickCount
-  if gTickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
-    platformLog(("tick " & $gTickCount).cstring)
-  if not gLoggedFirstWorldTick:
-    gLoggedFirstWorldTick = true
+  inc gSession.tickCount
+  if gSession.tickCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
+    platformLog(("tick " & $gSession.tickCount).cstring)
+  if not gSession.loggedFirstWorldTick:
+    gSession.loggedFirstWorldTick = true
     platformLog("first world tick")
   if audioModifier != 0:
-    gVolumeHudTicks = 180
+    gSession.volumeHudTicks = 180
     return
   if gFadeDirection != 0:
-    advanceFade(gWorld)
+    advanceFade(gSession.world)
     return
   if warp != 0:
-    switchLocation(gWorld)
+    switchLocation(gSession.world)
     advanceClockAndTickNpcs()
     return
-  gWorld.fishingLocation = fishingLocationName()
-  gWorld.timeOfDay = gClock.timeOfDay
+  gSession.world.fishingLocation = fishingLocationName()
+  gSession.world.timeOfDay = gClock.timeOfDay
   tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
@@ -1815,27 +1651,27 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
 proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
   ## confirmation; Start no longer quits directly.
-  (if gExitRequested: 1 else: 0)
+  (if gSession.exitRequested: 1 else: 0)
 
 proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     {.exportc: "sdv_frame", cdecl.} =
-  if gWorld.isNil or commands.isNil or maxCommands <= 1:
+  if gSession.world.isNil or commands.isNil or maxCommands <= 1:
     return 0
-  if not gLoggedFirstFrame:
-    gLoggedFirstFrame = true
+  if not gSession.loggedFirstFrame:
+    gSession.loggedFirstFrame = true
     platformLog("first frame")
-  inc gFrameCount
-  if gFrameCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
-    platformLog(("frame " & $gFrameCount).cstring)
-  if gIntroActive:
+  inc gSession.frameCount
+  if gSession.frameCount in [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 1200]:
+    platformLog(("frame " & $gSession.frameCount).cstring)
+  if gSession.introActive:
     # The splash owns the whole screen until introDone: no world, HUD or modal
     # is drawn underneath it (TitleMenu is a full screen in vanilla, :1974).
     var introCount = 0
-    let quads = buildIntroScene(gView.bank, IntroSlot, gIntro,
-                                gScreenWidth, gScreenHeight,
-                                shades = gIntroShades,
-                                surprisedMs = gIntro.surprisedMs,
-                                special = gIntro.special,
+    let quads = buildIntroScene(gView.bank, IntroSlot, gSession.intro,
+                                gSession.screenWidth, gSession.screenHeight,
+                                shades = gSession.introShades,
+                                surprisedMs = gSession.intro.surprisedMs,
+                                special = gSession.intro.special,
                                 leavesSlot = CursorsSlot)
     for quad in quads:
       if introCount >= int(maxCommands):
@@ -1843,13 +1679,13 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
       emitIntroQuad(commands, introCount, quad)
       inc introCount
     return cint(introCount)
-  if gTitleActive:
+  if gSession.titleActive:
     # The title is opaque (painted valley), so the world frame is not built at
     # all: fewer commands and the still-under-debug world path stays out.
     let titleView = TitleView(
-      screenWidth: gScreenWidth,
-      screenHeight: gScreenHeight,
-      selected: gTitle.cursor,
+      screenWidth: gSession.screenWidth,
+      screenHeight: gSession.screenHeight,
+      selected: gSession.title.cursor,
       titleButtons: TitleAtlas(slot: TitleSlot,
         width: gView.bank[TitleSlot].width,
         height: gView.bank[TitleSlot].height),
@@ -1859,26 +1695,26 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
       cursors: TitleAtlas(slot: CursorsSlot,
         width: gView.bank[CursorsSlot].width,
         height: gView.bank[CursorsSlot].height),
-      viewportY: gTitle.entranceViewportY(),
-      logoSwipe: gTitle.entranceLogoSwipe(),
-      buttonsDX: gTitle.entranceButtonsDX(),
-      ready: gTitle.titleReady(),
-      whiteAlpha: gTitle.entranceWhiteAlpha(),
-      cloudPhaseMs: gTitle.entranceCloudPhaseMs())
+      viewportY: gSession.title.entranceViewportY(),
+      logoSwipe: gSession.title.entranceLogoSwipe(),
+      buttonsDX: gSession.title.entranceButtonsDX(),
+      ready: gSession.title.titleReady(),
+      whiteAlpha: gSession.title.entranceWhiteAlpha(),
+      cloudPhaseMs: gSession.title.entranceCloudPhaseMs())
     var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
     titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
-                                gStatus, gWorld.notice,
-                                gScreenWidth, gScreenHeight))
-    let titleShade = max(gFade, gTitleFade)
+                                gSession.status, gSession.world.notice,
+                                gSession.screenWidth, gSession.screenHeight))
+    let titleShade = max(gFade, gSession.titleFade)
     if titleShade > 0:
       titleCount = int(uiBlend(commands,int(titleCount),int(maxCommands),
-                               cint(0), cint(0), cint(gScreenWidth),
-                               cint(gScreenHeight), uint32(titleShade) shl 24))
+                               cint(0), cint(0), cint(gSession.screenWidth),
+                               cint(gSession.screenHeight), uint32(titleShade) shl 24))
     return cint(titleCount)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var count = 0
   table[0] = RhiCmd(kind: RhiKindFillRect, x: 0, y: 0,
-                      w: int32(gScreenWidth), h: int32(gScreenHeight),
+                      w: int32(gSession.screenWidth), h: int32(gSession.screenHeight),
                       color: 0xFF101418'u32)
   count = 1
 
@@ -1887,26 +1723,26 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
   # explicit cint discipline stays intact. Filtered to the current location so
   # an NPC teleported off-map does not draw on the wrong screen.
   var npcList: seq[NpcDrawInfo] = @[]
-  if int(gNpcHandle) != -1:
-    let liveCount = npcCount(gNpcHandle)
+  if int(gSession.npcHandle) != -1:
+    let liveCount = npcCount(gSession.npcHandle)
     for i in 0 ..< liveCount:
-      if npcLocationName(gNpcHandle, i) == locationName(gLocation):
+      if npcLocationName(gSession.npcHandle, i) == locationName(gLocation):
         npcList.add NpcDrawInfo(
-          positionX: npcPositionX(gNpcHandle, i),
-          positionY: npcPositionY(gNpcHandle, i),
-          facing: npcFacing(gNpcHandle, i),
-          srcX: npcSrcX(gNpcHandle, i),
-          srcY: npcSrcY(gNpcHandle, i),
-          sheet: npcAtlasSheet(gNpcHandle, i))
+          positionX: npcPositionX(gSession.npcHandle, i),
+          positionY: npcPositionY(gSession.npcHandle, i),
+          facing: npcFacing(gSession.npcHandle, i),
+          srcX: npcSrcX(gSession.npcHandle, i),
+          srcY: npcSrcY(gSession.npcHandle, i),
+          sheet: npcAtlasSheet(gSession.npcHandle, i))
   var machineList: seq[MachineDrawInfo] = @[]
   if gLocation == locationFarm:
     # Big craftables are placed only on the Farm in this slice. machineFrame
     # applies the vanilla base/next-index precedence; the saved showNextIndex is
     # authoritative (Object.cs:5505-5522), and scene.nim turns the final index
     # into the 16x32 sheet rect.
-    for machine in gWorld.state.machines:
+    for machine in gSession.world.state.machines:
       let snapshot = machineSnapshotOf(machine)
-      let flags = gMachineRules.machineFlags(machine.kind)
+      let flags = gSession.machineRules.machineFlags(machine.kind)
       let spriteData = MachineSpriteData(
         spriteIndex: some(machine.spriteIndex),
         showNextIndexWhileWorking: flags.showNextIndexWhileWorking,
@@ -1924,12 +1760,12 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
         tileX: machine.tileX, tileY: machine.tileY,
         spriteIndex: frame.spriteIndex, offset: frame.offset,
         flipX: machine.flipped)
-  gView.buildFarmScene(gWorld, gScreenWidth, gScreenHeight,
+  gView.buildFarmScene(gSession.world, gSession.screenWidth, gSession.screenHeight,
                        showFarmFeatures = gLocation == locationFarm,
                        showBuildings = gLocation == locationFarm,
                        showFurniture = gLocation == locationFarmHouse,
                        npcs = npcList, machines = machineList,
-                       farmerWalkFrame = WalkPhaseFrames[gWalkPhase])
+                       farmerWalkFrame = WalkPhaseFrames[gSession.walkPhase])
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -1940,48 +1776,48 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
   var masterPercent = 0
   var musicPercent = 0
   var sfxPercent = 0
-  if gVolumeHudTicks > 0:
+  if gSession.volumeHudTicks > 0:
     masterPercent = int(float64(audioGetMasterVolume()) * 100.0 + 0.5)
     musicPercent = int(float64(audioGetMusicVolume()) * 100.0 + 0.5)
     sfxPercent = int(float64(audioGetSfxVolume()) * 100.0 + 0.5)
   let hudState = HudViewState(
-    screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+    screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
     cursorsSlot: CursorsSlot,
     cursorsTexW: gView.bank[CursorsSlot].width,
     cursorsTexH: gView.bank[CursorsSlot].height,
     timeOfDay: gClock.timeOfDay,
-    day: gWorld.state.date.day,
-    season: ord(gWorld.state.date.season),
-    money: gWorld.state.farmer.money,
-    stamina: gWorld.state.farmer.stamina,
-    maxStamina: gWorld.state.farmer.maxStamina,
-    raining: gWorld.state.isRaining,
+    day: gSession.world.state.date.day,
+    season: ord(gSession.world.state.date.season),
+    money: gSession.world.state.farmer.money,
+    stamina: gSession.world.state.farmer.stamina,
+    maxStamina: gSession.world.state.farmer.maxStamina,
+    raining: gSession.world.state.isRaining,
     timePassing: shouldTimePass(),
-    machinePrompt: gMachinePrompt,
-    machineNoticeTicks: gMachineUx.noticeTicks,
-    volumeHudTicks: gVolumeHudTicks,
+    machinePrompt: gSession.machinePrompt,
+    machineNoticeTicks: gSession.machineUx.noticeTicks,
+    volumeHudTicks: gSession.volumeHudTicks,
     volumeMasterPercent: masterPercent,
     volumeMusicPercent: musicPercent,
     volumeSfxPercent: sfxPercent)
-  count = int(drawHud(commands, cint(count), maxCommands, hudState, gHudCache))
-  if gWorld.fishing.phase == fpMinigame:
+  count = int(drawHud(commands, cint(count), maxCommands, hudState, gSession.hudCache))
+  if gSession.world.fishing.phase == fpMinigame:
     let liveView = FishingViewState(
-      screenWidth: gScreenWidth, screenHeight: gScreenHeight,
+      screenWidth: gSession.screenWidth, screenHeight: gSession.screenHeight,
       cursorsSlot: CursorsSlot,
       cursorsTexW: gView.bank[CursorsSlot].width,
       cursorsTexH: gView.bank[CursorsSlot].height,
       # The world camera keeps the farmer centred (same anchor the HUD uses).
-      playerX: gScreenWidth div 2, playerY: gScreenHeight div 2,
-      facing: gWorld.state.farmer.facing,
-      bobberInWater: gWorld.fishing.bobberX >= 0,
-      bobberX: gWorld.fishing.bobberX * 64,
-      bobberY: gWorld.fishing.bobberY * 64,
-      bar: gWorld.fishing.bar)
+      playerX: gSession.screenWidth div 2, playerY: gSession.screenHeight div 2,
+      facing: gSession.world.state.farmer.facing,
+      bobberInWater: gSession.world.fishing.bobberX >= 0,
+      bobberX: gSession.world.fishing.bobberX * 64,
+      bobberY: gSession.world.fishing.bobberY * 64,
+      bar: gSession.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
-  syncMenuChrome(gShop.open or gGameMenu.open)
-  if gShop.open:
+  syncMenuChrome(gSession.shop.open or gSession.gameMenu.open)
+  if gSession.shop.open:
     count = int(drawShop(commands, cint(count), maxCommands))
-  if gCraftOpen:
+  if gSession.craftOpen:
     count = int(drawCraftMenu(commands, cint(count), maxCommands))
   if gDialogueNpcIndex >= 0:
     # The dialogue modal sits above the HUD/shop chrome but below the fade so a
@@ -1992,8 +1828,8 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
   if gShippingOpen.open:
     count = int(drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands,
-                         gStatus, gWorld.notice, gScreenWidth, gScreenHeight))
-  if gGameMenu.open:
+                         gSession.status, gSession.world.notice, gSession.screenWidth, gSession.screenHeight))
+  if gSession.gameMenu.open:
     # The GameMenu is the topmost opaque screen; draw it after the notice so a
     # stale world message cannot bleed through the cream panel.
     count = int(drawGameMenu(commands, cint(count), maxCommands))
@@ -2001,7 +1837,7 @@ proc sdvFrame*(commands: ptr RhiCmd, maxCommands: cint): cint
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
     count = int(uiBlend(commands,int(count),int(maxCommands), cint(0), cint(0),
-                        cint(gScreenWidth), cint(gScreenHeight),
+                        cint(gSession.screenWidth), cint(gSession.screenHeight),
                         uint32(gFade) shl 24))
   cint(count)
 
@@ -2015,5 +1851,5 @@ proc sdvShutdown*() {.exportc: "sdv_shutdown", cdecl.} =
   else:
     saveNow()
   gView = default(FarmView)
-  gWorld = nil
-  gSaveDocument = nil
+  gSession.world = nil
+  gSession.saveDocument = nil
