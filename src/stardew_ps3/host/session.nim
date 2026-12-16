@@ -24,8 +24,10 @@ import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
                   menu_draw, menu_view, shipping_view, shop_view, slots,
                   texture, uv]
-import ../sim/[calendar, crafting, festival, machines, music_director,
-               npc_facade, rng, shop, weather, world]
+import ../sim/[calendar, collision, crafting, festival, items, machines,
+               model, movement, music_director, npc_facade, rng, shop,
+               weather,
+               world]
 import ../ui/[game_menu, intro, shipping_summary, shop_helpers, shop_page,
               shop_session, sleep_prompt, title, ux_hints, ux_machine]
 
@@ -651,4 +653,112 @@ proc tickCraftInput*(s: Session, up, down, use, prevSlot, nextSlot: bool) =
     s.playSfx(sfxSelect)
   if use:
     s.craftSelected()
+
+# --- machine interaction ----------------------------------------------------
+
+proc hydrateMachineHeld*(s: Session, index: int) =
+  ## The sim's outputItem() intentionally carries only the local item id
+  ## (sim/machines.outputItem); Data/Objects fields such as the name are applied
+  ## by the caller, exactly like crops/shop/crafting do. Without this the
+  ## prompt and the collected stack would show "(O)334" instead of "Copper Bar".
+  if index < 0 or index >= s.world.state.machines.len:
+    return
+  if s.world.state.machines[index].heldObject.isNone:
+    return
+  var item = s.world.state.machines[index].heldObject.get
+  if item.name.len > 0:
+    return
+  if s.content.objects.hasKey(item.itemId):
+    item.applyObjectData(s.content.objects[item.itemId])
+    s.world.state.machines[index].heldObject = some(item)
+
+proc consumeSelectedItems*(s: Session, count: int) =
+  if count <= 0:
+    return
+  let index = s.world.selectedSlot
+  if index < 0 or index >= s.world.state.farmer.inventory.slots.len:
+    return
+  if s.world.state.farmer.inventory.slots[index].isNone:
+    return
+  var item = s.world.state.farmer.inventory.slots[index].get
+  item.stack -= count
+  if item.stack <= 0:
+    s.world.state.farmer.inventory.slots[index] = none(ItemStack)
+  else:
+    s.world.state.farmer.inventory.slots[index] = some(item)
+
+proc machineUxContext*(s: Session, index: int): MachineUxContext =
+  s.hydrateMachineHeld(index)
+  MachineUxContext(
+    machine: s.world.state.machines[index],
+    rules: s.machineRules,
+    inventory: s.world.state.farmer.inventory,
+    held: s.world.selectedItem,
+    invalidMessage: "")
+
+proc applyMachineUxEvent*(s: Session, index: int, event: MachineUxEvent): string =
+  ## Apply a flow action to the sim. Returns a refusal notice from the
+  ## canonical ui/ux_machine text mapping when a post-probe mutation fails
+  ## (the flow already re-probed, so this is a stale-snapshot guard). ps3_main
+  ## owns no machine strings; machineStatusNotice is the single source.
+  result = ""
+  if index < 0 or index >= s.world.state.machines.len:
+    return
+  case event.action
+  of machineUxLoad:
+    let held = s.world.selectedItem
+    if held.isNone:
+      return
+    let load = loadIntoMachine(s.world.state.machines[index], held.get,
+                               s.machineRules)
+    if load.status == machineUseSuccess:
+      s.consumeSelectedItems(event.itemCount)
+    else:
+      result = machineStatusNotice(load.status,
+        requiredCount = event.itemCount,
+        itemName = held.get.name,
+        machineName = s.world.state.machines[index].name)
+  of machineUxCollect:
+    # Hydrate before moving the stack: collectMachineOutput copies heldObject
+    # into the inventory verbatim.
+    s.hydrateMachineHeld(index)
+    let collected = collectMachineOutput(s.world.state.machines[index],
+                                         s.world.state.farmer.inventory)
+    if collected.status != machineUseSuccess:
+      result = machineStatusNotice(collected.status,
+        machineName = s.world.state.machines[index].name)
+  of machineUxDismiss, machineUxNothing:
+    discard
+
+proc tickMachineInteraction*(s: Session, use, cancel: bool): bool =
+  ## One sample of the pure ux_machine flow for the machine in front. Returns
+  ## true when the press/modal was consumed and the caller must not fall
+  ## through to tool use or the world. A passive prompt, processing timer and
+  ## empty/no-held press return false so the tool path still runs.
+  var index = -1
+  if gLocation == locationFarm:
+    let target = frontTile(int(s.world.state.farmer.positionX),
+                           int(s.world.state.farmer.positionY), movement.facing(s.world))
+    index = s.world.state.machineIndexAt(target.x, target.y)
+  if index != s.machineFocus:
+    s.machineFocus = index
+    machineUxDismiss(s.machineUx)
+    if index >= 0:
+      machineUxBegin(s.machineUx)
+    s.machinePrompt = ""
+  if index < 0:
+    return false
+  let confirmMode = s.machineUx.mode == machineUxConfirm
+  let event = machineUxStep(s.machineUx, s.machineUxContext(index),
+                            MachineUxInput(confirm: use,
+                                           cancel: cancel and confirmMode))
+  let actionNotice = s.applyMachineUxEvent(index, event)
+  # The flow's notice and the stale-mutation fallback both come from
+  # ui/ux_machine's machineStatusNotice; otherwise rebuild from the post-action
+  # machine so a load/collect immediately shows the new state.
+  s.machinePrompt =
+    if actionNotice.len > 0: actionNotice
+    elif event.notice.len > 0: event.notice
+    else: machineUxPrompt(s.machineUx, s.machineUxContext(index))
+  confirmMode or event.consumed
 

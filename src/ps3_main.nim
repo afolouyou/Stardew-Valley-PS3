@@ -242,112 +242,6 @@ proc npcTerrainBonus(tx, ty: int): int =
   ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
   gSession.world.map.scheduleTerrainBonus(tx, ty)
 
-proc hydrateMachineHeld(index: int) =
-  ## The sim's outputItem() intentionally carries only the local item id
-  ## (sim/machines.outputItem); Data/Objects fields such as the name are applied
-  ## by the caller, exactly like crops/shop/crafting do. Without this the
-  ## prompt and the collected stack would show "(O)334" instead of "Copper Bar".
-  if index < 0 or index >= gSession.world.state.machines.len:
-    return
-  if gSession.world.state.machines[index].heldObject.isNone:
-    return
-  var item = gSession.world.state.machines[index].heldObject.get
-  if item.name.len > 0:
-    return
-  if gSession.content.objects.hasKey(item.itemId):
-    item.applyObjectData(gSession.content.objects[item.itemId])
-    gSession.world.state.machines[index].heldObject = some(item)
-
-proc consumeSelectedItems(count: int) =
-  if count <= 0:
-    return
-  let index = gSession.world.selectedSlot
-  if index < 0 or index >= gSession.world.state.farmer.inventory.slots.len:
-    return
-  if gSession.world.state.farmer.inventory.slots[index].isNone:
-    return
-  var item = gSession.world.state.farmer.inventory.slots[index].get
-  item.stack -= count
-  if item.stack <= 0:
-    gSession.world.state.farmer.inventory.slots[index] = none(ItemStack)
-  else:
-    gSession.world.state.farmer.inventory.slots[index] = some(item)
-
-proc machineUxContext(index: int): MachineUxContext =
-  hydrateMachineHeld(index)
-  MachineUxContext(
-    machine: gSession.world.state.machines[index],
-    rules: gSession.machineRules,
-    inventory: gSession.world.state.farmer.inventory,
-    held: gSession.world.selectedItem,
-    invalidMessage: "")
-
-proc applyMachineUxEvent(index: int, event: MachineUxEvent): string =
-  ## Apply a flow action to the sim. Returns a refusal notice from the
-  ## canonical ui/ux_machine text mapping when a post-probe mutation fails
-  ## (the flow already re-probed, so this is a stale-snapshot guard). ps3_main
-  ## owns no machine strings; machineStatusNotice is the single source.
-  result = ""
-  if index < 0 or index >= gSession.world.state.machines.len:
-    return
-  case event.action
-  of machineUxLoad:
-    let held = gSession.world.selectedItem
-    if held.isNone:
-      return
-    let load = loadIntoMachine(gSession.world.state.machines[index], held.get,
-                               gSession.machineRules)
-    if load.status == machineUseSuccess:
-      consumeSelectedItems(event.itemCount)
-    else:
-      result = machineStatusNotice(load.status,
-        requiredCount = event.itemCount,
-        itemName = held.get.name,
-        machineName = gSession.world.state.machines[index].name)
-  of machineUxCollect:
-    # Hydrate before moving the stack: collectMachineOutput copies heldObject
-    # into the inventory verbatim.
-    hydrateMachineHeld(index)
-    let collected = collectMachineOutput(gSession.world.state.machines[index],
-                                         gSession.world.state.farmer.inventory)
-    if collected.status != machineUseSuccess:
-      result = machineStatusNotice(collected.status,
-        machineName = gSession.world.state.machines[index].name)
-  of machineUxDismiss, machineUxNothing:
-    discard
-
-proc tickMachineInteraction(use, cancel: bool): bool =
-  ## One sample of the pure ux_machine flow for the machine in front. Returns
-  ## true when the press/modal was consumed and the caller must not fall
-  ## through to tool use or the world. A passive prompt, processing timer and
-  ## empty/no-held press return false so the tool path still runs.
-  var index = -1
-  if gLocation == locationFarm:
-    let target = frontTile(int(gSession.world.state.farmer.positionX),
-                           int(gSession.world.state.farmer.positionY), gSession.world.facing)
-    index = gSession.world.state.machineIndexAt(target.x, target.y)
-  if index != gSession.machineFocus:
-    gSession.machineFocus = index
-    machineUxDismiss(gSession.machineUx)
-    if index >= 0:
-      machineUxBegin(gSession.machineUx)
-    gSession.machinePrompt = ""
-  if index < 0:
-    return false
-  let confirmMode = gSession.machineUx.mode == machineUxConfirm
-  let event = machineUxStep(gSession.machineUx, machineUxContext(index),
-                            MachineUxInput(confirm: use,
-                                           cancel: cancel and confirmMode))
-  let actionNotice = applyMachineUxEvent(index, event)
-  # The flow's notice and the stale-mutation fallback both come from
-  # ui/ux_machine's machineStatusNotice; otherwise rebuild from the post-action
-  # machine so a load/collect immediately shows the new state.
-  gSession.machinePrompt =
-    if actionNotice.len > 0: actionNotice
-    elif event.notice.len > 0: event.notice
-    else: machineUxPrompt(gSession.machineUx, machineUxContext(index))
-  confirmMode or event.consumed
-
 proc fishingLocationName(): string =
   ## Data/Locations name of the current map for the fish spot filter; empty
   ## indoors (no water there).
@@ -557,7 +451,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     advanceClockAndTickNpcs()
     return
 
-  if tickMachineInteraction(use, openCraft):
+  if gSession.tickMachineInteraction(use, openCraft):
     # A machine action, refusal, notice or open confirmation owns the press;
     # processing/empty/no-held returns false and lets the tool path run.
     return
