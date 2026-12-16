@@ -954,3 +954,364 @@ proc fishingLocationName*(s: Session, ): string =
   of locationBusStop: "BusStop"
   else: ""
 
+# --- the game tick -----------------------------------------------------------
+
+proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
+          advanceDay, openCraft, menu, craftTab, secondary: bool) =
+  # Menus navigate on press edges; the world keeps using the held state. The
+  # previous state is updated before any early return so an open modal and the
+  # world below it always see the same edge.
+  let upPressed = up and not s.prevHeldUp
+  let downPressed = down and not s.prevHeldDown
+  let leftPressed = left and not s.prevHeldLeft
+  let rightPressed = right and not s.prevHeldRight
+  s.prevHeldUp = up
+  s.prevHeldDown = down
+  s.prevHeldLeft = left
+  s.prevHeldRight = right
+
+  if s.statusTicks > 0:
+    dec s.statusTicks
+    if s.statusTicks == 0:
+      s.status = ""
+  if s.noticeTicks > 0:
+    dec s.noticeTicks
+    if s.noticeTicks == 0:
+      s.world.notice = ""
+  if s.volumeHudTicks > 0:
+    dec s.volumeHudTicks
+
+  if s.titleActive:
+    # Title screen owns the pad. The entrance runs on the fixed step (16 ms,
+    # same truncation as the splash); Cross/Start during it skips to the
+    # finished menu, exactly the vanilla click. Once ready, New/Co-op explain
+    # that they are out of scope without closing; Load closes and hands the
+    # frame to the world; Exit asks the C shim to quit through
+    # sdv_exit_requested. Circle only skips the entrance; after that it is
+    # consumed with no action (there is no previous screen). Time stays frozen
+    # because shouldTimePass treats the title as an open modal.
+    s.title.stepTitleEntrance(int(FixedStepSeconds * 1000.0))
+    # P1.4: the ambient loop hands over to the MainTheme when the sign has
+    # finished its swipe; the buttons are still popping at this point.
+    if not s.titleMusicSwapped and s.title.entranceLogoSwipe() >= 1.0:
+      s.titleMusicSwapped = true
+      s.titleTheme()
+    # Buttons pop one at a time; each new cell gets the vanilla gunshot.
+    let shownButtons = int(s.title.entranceButtonsDX() * 4.0)
+    if shownButtons > s.titleShownButtons:
+      s.titleShownButtons = shownButtons
+      s.playSfx(sfxGunshot)
+    if not s.title.titleReady():
+      # P1.1: Circle (craft/back) skips the entrance too; the press is eaten.
+      if use or menu or openCraft:
+        s.title.skipTitleEntrance()
+      return
+    if s.titlePending != tpendNone:
+      # P0.2/P1.3: hold the pad while the screen darkens; act at full black.
+      s.titleFade = min(255, s.titleFade +
+        (if s.titlePending == tpendLoad: 17 else: 9))
+      if s.titleFade >= 255:
+        if s.titlePending == tpendLoad:
+          s.closeTitleToWorld()
+        else:
+          s.exitRequested = true
+      return
+    let cursorBefore = s.title.cursor
+    if upPressed or leftPressed:      # P1.2: L/R work like up/down.
+      s.title.moveTitleCursor(-1)
+    elif downPressed or rightPressed:
+      s.title.moveTitleCursor(1)
+    if s.title.cursor != cursorBefore:
+      s.playSfx(sfxFootstep)
+    if use or menu:
+      case s.title.activate()
+      of taNew, taCoop:
+        s.world.notice = "Not available in this build"
+        s.noticeTicks = 150
+        s.playSfx(sfxCancel)
+      of taLoad:
+        s.titlePending = tpendLoad
+        s.playSfx(sfxSelect)
+      of taExit:
+        s.playSfx(sfxBigSelect)
+        s.titlePending = tpendExit
+      of taNone:
+        discard
+    return
+
+  if gDialogueNpcIndex >= 0:
+    # The dialogue modal owns the pad. Only Cross advances or dismisses it;
+    # movement, tool-use and slot switching never leak through underneath.
+    # Start still quits at the C shim, so Triangle (advanceDay) doubles as a
+    # hard close for debugging without waiting for the typewriter to finish.
+    if advanceDay:
+      gDialoguePageLines = @[]
+      gDialoguePageChars = 0
+      gDialogueCharsShown = 0
+      gDialogueTypingTicks = 0
+      gDialoguePages = @[]
+      gDialoguePageIndex = 0
+      gDialogueNpcIndex = -1
+      return
+    tickDialogueInput(use)
+    advanceClockAndTickNpcs()
+    return
+
+  if s.gameMenu.open:
+    # The GameMenu owns the pad. Start (menu) and Circle both close it like
+    # vanilla's B; Cross/face buttons stay inside the page.
+    let menuInput = GameMenuInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, secondary: secondary,
+      back: menu or openCraft,
+      prevTab: prevSlot, nextTab: nextSlot)
+    case s.gameMenu.handle(s.world.state.farmer.inventory, menuInput)
+    of gmaClose:
+      s.playSfx(sfxCancel)
+    of gmaCloseBlocked:
+      # The bag cannot take the held stack: say so inside the menu instead of
+      # swallowing the press (vanilla keeps the page open with the item in
+      # hand). The line lives in the menu state so drawGameMenu can show it.
+      s.gameMenu.notice = MachineInventoryFullMessage
+      s.gameMenu.noticeTicks = MachineNoticeTicks
+      s.playSfx(sfxCancel)
+    of gmaRequestExit:
+      s.exitRequested = true
+    of gmaChanged:
+      s.playSfx(sfxToolSwap)
+    of gmaNone:
+      discard
+    return
+
+  if s.shop.open:
+    # An open shop owns the pad. Triangle stays the debug hard-close; Circle is
+    # the page's own back (drop the held stack, then close), so it goes through
+    # the shared rules instead of closing blindly.
+    if advanceDay:
+      closeShopSession(s.shop)
+      gView.bank[ShopPortraitSlot] = default(Texture)
+      return
+    s.handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
+                    prevSlot, nextSlot, saveIt, openCraft)
+    advanceClockAndTickNpcs()
+    return
+
+  if s.craftOpen:
+    # An open crafting page owns the pad. Circle or the debug Triangle close
+    # it; the rest navigates or crafts.
+    if advanceDay or openCraft:
+      s.closeCraftMenu()
+      return
+    s.tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot)
+    advanceClockAndTickNpcs()
+    return
+
+  if gSleepConfirmOpen:
+    # The bed prompt owns the pad. D-pad toggles Yes/No, Cross confirms, and
+    # Circle or the debug Triangle cancels. Returning without an internal
+    # clock tick on a closing frame lets sdvTick's single advance run exactly
+    # once, matching the old direct-sleep path; while the prompt stays open
+    # shouldTimePass keeps both advances frozen.
+    case sleepConfirmAction(gSleepChoice, confirm = use,
+                            cancel = advanceDay or openCraft)
+    of sleepConfirmSleep:
+      gSleepConfirmOpen = false
+      performSleep()
+      return
+    of sleepConfirmCancel:
+      gSleepConfirmOpen = false
+      s.playSfx(sfxCancel)
+      return
+    of sleepConfirmNone:
+      # Fold the horizontal and vertical D-pad into the same rising-edge pair:
+      # a tap flips once, holding does not repeat, and Up wins when both
+      # vertical directions arrive together (Game1.cs:4995-5007).
+      let navUp = up or left
+      let navDown = down or right
+      let delta = sleepPromptDelta(navUp, navDown,
+                                   gSleepNavUpPrev, gSleepNavDownPrev)
+      gSleepNavUpPrev = navUp
+      gSleepNavDownPrev = navDown
+      if delta != 0:
+        gSleepChoice = toggleSleepChoice(gSleepChoice)
+        s.playSfx(sfxSelect)
+      advanceClockAndTickNpcs()
+      return
+
+  if gShippingOpen.open:
+    # The overnight report owns the pad. Cross or Circle closes it, L1/R1 pages
+    # when the rows do not fit, and everything else (movement/tools/slots/shop)
+    # stays blocked. Closing only clears the runtime summary: the money was
+    # already credited by beginNextDay (Game1.cs:8050-8078).
+    if shippingCloseRequested(use, advanceDay or openCraft):
+      closeShippingSummary(gShippingOpen)
+      gShippingPages = @[]
+      s.world.state.clearShippingSummary()
+      s.playSfx(sfxCancel)
+      return
+    if prevSlot or nextSlot:
+      let delta = if nextSlot: 1 else: -1
+      advanceShippingPage(gShippingOpen, gShippingPages.len, delta)
+      s.playSfx(sfxSelect)
+    advanceClockAndTickNpcs()
+    return
+
+  if s.tickMachineInteraction(use, openCraft):
+    # A machine action, refusal, notice or open confirmation owns the press;
+    # processing/empty/no-held returns false and lets the tool path run.
+    return
+
+  if menu or openCraft or craftTab:
+    # Start and Circle open the GameMenu (vanilla Start / B, Game1.cs:13384-
+    # 13399). Triangle is vanilla's crafting shortcut (Game1.cs:13402-13408),
+    # but the crafting tab is still a placeholder, so it keeps opening the
+    # legacy crafting overlay until that page exists.
+    if craftTab:
+      s.openCraftMenu()
+    else:
+      s.gameMenu.openMenu(gmInventory)
+    s.playSfx(sfxSelect)
+    return
+
+  let oldSlot = s.world.selectedSlot
+  if prevSlot:
+    s.world.setSelectedSlot(s.world.selectedSlot - 1)
+  if nextSlot:
+    s.world.setSelectedSlot(s.world.selectedSlot + 1)
+  if s.world.selectedSlot != oldSlot:
+    s.playSfx(sfxToolSwap)
+
+  if saveIt:
+    s.saveNow()
+  if advanceDay:
+    let previousSeason = s.world.state.date.season
+    # The weatherReroll hook installed at boot re-rolls tomorrow's forecast
+    # through vanilla's declarative condition ladder inside advanceToNextDay
+    # itself, consuming the same morning stream as Farm.DayUpdate
+    # (Game1.cs:8359). Deterministic given (date, stepsTaken, uniqueID), so
+    # saveNow below persists the corrected value and a reload mid-day reopens
+    # under the same sky.
+    # The debug path uses the live clock for the same
+    # CalculateMinutesUntilMorning pass the normal sleep uses; it is coherent
+    # because this button advances from whatever time the day is currently at.
+    s.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
+    gClock.resetForNewDay()
+    s.saveNow()
+    s.setStatus("Advanced to " & seasonTitle(s.world.state.date))
+    # B2: crossing a season without a warp must recompose the texture bank,
+    # otherwise outdoor maps keep showing the old season's sheets until the
+    # next door transition.
+    if s.world.state.date.season != previousSeason and
+       (gLocation == locationFarm or gLocation == locationBusStop or
+        gLocation == locationTown):
+      rebindSeasonalView(s.world, false)
+    else:
+      s.refreshMusic()
+
+  var action = ActionResult(kind: actionNone)
+  if use:
+    gStepDistance = 0.0'f32
+    # Wave 2 social core: a villager standing on the tile in front of the farmer
+    # owns the use button before any map action, door, bed or tool dispatch.
+    # Vanilla resolves this inside GameLocation.checkAction via bounding-box
+    # intersection with each character (GameLocation.cs:7695) and NPC.checkAction
+    # granting +20 points on the first conversation of the day via
+    # grantConversationFriendship (NPC.cs:2923-2937; call-sites in checkAction
+    # at :2766/:2807; Farmer.talkToFriend is the second path, Farmer.cs:5639).
+    # changeFriendship clamps to (maxHearts + 1) * 250 - 1 (Farmer.cs:5589). The port approximates
+    # the bbox test with the same frontTile lookup tryMapAction already uses, so
+    # the trigger fires exactly when the farmer faces an occupied tile.
+    let dialogueTarget = frontTile(int(s.world.state.farmer.positionX),
+                                   int(s.world.state.farmer.positionY),
+                                   movement.facing(s.world))
+    let npcIndex = npcAtTile(s.npcHandle, s.world.map.name,
+                             dialogueTarget.x, dialogueTarget.y)
+    if npcIndex >= 0:
+      # A gift for the villager in front owns the use button before the
+      # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
+      # giveGiftToNpc returns false when there is nothing to give, so the
+      # talk still happens for an empty hand or a refused reaction.
+      if giveGiftToNpc(npcIndex):
+        return
+      talkToNpc(npcIndex)
+      return
+    # Nobody in front: clear the seam so a stale index from an earlier frame
+    # cannot leak into the next tick's routing once DialogueBox lands.
+    gDialogueNpcIndex = -1
+    if s.tryMapAction():
+      discard
+    elif doorAhead(s.world):
+      beginDoorWarp()
+    elif gLocation == locationFarmHouse and s.world.canSleep():
+      # Vanilla turns the bed action into a Yes/No QuestionDialogue
+      # (GameLocation.cs:3786); only Sleep_Yes reaches startSleep (:12380).
+      # The tick is consumed so the same Cross press cannot confirm the prompt.
+      # TODO(hasMoved): vanilla also gates this on Farmer.hasMoved
+      # (GameLocation.cs:3786). The port does not track it yet; adding it means
+      # extending FarmerState/PlayerInput in sim, which this slice deliberately
+      # avoids.
+      gSleepConfirmOpen = true
+      gSleepChoice = sleepYes
+      # Seed the edge state with whatever is held when the prompt opens so the
+      # opening Cross press cannot also count as a direction press.
+      gSleepNavUpPrev = up or left
+      gSleepNavDownPrev = down or right
+      s.playSfx(sfxSelect)
+      return
+    elif gLocation == locationFarm or gLocation == locationFarmHouse:
+      let previousNotice = s.world.notice
+      action = s.world.step(PlayerInput(up: up, down: down, left: left,
+                                       right: right, running: s.autoRun,
+                                       use: true, useHeld: useHeld))
+      if s.world.notice != previousNotice:
+        s.noticeTicks = 150
+    else:
+      s.world.notice = "Nothing to use here"
+      s.noticeTicks = 150
+  else:
+    let oldX = s.world.state.farmer.positionX
+    let oldY = s.world.state.farmer.positionY
+    action = s.world.step(PlayerInput(up: up, down: down, left: left,
+                                     right: right, running: s.autoRun,
+                                     useHeld: useHeld))
+    s.updateFootsteps(oldX, oldY)
+
+  s.advanceWalkAnimation(up, down, left, right)
+
+  case action.kind
+  of actionHoed:
+    s.playSfx(sfxHoe)
+  of actionWatered, actionRefilled:
+    s.playSfx(sfxWater)
+  of actionPlanted:
+    s.playSfx(sfxSeeds)
+  of actionHarvested:
+    s.playSfx(sfxHarvest)
+  of actionChopped, actionMined:
+    # Dedicated axchop/hammer cues are not extracted yet; the hoe hit is the
+    # closest thud in the current bank.
+    s.playSfx(sfxHoe)
+  of actionShipped:
+    s.playSfx(sfxShip)
+  of actionCast:
+    s.playSfx(sfxWater)
+  of actionBite:
+    s.playSfx(sfxSelect)
+  of actionHooked:
+    s.playSfx(sfxBigSelect)
+  of actionFishCaught:
+    s.playSfx(sfxCoin)
+  of actionFishEscaped:
+    s.playSfx(sfxCancel)
+  of actionBlocked, actionNone:
+    discard
+
+  # Map warps are edge- or tile-based. The player must release the direction
+  # keys after a transition before the same edge can fire again.
+  if not (up or down or left or right):
+    gWarpArmed = true
+  if gWarpArmed:
+    s.tryTouchAction()
+    discard tryMapWarp(s.world, PlayerInput(up: up, down: down, left: left,
+                                          right: right, running: s.autoRun))
+
