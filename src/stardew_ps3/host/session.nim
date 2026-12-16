@@ -434,3 +434,64 @@ proc titleTheme*(s: Session) =
   ## The MainTheme takes over once the logo swipe ends (P1.4).
   if fileExists(s.assetRoot & "/audio/music/MainTheme.mp3"):
     audioMusic("MainTheme")
+
+# --- music ------------------------------------------------------------------
+
+proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
+  ## Host Location -> the sim director's own enum (sim never imports host).
+  case location
+  of locationFarm: placeFarm
+  of locationFarmHouse: placeFarmHouse
+  of locationTown: placeTown
+  of locationBusStop: placeBusStop
+  of locationForest: placeForest
+  of locationBackwoods: placeBackwoods
+  of locationSeedShop: placeSeedShop
+  of locationFarmCave: placeFarmCave
+  # The mine lobby has no track yet; a non-outdoor place is silent, like the
+  # farm cave, until the mine music is extracted and mapped.
+  of locationMine: placeMine
+
+proc musicInput*(s: Session): MusicInput =
+  MusicInput(place: s.musicPlace(gLocation), season: s.world.state.date.season,
+             timeOfDay: gClock.timeOfDay, raining: s.world.state.isRaining)
+
+proc driveMusic*(s: Session) =
+  ## One director update applied to the backend only where it changed: the
+  ## cue on a track switch, the volume on each fade step. The L2/select volume
+  ## chord keeps working because an idle director adopts the backend volume.
+  if s.world.isNil:
+    return
+  let frame = updateMusicDirector(s.musicDirector, s.musicInput())
+  if frame.track != s.musicPlaying:
+    audioMusic(frame.track)
+    s.musicPlaying = frame.track
+  if s.musicDirector.phase == musicIdle and
+     abs(audioGetMusicVolume() - s.musicBaseVolume) > 0.005:
+    s.musicBaseVolume = audioGetMusicVolume()
+  if s.musicDirector.level != s.musicAppliedLevel:
+    audioSetMusicVolume(s.musicBaseVolume * frame.volume)
+    s.musicAppliedLevel = s.musicDirector.level
+
+proc refreshMusic*(s: Session) =
+  if s.world.isNil:
+    return
+  if not s.musicStarted:
+    s.musicStarted = true
+    s.musicDirector = initMusicDirector(s.musicInput())
+  s.driveMusic()
+
+proc closeTitleToWorld*(s: Session) =
+  ## P0.2: the title has faded to black; drop the atlases, resume the world at
+  ## full black and let advanceFade fade it in.
+  s.titleActive = false
+  s.title.closeTitle()
+  gView.bank[TitleSlot] = default(Texture)
+  gView.bank[CloudsSlot] = default(Texture)
+  s.titleBound = false
+  s.titlePending = tpendNone
+  s.titleFade = 0
+  s.refreshMusic()
+  gFade = 255
+  gFadeDirection = -1
+

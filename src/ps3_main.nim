@@ -46,67 +46,9 @@ proc playSfx(sfx: Sfx) =
   if sfx != sfxNone:
     audioPlayCue(sfx)
 
-proc musicPlace(location: LocationKind): MusicPlace =
-  ## Host Location -> the sim director's own enum (sim never imports host).
-  case location
-  of locationFarm: placeFarm
-  of locationFarmHouse: placeFarmHouse
-  of locationTown: placeTown
-  of locationBusStop: placeBusStop
-  of locationForest: placeForest
-  of locationBackwoods: placeBackwoods
-  of locationSeedShop: placeSeedShop
-  of locationFarmCave: placeFarmCave
-  # The mine lobby has no track yet; a non-outdoor place is silent, like the
-  # farm cave, until the mine music is extracted and mapped.
-  of locationMine: placeMine
-
-proc musicInput(): MusicInput =
-  MusicInput(place: musicPlace(gLocation), season: gSession.world.state.date.season,
-             timeOfDay: gClock.timeOfDay, raining: gSession.world.state.isRaining)
-
-proc driveMusic() =
-  ## One director update applied to the backend only where it changed: the
-  ## cue on a track switch, the volume on each fade step. The L2/select volume
-  ## chord keeps working because an idle director adopts the backend volume.
-  if gSession.world.isNil:
-    return
-  let frame = updateMusicDirector(gSession.musicDirector, musicInput())
-  if frame.track != gSession.musicPlaying:
-    audioMusic(frame.track)
-    gSession.musicPlaying = frame.track
-  if gSession.musicDirector.phase == musicIdle and
-     abs(audioGetMusicVolume() - gSession.musicBaseVolume) > 0.005:
-    gSession.musicBaseVolume = audioGetMusicVolume()
-  if gSession.musicDirector.level != gSession.musicAppliedLevel:
-    audioSetMusicVolume(gSession.musicBaseVolume * frame.volume)
-    gSession.musicAppliedLevel = gSession.musicDirector.level
-
-proc refreshMusic() =
-  if gSession.world.isNil:
-    return
-  if not gSession.musicStarted:
-    gSession.musicStarted = true
-    gSession.musicDirector = initMusicDirector(musicInput())
-  driveMusic()
-
-proc closeTitleToWorld() =
-  ## P0.2: the title has faded to black; drop the atlases, resume the world at
-  ## full black and let advanceFade fade it in.
-  gSession.titleActive = false
-  gSession.title.closeTitle()
-  gView.bank[TitleSlot] = default(Texture)
-  gView.bank[CloudsSlot] = default(Texture)
-  gSession.titleBound = false
-  gSession.titlePending = tpendNone
-  gSession.titleFade = 0
-  refreshMusic()
-  gFade = 255
-  gFadeDirection = -1
-
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gSession.world.isNil:
-    refreshMusic()
+    gSession.refreshMusic()
 
 proc sdvAudioBoot*(root: cstring): cint {.exportc: "sdv_audio_boot", cdecl.} =
   ## Called by platform/ps3/main.c once the runtime asset root is known. Starts
@@ -173,7 +115,7 @@ proc installLocationHooks() =
   locationHooks = LocationHooks(
     setStatus: proc(message: string) = gSession.setStatus(message),
     playSfx: playSfx,
-    refreshMusic: refreshMusic,
+    refreshMusic: proc() = gSession.refreshMusic(),
     presentView: presentLocationView)
 
 proc installHostCallbacks() =
@@ -626,7 +568,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
         (if gSession.titlePending == tpendLoad: 17 else: 9))
       if gSession.titleFade >= 255:
         if gSession.titlePending == tpendLoad:
-          closeTitleToWorld()
+          gSession.closeTitleToWorld()
         else:
           gSession.exitRequested = true
       return
@@ -820,7 +762,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
         gLocation == locationTown):
       rebindSeasonalView(gSession.world, false)
     else:
-      refreshMusic()
+      gSession.refreshMusic()
 
   var action = ActionResult(kind: actionNone)
   if use:
@@ -1179,7 +1121,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     clockEnv.npcTilePassable = npcTilePassable
     clockEnv.npcTerrainBonus = npcTerrainBonus
     clockHooks.saveNow = proc() = saveNow()
-    clockHooks.refreshMusic = proc() = refreshMusic()
+    clockHooks.refreshMusic = proc() = gSession.refreshMusic()
     clockHooks.setStatus = proc(message: string) = gSession.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
       gSession.titleActive or gSession.shop.open or gSession.craftOpen or gSession.gameMenu.open or
@@ -1375,7 +1317,7 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
   advanceClockAndTickNpcs()
-  driveMusic()
+  gSession.driveMusic()
 
 proc sdvExitRequested*(): cint {.exportc: "sdv_exit_requested", cdecl.} =
   ## Polled by platform/ps3/main.c. The GameMenu's Exit tab sets this after a
