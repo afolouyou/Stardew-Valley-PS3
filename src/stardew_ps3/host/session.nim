@@ -13,7 +13,7 @@
 ## Field names are the old globals without the `g` prefix. `newSession` keeps
 ## their original initial values so module-init time behaviour is unchanged.
 
-import std/tables
+import std/[options, sets, tables]
 from std/private/oscommon import fileExists
 
 import bones_rhi
@@ -26,8 +26,8 @@ import ../render/[craft_view, dialogue_view, font, hud_view, intro_view,
                   texture, uv]
 import ../sim/[calendar, crafting, festival, machines, music_director,
                npc_facade, rng, shop, weather, world]
-import ../ui/[game_menu, intro, shipping_summary, shop_page, shop_session,
-              sleep_prompt, title, ux_hints, ux_machine]
+import ../ui/[game_menu, intro, shipping_summary, shop_helpers, shop_page,
+              shop_session, sleep_prompt, title, ux_hints, ux_machine]
 
 const
   ## HEN does not mount /app_home for a fake-package title (probe: ENOENT),
@@ -494,4 +494,161 @@ proc closeTitleToWorld*(s: Session) =
   s.refreshMusic()
   gFade = 255
   gFadeDirection = -1
+
+# --- shop and crafting handlers ---------------------------------------------
+
+proc playSfx*(s: Session, sfx: Sfx) =
+  if sfx != sfxNone:
+    audioPlayCue(sfx)
+
+proc bindShopPortrait*(s: Session) =
+  ## Portraits/<owner>.rgba into the shop portrait slot. The merchant column
+  ## only draws when the panel anchor leaves room for it, but the slot is
+  ## bound for as long as the shop is open and cleared when it closes (the
+  ## title owns the same slot number and never draws with the shop).
+  gView.bank[ShopPortraitSlot] = default(Texture)
+  let owner = s.shop.ownerName
+  if owner.len == 0:
+    return
+  gView.bank[ShopPortraitSlot] =
+    loadTexture(s.assetRoot & "/textures/Portraits_" & owner & ".rgba")
+  if gView.bank[ShopPortraitSlot].width > 0 and
+     gView.bank[ShopPortraitSlot].height > 0:
+    s.uploadTextureSlot(gView.bank, ShopPortraitSlot)
+
+proc openShopMenu*(s: Session, shopId: string) =
+  ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
+  ## the current date/gold and take over input until the player backs out.
+  if openShopSession(s.shop, shopId, s.world, s.content):
+    s.bindShopPortrait()
+    s.playSfx(sfxSelect)
+  elif shopId.len == 0 or not s.content.shops.hasKey(shopId):
+    s.showActionNotice("Unavailable: " & shopId)
+  else:
+    s.showActionNotice("Nothing in stock right now")
+
+proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot,
+                     secondary, back: bool) =
+  ## One shop tick through the shared page rules. prevSlot/nextSlot are the
+  ## x5/x25 modifiers, secondary is Square (held stack), back is Circle.
+  s.shopModifier = modifierFor(prevSlot, nextSlot)
+  let event = tickShopSession(
+    s.shop, s.world,
+    ShopPageInput(up: up, down: down, left: left, right: right,
+                  confirm: use, secondary: secondary, back: back),
+    s.shopModifier)
+  # The session owns the rules; the host owns the cue and the status line,
+  # exactly like the manual overlay did before the unification.
+  case event.kind
+  of seBought:
+    if event.isRecipe:
+      s.playSfx(sfxSelect)
+      s.setStatus("Learned recipe: " & event.itemName)
+    else:
+      s.playSfx(sfxCoin)
+      s.setStatus("Bought " & $event.units & "x " & event.itemName)
+  of seSold:
+    s.playSfx(sfxCoin)
+    s.setStatus("Sold " & $event.units & " item(s)")
+  of seRefused:
+    s.playSfx(sfxCancel)
+    case event.outcome
+    of purchaseNoMoney: s.setStatus("Not enough gold")
+    of purchaseInventoryFull: s.setStatus("Inventory full")
+    of purchaseOutOfStock: s.setStatus("Out of stock")
+    of purchaseNotSellable: s.setStatus("Cannot buy this")
+    of purchaseOk: s.setStatus("Nothing to sell")
+  of seClosed:
+    closeShopSession(s.shop)
+    gView.bank[ShopPortraitSlot] = default(Texture)
+  of seMoved, seCollected, seNone:
+    discard
+
+proc clampCraftCursor*(s: Session) =
+  ## Same window arithmetic as the shop list; the pure helper works on any
+  ## (entriesLen, cursor, scroll, visibleRows) tuple.
+  let clamped = shop_helpers.clampShopCursor(
+    s.craftRecipes.len, s.craftCursor, s.craftScroll, CraftVisibleRows)
+  s.craftCursor = clamped.cursor
+  s.craftScroll = clamped.scroll
+
+proc rebuildCraftList*(s: Session) =
+  ## CraftingPage.GetRecipesToDisplay (CraftingPage.cs:110-123): walk
+  ## Data/CraftingRecipes in data order and keep the keys present in
+  ## Farmer.craftingRecipes. Readiness is cached per row because
+  ## hasIngredients allocates a token table.
+  s.craftRecipes.setLen(0)
+  s.craftReady.setLen(0)
+  for name in s.content.craftingRecipeOrder:
+    if not s.world.state.farmer.knownRecipes.contains(name):
+      continue
+    if not s.content.craftingRecipes.hasKey(name):
+      continue
+    s.craftRecipes.add name
+    s.craftReady.add hasIngredients(s.world.state.farmer.inventory,
+                                   s.content.craftingRecipes[name], s.content)
+  s.clampCraftCursor()
+
+proc openCraftMenu*(s: Session) =
+  s.rebuildCraftList()
+  if s.craftRecipes.len == 0:
+    s.showActionNotice("No crafting recipes learned")
+    return
+  s.craftOpen = true
+  s.craftCursor = 0
+  s.craftScroll = 0
+  s.clampCraftCursor()
+  s.playSfx(sfxSelect)
+
+proc closeCraftMenu*(s: Session) =
+  s.craftOpen = false
+  s.playSfx(sfxCancel)
+
+proc craftSelected*(s: Session) =
+  ## CraftingPage.clickCraftingRecipe gamepad path (CraftingPage.cs:433-497):
+  ## consume the ingredients, add the product straight to the inventory and
+  ## play "coin". tryCraft stays atomic, so a full backpack refuses before
+  ## anything is consumed (vanilla would hold the item on the cursor instead).
+  let recipeName = s.craftRecipes[s.craftCursor]
+  # Game1.random is the shared per-session stream on the PC (recreated each
+  # morning, Game1.cs:7854-7865); the port's equivalent is the world stream.
+  let (outcome, crafted) = tryCraft(s.world.state.farmer.inventory, recipeName,
+                                    s.content.craftingRecipes, s.content,
+                                    s.world.rng)
+  case outcome
+  of craftOk:
+    s.playSfx(sfxCoin)
+    s.setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
+  of craftMissingIngredients:
+    s.playSfx(sfxCancel)
+    s.setStatus("Missing ingredients")
+  of craftInventoryFull:
+    s.playSfx(sfxCancel)
+    s.setStatus("Inventory full")
+  of craftUnknownRecipe:
+    s.playSfx(sfxCancel)
+    s.setStatus("Recipe unavailable")
+  s.rebuildCraftList()
+
+proc tickCraftInput*(s: Session, up, down, use, prevSlot, nextSlot: bool) =
+  ## D-pad moves the highlighted recipe, L1/R1 page by a window, Cross crafts.
+  ## The clock keeps running underneath, matching an open vanilla CraftingPage.
+  if up:
+    dec s.craftCursor
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  elif down:
+    inc s.craftCursor
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  if prevSlot:
+    s.craftCursor -= CraftVisibleRows
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  elif nextSlot:
+    s.craftCursor += CraftVisibleRows
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  if use:
+    s.craftSelected()
 

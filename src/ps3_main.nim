@@ -42,10 +42,6 @@ proc sdvError*(): cstring {.exportc: "sdv_error", cdecl.} =
 proc sdvErrorStage*(): cint {.exportc: "sdv_error_stage", cdecl.} =
   cint(gSession.errorStage)
 
-proc playSfx(sfx: Sfx) =
-  if sfx != sfxNone:
-    audioPlayCue(sfx)
-
 proc sdvMusicRefresh*() {.exportc: "sdv_music_refresh", cdecl.} =
   if not gSession.world.isNil:
     gSession.refreshMusic()
@@ -100,11 +96,11 @@ proc updateFootsteps(oldX, oldY: float32) =
     inc gSession.world.state.farmer.stepsTaken
     case gLocation
     of locationFarmHouse, locationSeedShop:
-      playSfx(sfxWoodStep)
+      gSession.playSfx(sfxWoodStep)
     of locationTown, locationFarmCave:
-      playSfx(sfxStoneStep)
+      gSession.playSfx(sfxStoneStep)
     else:
-      playSfx(sfxGrassStep)
+      gSession.playSfx(sfxGrassStep)
 
 
 proc presentLocationView(view: var FarmView) =
@@ -114,7 +110,7 @@ proc presentLocationView(view: var FarmView) =
 proc installLocationHooks() =
   locationHooks = LocationHooks(
     setStatus: proc(message: string) = gSession.setStatus(message),
-    playSfx: playSfx,
+    playSfx: proc(sfx: Sfx) = gSession.playSfx(sfx),
     refreshMusic: proc() = gSession.refreshMusic(),
     presentView: presentLocationView)
 
@@ -124,7 +120,7 @@ proc installHostCallbacks() =
   services.installHostServices(HostServices(
     log: proc(message: string) = platformLog(message),
     pump: platformPump,
-    playSfx: proc(cue: int) = playSfx(Sfx(cue)),
+    playSfx: proc(cue: int) = gSession.playSfx(Sfx(cue)),
     textWidth: proc(text: string, scale: int): int =
       textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
 
@@ -166,157 +162,6 @@ proc saveNow() =
 # the Linux host drives) and render/shop_view + drawShopPage draw it. One
 # implementation for both hosts, so the two screens cannot drift apart.
 
-proc bindShopPortrait() =
-  ## Portraits/<owner>.rgba into the shop portrait slot. The merchant column
-  ## only draws when the panel anchor leaves room for it, but the slot is
-  ## bound for as long as the shop is open and cleared when it closes (the
-  ## title owns the same slot number and never draws with the shop).
-  gView.bank[ShopPortraitSlot] = default(Texture)
-  let owner = gSession.shop.ownerName
-  if owner.len == 0:
-    return
-  gView.bank[ShopPortraitSlot] =
-    loadTexture(gSession.assetRoot & "/textures/Portraits_" & owner & ".rgba")
-  if gView.bank[ShopPortraitSlot].width > 0 and
-     gView.bank[ShopPortraitSlot].height > 0:
-    gSession.uploadTextureSlot(gView.bank, ShopPortraitSlot)
-
-proc openShopMenu(shopId: string) =
-  ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
-  ## the current date/gold and take over input until the player backs out.
-  if openShopSession(gSession.shop, shopId, gSession.world, gSession.content):
-    bindShopPortrait()
-    playSfx(sfxSelect)
-  elif shopId.len == 0 or not gSession.content.shops.hasKey(shopId):
-    gSession.showActionNotice("Unavailable: " & shopId)
-  else:
-    gSession.showActionNotice("Nothing in stock right now")
-
-proc handleShopInput(up, down, left, right, use, prevSlot, nextSlot,
-                     secondary, back: bool) =
-  ## One shop tick through the shared page rules. prevSlot/nextSlot are the
-  ## x5/x25 modifiers, secondary is Square (held stack), back is Circle.
-  gSession.shopModifier = modifierFor(prevSlot, nextSlot)
-  let event = tickShopSession(
-    gSession.shop, gSession.world,
-    ShopPageInput(up: up, down: down, left: left, right: right,
-                  confirm: use, secondary: secondary, back: back),
-    gSession.shopModifier)
-  # The session owns the rules; the host owns the cue and the status line,
-  # exactly like the manual overlay did before the unification.
-  case event.kind
-  of seBought:
-    if event.isRecipe:
-      playSfx(sfxSelect)
-      gSession.setStatus("Learned recipe: " & event.itemName)
-    else:
-      playSfx(sfxCoin)
-      gSession.setStatus("Bought " & $event.units & "x " & event.itemName)
-  of seSold:
-    playSfx(sfxCoin)
-    gSession.setStatus("Sold " & $event.units & " item(s)")
-  of seRefused:
-    playSfx(sfxCancel)
-    case event.outcome
-    of purchaseNoMoney: gSession.setStatus("Not enough gold")
-    of purchaseInventoryFull: gSession.setStatus("Inventory full")
-    of purchaseOutOfStock: gSession.setStatus("Out of stock")
-    of purchaseNotSellable: gSession.setStatus("Cannot buy this")
-    of purchaseOk: gSession.setStatus("Nothing to sell")
-  of seClosed:
-    closeShopSession(gSession.shop)
-    gView.bank[ShopPortraitSlot] = default(Texture)
-  of seMoved, seCollected, seNone:
-    discard
-
-proc clampCraftCursor() =
-  ## Same window arithmetic as the shop list; the pure helper works on any
-  ## (entriesLen, cursor, scroll, visibleRows) tuple.
-  let clamped = shop_helpers.clampShopCursor(
-    gSession.craftRecipes.len, gSession.craftCursor, gSession.craftScroll, CraftVisibleRows)
-  gSession.craftCursor = clamped.cursor
-  gSession.craftScroll = clamped.scroll
-
-proc rebuildCraftList() =
-  ## CraftingPage.GetRecipesToDisplay (CraftingPage.cs:110-123): walk
-  ## Data/CraftingRecipes in data order and keep the keys present in
-  ## Farmer.craftingRecipes. Readiness is cached per row because
-  ## hasIngredients allocates a token table.
-  gSession.craftRecipes.setLen(0)
-  gSession.craftReady.setLen(0)
-  for name in gSession.content.craftingRecipeOrder:
-    if not gSession.world.state.farmer.knownRecipes.contains(name):
-      continue
-    if not gSession.content.craftingRecipes.hasKey(name):
-      continue
-    gSession.craftRecipes.add name
-    gSession.craftReady.add hasIngredients(gSession.world.state.farmer.inventory,
-                                   gSession.content.craftingRecipes[name], gSession.content)
-  clampCraftCursor()
-
-proc openCraftMenu() =
-  rebuildCraftList()
-  if gSession.craftRecipes.len == 0:
-    gSession.showActionNotice("No crafting recipes learned")
-    return
-  gSession.craftOpen = true
-  gSession.craftCursor = 0
-  gSession.craftScroll = 0
-  clampCraftCursor()
-  playSfx(sfxSelect)
-
-proc closeCraftMenu() =
-  gSession.craftOpen = false
-  playSfx(sfxCancel)
-
-proc craftSelected() =
-  ## CraftingPage.clickCraftingRecipe gamepad path (CraftingPage.cs:433-497):
-  ## consume the ingredients, add the product straight to the inventory and
-  ## play "coin". tryCraft stays atomic, so a full backpack refuses before
-  ## anything is consumed (vanilla would hold the item on the cursor instead).
-  let recipeName = gSession.craftRecipes[gSession.craftCursor]
-  # Game1.random is the shared per-session stream on the PC (recreated each
-  # morning, Game1.cs:7854-7865); the port's equivalent is the world stream.
-  let (outcome, crafted) = tryCraft(gSession.world.state.farmer.inventory, recipeName,
-                                    gSession.content.craftingRecipes, gSession.content,
-                                    gSession.world.rng)
-  case outcome
-  of craftOk:
-    playSfx(sfxCoin)
-    gSession.setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
-  of craftMissingIngredients:
-    playSfx(sfxCancel)
-    gSession.setStatus("Missing ingredients")
-  of craftInventoryFull:
-    playSfx(sfxCancel)
-    gSession.setStatus("Inventory full")
-  of craftUnknownRecipe:
-    playSfx(sfxCancel)
-    gSession.setStatus("Recipe unavailable")
-  rebuildCraftList()
-
-proc tickCraftInput(up, down, use, prevSlot, nextSlot: bool) =
-  ## D-pad moves the highlighted recipe, L1/R1 page by a window, Cross crafts.
-  ## The clock keeps running underneath, matching an open vanilla CraftingPage.
-  if up:
-    dec gSession.craftCursor
-    clampCraftCursor()
-    playSfx(sfxSelect)
-  elif down:
-    inc gSession.craftCursor
-    clampCraftCursor()
-    playSfx(sfxSelect)
-  if prevSlot:
-    gSession.craftCursor -= CraftVisibleRows
-    clampCraftCursor()
-    playSfx(sfxSelect)
-  elif nextSlot:
-    gSession.craftCursor += CraftVisibleRows
-    clampCraftCursor()
-    playSfx(sfxSelect)
-  if use:
-    craftSelected()
-
 proc tryMapAction(): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -351,7 +196,7 @@ proc tryMapAction(): bool =
                                    int(gSession.world.state.farmer.positionY))
     if not shopActionAllowed(standing.y, target.y):
       return false
-    openShopMenu(shopIdForLocation(ord(gLocation)))
+    gSession.openShopMenu(shopIdForLocation(ord(gLocation)))
     return true
   of mapActionUnsupported:
     gSession.showActionNotice("Unavailable: " & action.name)
@@ -556,7 +401,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     let shownButtons = int(gSession.title.entranceButtonsDX() * 4.0)
     if shownButtons > gSession.titleShownButtons:
       gSession.titleShownButtons = shownButtons
-      playSfx(sfxGunshot)
+      gSession.playSfx(sfxGunshot)
     if not gSession.title.titleReady():
       # P1.1: Circle (craft/back) skips the entrance too; the press is eaten.
       if use or menu or openCraft:
@@ -578,18 +423,18 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     elif downPressed or rightPressed:
       gSession.title.moveTitleCursor(1)
     if gSession.title.cursor != cursorBefore:
-      playSfx(sfxFootstep)
+      gSession.playSfx(sfxFootstep)
     if use or menu:
       case gSession.title.activate()
       of taNew, taCoop:
         gSession.world.notice = "Not available in this build"
         gSession.noticeTicks = 150
-        playSfx(sfxCancel)
+        gSession.playSfx(sfxCancel)
       of taLoad:
         gSession.titlePending = tpendLoad
-        playSfx(sfxSelect)
+        gSession.playSfx(sfxSelect)
       of taExit:
-        playSfx(sfxBigSelect)
+        gSession.playSfx(sfxBigSelect)
         gSession.titlePending = tpendExit
       of taNone:
         discard
@@ -623,18 +468,18 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       prevTab: prevSlot, nextTab: nextSlot)
     case gSession.gameMenu.handle(gSession.world.state.farmer.inventory, menuInput)
     of gmaClose:
-      playSfx(sfxCancel)
+      gSession.playSfx(sfxCancel)
     of gmaCloseBlocked:
       # The bag cannot take the held stack: say so inside the menu instead of
       # swallowing the press (vanilla keeps the page open with the item in
       # hand). The line lives in the menu state so drawGameMenu can show it.
       gSession.gameMenu.notice = MachineInventoryFullMessage
       gSession.gameMenu.noticeTicks = MachineNoticeTicks
-      playSfx(sfxCancel)
+      gSession.playSfx(sfxCancel)
     of gmaRequestExit:
       gSession.exitRequested = true
     of gmaChanged:
-      playSfx(sfxToolSwap)
+      gSession.playSfx(sfxToolSwap)
     of gmaNone:
       discard
     return
@@ -647,7 +492,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       closeShopSession(gSession.shop)
       gView.bank[ShopPortraitSlot] = default(Texture)
       return
-    handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
+    gSession.handleShopInput(upPressed, downPressed, leftPressed, rightPressed, use,
                     prevSlot, nextSlot, saveIt, openCraft)
     advanceClockAndTickNpcs()
     return
@@ -656,9 +501,9 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # An open crafting page owns the pad. Circle or the debug Triangle close
     # it; the rest navigates or crafts.
     if advanceDay or openCraft:
-      closeCraftMenu()
+      gSession.closeCraftMenu()
       return
-    tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot)
+    gSession.tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot)
     advanceClockAndTickNpcs()
     return
 
@@ -676,7 +521,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       return
     of sleepConfirmCancel:
       gSleepConfirmOpen = false
-      playSfx(sfxCancel)
+      gSession.playSfx(sfxCancel)
       return
     of sleepConfirmNone:
       # Fold the horizontal and vertical D-pad into the same rising-edge pair:
@@ -690,7 +535,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       gSleepNavDownPrev = navDown
       if delta != 0:
         gSleepChoice = toggleSleepChoice(gSleepChoice)
-        playSfx(sfxSelect)
+        gSession.playSfx(sfxSelect)
       advanceClockAndTickNpcs()
       return
 
@@ -703,12 +548,12 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       closeShippingSummary(gShippingOpen)
       gShippingPages = @[]
       gSession.world.state.clearShippingSummary()
-      playSfx(sfxCancel)
+      gSession.playSfx(sfxCancel)
       return
     if prevSlot or nextSlot:
       let delta = if nextSlot: 1 else: -1
       advanceShippingPage(gShippingOpen, gShippingPages.len, delta)
-      playSfx(sfxSelect)
+      gSession.playSfx(sfxSelect)
     advanceClockAndTickNpcs()
     return
 
@@ -723,10 +568,10 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
     # but the crafting tab is still a placeholder, so it keeps opening the
     # legacy crafting overlay until that page exists.
     if craftTab:
-      openCraftMenu()
+      gSession.openCraftMenu()
     else:
       gSession.gameMenu.openMenu(gmInventory)
-    playSfx(sfxSelect)
+    gSession.playSfx(sfxSelect)
     return
 
   let oldSlot = gSession.world.selectedSlot
@@ -735,7 +580,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
   if nextSlot:
     gSession.world.setSelectedSlot(gSession.world.selectedSlot + 1)
   if gSession.world.selectedSlot != oldSlot:
-    playSfx(sfxToolSwap)
+    gSession.playSfx(sfxToolSwap)
 
   if saveIt:
     saveNow()
@@ -812,7 +657,7 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
       # opening Cross press cannot also count as a direction press.
       gSleepNavUpPrev = up or left
       gSleepNavDownPrev = down or right
-      playSfx(sfxSelect)
+      gSession.playSfx(sfxSelect)
       return
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
       let previousNotice = gSession.world.notice
@@ -836,29 +681,29 @@ proc tick(up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
 
   case action.kind
   of actionHoed:
-    playSfx(sfxHoe)
+    gSession.playSfx(sfxHoe)
   of actionWatered, actionRefilled:
-    playSfx(sfxWater)
+    gSession.playSfx(sfxWater)
   of actionPlanted:
-    playSfx(sfxSeeds)
+    gSession.playSfx(sfxSeeds)
   of actionHarvested:
-    playSfx(sfxHarvest)
+    gSession.playSfx(sfxHarvest)
   of actionChopped, actionMined:
     # Dedicated axchop/hammer cues are not extracted yet; the hoe hit is the
     # closest thud in the current bank.
-    playSfx(sfxHoe)
+    gSession.playSfx(sfxHoe)
   of actionShipped:
-    playSfx(sfxShip)
+    gSession.playSfx(sfxShip)
   of actionCast:
-    playSfx(sfxWater)
+    gSession.playSfx(sfxWater)
   of actionBite:
-    playSfx(sfxSelect)
+    gSession.playSfx(sfxSelect)
   of actionHooked:
-    playSfx(sfxBigSelect)
+    gSession.playSfx(sfxBigSelect)
   of actionFishCaught:
-    playSfx(sfxCoin)
+    gSession.playSfx(sfxCoin)
   of actionFishEscaped:
-    playSfx(sfxCancel)
+    gSession.playSfx(sfxCancel)
   of actionBlocked, actionNone:
     discard
 
@@ -1216,7 +1061,7 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     if debugCraftMenu:
       # RPCS3 smoke affordance: open the crafting page at boot so the recipe
       # list, ingredient detail and overlay draw path run without pad input.
-      openCraftMenu()
+      gSession.openCraftMenu()
       var readyCount = 0
       for ready in gSession.craftReady:
         if ready:
@@ -1256,11 +1101,11 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
           gSession.introRng = initCompatRandom(int32(gSession.intro.elapsedMs * 7919 + 0x5D5A1))
         case gSession.intro.introPoke(gSession.introRng.nextDouble())
         of ipDuck:
-          playSfx(sfxDuck)
+          gSession.playSfx(sfxDuck)
         of ipFishSlap:
-          playSfx(sfxFishSlap)
+          gSession.playSfx(sfxFishSlap)
         of ipSpecial:
-          playSfx(sfxMossCut)
+          gSession.playSfx(sfxMossCut)
         of ipNone:
           discard
       else:
@@ -1273,7 +1118,7 @@ proc sdvTick*(up, down, left, right, use, useHeld, prevSlot, nextSlot,
       gSession.introClickIdx = 3
     while gSession.introClickIdx < 3 and
         gSession.intro.elapsedMs >= [1000, 2500, 3000][gSession.introClickIdx]:
-      playSfx(sfxMouseClick)
+      gSession.playSfx(sfxMouseClick)
       inc gSession.introClickIdx
     if introDone(gSession.intro):
       gSession.introActive = false
