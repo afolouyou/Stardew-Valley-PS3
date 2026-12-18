@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
+using StardewValley.GameData;
 using StardewValley.GameData.Characters;
 using StardewValley.GameData.BigCraftables;
 using StardewValley.GameData.Crops;
@@ -18,6 +19,9 @@ using StardewValley.GameData.Buildings;
 using StardewValley.GameData.Shops;
 using StardewValley.GameData.LocationContexts;
 using StardewValley.GameData.Machines;
+using StardewValley.GameData.Shirts;
+using StardewValley.GameData.SpecialOrders;
+using StardewValley.GameData.Weapons;
 using xTile;
 using xTile.ObjectModel;
 
@@ -102,7 +106,7 @@ internal static class Program
         var monsters = content.Load<Dictionary<string, string>>("Data/Monsters");
         File.WriteAllText(Path.Combine(output, "data", "monsters.json"),
             JsonSerializer.Serialize(monsters, Indented));
-        var weapons = content.Load<Dictionary<string, string>>("Data/Weapons");
+        var weapons = content.Load<Dictionary<string, WeaponData>>("Data/Weapons");
         File.WriteAllText(Path.Combine(output, "data", "weapons.json"),
             JsonSerializer.Serialize(weapons, Indented));
         // Monster sprites live one file per Data/Monsters key under
@@ -471,6 +475,48 @@ internal static class Program
             Console.WriteLine($"crafting recipes: {recipes.Count} -> data/crafting_recipes.json");
         }
 
+        // Wave 4 data tables. Each one is loaded through the exact asset name
+        // DataLoader.cs uses ("Data/mail" and "Data/hats" are lowercase on
+        // disk; everything else is PascalCase), so a Linux install resolves
+        // the file without the Windows-only case-insensitive fallback.
+        // Flat string tables are written verbatim: the runtime parsers
+        // (mail/quests/fish/cooking/hats/boots) are the single interpretation
+        // point, exactly like Data/CraftingRecipes above.
+        WriteStringTable(content, output, "Data/mail", "mail.json");
+        WriteStringTable(content, output, "Data/Quests", "quests.json");
+        WriteStringTable(content, output, "Data/CookingRecipes", "cooking_recipes.json");
+        WriteStringTable(content, output, "Data/Fish", "fish.json");
+        WriteStringTable(content, output, "Data/hats", "hats.json");
+        WriteStringTable(content, output, "Data/Boots", "boots.json");
+        {
+            // SecretNotes is Dictionary<int,string> (DataLoader.cs:466), so
+            // JSON keys come out as decimal strings ("1", "2", ...).
+            var notes = content.Load<Dictionary<int, string>>("Data/SecretNotes");
+            File.WriteAllText(Path.Combine(output, "data", "secret_notes.json"),
+                JsonSerializer.Serialize(notes, Indented));
+            Console.WriteLine($"secret notes: {notes.Count} -> data/secret_notes.json");
+        }
+        {
+            // Shirts/SpecialOrders/TriggerActions are typed GameData records
+            // with public fields; the Indented options set IncludeFields=true,
+            // so every vanilla field (including nested objective/reward and
+            // trigger lists) is emitted without hand-written field picking.
+            var shirts = content.Load<Dictionary<string, ShirtData>>("Data/Shirts");
+            File.WriteAllText(Path.Combine(output, "data", "shirts.json"),
+                JsonSerializer.Serialize(shirts, Indented));
+            Console.WriteLine($"shirts: {shirts.Count} -> data/shirts.json");
+
+            var specialOrders = content.Load<Dictionary<string, SpecialOrderData>>("Data/SpecialOrders");
+            File.WriteAllText(Path.Combine(output, "data", "special_orders.json"),
+                JsonSerializer.Serialize(specialOrders, Indented));
+            Console.WriteLine($"special orders: {specialOrders.Count} -> data/special_orders.json");
+
+            var triggerActions = content.Load<List<TriggerActionData>>("Data/TriggerActions");
+            File.WriteAllText(Path.Combine(output, "data", "trigger_actions.json"),
+                JsonSerializer.Serialize(triggerActions, Indented));
+            Console.WriteLine($"trigger actions: {triggerActions.Count} -> data/trigger_actions.json");
+        }
+
         // Machine processing data: Data/Machines is the missing input for the
         // port's machines (Furnace/Keg/Preserves Jar and friends). The records
         // serialize as {} through System.Text.Json because their members are
@@ -613,14 +659,23 @@ internal static class Program
         // Keep this list in sync with content/locations_data.nim LocationDefs:
         // every registered location needs its converted map here, and each
         // map's sheets are added to the texture list below automatically.
-        foreach (string name in new[]
-                 {
-                     "Farm", "FarmHouse", "BusStop", "Town", "SeedShop",
-                     "FarmCave", "Forest", "Backwoods", "Mine", "Mountain",
-                     "Saloon", "Blacksmith", "ArchaeologyHouse", "JojaMart",
-                     "Hospital", "HarveyRoom", "ManorHouse", "HaleyHouse",
-                     "JoshHouse", "SamHouse", "Trailer"
-                 })
+        // Wave 4 adds the missing interiors/outdoors the next slices need
+        // (Community Center variants, Wizard House, Sewer, Beach, Woods,
+        // Railroad, Tent, Tunnel and the remaining Town houses).
+        string[] mapNames =
+        {
+            "Farm", "FarmHouse", "BusStop", "Town", "SeedShop",
+            "FarmCave", "Forest", "Backwoods", "Mine", "Mountain",
+            "Saloon", "Blacksmith", "ArchaeologyHouse", "JojaMart",
+            "Hospital", "HarveyRoom", "ManorHouse", "HaleyHouse",
+            "JoshHouse", "SamHouse", "Trailer",
+            "CommunityCenter_Refurbished", "CommunityCenter_Ruins",
+            "CommunityCenter_Joja", "WizardHouse", "WizardHouseBasement",
+            "Sewer", "Beach", "Woods", "Railroad", "Tent", "Tunnel",
+            "FishShop", "LeahHouse", "ElliottHouse", "ScienceHouse",
+            "SebastianRoom", "MarnieBarn"
+        };
+        foreach (string name in mapNames)
         {
             var map = content.Load<Map>("Maps/" + name);
             string path = Path.Combine(output, "maps", name + ".json");
@@ -628,6 +683,42 @@ internal static class Program
             Console.WriteLine($"{name}: {map.DisplayWidth}x{map.DisplayHeight}, {map.Layers.Count} layers -> {path}");
             foreach (var sheet in map.TileSheets)
                 AddSeasonalTextureNames(textureNames, sheet.ImageSource);
+        }
+
+        // Heart/festival events live one asset per location under
+        // Data/Events/<location> as Dictionary<string,string> (precondition
+        // key -> slash-delimited event script; Event.cs parses them). Every
+        // non-localized file is dumped so events for locations whose map is
+        // not staged yet are still available without a re-extract.
+        {
+            var events = new SortedDictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            string eventsRoot = Path.Combine(contentRoot, "Data", "Events");
+            if (Directory.Exists(eventsRoot))
+            {
+                foreach (string file in Directory.EnumerateFiles(eventsRoot, "*.xnb")
+                             .OrderBy(f => f, StringComparer.Ordinal))
+                {
+                    string location = Path.GetFileNameWithoutExtension(file);
+                    // Localized variants are <location>.<culture>.xnb.
+                    if (location.IndexOf('.') >= 0)
+                        continue;
+                    try
+                    {
+                        var table = content.Load<Dictionary<string, string>>("Data/Events/" + location);
+                        if (table.Count > 0)
+                            events[location] = table;
+                    }
+                    catch (ContentLoadException ex)
+                    {
+                        Console.WriteLine($"events {location}: {ex.Message}");
+                    }
+                }
+            }
+            File.WriteAllText(Path.Combine(output, "data", "events.json"),
+                JsonSerializer.Serialize(events, Indented));
+            Console.WriteLine(
+                $"events: {events.Count} locations, " +
+                $"{events.Values.Sum(t => t.Count)} rows -> data/events.json");
         }
 
         textureNames.Add("Maps/springobjects");
@@ -1639,6 +1730,27 @@ internal static class Program
         }
         return key.StartsWith("set-up", StringComparison.Ordinal) ||
                key.StartsWith("secretSanta", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Load a flat Dictionary&lt;string,string&gt; data asset and write it as
+    /// indented JSON. Missing assets are reported instead of aborting the dump,
+    /// so one renamed vanilla file never costs the whole extraction run.
+    /// </summary>
+    private static void WriteStringTable(ContentManager content, string output,
+                                         string asset, string fileName)
+    {
+        try
+        {
+            var table = content.Load<Dictionary<string, string>>(asset);
+            File.WriteAllText(Path.Combine(output, "data", fileName),
+                JsonSerializer.Serialize(table, Indented));
+            Console.WriteLine($"{asset}: {table.Count} -> data/{fileName}");
+        }
+        catch (ContentLoadException ex)
+        {
+            Console.WriteLine($"{asset} missing; skipped {fileName} ({ex.Message})");
+        }
     }
 
     private static Dictionary<string, string> DumpProperties(IPropertyCollection properties)
