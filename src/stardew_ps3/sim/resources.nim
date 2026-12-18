@@ -166,7 +166,7 @@ proc makeLitter*(itemId: string, tileX, tileY: int,
     flipped: flipped
   )
 
-proc isNoSpawnTile(map: GameMap, buildings: seq[BuildingState],
+proc isNoSpawnTile*(map: GameMap, buildings: seq[BuildingState],
                    tileX, tileY: int): bool =
   ## GameLocation.IsNoSpawnTile with the default type "All"
   ## (GameLocation.cs:13148-13174). A "Grass"/"Tree" value only matches a

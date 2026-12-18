@@ -25,6 +25,7 @@ type
     stump*, tapped*: bool   ## Tree.stump / Tree.tapped (Tree.cs:106-111)
     fertilized*: bool       ## Tree.fertilized: tree fertilizer skips the roll
     hasSeed*: bool          ## Tree.hasSeed (Tree.cs:123-124)
+    hasMoss*: bool          ## Tree.hasMoss (Tree.cs:127-128)
     shakenToday*: bool
 
   GrassState* = object
@@ -37,6 +38,8 @@ type
     size*: int              ## Bush.size (Bush.cs:34-35)
     tileSheetOffset*: int   ## Bush.tileSheetOffset (Bush.cs:40-41)
     health*: int
+    datePlanted*: int       ## Bush.datePlanted: age = DaysPlayed - datePlanted
+                            ## (Bush.cs:118-126), used by the tea bush bloom.
 
   TreeChopResult* = object
     acted*: bool            ## the axe swing had an effect on this tile
@@ -84,12 +87,19 @@ proc bushBlocks*(b: BushState): bool =
 
 proc treeDayUpdate*(tree: var TreeState, rng: var CompatRandom,
                     season: Season, seedsIgnoreSeasons = false,
-                    winterGrows = false) =
-  ## Tree.dayUpdate (Tree.cs:869-935), growth/stump core only.
+                    winterGrows = false, farmTrees = false,
+                    canSpread: proc(x, y: int): bool = nil,
+                    onSpread: proc(x, y: int, treeType: string) = nil,
+                    growsMoss = false, isRaining = false) =
+  ## Tree.dayUpdate (Tree.cs:869-995), growth/stump/spread/moss core.
   ##
   ## Winter blocks growth unless the tree is fertilized or the location
-  ## ignores seasons (Tree.IsInSeason, Tree.cs:802-812). Moss, tappers,
-  ## green-rain trees and the data-driven seasonal texture swap are omitted.
+  ## ignores seasons (Tree.IsInSeason, Tree.cs:802-812). `canSpread` enables
+  ## the Farm seed spread (Tree.cs:929-939): one NextBool(0.15) draw and, on
+  ## success, two Next(-3,4) draws for the target tile. Without the predicate
+  ## no draws are consumed, so host fixtures keep their sequence. `growsMoss`
+  ## is Data/WildTrees' GrowsMoss (null by default, so ordinary trees never
+  ## grow moss, Tree.cs:981-995).
   tree.shakenToday = false
   if tree.health <= -100.0:
     return                      # destroy.Value = true; caller removes it
@@ -100,14 +110,28 @@ proc treeDayUpdate*(tree: var TreeState, rng: var CompatRandom,
       if rng.nextBool(TreeGrowthChance) or
          (tree.fertilized and rng.nextBool(TreeFertilizedGrowthChance)):
         inc tree.growthStage
-  # Tree.cs:929-939 also rolls a seed spread (0.15) and two offset draws for a
-  # grown tree. That placement needs the map and would shift the shared RNG
-  # stream, so it is deliberately omitted (documented in the lane report);
-  # hasSeed stays whatever the save carried.
+  # Tree.cs:929-939: only on the Farm, only a grown non-stump tree.
+  if tree.growthStage >= TreeMaxStage and not tree.stump and farmTrees and
+     not canSpread.isNil and rng.nextBool(TreeSeedSpreadChance):
+    let targetX = tree.tileX + int(rng.nextInt(-3, 4))
+    let targetY = tree.tileY + int(rng.nextInt(-3, 4))
+    if canSpread(targetX, targetY) and not onSpread.isNil:
+      onSpread(targetX, targetY, tree.treeType)
+  # Tree.cs:945-995 moss. Winter (outside a Greenhouse) and stumps clear it.
+  if not seedsIgnoreSeasons and (season == Winter or tree.stump):
+    tree.hasMoss = false
+    return
+  var chance = if isRaining: 0.2 else: 0.1
+  if season == Summer and not isRaining:
+    chance = 0.033
+  if growsMoss and tree.growthStage >= 14 and not tree.stump and
+     rng.nextBool(chance):
+    tree.hasMoss = true
 
 proc treeChop*(tree: var TreeState, axeUpgrade: int,
                daysPlayed: int, uniqueId: uint64,
-               dailyLuck = 0.0, foragingLevel = 0, luckLevel = 0):
+               dailyLuck = 0.0, foragingLevel = 0, luckLevel = 0,
+               forester = false, lumberjack = false):
                TreeChopResult =
   ## Tree.performToolAction (Tree.cs:1074-1270) for an axe.
   ##
@@ -116,12 +140,14 @@ proc treeChop*(tree: var TreeState, axeUpgrade: int,
   ## - stage >= 5 takes health damage scaled by the axe upgrade level
   ##   (:1180-1204), then falls into a stump and finally disappears.
   ##
-  ## The fall debris is the generic wood drop at Tree.cs:521-538:
+  ## The fall debris is the generic wood drop at Tree.cs:514-585:
   ##   wood = 12 + extraWoodCalculator(tile)   (dailyLuck/foraging/luck rolls)
   ##   sap  = 5
+  ##   hardwood = Lumberjack (14) NextBool chain
   ## using the day-save random CreateRandom(uniqueID, daysPlayed,
-  ## x * 7, y * 11) (:514-521). Data/WildTrees per-tree chop items are not
-  ## loaded by the port, so only this generic drop is produced.
+  ## x * 7, y * 11) (:514-521). Forester (12) multiplies wood by 1.25. The
+  ## stump yields 5 + extra wood (:1560-1580). Data/WildTrees per-tree chop
+  ## items are not loaded by the port, so only these generic drops appear.
   result.acted = true
   if tree.growthStage < TreeMaxStage:
     if tree.growthStage >= 1:
@@ -164,11 +190,38 @@ proc treeChop*(tree: var TreeState, axeUpgrade: int,
       inc extra
     if woodRng.nextDouble() < float64(luckLevel) / 25.0:
       inc extra
-    result.drops.add TerrainDrop(itemId: "388", count: 12 + extra)  # Wood
-    result.drops.add TerrainDrop(itemId: "92", count: 5)            # Sap
+    var wood = 12 + extra
+    if forester:
+      wood = int(1.25 * float64(wood))   # Tree.cs:528
+    result.drops.add TerrainDrop(itemId: "388", count: wood)  # Wood
+    result.drops.add TerrainDrop(itemId: "92", count: 5)      # Sap
+    var hardwood = 0
+    if lumberjack:
+      while woodRng.nextBool():
+        inc hardwood                 # Tree.cs:543
+      if hardwood > 0:
+        hardwood += int(float64(hardwood) * 0.25 + 0.9)  # Tree.cs:568-571
+        result.drops.add TerrainDrop(itemId: "709", count: hardwood)
   else:
     tree.health = -100.0
     result.destroyed = true
+    # Stump debris (Tree.cs:1560-1580): (5 + extra) wood, Forester x1.25.
+    var woodRng = createRandom(
+      float64(uniqueId), float64(daysPlayed),
+      float64(tree.tileX) * 7.0, float64(tree.tileY) * 11.0)
+    var extra = 0
+    if woodRng.nextDouble() < dailyLuck:
+      inc extra
+    if woodRng.nextDouble() < float64(foragingLevel) / 12.5:
+      inc extra
+    if woodRng.nextDouble() < float64(foragingLevel) / 12.5:
+      inc extra
+    if woodRng.nextDouble() < float64(luckLevel) / 25.0:
+      inc extra
+    var wood = 5 + extra
+    if forester:
+      wood = int(1.25 * float64(wood))
+    result.drops.add TerrainDrop(itemId: "388", count: wood)
 
 proc grassDayUpdate*(grass: var GrassState, rng: var CompatRandom,
                      season: Season, allowWinterGrowth = false) =
@@ -218,9 +271,26 @@ proc grassCut*(grass: var GrassState, rng: var CompatRandom,
     elif rng.nextDouble() < 0.02:
       result.drops.add TerrainDrop(itemId: "92", count: int(rng.nextInt(2, 4)))
 
-proc bushDayUpdate*(bush: var BushState, season: Season, dayOfMonth: int) =
-  ## Bush.loadSprite's bloom state (Bush.cs:270-295): size-3 bushes show
-  ## berries in season (spring 15..18, fall 8..11).
+proc bushInBloom*(bush: BushState, season: Season, dayOfMonth: int,
+                  daysPlayed = -1, sheltered = false): bool =
+  ## Bush.inBloom (Bush.cs:230-267). A tea bush (size 3) needs age >= 20 and
+  ## day >= 22; without a known daysPlayed the age check is treated as met and
+  ## the caller gets the day/season gate only (documented).
+  case bush.size
+  of 4:
+    bush.tileSheetOffset == 1
+  of 3:
+    let oldEnough = daysPlayed < 0 or daysPlayed - bush.datePlanted >= 20
+    oldEnough and dayOfMonth >= 22 and (season != Winter or sheltered)
+  else:
+    (season == Spring and dayOfMonth > 14 and dayOfMonth < 19) or
+      (season == Fall and dayOfMonth > 7 and dayOfMonth < 12)
+
+proc bushDayUpdate*(bush: var BushState, season: Season, dayOfMonth: int,
+                    daysPlayed = -1, sheltered = false) =
+  ## Bush.loadSprite's bloom state (Bush.cs:270-295) for the berry sprite:
+  ## spring 15..18, fall 8..11. The tea bush (size 3) sprite is handled by
+  ## bushInBloom in the harvest path, not here.
   if bush.size != 3:
     return
   var bloom = false
@@ -229,6 +299,44 @@ proc bushDayUpdate*(bush: var BushState, season: Season, dayOfMonth: int) =
   elif season == Fall and dayOfMonth > 7 and dayOfMonth < 12:
     bloom = true
   bush.tileSheetOffset = if bloom: 1 else: 0
+
+proc bushShakeItem*(bush: BushState, season: Season): string =
+  ## Bush.GetShakeOffItem (Bush.cs:462-476).
+  case bush.size
+  of 3: "815"
+  of 4: "73"
+  else:
+    case season
+    of Spring: "296"
+    of Fall: "410"
+    else: ""
+
+proc bushShake*(bush: var BushState, rng: var CompatRandom, season: Season,
+                dayOfMonth, daysPlayed, foragingLevel: int,
+                uniqueId: uint64, botanist = false,
+                sheltered = false): seq[TerrainDrop] =
+  ## Bush.shake (Bush.cs:403-460): only a ready bush in bloom gives items.
+  ## Quantity for ordinary berry bushes is a per-tile
+  ## CreateRandom(x, y*5000, uniqueID, daysPlayed).Next(1,2) + Foraging/4; each
+  ## item consumes one Next(1,4) for its debris direction, and Botanist (16)
+  ## forces iridium quality (only the count matters to TerrainDrop).
+  if (bush.tileSheetOffset != 1 and bush.size != 3) or
+     not bush.bushInBloom(season, dayOfMonth, daysPlayed, sheltered):
+    return
+  let itemId = bush.bushShakeItem(season)
+  if itemId.len == 0:
+    return
+  bush.tileSheetOffset = 0
+  if bush.size == 3 or bush.size == 4:
+    result.add TerrainDrop(itemId: itemId, count: 1)
+    return
+  var quantityRng = createRandom(float64(bush.tileX),
+                                 float64(bush.tileY) * 5000.0,
+                                 float64(uniqueId), float64(daysPlayed))
+  let total = int(quantityRng.nextInt(1, 2)) + foragingLevel div 4
+  for _ in 0 ..< total:
+    discard rng.nextInt(1, 4)   # debris direction draw (Game1.random)
+    result.add TerrainDrop(itemId: itemId, count: 1)
 
 proc bushChop*(bush: var BushState, axeUpgrade: int): TreeChopResult =
   ## Bush.performToolAction (Bush.cs:538-632): on the Farm only size 3 is

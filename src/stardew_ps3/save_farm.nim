@@ -9,7 +9,7 @@
 import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
 import ./save_player
-import ./sim/[animals, crops, items, machines, model]
+import ./sim/[animals, crops, items, machines, model, terrain_features]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -161,6 +161,38 @@ proc createObjectNode*(obj: MapObjectState): XmlNode =
   key.add vector
   let value = newElement("value")
   value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
+# --- terrain features -------------------------------------------------------
+
+proc createTreeFeatureNode*(tree: TreeState): XmlNode =
+  ## A brand-new Tree <item> for a tree grown at runtime (Tree seed spread,
+  ## Tree.cs:929-939). Field order follows the vanilla XmlSerializer shape for
+  ## the fields the port owns; the port's loader reads them back by name.
+  var children: seq[XmlNode]
+  children.add newIntText("growthStage", tree.growthStage)
+  let healthText =
+    if tree.health == float(int(tree.health)): $int(tree.health)
+    else: $tree.health
+  children.add newItemText("health", healthText)
+  children.add newItemText("treeType", tree.treeType)
+  children.add newItemText("stump", $tree.stump)
+  children.add newItemText("tapped", $tree.tapped)
+  children.add newItemText("fertilized", $tree.fertilized)
+  children.add newItemText("hasSeed", $tree.hasSeed)
+  children.add newItemText("hasMoss", $tree.hasMoss)
+  let feature = newXmlTree("TerrainFeature", children,
+                           {XsiTypeAttr: "Tree"}.toXmlAttributes)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", tree.tileX)
+  vector.add newIntText("Y", tree.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add feature
   let item = newElement("item")
   item.add key
   item.add value

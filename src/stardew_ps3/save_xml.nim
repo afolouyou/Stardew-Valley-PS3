@@ -5,8 +5,8 @@
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[animals, calendar, community_center, crops, items, mines, model,
-                 resources, terrain_features]
+import ./sim/[animals, calendar, community_center, crops, forage, items, mines,
+                 model, resources, terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -66,6 +66,10 @@ type
     # delete exactly its own node and a grown tree can update its fields
     # without touching unknown children.
     terrainFeatureNodes: Table[(int, int), XmlNode]
+    # Spawned forage <Object> nodes keyed by tile: on load they become typed
+    # ForageState so they can be picked up after a reload, and picking one
+    # removes exactly its node. Other untyped objects stay in the DOM.
+    forageNodes: Table[(int, int), XmlNode]
     # Player fishing state: <fishCaught> dictionary and <experiencePoints>
     # array, captured at load so sync edits only owned fields.
     fishCaughtNode: XmlNode
@@ -379,6 +383,17 @@ proc loadFarmObjects(save: SaveDocument) =
       save.state.farm.otherObjectTiles.incl (tileX, tileY)
       continue
     if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
+      # Spawned forage (Farm.DayUpdate's Forest Farm loop, Farm.cs:465-490)
+      # is an ordinary Object with IsSpawnedObject=true. Type it so a reloaded
+      # save can still walk over and pick it up; its node is tracked so a
+      # pickup removes exactly that entry.
+      if save_dom.parseBool(nodeText(childNamed(objectNode, "isSpawnedObject"))):
+        let spawnedId = nodeText(childNamed(objectNode, "itemId"))
+        if spawnedId.len > 0:
+          save.state.farm.forage.add ForageState(
+            tileX: tileX, tileY: tileY, itemId: spawnedId,
+            quality: parseIntOr(childNamed(objectNode, "quality"), 0))
+          save.forageNodes[(tileX, tileY)] = item
       save.state.farm.otherObjectTiles.incl (tileX, tileY)
       continue
     let name = nodeText(childNamed(objectNode, "name"))
@@ -499,6 +514,7 @@ proc loadFarm(save: SaveDocument) =
         health: float(parseFloat64Or(childNamed(feature, "health"), 10.0)),
         stump: save_dom.parseBool(nodeText(childNamed(feature, "stump"))),
         tapped: save_dom.parseBool(nodeText(childNamed(feature, "tapped"))),
+        hasMoss: save_dom.parseBool(nodeText(childNamed(feature, "hasMoss"))),
         fertilized: save_dom.parseBool(
           nodeText(childNamed(feature, "fertilized"))))
       save.terrainFeatureNodes[(tileX, tileY)] = item
@@ -515,6 +531,7 @@ proc loadFarm(save: SaveDocument) =
         tileX: tileX, tileY: tileY,
         size: parseIntOr(childNamed(feature, "size"), 0),
         tileSheetOffset: parseIntOr(childNamed(feature, "tileSheetOffset"), 0),
+        datePlanted: parseIntOr(childNamed(feature, "datePlanted"), 0),
         health: parseIntOr(childNamed(feature, "health"), 0))
       save.terrainFeatureNodes[(tileX, tileY)] = item
       continue
@@ -935,6 +952,21 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.timesReachedMineBottom =
     parseIntOr(childNamed(result.playerNode, "timesReachedMineBottom"), 0)
   result.state.farmer.farmingLevel = parseIntOr(childNamed(result.playerNode, "farmingLevel"), 0)
+  # Other skill levels and professions feed the farming tool formulas
+  # (Axe/Pickaxe stamina discounts, Forester/Lumberjack, Agriculturist,
+  # Botanist). The DOM keeps the nodes; only the read-side is typed because
+  # the port never changes a level or profession at runtime.
+  result.state.farmer.foragingLevel =
+    parseIntOr(childNamed(result.playerNode, "foragingLevel"), 0)
+  result.state.farmer.miningLevel =
+    parseIntOr(childNamed(result.playerNode, "miningLevel"), 0)
+  result.state.farmer.luckLevel =
+    parseIntOr(childNamed(result.playerNode, "luckLevel"), 0)
+  let professionsNode = childNamed(result.playerNode, "professions")
+  if not professionsNode.isNil:
+    for node in professionsNode:
+      if node.kind == xnElement and node.tag == "int":
+        result.state.farmer.professions.incl parseIntOrZero(nodeText(node))
   # Fishing skill: <fishingLevel> is the saved NetInt and experiencePoints[1]
   # is the fishing XP (Farmer.cs:3048; index 0 is farming).
   result.state.farmer.fishingLevel =
@@ -1256,6 +1288,16 @@ proc ensureTerrainNodes(save: SaveDocument) =
           let cropNode = createCropNode(crop)
           save.dirtNodes[dirt.uid].add cropNode
           save.cropNodes[crop.uid] = cropNode
+  # Trees grown at runtime (seed spread) have no XML node yet. Vanilla's
+  # terrainFeatures dictionary serializes them like any other entry; create
+  # one so syncTerrainFeatures does not delete them as "not live".
+  for tree in save.state.farm.trees:
+    let tile = (tree.tileX, tree.tileY)
+    if save.terrainFeatureNodes.hasKey(tile):
+      continue
+    let created = createTreeFeatureNode(tree)
+    save.terrainNode.add created
+    save.terrainFeatureNodes[tile] = created
 
 proc ensureItemUids(save: SaveDocument) =
   for slot in save.state.farmer.inventory.slots.mitems:
@@ -1473,6 +1515,22 @@ proc syncFarmObjects(save: SaveDocument) =
         break
     if index >= 0:
       save.objectsNode.delete(index)
+  # Spawned forage that was picked up (or removed by the season change) loses
+  # its retained node. Only tiles tracked on load are touched.
+  var forageRemovals: seq[(int, int)]
+  for tile in save.forageNodes.keys:
+    if forageAt(save.state.farm.forage, tile[0], tile[1]) < 0:
+      forageRemovals.add tile
+  for tile in forageRemovals:
+    let node = save.forageNodes[tile]
+    save.forageNodes.del(tile)
+    var index = -1
+    for i in 0 ..< save.objectsNode.len:
+      if save.objectsNode[i] == node:
+        index = i
+        break
+    if index >= 0:
+      save.objectsNode.delete(index)
   for obj in save.state.farm.objects:
     let tile = (obj.tileX, obj.tileY)
     if save.objectNodes.hasKey(tile):
@@ -1586,6 +1644,8 @@ proc syncTerrainFeatures(save: SaveDocument) =
         discard setChildText(feature, "stump", $tree.stump)
       if tree.hasSeed != initial.hasSeed:
         discard setChildText(feature, "hasSeed", $tree.hasSeed)
+      if tree.hasMoss != initial.hasMoss:
+        discard setChildText(feature, "hasMoss", $tree.hasMoss)
       continue
     if kind == "Grass":
       if not liveGrass.hasKey((tileX, tileY)):

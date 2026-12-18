@@ -8,7 +8,7 @@
 ## ./collision for map passability helpers; ./crops,./items,../content/data for
 ## domain operations. NEVER redefines shared types. Keep presentation-free.
 
-import std/[options, strutils]
+import std/[options, sets, strutils]
 import ../content/[data, map]
 import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
           resources, terrain_features, types]
@@ -106,7 +106,10 @@ proc useSeed*(world: FarmWorld, item: var ItemStack, tx, ty: int): ActionResult 
     return
   if not world.state.farm.terrain[index].plantCrop(
       cropData.get, item.itemId, tx, ty, world.state.date.day, world.rng,
-      world.state.date.season, world.state.farm.seedsIgnoreSeasons):
+      world.state.date.season, world.state.farm.seedsIgnoreSeasons,
+      hasAgriculturist = world.state.farmer.hasProfession(5),
+      isWater = proc(x, y: int): bool =
+        world.map.hasTileProperty("Back", x, y, "Water")):
     # HoeDirt.plant's season gate (HoeDirt.cs:592-615): out of season and not
     # in a Greenhouse.
     result.message = "Can't plant out of season"
@@ -116,12 +119,32 @@ proc useSeed*(world: FarmWorld, item: var ItemStack, tx, ty: int): ActionResult 
   result.message = "Planted"
 
 proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult
+proc collectDrops(world: FarmWorld, drops: openArray[ResourceDrop],
+                  action: var ActionResult): bool
+proc terrainDrops(drops: openArray[TerrainDrop]): seq[ResourceDrop]
 
 proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
   let found = world.collectForage(tx, ty)
   if found.kind != actionBlocked:
     return found
+  # Bush.shake (Bush.cs:403-460): berries/tea from a ready bush in bloom.
+  let bushIndex = world.state.farm.bushIndexAt(tx, ty)
+  if bushIndex >= 0:
+    var bush = world.state.farm.bushes[bushIndex]
+    let drops = bush.bushShake(world.rng, world.state.date.season,
+                               world.state.date.day, world.state.daysPlayed,
+                               world.state.farmer.foragingLevel,
+                               world.state.uniqueIdForThisGame,
+                               botanist = world.state.farmer.hasProfession(16),
+                               sheltered = world.state.farm.seedsIgnoreSeasons)
+    world.state.farm.bushes[bushIndex] = bush
+    if drops.len > 0:
+      if not world.collectDrops(terrainDrops(drops), result):
+        return
+      result.kind = actionHarvested
+      result.message = "Shook the bush"
+      return
   let index = world.state.farm.dirtIndexAt(tx, ty)
   if index < 0:
     result.message = "Nothing to harvest"
@@ -133,7 +156,9 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   let harvested = dirt.harvestCrop(world.content,
                                    world.state.farmer.farmingLevel,
                                    world.state.daysPlayed,
-                                   world.state.uniqueIdForThisGame)
+                                   world.state.uniqueIdForThisGame,
+                                   luckLevel = world.state.farmer.luckLevel,
+                                   dailyLuck = world.state.dailyLuck)
   if harvested.items.len == 0:
     result.message = "Nothing to harvest"
     return
@@ -173,8 +198,6 @@ proc collectDrops(world: FarmWorld, drops: openArray[ResourceDrop],
     action.items.add item
   true
 
-proc terrainDrops(drops: openArray[TerrainDrop]): seq[ResourceDrop]
-
 const
   AxeBaseCost* = 2      ## Axe.cs:68: (float)(2 * power) with power = 1 from
                         ## Farmer.useTool; ForagingLevel reduction is 0 until
@@ -197,7 +220,11 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     var tree = world.state.farm.trees[treeIndex]
     let chop = tree.treeChop(0, world.state.daysPlayed,
                              world.state.uniqueIdForThisGame,
-                             world.state.dailyLuck)
+                             world.state.dailyLuck,
+                             foragingLevel = world.state.farmer.foragingLevel,
+                             luckLevel = world.state.farmer.luckLevel,
+                             forester = world.state.farmer.hasProfession(12),
+                             lumberjack = world.state.farmer.hasProfession(14))
     if not chop.acted:
       result.message = "The tree is tapped"
       return
@@ -310,7 +337,10 @@ proc useFertilizer*(world: FarmWorld, item: var ItemStack,
   if index < 0:
     result.message = "Fertilizer needs tilled soil"
     return
-  let status = world.state.farm.terrain[index].applyFertilizer(item.itemId)
+  let status = world.state.farm.terrain[index].applyFertilizer(
+    item.itemId, hasAgriculturist = world.state.farmer.hasProfession(5),
+    isWater = proc(x, y: int): bool =
+      world.map.hasTileProperty("Back", x, y, "Water"))
   case status
   of fasOkay:
     dec item.stack
@@ -358,13 +388,36 @@ proc useScythe*(world: FarmWorld, item: ItemStack,
     result.message = "Cut weeds"
     return
   let dirtIndex = world.state.farm.dirtIndexAt(tx, ty)
-  if dirtIndex >= 0 and world.state.farm.terrain[dirtIndex].crop.isSome and
-     world.state.farm.terrain[dirtIndex].crop.get.dead:
-    # A dead crop is removed by any scythe swing (Crop.cs harvest path).
-    world.state.farm.terrain[dirtIndex].crop = none(CropState)
-    result.kind = actionChopped
-    result.message = "Cleared dead crop"
-    return
+  if dirtIndex >= 0 and world.state.farm.terrain[dirtIndex].crop.isSome:
+    var dirt = world.state.farm.terrain[dirtIndex]
+    let crop = dirt.crop.get
+    let iridiumScythe = item.itemId == "(W)66" or item.itemId == "66"
+    if crop.canHarvest and (crop.harvestMethod == 1 or iridiumScythe):
+      # HoeDirt.performToolAction's scythe branch (HoeDirt.cs:714-732):
+      # HarvestMethod.Scythe, or any crop with the iridium scythe, is harvested
+      # as debris. The port has no debris, so the items go to the inventory.
+      let harvested = dirt.harvestCrop(world.content,
+                                       world.state.farmer.farmingLevel,
+                                       world.state.daysPlayed,
+                                       world.state.uniqueIdForThisGame,
+                                       scythe = true,
+                                       luckLevel = world.state.farmer.luckLevel,
+                                       dailyLuck = world.state.dailyLuck)
+      if harvested.items.len > 0 and
+         world.state.farmer.inventory.canAddAll(harvested.items):
+        world.state.farm.terrain[dirtIndex] = dirt
+        for harvestedItem in harvested.items:
+          discard world.state.farmer.inventory.add(harvestedItem)
+          result.items.add harvestedItem
+        result.kind = actionHarvested
+        result.message = "Harvested with scythe"
+        return
+    if crop.dead:
+      # A dead crop is removed by any scythe swing (HoeDirt.cs:734-737).
+      world.state.farm.terrain[dirtIndex].crop = none(CropState)
+      result.kind = actionChopped
+      result.message = "Cleared dead crop"
+      return
   result.message = "Nothing to scythe"
 
 proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
@@ -385,6 +438,7 @@ proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
     return
   discard world.state.farmer.inventory.add(item)
   world.state.farm.forage.delete(index)
+  world.state.farm.otherObjectTiles.excl((tx, ty))
   result.kind = actionHarvested
   result.items.add item
   result.message = "Found " & item.name

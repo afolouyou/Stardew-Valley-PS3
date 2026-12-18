@@ -8,7 +8,7 @@
 
 import std/[options, strutils, tables]
 import ../content/map
-import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, resources, rng, types]
+import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, progression, resources, rng, terrain_features, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -18,6 +18,15 @@ proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
     if tx >= building.tileX and tx < building.tileX + building.tilesWide and
        ty >= building.tileY and ty < building.tileY + building.tilesHigh:
       return true
+
+proc greenhouseUnlocked*(mail: MailState): bool =
+  ## GreenhouseBuilding.OnUseHumanDoor (GreenhouseBuilding.cs:42-51): the
+  ## ruined greenhouse door only warps after the Community Center pantry
+  ## reward mail "ccPantry" (or its Joja equivalent) has been received.
+  mail.hasOrWillReceiveMail("ccPantry")
+
+proc greenhouseUnlocked*(world: FarmWorld): bool =
+  greenhouseUnlocked(world.state.farmer.mail)
 
 proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
   for furniture in world.state.furniture:
@@ -101,6 +110,7 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # NewDay clears Farmer.passedOut (Game1.cs:10380); a previous collapse must
   # not leak into an ordinary morning.
   world.passedOut = false
+  let previousSeason = world.state.date.season
   world.state.beginNextDay()
   # Game1.random is recreated every morning from the new-day seed and burns
   # dayOfMonth draws before any consumer runs (Game1.cs:7854-7868); the port
@@ -137,8 +147,36 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # Farm terrain first: crop newDay (season death/growth), winter cleanup and
   # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
   # then does outdoor rain water the soil (Game1.cs:8490-8507).
+  # Tree seed spread mutates the terrain dictionary in vanilla, so collect the
+  # new tiles during the pass (a seq append while iterating would invalidate
+  # the iterator) and add them afterwards.
+  var spreadTrees: seq[tuple[x, y: int, treeType: string]]
+  let updateMap = world.dayUpdateMap
   world.state.farm.updateDay(world.rng, world.state.date.season,
-                             dayOfMonth = world.state.date.day)
+                             dayOfMonth = world.state.date.day,
+                             daysPlayed = world.state.daysPlayed,
+                             isWater = proc(x, y: int): bool =
+                               updateMap.hasTileProperty("Back", x, y, "Water"),
+                             treeCanSpread = proc(x, y: int): bool =
+                               updateMap.isTileOnMap(x, y) and
+                               not isNoSpawnTile(updateMap,
+                                                 world.state.buildings, x, y) and
+                               updateMap.isTilePassable(x, y) and
+                               not updateMap.hasTileProperty("Back", x, y,
+                                                             "Water") and
+                               not world.state.farm.terrainFeatureAt(x, y) and
+                               world.state.farm.objectIndexAt(x, y) < 0,
+                             onTreeSpread = proc(x, y: int, treeType: string) =
+                               spreadTrees.add (x, y, treeType))
+  for spread in spreadTrees:
+    world.state.farm.trees.add TreeState(tileX: spread.x, tileY: spread.y,
+                                         treeType: spread.treeType,
+                                         growthStage: 0, health: 10.0)
+  # GameLocation.seasonUpdate: a real outdoor season change removes spawned
+  # forage objects (GameLocation.cs:16324-16340). The typed runtime list is
+  # cleared; the retained DOM nodes are removed when the save is written.
+  discard seasonUpdate(world.state.farm.forage, previousSeason,
+                       world.state.date.season)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
                             world.state.date, world.state.isRaining,
