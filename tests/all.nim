@@ -4,7 +4,7 @@ import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
 import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
-import stardew_ps3/render/[fishing_view, scene, uv]
+import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
@@ -2140,6 +2140,42 @@ suite "hotbar layout":
     check hotbarCellRect(1280, 720, 0) == (256, 632, 64, 64)
     check hotbarCellRect(1280, 720, 11) == (960, 632, 64, 64)
     check hotbarBackdropRect(1280, 720) == (240, 616, 800, 96)
+
+suite "farmer sprite aligns with its hitbox":
+  test "the 64x128 frame's feet sit on the bounding-box bottom edge":
+    # Farmer.GetBoundingBox: (X+8, Y, 48, 32) (Farmer.cs:5933-5941).
+    for y in [0, 64, 608, 1000, 29 * TileSize + 30]:
+      let box = farmerBox(0, y)
+      check box.y == y
+      check box.bottom == y + 32
+      check farmerSpriteTop(y) == y - 96
+      check farmerSpriteTop(y) + 128 == box.bottom
+      # StandingPixel is the box centre (Character.cs:346-355), not the feet.
+      check farmerStandingPixelY(y) == box.y + box.h div 2
+
+  test "the scene draws the farmer on the box, not 32 px above it":
+    # FarmerRenderer anchors the 16x32 frame at origin (0, 32) at 4x
+    # (Farmer.cs:6280, FarmerRenderer.cs:837-849), so a farmer box top at
+    # Position.Y means the sprite top is Position.Y - 96.
+    var world = newFarmWorld(loadMapFromString(testMapJson), initGameSave(),
+                             testContent(), 7)
+    world.state.farmer.positionX = 64
+    world.state.farmer.positionY = 64
+    var view = FarmView(playerSlot: 14)
+    view.bank[14] = Texture(width: 96, height: 128)
+    view.buildFarmScene(world, 1280, 720, showFarmFeatures = false,
+                        showBuildings = false, showFurniture = false,
+                        showHud = false)
+    var drawn = none(SceneQuad)
+    for quad in view.quads:
+      if quad.slot == view.playerSlot:
+        drawn = some(quad)
+        break
+    check drawn.isSome
+    let quad = drawn.get
+    check quad.dstW == 64 and quad.dstH == 128
+    check quad.dstY == 64 - 96 - view.cameraY
+    check quad.dstY + quad.dstH == 64 + 32 - view.cameraY
 
 suite "map warps":
   test "inside and edge warps match vanilla source rules":

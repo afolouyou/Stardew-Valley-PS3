@@ -349,6 +349,21 @@ proc objectSourceRect*(sheetIndex: string): Option[IconRect] =
   except ValueError:
     none(IconRect)
 
+proc farmerSpriteTop*(positionY: int): int =
+  ## Screen-space top of the farmer's 64x128 base frame for a raw Position.Y.
+  ## Farmer.GetBoundingBox is (X+8, Y, 48, 32) (Farmer.cs:5933-5941), and
+  ## FarmerRenderer draws the 16x32 frame with origin (0, 32) at 4x
+  ## (Farmer.cs:6280, FarmerRenderer.cs:837-849: yOffset is 0 while walking),
+  ## so the sprite spans Y-96 .. Y+32. Its feet sit exactly on the bounding
+  ## box's bottom edge (Y+32), not on Position.Y.
+  positionY - 96
+
+proc farmerStandingPixelY*(positionY: int): int =
+  ## Character.StandingPixel.Y, the centre of the farmer bounding box
+  ## (Character.cs:346-355): (X+8, Y, 48, 32) centres at Y+16
+  ## (Farmer.cs:5933-5941).
+  positionY + 16
+
 proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
@@ -460,9 +475,9 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       entries.add Entry(depth: depth, order: 2, dirtIndex: -1,
                         furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
                         objectIndex: -1, machineIndex: i)
-  # Player uses StandingPixel.Y equivalent: positionY + 32 (box center-ish),
-  # no extra bias beyond the default 0 disambiguator.
-  let playerY = float(int(state.farmer.positionY) + 32)
+  # Player sort point is StandingPixel.Y, the bounding-box centre
+  # (Character.cs:346-355). No extra bias beyond the default 0 disambiguator.
+  let playerY = float(farmerStandingPixelY(int(state.farmer.positionY)))
   entries.add Entry(depth: playerY / DepthScale, order: 3,
                     dirtIndex: -1, furnitureIndex: -1,
                     buildingIndex: -1, npcIndex: -1, objectIndex: -1,
@@ -558,7 +573,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     if entry.dirtIndex < 0:
       let direction = state.farmer.facing
       let playerX = int(state.farmer.positionX) - camX
-      let playerY = int(state.farmer.positionY) - 128 - camY
+      let playerY = farmerSpriteTop(int(state.farmer.positionY)) - camY
       let baseX =
         case direction
         of 0: BaseUpX
