@@ -21,7 +21,7 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, data, map, warps]
+import ../content/[actions, data, map]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
@@ -653,6 +653,7 @@ proc bindShopPortrait*(s: Session) =
 proc openShopMenu*(s: Session, shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
   ## the current date/gold and take over input until the player backs out.
+  ensureShops(s.content, s.assetRoot & "/data")
   if openShopSession(s.shop, shopId, s.world, s.content):
     s.bindShopPortrait()
     s.playSfx(sfxSelect)
@@ -1960,7 +1961,9 @@ proc initSession*(s: Session): bool =
     platformLog(("farm litter loaded: " &
             $s.saveDocument.state.farm.objects.len).cstring)
     platformPump()
-    s.content = loadContent(s.assetRoot & "/data")
+    # Data/Shops is deferred (10 MB of parsed tables on the PS3) and filled
+    # by ensureShops the first time a shop menu opens.
+    s.content = loadContent(s.assetRoot & "/data", lazyShops = true)
     platformPump()
     s.machineRules = machine_content.loadMachineRuleSet(
       s.assetRoot & "/data/machines.json")
@@ -2019,15 +2022,6 @@ proc initSession*(s: Session): bool =
     s.passiveFestivals = loadPassiveFestivals(s.assetRoot & "/data/passive_festivals.json")
     platformLog(("festivals loaded: " & $s.festivals.len & " dates, " &
             $s.passiveFestivals.len & " passives").cstring)
-    # One pass over the location table: a new location is a row in
-    # content/locations_data, not a new load line here. Lazy rows (SeedShop,
-    # see ensureLocationMap) stay unloaded until their first use.
-    for def in LocationDefs:
-      if def.lazyLoad:
-        continue
-      gMaps[def.id] = loadMap(s.assetRoot & "/maps/" & def.mapFile)
-      gWarps[def.id] = warps.parseWarps(gMaps[def.id])
-      platformLog(("map parsed: " & def.name).cstring)
     gClock = newGameClock()
 
     let debugStart = readTextFile(s.installRoot & "/debug_start.txt").strip
@@ -2069,6 +2063,11 @@ proc initSession*(s: Session): bool =
       startLocation = debugGeneric.get
     elif not forceFarm and savedLocation.isSome:
       startLocation = savedLocation.get
+    # Only the two maps the first frame needs are parsed at boot: the start
+    # location and the Farm (day updates and farmMap always run against it).
+    # ensureLocationMap loads every other row on first use instead of keeping
+    # all ~22 maps resident from startup.
+    ensureLocationMap(locationFarm)
     ensureLocationMap(startLocation)
     let startMap = mapFor(startLocation)
     let startX = int(s.saveDocument.state.farmer.positionX)

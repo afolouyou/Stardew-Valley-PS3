@@ -68,7 +68,8 @@ proc encodeTile*(sheet, index: int): int32 =
   int32(1 + sheet * TileCodeStride + index)
 
 proc readStringTable(node: JsonNode): Table[string, string] =
-  result = initTable[string, string]()
+  # Leave the Table default-initialised: the first insert sizes its backing
+  # seq to the actual entry count instead of reserving 32 slots up front.
   if node.isNil or node.kind != JObject:
     return
   for key, value in node:
@@ -114,7 +115,7 @@ proc parseMap*(root: JsonNode, sourceName = "<memory>"): GameMap =
     except ValueError:
       discard
     doorIndex += 4
-  result.layerIndex = initTable[string, int]()
+  # Default Table: grows on the first insert, no 32-slot reservation.
 
   if root.hasKey("tileSheets"):
     for sheetNode in root["tileSheets"]:
@@ -127,9 +128,11 @@ proc parseMap*(root: JsonNode, sourceName = "<memory>"): GameMap =
         tileHeight: readInt(sheetNode, "tileHeight", 16),
         tileCount: readInt(sheetNode, "tileCount")
       )
+      # Default-initialised Tables are already empty and read-safe, and a
+      # first insert grows them. Calling initTable for every tile index would
+      # allocate a 32-entry backing seq per tile even when the sheet has only a
+      # handful of property overrides (the biggest single heap cost of a map).
       sheet.tileProperties = newSeq[Table[string, string]](sheet.tileCount)
-      for i in 0 ..< sheet.tileProperties.len:
-        sheet.tileProperties[i] = initTable[string, string]()
       if sheetNode.hasKey("tileProperties"):
         for key, propsNode in sheetNode["tileProperties"]:
           try:
@@ -146,8 +149,7 @@ proc parseMap*(root: JsonNode, sourceName = "<memory>"): GameMap =
         id: readString(layerNode, "id"),
         width: readInt(layerNode, "width"),
         height: readInt(layerNode, "height"),
-        properties: readStringTable(layerNode{"properties"}),
-        tileProperties: initTable[int, Table[string, string]]()
+        properties: readStringTable(layerNode{"properties"})
       )
       layer.tiles = newSeq[int32](layer.width * layer.height)
       if layerNode.hasKey("tiles"):
