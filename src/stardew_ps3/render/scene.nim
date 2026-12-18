@@ -5,7 +5,7 @@
 ## exact same list. Keeping that conversion in one place is what makes the
 ## emulator screenshot and the host preview comparable.
 
-import std/[algorithm, options, strutils]
+import std/[algorithm, options, strutils, tables]
 import ../content/map
 import ../sim/[crops, model, world]
 import ../ui/machine_ui
@@ -58,6 +58,13 @@ type
     spriteIndex*, offset*: int
     flipX*: bool
 
+  ChestDrawInfo* = object
+    ## One placed Chest in the current location. The host filters GameSave
+    ## chests by location name; the chest draws its 16x16 springobjects icon at
+    ## 4x on the tile, the same fallback the mine containers use.
+    tileX*, tileY*: int
+    itemId*: string
+
   FarmView* = object
     quads*: seq[SceneQuad]
     bank*: TextureBank
@@ -66,6 +73,10 @@ type
     cropSlot*: int
     dirtSlot*: int
     furnitureSlot*: int
+    ## Wall/floor pattern atlas slot on indoor maps (Maps/walls_and_floors).
+    ## Shares DirtSlot (6) because an indoor map binds no hoeDirt sheet; -1
+    ## when the slot is claimed by a map sheet or the texture is missing.
+    wallSlot*: int
     buildingSlot*: int
     craftablesSlot*: int ## Slot 10 on the Farm, -1 elsewhere. Machines only
                          ## exist in GameSave.machines for the Farm; a missing
@@ -122,6 +133,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   result.buildingSlot =
     if loadFarmTextures and not indoor: BuildingSlot else: -1
   result.craftablesSlot = if loadFarmTextures: CraftablesSlot else: -1
+  result.wallSlot = -1
   # Wave 2 NPC draw. Slot 7 is free only on non-farm outdoor maps (Town has
   # six map sheets at slots 1-6 and no crop/dirt/furniture/building textures),
   # so the atlas binds there and nowhere else. Missing file leaves width 0;
@@ -183,6 +195,17 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     discard result.bank.bindTexture(ObjectsSlot,
         textureDirectory & "Maps_springobjects.rgba")
     notifySlot(ObjectsSlot)
+
+  if indoor and not loadFarmTextures:
+    # Wallpaper/flooring art for the interior. DirtSlot is unused indoors and
+    # the map sheets were assigned from mapSlotStart, so bind only when the
+    # slot is free (RHI_CONTRACT §8: one owner per slot).
+    let claimed = DirtSlot >= mapSlotStart and
+                  DirtSlot < mapSlotStart + map.tileSheets.len
+    if not claimed and result.bank.bindTexture(DirtSlot,
+        textureDirectory & "Maps_walls_and_floors.rgba"):
+      result.wallSlot = DirtSlot
+      notifySlot(DirtSlot)
 
   # Fase 0 UI: the Cursors atlas backs the vanilla clock/money HUD. Bound on
   # every location (not just the farm) so the clock persists across warps.
@@ -420,6 +443,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         includeFurniture = true,
                         npcs: openArray[NpcDrawInfo] = [],
                         machines: openArray[MachineDrawInfo] = [],
+                        chests: openArray[ChestDrawInfo] = [],
                         farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
@@ -451,6 +475,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     npcIndex: int
     objectIndex: int
     machineIndex: int
+    chestIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -526,6 +551,14 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       entries.add Entry(depth: depth, order: 2, dirtIndex: -1,
                         furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
                         objectIndex: -1, machineIndex: i)
+  # Placed Chests: boundingBox.Center.Y depth like any Object, drawn from the
+  # springobjects atlas at 4x on the tile.
+  if chests.len > 0 and view.bank[ObjectsSlot].width >= 16:
+    for i, chest in chests:
+      let depth = float(chest.tileY * 64 + 32) / DepthScale
+      entries.add Entry(depth: depth, order: 2, dirtIndex: -1,
+                        furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
+                        objectIndex: -1, machineIndex: -1, chestIndex: i + 1)
   # Player sort point is StandingPixel.Y, the bounding-box centre
   # (Character.cs:346-355). No extra bias beyond the default 0 disambiguator.
   let playerY = float(farmerStandingPixelY(int(state.farmer.positionY)))
@@ -610,6 +643,16 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                        machine.tileY * 64 - 64 - camY,
                        64, 128, srcX, srcY, BigCraftableCellWidth,
                        BigCraftableCellHeight, flipX = machine.flipX)
+      continue
+    if entry.chestIndex > 0:
+      let chest = chests[entry.chestIndex - 1]
+      let source = objectSourceRect(
+        if chest.itemId.len > 0: chest.itemId else: "130")
+      if source.isSome:
+        let s = source.get
+        view.addSprite(ObjectsSlot, chest.tileX * 64 - camX,
+                       chest.tileY * 64 - camY, 64, 64,
+                       s.x, s.y, s.w, s.h)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
@@ -755,12 +798,59 @@ proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
     if layer.drawGroup == group:
       view.drawTileLayer(map, layer.id)
 
+proc drawDecorations(view: var FarmView, map: GameMap, state: GameSave) =
+  ## Applied wallpaper/flooring over the Back layer, matching
+  ## DecoratableLocation.UpdateWallpaper/UpdateFloor (DecoratableLocation.cs:
+  ## 362-455): the pattern id indexes Maps/walls_and_floors with 16x16 cells,
+  ## walls use three vertical rows (z) and floors start at tile 336.
+  if view.wallSlot < 0:
+    return
+  let texWidth = view.bank[view.wallSlot].width
+  if texWidth <= 0:
+    return
+  let sheetTiles = max(1, texWidth div 16)
+  let camX = view.cameraX
+  let camY = view.cameraY
+  proc patternValue(text: string): int =
+    try: parseInt(text)
+    except ValueError: -1
+  for y in 0 ..< map.height:
+    for x in 0 ..< map.width:
+      let wallId = map.effectiveTileProperty("Back", x, y, "WallID")
+      if wallId.len > 0 and state.appliedWallpaper.hasKey(wallId):
+        let value = patternValue(state.appliedWallpaper[wallId])
+        if value < 0:
+          continue
+        # z is the row within the wall strip (y - wallpaper top, clamped 0..2).
+        var z = 0
+        var yy = y - 1
+        while yy >= 0 and z < 2 and
+              map.effectiveTileProperty("Back", x, yy, "WallID") == wallId:
+          inc z
+          dec yy
+        let index = value div sheetTiles * sheetTiles * 3 +
+                    value mod sheetTiles + z * sheetTiles
+        view.addSprite(view.wallSlot, x * 64 - camX, y * 64 - camY,
+                       64, 64, (index mod sheetTiles) * 16,
+                       (index div sheetTiles) * 16, 16, 16)
+      else:
+        let floorId = map.effectiveTileProperty("Back", x, y, "FloorID")
+        if floorId.len > 0 and state.appliedFloor.hasKey(floorId):
+          let value = patternValue(state.appliedFloor[floorId])
+          if value < 0:
+            continue
+          let index = value * 2 + value div (sheetTiles div 2) * sheetTiles + 336
+          view.addSprite(view.wallSlot, x * 64 - camX, y * 64 - camY,
+                         64, 64, (index mod sheetTiles) * 16,
+                         (index div sheetTiles) * 16, 16, 16)
+
 proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      viewportWidth = 1280, viewportHeight = 720,
                      showFarmFeatures = true, showBuildings = true,
                      showFurniture = true,
                      npcs: openArray[NpcDrawInfo] = [],
                      machines: openArray[MachineDrawInfo] = [],
+                     chests: openArray[ChestDrawInfo] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
   view.quads.setLen(0)
@@ -771,13 +861,14 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.cameraY = camera.y
 
   view.drawLayerGroup(world.map, "Back")
+  view.drawDecorations(world.map, world.state)
   view.drawLayerGroup(world.map, "Buildings")
   if showFarmFeatures:
     view.drawDirt(world.state)
     view.drawTerrainFills(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
-                          farmerWalkFrame)
+                          chests, farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:

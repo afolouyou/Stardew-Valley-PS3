@@ -127,6 +127,25 @@ type
     # its unknown fields; only its <items> list is rebuilt from typed state.
     fridgeNode: XmlNode
     fridgeItemsNode: XmlNode
+    # Placed Chests keyed by (location, tileX, tileY). chestNodes is the
+    # <item> entry in that location's <objects> dictionary and chestItemsNodes
+    # its <Object><items> list, so sync rewrites only the item list (or the
+    # tile key when a chest moves) and every other Chest field stays verbatim.
+    chestNodes: Table[(string, int, int), XmlNode]
+    chestItemsNodes: Table[(string, int, int), XmlNode]
+    chestObjectsNodes: Table[string, XmlNode]
+    # Loaded chest keys in state.chests order, so a moved chest can still find
+    # its original <item> node by index.
+    chestKeys: seq[(string, int, int)]
+    # FarmHouse <furniture> container plus one retained node per typed entry,
+    # in the same order as state.furniture. Added furniture appends a node;
+    # removed furniture deletes exactly its node.
+    furnitureNode: XmlNode
+    furnitureNodes: seq[XmlNode]
+    # DecoratableLocation pattern dictionaries on the FarmHouse location
+    # (DecoratableLocation.cs:25-47). Retained so sync edits entries in place.
+    wallpaperNode: XmlNode
+    floorNode: XmlNode
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -309,7 +328,8 @@ proc loadFurniture(save: SaveDocument) =
       continue
     if nodeText(childNamed(location, "name")) != "FarmHouse":
       continue
-    let furnitureNode = childNamed(location, "furniture")
+    save.furnitureNode = childNamed(location, "furniture")
+    let furnitureNode = save.furnitureNode
     if furnitureNode.isNil:
       return
     for node in furnitureNode:
@@ -337,9 +357,110 @@ proc loadFurniture(save: SaveDocument) =
         boxY: parseIntOr(childNamed(box, "Y"), 0),
         boxW: boxW,
         boxH: boxH,
-        flipped: save_dom.parseBool(nodeText(childNamed(node, "flipped")))
+        flipped: save_dom.parseBool(nodeText(childNamed(node, "flipped"))),
+        furnitureType: parseIntOr(childNamed(node, "furniture_type"), 0),
+        rotations: parseIntOr(childNamed(node, "rotations"), 1),
+        currentRotation: parseIntOr(childNamed(node, "currentRotation"), 0),
+        isTable: save_dom.parseBool(nodeText(childNamed(node, "isTable")))
       )
+      save.furnitureNodes.add node
     return
+
+proc locationNamed*(root: XmlNode, name: string): XmlNode =
+  ## First <GameLocation> whose <name> matches, or nil. Used by the chest and
+  ## decoration loaders, which need a specific location's child nodes.
+  let locations = childNamed(root, "locations")
+  if locations.isNil:
+    return nil
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    if nodeText(childNamed(location, "name")).strip == name:
+      return location
+  nil
+
+proc loadContainers(save: SaveDocument) =
+  ## Types Chest Objects in the two locations the port can walk: FarmHouse and
+  ## Farm. Each <Object xsi:type="Chest"> keeps its node; only <items> is typed.
+  ## Capacity follows Chest.GetActualCapacity (Chest.cs:891-906), so a BigChest
+  ## keeps 70 slots and a Mini Shipping Bin 9.
+  for locationName in ["FarmHouse", "Farm"]:
+    let location = locationNamed(save.root, locationName)
+    if location.isNil:
+      continue
+    let objects = childNamed(location, "objects")
+    if objects.isNil:
+      continue
+    save.chestObjectsNodes[locationName] = objects
+    for entry in objects:
+      if entry.kind != xnElement or entry.tag != "item":
+        continue
+      let value = childNamed(entry, "value")
+      if value.isNil:
+        continue
+      var objectNode: XmlNode
+      for candidate in value:
+        if candidate.kind == xnElement:
+          objectNode = candidate
+          break
+      if objectNode.isNil or objectNode.xmlType != "Chest":
+        continue
+      let keyTile = childNamed(childNamed(entry, "key"), "Vector2")
+      let valueTile = childNamed(objectNode, "tileLocation")
+      let tileX = parseIntOr(childNamed(keyTile, "X"),
+                             parseIntOr(childNamed(valueTile, "X"), 0))
+      let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                             parseIntOr(childNamed(valueTile, "Y"), 0))
+      let special =
+        specialFromName(nodeText(childNamed(objectNode, "specialChestType")).strip)
+      var chest = ChestState(location: locationName, tileX: tileX,
+        tileY: tileY,
+        itemId: nodeText(childNamed(objectNode, "itemId")),
+        name: nodeText(childNamed(objectNode, "name")),
+        special: special, items: initChestItems(special))
+      let itemsNode = childNamed(objectNode, "items")
+      if not itemsNode.isNil:
+        save.chestItemsNodes[(locationName, tileX, tileY)] = itemsNode
+        var slot = 0
+        for itemChild in itemsNode:
+          if itemChild.kind != xnElement or itemChild.tag != "Item":
+            continue
+          if slot >= chest.items.slots.len:
+            break
+          chest.items.slots[slot] = save.parseItemNode(itemChild)
+          inc slot
+      save.chestNodes[(locationName, tileX, tileY)] = entry
+      save.chestKeys.add (locationName, tileX, tileY)
+      save.state.chests.add chest
+
+proc loadPatternDict(node: XmlNode, target: var Table[string, string]) =
+  ## One DecoratableLocation pattern dictionary:
+  ## <appliedWallpaper><SerializableDictionaryOfStringString><item>
+  ## <key><string>Bedroom</string></key><value><string>85</string></value>...
+  if node.isNil:
+    return
+  var dict = node
+  for child in node:
+    if child.kind == xnElement:
+      dict = child
+      break
+  for item in dict:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let key = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+    let value = nodeText(childNamed(childNamed(item, "value"), "string")).strip
+    if key.len > 0:
+      target[key] = value
+
+proc loadDecorations(save: SaveDocument) =
+  ## FarmHouse wallpaper/flooring (DecoratableLocation.cs:25-47).
+  let location = locationNamed(save.root, "FarmHouse")
+  if location.isNil:
+    return
+  save.wallpaperNode = childNamed(location, "appliedWallpaper")
+  save.floorNode = childNamed(location, "appliedFloor")
+  loadPatternDict(save.wallpaperNode, save.state.appliedWallpaper)
+  loadPatternDict(save.floorNode, save.state.appliedFloor)
 
 proc loadFridge(save: SaveDocument) =
   ## FarmHouse fridge (FarmHouse.cs:26-33) and house upgrade level. The fridge
@@ -1223,6 +1344,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   if not result.farmNode.isNil:
     result.loadFarm()
   result.loadFurniture()
+  result.loadContainers()
+  result.loadDecorations()
   result.loadFridge()
   result.loadBuildings()
   result.loadCommunityCenter()
@@ -1236,6 +1359,24 @@ proc loadSaveXml*(xml: string): SaveDocument =
   for item in result.state.fridge:
     fridgeCopy.add item
   result.initialState.fridge = fridgeCopy
+  # Same sharing hazard for chests (their item slots shift in place) and the
+  # furniture/patteries seqs the host mutates when placing or removing.
+  result.initialState.chests = @[]
+  for chest in result.state.chests:
+    var copy = chest
+    copy.items.slots = @[]
+    for slot in chest.items.slots:
+      copy.items.slots.add slot
+    result.initialState.chests.add copy
+  result.initialState.furniture = @[]
+  for furniture in result.state.furniture:
+    result.initialState.furniture.add furniture
+  result.initialState.appliedWallpaper = initTable[string, string]()
+  for key, value in result.state.appliedWallpaper:
+    result.initialState.appliedWallpaper[key] = value
+  result.initialState.appliedFloor = initTable[string, string]()
+  for key, value in result.state.appliedFloor:
+    result.initialState.appliedFloor[key] = value
   # Seq/Option payloads share their backing store after the object copy. Clone
   # the ones the carpenter mutates so a build/sale is visible to the
   # state != initialState check that decides whether to reserialize.
@@ -1619,6 +1760,312 @@ proc syncFridge(save: SaveDocument) =
       syncItemNode(node, item)
     node.tag = "Item"
     save.fridgeItemsNode.add node
+
+proc firstValueElement(item: XmlNode): XmlNode
+
+proc createChestEntry*(chest: ChestState): XmlNode =
+  ## A brand-new placed Chest, in the XmlSerializer shape of
+  ## <item><key><Vector2/></key><value><Object xsi:type="Chest"/></value></item>.
+  ## Field order follows Object.cs:346-423 plus the Chest net fields
+  ## (Chest.cs:42-56). Existing chests are never rebuilt: sync edits only their
+  ## <items> and, on a move, the tile key.
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", -9)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", if chest.name.len > 0: chest.name else: "Chest")
+  let sprite = int(parseIntOrZero(chest.itemId))
+  children.add newIntText("parentSheetIndex", sprite)
+  children.add newItemText("itemId", if chest.itemId.len > 0: chest.itemId else: "130")
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", 0)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", chest.tileX)
+  tileLocation.add newIntText("Y", chest.tileY)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "Crafting")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "true")
+  children.add newItemText("isSpawnedObject", "false")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "true")
+  children.add newIntText("fragility", 0)
+  children.add newIntText("price", 0)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "true")
+  children.add newItemText("setOutdoors", "true")
+  children.add newItemText("setIndoors", "true")
+  children.add newItemText("readyForHarvest", "false")
+  children.add newItemText("showNextIndex", "false")
+  children.add newItemText("flipped", "false")
+  children.add newItemText("isLamp", "false")
+  children.add newIntText("minutesUntilReady", 0)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", chest.tileX * 64)
+  box.add newIntText("Y", chest.tileY * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let boxLocation = newElement("Location")
+  boxLocation.add newIntText("X", chest.tileX * 64)
+  boxLocation.add newIntText("Y", chest.tileY * 64)
+  box.add boxLocation
+  let boxSize = newElement("Size")
+  boxSize.add newIntText("X", 64)
+  boxSize.add newIntText("Y", 64)
+  box.add boxSize
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  children.add newIntText("currentLidFrame", 131)
+  let lidFrames = newElement("lidFrameCount")
+  lidFrames.add newIntText("int", 5)
+  children.add lidFrames
+  children.add newIntText("frameCounter", -1)
+  if chest.special != csNone:
+    children.add newItemText("specialChestType", specialName(chest.special))
+  children.add newElement("items")
+  let objectNode = newXmlTree("Object", children,
+                              {XsiTypeAttr: "Chest"}.toXmlAttributes)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", chest.tileX)
+  vector.add newIntText("Y", chest.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
+proc syncItemList(save: SaveDocument, slots: var seq[Option[ItemStack]],
+                  itemsNode: XmlNode) =
+  ## Rebuild one Chest's <items> list from typed slots, reusing retained item
+  ## nodes by uid exactly like syncFridge. Unknown item fields survive because
+  ## syncItemNode edits only owned leaves.
+  clearChildren(itemsNode)
+  for slot in slots.mitems:
+    if slot.isNone:
+      continue
+    var item = slot.get
+    if item.uid == 0:
+      item.uid = save.allocUid()
+    var node: XmlNode
+    if save.itemNodes.hasKey(item.uid):
+      node = save.itemNodes[item.uid]
+      syncItemNode(node, item)
+    else:
+      node = createItemNode(item)
+      save.itemNodes[item.uid] = node
+    slot = some(item)
+    itemsNode.add node
+
+proc syncChests(save: SaveDocument) =
+  ## Keep placed Chests in step: moved chests update their tile key and
+  ## bounding box in place, item changes rebuild only <items>, removed chests
+  ## drop exactly their <item> entry and new placements append a full Chest.
+  if save.state.chests == save.initialState.chests:
+    return
+  for i, chest in save.state.chests.mpairs:
+    var entryNode: XmlNode
+    var itemsNode: XmlNode
+    if i < save.chestKeys.len:
+      let key = save.chestKeys[i]
+      entryNode = save.chestNodes.getOrDefault(key)
+      itemsNode = save.chestItemsNodes.getOrDefault(key)
+    if entryNode.isNil:
+      var objects = save.chestObjectsNodes.getOrDefault(chest.location)
+      if objects.isNil:
+        let location = locationNamed(save.root, chest.location)
+        if location.isNil:
+          continue
+        objects = childNamed(location, "objects")
+        if objects.isNil:
+          objects = newElement("objects")
+          location.add objects
+        save.chestObjectsNodes[chest.location] = objects
+      entryNode = createChestEntry(chest)
+      objects.add entryNode
+    let objectNode = firstValueElement(entryNode)
+    if objectNode.isNil:
+      continue
+    let tileX = chest.tileX
+    let tileY = chest.tileY
+    let storedX = parseIntOr(childNamed(childNamed(entryNode, "key"),
+                                        "Vector2"), -1)
+    let storedY = parseIntOr(childNamed(childNamed(entryNode, "key"),
+                                        "Vector2"), -1)
+    if storedX != tileX or storedY != tileY:
+      # Reuse the Y read above only for the mismatch test; write both.
+      let keyTile = childNamed(childNamed(entryNode, "key"), "Vector2")
+      discard setChildText(keyTile, "X", $tileX)
+      discard setChildText(keyTile, "Y", $tileY)
+      let valueTile = childNamed(objectNode, "tileLocation")
+      discard setChildText(valueTile, "X", $tileX)
+      discard setChildText(valueTile, "Y", $tileY)
+      let box = childNamed(objectNode, "boundingBox")
+      discard setChildText(box, "X", $(tileX * 64))
+      discard setChildText(box, "Y", $(tileY * 64))
+      discard setGrandchildText(box, "Location", "X", $(tileX * 64))
+      discard setGrandchildText(box, "Location", "Y", $(tileY * 64))
+    if itemsNode.isNil:
+      itemsNode = childNamed(objectNode, "items")
+      if itemsNode.isNil:
+        itemsNode = newElement("items")
+        objectNode.add itemsNode
+    syncItemList(save, chest.items.slots, itemsNode)
+  # Chests removed from typed state lose their <item> entry.
+  if save.chestKeys.len > save.state.chests.len:
+    for i in save.state.chests.len ..< save.chestKeys.len:
+      let entry = save.chestNodes.getOrDefault(save.chestKeys[i])
+      if entry.isNil:
+        continue
+      let parent = save.chestObjectsNodes.getOrDefault(save.chestKeys[i][0])
+      if parent.isNil:
+        continue
+      for j in 0 ..< parent.len:
+        if parent[j] == entry:
+          parent.delete(j)
+          break
+
+proc syncFurniture(save: SaveDocument) =
+  ## Parallel to syncChests for the FarmHouse <furniture> list: edit owned
+  ## fields in place, append new nodes, delete removed ones.
+  if save.state.furniture == save.initialState.furniture:
+    return
+  if save.furnitureNode.isNil:
+    let location = locationNamed(save.root, "FarmHouse")
+    if location.isNil:
+      return
+    save.furnitureNode = childNamed(location, "furniture")
+    if save.furnitureNode.isNil:
+      save.furnitureNode = newElement("furniture")
+      location.add save.furnitureNode
+  for i in 0 ..< min(save.furnitureNodes.len, save.state.furniture.len):
+    let node = save.furnitureNodes[i]
+    let furniture = save.state.furniture[i]
+    let tile = childNamed(node, "tileLocation")
+    discard setChildText(tile, "X", $furniture.tileX)
+    discard setChildText(tile, "Y", $furniture.tileY)
+    let box = childNamed(node, "boundingBox")
+    discard setChildText(box, "X", $furniture.boxX)
+    discard setChildText(box, "Y", $furniture.boxY)
+    discard setChildText(box, "Width", $furniture.boxW)
+    discard setChildText(box, "Height", $furniture.boxH)
+    discard setGrandchildText(box, "Location", "X", $furniture.boxX)
+    discard setGrandchildText(box, "Location", "Y", $furniture.boxY)
+    discard setGrandchildText(box, "Size", "X", $furniture.boxW)
+    discard setGrandchildText(box, "Size", "Y", $furniture.boxH)
+    let source = childNamed(node, "sourceRect")
+    discard setChildText(source, "X", $furniture.sourceX)
+    discard setChildText(source, "Y", $furniture.sourceY)
+    discard setChildText(source, "Width", $furniture.sourceW)
+    discard setChildText(source, "Height", $furniture.sourceH)
+    discard setChildText(node, "currentRotation", $furniture.currentRotation)
+    discard setChildText(node, "flipped", $furniture.flipped)
+  if save.furnitureNodes.len > save.state.furniture.len:
+    for i in save.state.furniture.len ..< save.furnitureNodes.len:
+      let node = save.furnitureNodes[i]
+      for j in 0 ..< save.furnitureNode.len:
+        if save.furnitureNode[j] == node:
+          save.furnitureNode.delete(j)
+          break
+  elif save.state.furniture.len > save.furnitureNodes.len:
+    for i in save.furnitureNodes.len ..< save.state.furniture.len:
+      let furniture = save.state.furniture[i]
+      var children: seq[XmlNode]
+      children.add newItemText("name", furniture.name)
+      children.add newItemText("itemId", furniture.itemId)
+      let tile = newElement("tileLocation")
+      tile.add newIntText("X", furniture.tileX)
+      tile.add newIntText("Y", furniture.tileY)
+      children.add tile
+      let box = newElement("boundingBox")
+      box.add newIntText("X", furniture.boxX)
+      box.add newIntText("Y", furniture.boxY)
+      box.add newIntText("Width", furniture.boxW)
+      box.add newIntText("Height", furniture.boxH)
+      children.add box
+      let source = newElement("sourceRect")
+      source.add newIntText("X", furniture.sourceX)
+      source.add newIntText("Y", furniture.sourceY)
+      source.add newIntText("Width", furniture.sourceW)
+      source.add newIntText("Height", furniture.sourceH)
+      children.add source
+      children.add newItemText("flipped", $furniture.flipped)
+      children.add newIntText("furniture_type", furniture.furnitureType)
+      children.add newIntText("rotations", furniture.rotations)
+      children.add newIntText("currentRotation", furniture.currentRotation)
+      let node = newXmlTree("Furniture", children,
+                            {XsiTypeAttr: "Furniture"}.toXmlAttributes)
+      save.furnitureNode.add node
+      save.furnitureNodes.add node
+
+proc syncPatternDict(save: SaveDocument, node: var XmlNode, tag: string,
+                     patterns: Table[string, string]) =
+  ## Rewrite one applied-pattern dictionary, keeping the element itself and
+  ## one <item> per entry. Existing key nodes are reused by name so unrelated
+  ## whitespace or attributes survive.
+  if node.isNil:
+    let location = locationNamed(save.root, "FarmHouse")
+    if location.isNil:
+      return
+    node = newElement(tag)
+    location.add node
+  var dict: XmlNode
+  for child in node:
+    if child.kind == xnElement:
+      dict = child
+      break
+  if dict.isNil:
+    dict = newElement("SerializableDictionaryOfStringString")
+    node.add dict
+  var existing: Table[string, XmlNode]
+  for item in dict:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let key = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+    if key.len > 0:
+      existing[key] = item
+  var keys = newSeq[XmlNode]()
+  let kids = dict
+  for item in kids:
+    if item.kind == xnElement and item.tag == "item":
+      keys.add item
+  # Remove entries no longer applied.
+  for item in keys:
+    let key = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+    if not patterns.hasKey(key):
+      for j in 0 ..< dict.len:
+        if dict[j] == item:
+          dict.delete(j)
+          break
+  for key, value in patterns:
+    if existing.hasKey(key):
+      discard setChildText(childNamed(existing[key], "value"), "string", value)
+    else:
+      let item = newElement("item")
+      let keyNode = newElement("key")
+      keyNode.add newItemText("string", key)
+      item.add keyNode
+      let valueNode = newElement("value")
+      valueNode.add newItemText("string", value)
+      item.add valueNode
+      dict.add item
+
+proc syncDecorations(save: SaveDocument) =
+  if save.state.appliedWallpaper != save.initialState.appliedWallpaper:
+    save.syncPatternDict(save.wallpaperNode, "appliedWallpaper",
+                         save.state.appliedWallpaper)
+  if save.state.appliedFloor != save.initialState.appliedFloor:
+    save.syncPatternDict(save.floorNode, "appliedFloor", save.state.appliedFloor)
 
 proc firstValueElement(item: XmlNode): XmlNode =
   ## First element under <item><value>: an <Object> for the object dictionary,
@@ -2635,6 +3082,9 @@ proc syncState(save: SaveDocument) =
     save.syncCookingRecipes()
   if save.state.fridge != save.initialState.fridge:
     save.syncFridge()
+  save.syncChests()
+  save.syncFurniture()
+  save.syncDecorations()
   if save.state.farmer.houseUpgradeLevel !=
        save.initialState.farmer.houseUpgradeLevel:
     discard setChildText(save.playerNode, "houseUpgradeLevel",

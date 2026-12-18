@@ -29,18 +29,18 @@ import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   cooking_view, dialogue_view, fishing_view, font, hud_view,
-                  intro_view, letter_view as letter_render, mine_view,
-                  menu_draw, menu_view, quest_view, scene, shipping_view,
-                  shop_view, slots, texture, title_view, uv]
+                  intro_view, item_grab_view, letter_view as letter_render,
+                  mine_view, menu_draw, menu_view, quest_view, scene,
+                  shipping_view, shop_view, slots, texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
-               community_center, cooking, crafting, event_commands,
+               community_center, containers, cooking, crafting, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                items, mines, mine_loot, machines,
                model, movement, music_director, npc_facade, progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
-import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, letter_view as letter_ui,
-              machine_adapter,
+import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
+              letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
               shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
@@ -171,6 +171,8 @@ type
     cookPage*: CookingPageState
     cookRows*: seq[CookRow]
     gameMenu*: GameMenuState
+    ## Open Chest ItemGrabMenu. While open it owns the pad, like the shop.
+    grab*: ItemGrabState
     ## Real save snapshot feeding the GameMenu pages, rebuilt while the menu
     ## is open (ui/menu_data).
     menuData*: MenuData
@@ -389,6 +391,28 @@ proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
     view.heldLabel = held.name & " x" & $held.stack &
       (if held.quality == 2: "  (gold)" else: "")
   cooking_view.drawCookingMenu(commands, count, maxCommands, view)
+
+proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
+                       maxCommands: cint): cint =
+  ## Host adapter for the Chest ItemGrabMenu: the pure menu state and the
+  ## chest/bag inventories go to render/item_grab_view, which owns geometry.
+  if not s.grab.open or s.grab.chestIndex < 0 or
+     s.grab.chestIndex >= s.world.state.chests.len:
+    return count
+  let chest = s.world.state.chests[s.grab.chestIndex]
+  item_grab_view.drawItemGrab(commands, count, maxCommands,
+    item_grab_view.ItemGrabView(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      chest: chest.items, player: s.world.state.farmer.inventory,
+      focus: s.grab.focus, cursor: s.grab.cursor, held: s.grab.held,
+      notice: s.grab.notice,
+      objects: item_grab_view.GrabIconTex(slot: ObjectsSlot,
+        width: gView.bank[ObjectsSlot].width,
+        height: gView.bank[ObjectsSlot].height),
+      menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
+        width: gView.bank[MenuChromeSlot].width,
+        height: gView.bank[MenuChromeSlot].height),
+      chestTitle: if chest.name.len > 0: chest.name else: "Chest"))
 
 proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
@@ -2968,6 +2992,171 @@ proc breakMineAndLoot(s: Session, x, y: int): bool =
     return true
   false
 
+proc chestIndexAt*(s: Session, x, y: int): int =
+  ## Index in GameSave.chests of the Chest on this tile of the current
+  ## location, or -1. Chests live in the location's <objects> dictionary, so
+  ## the location name is part of the identity.
+  let location = locationName(gLocation)
+  for i, chest in s.world.state.chests:
+    if chest.location == location and chest.tileX == x and chest.tileY == y:
+      return i
+  -1
+
+proc furnitureIndexAt*(s: Session, x, y: int): int =
+  ## Index of a FarmHouse Furniture whose bounding box covers the tile, or -1.
+  ## Furniture has no location field: the loader only types FarmHouse entries.
+  if gLocation != locationFarmHouse:
+    return -1
+  for i, furniture in s.world.state.furniture:
+    if x * 64 + 32 >= furniture.boxX and x * 64 + 32 < furniture.boxX + furniture.boxW and
+       y * 64 + 32 >= furniture.boxY and y * 64 + 32 < furniture.boxY + furniture.boxH:
+      return i
+  -1
+
+proc dropHeldOne*(s: Session) =
+  ## Consume one unit of the selected stack (placement uses one item).
+  let slot = s.world.selectedSlot
+  if slot < 0 or slot >= s.world.state.farmer.inventory.slots.len:
+    return
+  if s.world.state.farmer.inventory.slots[slot].isSome:
+    var item = s.world.state.farmer.inventory.slots[slot].get
+    dec item.stack
+    if item.stack <= 0:
+      s.world.state.farmer.inventory.slots[slot] = none(ItemStack)
+    else:
+      s.world.state.farmer.inventory.slots[slot] = some(item)
+
+proc tileOccupied*(s: Session, x, y: int): bool =
+  ## A tile already holding a chest or furniture cannot receive another one.
+  if s.chestIndexAt(x, y) >= 0:
+    return true
+  s.furnitureIndexAt(x, y) >= 0
+
+proc tryPlaceHeldObject*(s: Session, x, y: int): bool =
+  ## Big craftables and decoration items go down on the faced empty tile, the
+  ## object-placement half of GameLocation.checkAction. Chests become typed
+  ## ChestState, furniture a FurnitureState, wallpaper/flooring applied
+  ## patterns. Tools, seeds and ordinary objects fall through (they belong to
+  ## the tool path).
+  let held = s.world.selectedItem
+  if held.isNone:
+    return false
+  let item = held.get
+  if item.itemType == "BigCraftable" and
+     (item.itemId == "130" or item.name == "Chest"):
+    if s.tileOccupied(x, y) or not movement.isTilePassable(s.world, x, y):
+      s.showActionNotice("Can't place the chest here")
+      return true
+    s.world.state.chests.add ChestState(location: locationName(gLocation),
+      tileX: x, tileY: y, itemId: item.itemId, name: item.name,
+      special: csNone, items: initChestItems())
+    s.dropHeldOne()
+    s.playSfx(sfxShip)
+    return true
+  if item.itemType == "Furniture":
+    if gLocation != locationFarmHouse:
+      return false
+    if s.tileOccupied(x, y):
+      s.showActionNotice("Something is already there")
+      return true
+    # Furniture source cells come from the furniture sheet (512 px = 32
+    # columns of 16 px). Default 1x2 footprint; rotation swaps the box.
+    const SheetColumns = 32
+    let index = max(0, if item.spriteIndex >= 0: item.spriteIndex
+                      else: parseIntOrZero(item.itemId))
+    let sourceX = (index mod SheetColumns) * 16
+    let sourceY = (index div SheetColumns) * 32
+    let rotation = 0
+    let boxW = if rotation mod 2 == 0: 64 else: 128
+    let boxH = if rotation mod 2 == 0: 128 else: 64
+    s.world.state.furniture.add FurnitureState(
+      name: item.name, itemId: item.itemId,
+      tileX: x, tileY: y, sourceX: sourceX, sourceY: sourceY,
+      sourceW: 16, sourceH: 32,
+      boxX: x * 64, boxY: y * 64, boxW: boxW, boxH: boxH,
+      furnitureType: 0, rotations: 4, currentRotation: rotation)
+    s.dropHeldOne()
+    s.playSfx(sfxShip)
+    return true
+  if item.itemType in ["Wallpaper", "Flooring"]:
+    if gLocation != locationFarmHouse:
+      return false
+    let wallId = s.world.map.effectiveTileProperty("Back", x, y, "WallID")
+    let floorId = s.world.map.effectiveTileProperty("Back", x, y, "FloorID")
+    if item.itemType == "Wallpaper" and wallId.len > 0:
+      s.world.state.appliedWallpaper[wallId] = item.itemId
+      s.dropHeldOne()
+      s.playSfx(sfxSelect)
+      return true
+    if item.itemType == "Flooring" and floorId.len > 0:
+      s.world.state.appliedFloor[floorId] = item.itemId
+      s.dropHeldOne()
+      s.playSfx(sfxSelect)
+      return true
+    s.showActionNotice("Stand facing the wall or floor")
+    return true
+  false
+
+proc tryObjectAction*(s: Session, x, y: int): bool =
+  ## Chests and placed decor in front of the farmer, before the map Action
+  ## lookup (GameLocation.checkAction checks objects first).
+  let chest = s.chestIndexAt(x, y)
+  if chest >= 0:
+    let held = s.world.selectedItem
+    if held.isSome and held.get.itemType in ["Axe", "Pickaxe"]:
+      if not s.world.state.chests[chest].items.isEmpty:
+        s.showActionNotice("Empty the chest first")
+        return true
+      let chestState = s.world.state.chests[chest]
+      var item = initItemStack("BigCraftable",
+                               if chestState.itemId.len > 0: chestState.itemId
+                               else: "130", 1)
+      item.name = if chestState.name.len > 0: chestState.name else: "Chest"
+      if s.world.state.farmer.inventory.add(item) > 0:
+        s.showActionNotice("No room for the chest")
+        return true
+      s.world.state.chests.delete(chest)
+      s.playSfx(sfxPickup)
+      return true
+    s.grab.openGrab(chest)
+    s.playSfx(sfxSelect)
+    return true
+  let furniture = s.furnitureIndexAt(x, y)
+  if furniture >= 0:
+    let held = s.world.selectedItem
+    if held.isSome and held.get.itemType in ["Axe", "Pickaxe"]:
+      let f = s.world.state.furniture[furniture]
+      var item = initItemStack("Furniture", f.itemId, 1)
+      item.name = f.name
+      item.spriteIndex = (f.sourceY div 32) * 32 + (f.sourceX div 16)
+      if s.world.state.farmer.inventory.add(item) > 0:
+        s.showActionNotice("No room for the furniture")
+        return true
+      s.world.state.furniture.delete(furniture)
+      s.playSfx(sfxPickup)
+      return true
+    return false
+  s.tryPlaceHeldObject(x, y)
+
+proc tryRotateFurniture*(s: Session, x, y: int): bool =
+  ## Rotate the faced furniture when it supports more than one orientation
+  ## (Furniture.rotate, Furniture.cs:1150-1165). Odd rotations swap the
+  ## bounding box and source cell width/height.
+  let index = s.furnitureIndexAt(x, y)
+  if index < 0:
+    return false
+  var furniture = s.world.state.furniture[index]
+  if furniture.rotations <= 1:
+    return false
+  furniture.currentRotation =
+    (furniture.currentRotation + 1) mod max(1, furniture.rotations)
+  if furniture.currentRotation mod 2 == 1:
+    swap(furniture.boxW, furniture.boxH)
+    swap(furniture.sourceW, furniture.sourceH)
+  s.world.state.furniture[index] = furniture
+  s.playSfx(sfxSelect)
+  true
+
 proc openMineChest(s: Session, x, y: int): bool =
   ## Basic treasure chest: one open per chest, contents rolled from the mine
   ## table on first use (MineShaft.getSpecialItemForThisMineLevel subset).
@@ -3587,6 +3776,30 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       discard
     return
 
+  if s.grab.open:
+    # The ItemGrabMenu owns the pad. Cross moves a stack, the secondary button
+    # one item, Square takes everything, Triangle sorts, L1/R1 switch grids
+    # and Circle/Start closes after returning the held stack.
+    if s.grab.chestIndex < 0 or s.grab.chestIndex >= s.world.state.chests.len:
+      s.grab.closeGrab()
+      return
+    var chestItems = s.world.state.chests[s.grab.chestIndex].items
+    var playerItems = s.world.state.farmer.inventory
+    let action = handleGrab(s.grab, chestItems, playerItems, ItemGrabInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, secondary: secondary, organize: advanceDay,
+      takeAll: saveIt, back: menu or openCraft,
+      prevPage: prevSlot, nextPage: nextSlot))
+    s.world.state.chests[s.grab.chestIndex].items = chestItems
+    s.world.state.farmer.inventory = playerItems
+    case action
+    of gaChanged: s.playSfx(sfxSelect)
+    of gaOrganized, gaTookAll: s.playSfx(sfxShip)
+    of gaClose: s.playSfx(sfxCancel)
+    of gaNone: discard
+    advanceClockAndTickNpcs()
+    return
+
   if s.shop.open:
     # An open shop owns the pad. Triangle stays the debug hard-close; Circle is
     # the page's own back (drop the held stack, then close), so it goes through
@@ -3704,6 +3917,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
   if secondary:
+    let rotateTarget = frontTile(int(s.world.state.farmer.positionX),
+                                 int(s.world.state.farmer.positionY),
+                                 movement.facing(s.world))
+    if s.tryRotateFurniture(rotateTarget.x, rotateTarget.y):
+      return
     s.questLog.openQuestLog()
     s.refreshSpecialOrderBoard()
     s.refreshTv()
@@ -3822,6 +4040,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       discard
     elif doorAhead(s.world):
       beginDoorWarp(s.world)
+    elif s.tryObjectAction(dialogueTarget.x, dialogueTarget.y):
+      discard
     elif gLocation == locationFarmHouse and s.world.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue
       # (GameLocation.cs:3786); only Sleep_Yes reaches startSleep (:12380).
@@ -4041,6 +4261,12 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         tileX: machine.tileX, tileY: machine.tileY,
         spriteIndex: frame.spriteIndex, offset: frame.offset,
         flipX: machine.flipped)
+  var chestList: seq[ChestDrawInfo] = @[]
+  let currentLocation = locationName(gLocation)
+  for chest in s.world.state.chests:
+    if chest.location == currentLocation:
+      chestList.add ChestDrawInfo(tileX: chest.tileX, tileY: chest.tileY,
+                                  itemId: chest.itemId)
   if gMineFloorActive:
     # Generated mina floor: the mine map layers plus stones/ores/ladder and
     # real monster sprites. Slot 7 is re-bound to the packed monster atlas
@@ -4058,6 +4284,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          showBuildings = gLocation == locationFarm,
                          showFurniture = gLocation == locationFarmHouse,
                          npcs = npcList, machines = machineList,
+                         chests = chestList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = s.world.festival.phase == fpInactive)
   for quad in gView.quads:
@@ -4166,7 +4393,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       bar: s.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   s.syncMenuChrome(s.shop.open or s.gameMenu.open or s.carpentry.open or
-                   s.animalShop.open or s.animalQuery.open)
+                   s.animalShop.open or s.animalQuery.open or s.grab.open)
+  if s.grab.open:
+    count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
   if s.shop.open:
     count = int(s.drawShop(commands, cint(count), maxCommands))
   if s.craftOpen:
