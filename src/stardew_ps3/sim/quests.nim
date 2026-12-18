@@ -50,6 +50,7 @@ type
   QuestEventKind* = enum
     ## Gameplay signals a caller can feed into the engine.
     qeItemReceived     ## item added to the inventory (harvest, pick-up, fish)
+    qeItemShipped      ## item put in the shipping bin (no Data/Quests type)
     qeFishCaught       ## a fish was caught (FishingQuest.cs:5-45)
     qeItemDelivered    ## item handed to the target NPC (ItemDeliveryQuest)
     qeMonsterSlain     ## monster killed (SlayMonsterQuest.cs)
@@ -235,12 +236,27 @@ proc rewardFor*(definition: QuestDefinition): QuestReward =
   if reward.startsWith("(O)") or reward.startsWith("(BC)"):
     result.items.add reward
 
+proc questXsiType*(kind: QuestObjectiveKind): string =
+  ## The XmlSerializer xsi:type name of the concrete Quest subclass
+  ## (Quest.cs:23 and the subclasses in StardewValley.Quests).
+  case kind
+  of qoCrafting: "CraftingQuest"
+  of qoItemDelivery: "ItemDeliveryQuest"
+  of qoMonster: "SlayMonsterQuest"
+  of qoSocial: "SocializeQuest"
+  of qoLocation: "GoSomewhereQuest"
+  of qoBuilding: "HaveBuildingQuest"
+  of qoItemHarvest: "ItemHarvestQuest"
+  of qoFishing: "FishingQuest"
+  of qoLostItem: "LostItemQuest"
+  else: "Quest"
+
 proc accept*(engine: var QuestEngine, quests: var seq[QuestEntry],
              id: string): bool =
   ## Accepts a quest already present in the journal, or appends a runtime
   ## entry when the definition exists (Farmer.addQuest, Farmer.cs:7993-8014).
-  ## New entries are not yet serialized by the save layer; the caller keeps
-  ## them for the session.
+  ## A runtime entry carries enough typed fields for the save layer to
+  ## materialize its <Quest> node on the next write.
   if id.len == 0 or not engine.definitions.hasKey(id):
     return false
   let index = quests.findQuest(id)
@@ -250,15 +266,39 @@ proc accept*(engine: var QuestEngine, quests: var seq[QuestEntry],
     quests[index].accepted = true
     return true
   let definition = engine.definitions[id]
-  quests.add QuestEntry(
+  let objective = parseObjective(definition)
+  var entry = QuestEntry(
     id: id,
     accepted: true,
     completed: false,
     dailyQuest: false,
     daysLeft: 0,
     moneyReward: definition.moneyReward,
-    questType: questTypeId(objectiveKindForType(definition.questType)),
-    title: definition.title)
+    questType: questTypeId(objective.kind),
+    title: definition.title,
+    xsiType: questXsiType(objective.kind),
+    showNew: true,
+    canBeCancelled: definition.canBeCancelled,
+    rewardDescription: definition.rewardDescription,
+    objective: definition.objective,
+    description: definition.description,
+    itemId: objective.itemId,
+    monsterName: objective.monsterName,
+    targetNpc: objective.npcName,
+    numberToKill: max(1, objective.required),
+    whereToGo: objective.locationName,
+    buildingType: objective.buildingType,
+    tileX: objective.tileX,
+    tileY: objective.tileY)
+  for raw in definition.nextQuests.splitWhitespace():
+    if raw.len == 0:
+      continue
+    let next = if raw[0] == 'h': raw[1 .. ^1] else: raw
+    if next.len > 0:
+      entry.nextQuests.add next
+  if objective.kind in {qoItemHarvest, qoFishing, qoItemDelivery, qoLostItem}:
+    entry.number = max(1, objective.required)
+  quests.add entry
   true
 
 proc applyEvent*(engine: var QuestEngine, quests: var seq[QuestEntry],

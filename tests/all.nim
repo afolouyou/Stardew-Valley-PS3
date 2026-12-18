@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave4_eventos
 import ./wave4_memoria
 import ./wave4_quests
+import ./wave5_quests2
 import ./wave4_cooking
 import ./wave4_npc
 import ./wave4_menu

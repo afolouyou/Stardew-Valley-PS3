@@ -1639,14 +1639,31 @@ proc syncQuests(save: SaveDocument) =
   ## Writes back only the shared mutable quest fields on retained <Quest>
   ## nodes, and deletes a node only when the timed-quest pass removed it
   ## (Farmer.cs:3553-3560). Per-type and unknown fields are never touched.
-  if save.questLogNode.isNil:
-    return
+  ## An entry accepted at runtime has no retained node yet: it gets one
+  ## appended in the vanilla serializer shape (save_player.createQuestNode).
   for entry in save.state.farmer.questLog:
-    let node = save.questNodes.getOrDefault(entry.id)
+    var node = save.questNodes.getOrDefault(entry.id)
     if node.isNil:
+      if save.initialState.farmer.questLog.findQuest(entry.id) >= 0:
+        continue
+      if save.questLogNode.isNil:
+        save.questLogNode = newElement("questLog")
+        save.playerNode.add save.questLogNode
+      node = createQuestNode(entry)
+      save.questLogNode.add node
+      save.questNodes[entry.id] = node
       continue
     let index = save.initialState.farmer.questLog.findQuest(entry.id)
     if index < 0:
+      # Runtime-created entry: it has no baseline in initialState, so write
+      # every mutable field on each sync instead of diffing.
+      discard setChildText(node, "accepted", $entry.accepted)
+      discard setChildText(node, "completed", $entry.completed)
+      discard setChildText(node, "dailyQuest", $entry.dailyQuest)
+      discard setChildText(node, "daysLeft", $entry.daysLeft)
+      discard setChildText(node, "moneyReward", $entry.moneyReward)
+      discard setChildText(node, "number", $entry.number)
+      discard setChildText(node, "numberKilled", $entry.numberKilled)
       continue
     let before = save.initialState.farmer.questLog[index]
     if entry.accepted != before.accepted:

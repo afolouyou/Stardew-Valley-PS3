@@ -49,6 +49,24 @@ type
     ## FishingQuest.numberFished); the DOM still owns every other field.
     number*: int
     numberKilled*: int
+    ## Fields needed to materialize a <Quest> node when the quest was accepted
+    ## at runtime and has no retained DOM node yet. Loaded entries leave them
+    ## empty; the retained node stays authoritative for those.
+    xsiType*: string
+    showNew*: bool
+    canBeCancelled*: bool
+    rewardDescription*: string
+    nextQuests*: seq[string]
+    objective*: string
+    description*: string
+    itemId*: string
+    monsterName*: string
+    targetNpc*: string
+    numberToKill*: int
+    whereToGo*: string
+    buildingType*: string
+    tileX*: int
+    tileY*: int
 
   QuestDefinition* = object
     ## One Data/Quests row (DataLoader.cs:452-456), split by '/'
@@ -163,6 +181,11 @@ proc cloneQuests*(quests: seq[QuestEntry]): seq[QuestEntry] =
   result = newSeq[QuestEntry](quests.len)
   for index, quest in quests:
     result[index] = quest
+    # seq fields share their backing store after assignment; copy so a later
+    # in-place mutation cannot corrupt the round-trip baseline.
+    result[index].nextQuests = @[]
+    for next in quest.nextQuests:
+      result[index].nextQuests.add next
 
 proc field(raw: seq[string], index: int, default = ""): string =
   if index >= 0 and index < raw.len: raw[index] else: default
