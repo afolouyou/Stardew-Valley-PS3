@@ -22,6 +22,7 @@ import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
 import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, map, monster_data, quests_data, warps]
+import ../content/[achievements_data, special_orders_data, tv_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
@@ -34,6 +35,7 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                event_script, festival, food, items, mines, mine_loot, machines,
                model, movement, music_director, npc_facade, progression,
                quests, rng, shop, sound, weather, world]
+import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, letter_view as letter_ui,
               machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
@@ -139,6 +141,16 @@ type
     bundles*: Table[int, BundleDef]
     ## Pure quest engine fed by Data/Quests and the journal in the save.
     questEngine*: QuestEngine
+    ## Wave 6 progression: Data/SpecialOrders definitions and the board's
+    ## current offer (asset keys). Accepted orders live in the save state.
+    specialOrderDefs*: Table[string, SpecialOrderDef]
+    specialOrderBoard*: seq[string]
+    ## Data/TV programs for the current day and Data/Achievements rows.
+    tvData*: TvData
+    tvPrograms*: seq[TvProgram]
+    achievementDefs*: seq[AchievementDef]
+    ## Unlock notices waiting to be shown by the HUD.
+    pendingAchievementNotices*: seq[string]
     ## Cooking / fridge page (stove and fridge interaction).
     cooking*: CookingData
     cookPage*: CookingPageState
@@ -2158,11 +2170,105 @@ proc sortedBundleIndices(s: Session): seq[int] =
 proc jojaAreaLabels(): array[5, string] =
   ["Vault", "Boiler Room", "Crafts Room", "Pantry", "Fish Tank"]
 
+proc orderItemTags(item: ItemStack): seq[string] =
+  ## Context tags for a held item: the Data/Objects tags plus the derived
+  ## quality/id forms the special-order objectives use.
+  result = item.contextTags
+  case item.quality
+  of 1: result.add "quality_silver"
+  of 2: result.add "quality_gold"
+  of 4: result.add "quality_iridium"
+  else: discard
+  if item.itemId.len > 0:
+    result.add "id_o_" & item.itemId
+
+proc refreshSpecialOrderBoard(s: Session) =
+  ## Board rows: available Data/SpecialOrders entries, sorted by key so a
+  ## hash-table iteration order never changes the cursor target.
+  var defs: seq[SpecialOrderDef]
+  for def in s.specialOrderDefs.values:
+    defs.add def
+  defs.sort(proc(a, b: SpecialOrderDef): int = cmp(a.key, b.key))
+  s.specialOrderBoard = @[]
+  for def in availableOrders(defs, s.world.state.daysPlayed,
+                             s.world.state.specialOrders,
+                             s.world.state.date.season.seasonName):
+    s.specialOrderBoard.add def.key
+
+proc refreshTv(s: Session) =
+  ## TV.checkForAction's channel list for today, flattened into program rows.
+  s.tvPrograms = @[]
+  let days = s.world.state.daysPlayed
+  let dow = ((days mod 7) + 7) mod 7
+  let farmer = s.world.state.farmer
+  for channel in channelsFor(dow, days, farmer.mail.hasOrWillReceiveMail("pamNewChannel")):
+    case channel
+    of tvcWeather:
+      s.tvPrograms.add weatherProgram(
+        if s.world.state.isRaining: "rainy" else: "clear",
+        s.world.state.weatherForTomorrow,
+        s.world.state.date.season.seasonName, s.world.state.date.day)
+    of tvcFortune:
+      s.tvPrograms.add fortuneProgram(s.world.state.dailyLuck, not farmer.female)
+    of tvcCooking:
+      var known: seq[string]
+      for recipe in farmer.knownCookingRecipes:
+        known.add recipe
+      let program = cookingProgram(s.tvData, days, known)
+      if program.isSome:
+        s.tvPrograms.add program.get
+    of tvcTip:
+      let program = tipProgram(s.tvData, days)
+      if program.isSome:
+        s.tvPrograms.add program.get
+    of tvcFishing:
+      s.tvPrograms.add fishingProgram(farmer.lastSleepLocation)
+
+proc achievementStats(s: Session): AchievementStats =
+  ## Snapshot of the counters the achievement checks can read.
+  let farmer = s.world.state.farmer
+  result.totalMoneyEarned = max(farmer.money,
+    int64(farmer.playerStats.getOrDefault("totalMoneyEarned", 0)))
+  for friendship in s.world.state.friendships.values:
+    let hearts = friendship.points div 250
+    result.maxFriendshipHearts = max(result.maxFriendshipHearts, hearts)
+    if hearts >= 5: inc result.friendsAtFiveHearts
+    if hearts >= 10: inc result.friendsAtTenHearts
+  result.cookingRecipes = farmer.knownCookingRecipes.len
+  result.craftingRecipes = farmer.knownRecipes.len
+  result.distinctFishCaught = farmer.fishCaught.len
+  for fish in farmer.fishCaught:
+    result.totalFishCaught += fish.count
+  result.museumDonations =
+    farmer.playerStats.getOrDefault("museumDonations", 0)
+  result.helpWantedCompleted =
+    farmer.playerStats.getOrDefault("completedHelpWanted", 0)
+  result.houseUpgradeLevel = farmer.houseUpgradeLevel
+  result.deepestMineLevel = s.world.state.deepestMineLevel
+
+proc refreshAchievements(s: Session): seq[int] =
+  ## Unlocks every achievement whose condition and prerequisite are met.
+  ## Returns the new indices and queues their names for the HUD.
+  let stats = s.achievementStats()
+  result = evaluate(s.achievementDefs, s.world.state.farmer.achievements,
+                    stats)
+  for index in result:
+    s.world.state.farmer.achievements.incl index
+    var name = "Achievement " & $index
+    for def in s.achievementDefs:
+      if def.index == index:
+        name = def.name
+        break
+    s.pendingAchievementNotices.add name
+
 proc questLogRows(s: Session): int =
   case s.questLog.page
   of qlpQuests: s.world.state.farmer.questLog.len
   of qlpCommunity: s.bundles.len
   of qlpJoja: JojaCdPrices.len
+  of qlpSpecialOrders: s.specialOrderBoard.len + s.world.state.specialOrders.len
+  of qlpTv: s.tvPrograms.len
+  of qlpAchievements: s.achievementDefs.len
 
 proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
                   back: bool): bool =
@@ -2174,7 +2280,9 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
     QuestLogInput(up: up, down: down, left: left, right: right,
                   confirm: use, back: back,
                   prevPage: prevSlot, nextPage: nextSlot),
-    s.world.state.farmer.questLog.len, s.bundles.len, JojaCdPrices.len)
+    s.world.state.farmer.questLog.len, s.bundles.len, JojaCdPrices.len,
+    s.specialOrderBoard.len + s.world.state.specialOrders.len,
+    s.tvPrograms.len, s.achievementDefs.len)
   case action
   of qlaClose:
     s.playSfx(sfxCancel)
@@ -2240,6 +2348,79 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
         s.questLog.notice = "Not enough gold"
         s.questLog.noticeTicks = 120
         s.playSfx(sfxCancel)
+    of qlpSpecialOrders:
+      if s.questLog.cursor < s.specialOrderBoard.len:
+        let key = s.specialOrderBoard[s.questLog.cursor]
+        if s.specialOrderDefs.hasKey(key):
+          s.world.state.specialOrders.add initActiveOrder(
+            s.specialOrderDefs[key], s.world.state.daysPlayed)
+          s.refreshSpecialOrderBoard()
+          s.questLog.notice = "Accepted: " & s.specialOrderDefs[key].name
+          s.questLog.noticeTicks = 180
+          s.playSfx(sfxSelect)
+      else:
+        let index = s.questLog.cursor - s.specialOrderBoard.len
+        if index >= 0 and index < s.world.state.specialOrders.len:
+          let selected = s.world.selectedItem
+          if selected.isNone:
+            s.questLog.notice = "Hold an item to donate"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+          else:
+            let tags = orderItemTags(selected.get)
+            var order = s.world.state.specialOrders[index]
+            let outcome = order.donateHeld(tags, selected.get.stack)
+            s.world.state.specialOrders[index] = order
+            s.questLog.notice = outcome.message
+            s.questLog.noticeTicks = 180
+            s.playSfx(if outcome.accepted: sfxCoin else: sfxCancel)
+            if order.status == osComplete:
+              # Grant the typed rewards and retire the order, like
+              # SpecialOrder.MarkCompleted + the reward list.
+              if order.rewardMoney > 0:
+                s.world.state.farmer.money += order.rewardMoney
+              for mail in order.rewardMail:
+                discard s.world.state.farmer.mail.addMailForTomorrow(mail)
+              s.questLog.notice = "Order complete: " & order.name
+              s.questLog.noticeTicks = 240
+              s.world.state.specialOrders.delete(index)
+              s.refreshSpecialOrderBoard()
+    of qlpTv:
+      if s.questLog.cursor < s.tvPrograms.len:
+        let program = s.tvPrograms[s.questLog.cursor]
+        if program.channel == tvcCooking and program.recipeName.len > 0:
+          if s.world.state.farmer.knownCookingRecipes.contains(program.recipeName):
+            s.questLog.notice = "Recipe already known: " & program.recipeName
+            s.questLog.noticeTicks = 150
+            s.playSfx(sfxCancel)
+          else:
+            s.world.state.farmer.knownCookingRecipes.incl program.recipeName
+            s.questLog.notice = "Learned recipe: " & program.recipeName
+            s.questLog.noticeTicks = 180
+            s.playSfx(sfxCoin)
+        else:
+          s.questLog.notice = program.title & ": " &
+            (if programLines(program).len > 0: programLines(program)[0] else: "")
+          s.questLog.noticeTicks = 180
+          s.playSfx(sfxSelect)
+    of qlpAchievements:
+      let unlocked = s.refreshAchievements()
+      if unlocked.len > 0:
+        var name = $unlocked[0]
+        for def in s.achievementDefs:
+          if def.index == unlocked[0]:
+            name = def.name
+            break
+        s.questLog.notice = "Achievement unlocked: " & name
+        s.questLog.noticeTicks = 220
+        s.playSfx(sfxCoin)
+      elif s.questLog.cursor < s.achievementDefs.len:
+        let def = s.achievementDefs[s.questLog.cursor]
+        let earned = def.index in s.world.state.farmer.achievements
+        s.questLog.notice = def.name & ": " & def.description &
+          (if earned: " [unlocked]" else: " [locked]")
+        s.questLog.noticeTicks = 200
+        s.playSfx(sfxSelect)
   of qlaNone:
     discard
   true
@@ -2288,6 +2469,32 @@ proc questLogView(s: Session): quest_view.QuestLogView =
     result.subtitle = "Membership: " &
       (if jojaMember(s.world.state.farmer.mail): "active" else: "not joined") &
       "   Gold: " & $s.world.state.farmer.money & "g"
+  of qlpSpecialOrders:
+    result.title = "Special Orders"
+    result.subtitle = $s.specialOrderBoard.len & " on the board, " &
+      $s.world.state.specialOrders.len & " accepted"
+    for key in s.specialOrderBoard:
+      if s.specialOrderDefs.hasKey(key):
+        let def = s.specialOrderDefs[key]
+        result.rows.add "[board] " & def.name & " - " & def.requester
+    for order in s.world.state.specialOrders:
+      result.rows.add order.orderLine(s.world.state.daysPlayed)
+  of qlpTv:
+    result.title = "Television"
+    result.subtitle = "Programs for today"
+    for program in s.tvPrograms:
+      let lines = programLines(program)
+      result.rows.add program.title & ": " &
+        (if lines.len > 0: lines[0] else: "")
+  of qlpAchievements:
+    result.title = "Achievements"
+    result.subtitle = $countUnlocked(s.achievementDefs,
+      s.world.state.farmer.achievements) & "/" & $s.achievementDefs.len &
+      " unlocked"
+    for entry in progressList(s.achievementDefs,
+                              s.world.state.farmer.achievements):
+      result.rows.add (if entry.unlocked: "[x] " else: "[ ] ") &
+        entry.name & " - " & entry.description
   result.footer = "L1/R1 page   D-pad select   Cross confirm   Circle close"
 
 proc drawQuestLogPanel(s: Session, commands: ptr RhiCmd, count,
@@ -3064,6 +3271,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     return
   if secondary:
     s.questLog.openQuestLog()
+    s.refreshSpecialOrderBoard()
+    s.refreshTv()
+    discard s.refreshAchievements()
     s.playSfx(sfxSelect)
     return
 
@@ -3613,6 +3823,17 @@ proc initSession*(s: Session): bool =
     s.bundles = loadBundles(s.assetRoot & "/data/bundles.json")
     s.questEngine = initQuestEngine(
       loadQuestDefinitions(s.assetRoot & "/data/quests.json"))
+    # Wave 6 progression content: special orders, TV listings and the
+    # achievement definitions. All three are optional JSON dumps; a missing
+    # file simply leaves its panel page empty.
+    s.specialOrderDefs =
+      loadSpecialOrders(s.assetRoot & "/data/special_orders.json")
+    s.tvData = loadTvData(s.assetRoot & "/data/tv.json")
+    s.achievementDefs =
+      loadAchievementDefs(s.assetRoot & "/data/achievements.json")
+    platformLog(("special orders loaded: " & $s.specialOrderDefs.len &
+            ", tv channels: " & $(s.tvData.cooking.len + s.tvData.tips.len) &
+            ", achievements: " & $s.achievementDefs.len).cstring)
     platformLog(("bundles loaded: " & $s.bundles.len & ", quests loaded: " &
             $s.questEngine.definitions.len).cstring)
     s.machineRules = machine_content.loadMachineRuleSet(

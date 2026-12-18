@@ -14,6 +14,12 @@ type
     qlpQuests
     qlpCommunity
     qlpJoja
+    ## Wave 6 progression: the Special Orders board, the TV listings and the
+    ## Achievements list share the same panel so the console keeps one route
+    ## (Square) and one painter (render/quest_view).
+    qlpSpecialOrders
+    qlpTv
+    qlpAchievements
 
   QuestLogInput* = object
     up*, down*, left*, right*: bool
@@ -56,11 +62,15 @@ proc openQuestLog*(state: var QuestLogState, page = qlpQuests) =
 proc closeQuestLog*(state: var QuestLogState) =
   state.open = false
 
-proc rowCount*(state: QuestLogState, quests, bundles, joja: int): int =
+proc rowCount*(state: QuestLogState, quests, bundles, joja: int,
+               specialOrders = 0, tv = 0, achievements = 0): int =
   case state.page
   of qlpQuests: quests
   of qlpCommunity: bundles
   of qlpJoja: joja
+  of qlpSpecialOrders: specialOrders
+  of qlpTv: tv
+  of qlpAchievements: achievements
 
 proc clampCursor*(state: var QuestLogState, rows: int) =
   if rows <= 0:
@@ -74,7 +84,8 @@ proc clampCursor*(state: var QuestLogState, rows: int) =
     state.scroll = state.cursor - QuestLogVisibleRows + 1
 
 proc handle*(state: var QuestLogState, input: QuestLogInput,
-             quests, bundles, joja: int): QuestLogAction =
+             quests, bundles, joja: int,
+             specialOrders = 0, tv = 0, achievements = 0): QuestLogAction =
   ## One tick of panel input. Returns qlaConfirm on Cross so the host can act
   ## on the selected row without the UI knowing about money or bundles.
   if not state.open:
@@ -95,7 +106,8 @@ proc handle*(state: var QuestLogState, input: QuestLogInput,
       state.scroll = 0
       return qlaChanged
     return qlaNone
-  let rows = state.rowCount(quests, bundles, joja)
+  let rows = state.rowCount(quests, bundles, joja, specialOrders, tv,
+                            achievements)
   var moved = false
   if input.up:
     dec state.cursor

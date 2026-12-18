@@ -6,7 +6,8 @@
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
-                 items, mines, model, resources, terrain_features]
+                 items, mines, model, resources, special_orders,
+                 terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -83,6 +84,11 @@ type
     # only owned fields (and removes only entries the day pass expired).
     questLogNode: XmlNode
     questNodes: Table[string, XmlNode]
+    # FarmerTeam.specialOrders (FarmerTeam.cs:93) at the SaveGame root. One
+    # retained <SpecialOrder> node per accepted order key so sync edits only
+    # the objective counters/state the typed view owns.
+    specialOrdersNode: XmlNode
+    specialOrderNodes: Table[string, XmlNode]
     # CommunityCenter location net fields (CommunityCenter.cs:42-51,
     # :103-107). The node is optional: a fixture or save without the location
     # keeps the default state and sync does nothing.
@@ -851,6 +857,76 @@ proc loadStringList(node: XmlNode): seq[string] =
     if child.kind == xnElement and child.tag == "string":
       result.add nodeText(child)
 
+proc specialOrderStatus(text: string): OrderStatus =
+  case text.strip
+  of "Complete": osComplete
+  of "Failed": osFailed
+  else: osInProgress
+
+proc loadSpecialOrders(save: SaveDocument) =
+  ## Reads the SaveGame root's <specialOrders> list (FarmerTeam.cs:93,
+  ## serialized as <SpecialOrder> children). Only the fields the port models
+  ## are typed; the node is retained so every unknown field round-trips.
+  save.specialOrdersNode = childNamed(save.root, "specialOrders")
+  if save.specialOrdersNode.isNil:
+    return
+  for node in save.specialOrdersNode:
+    if node.kind != xnElement or node.tag != "SpecialOrder":
+      continue
+    var order = ActiveSpecialOrder()
+    order.key = nodeText(childNamed(node, "questKey")).strip
+    if order.key.len == 0:
+      continue
+    order.name = nodeText(childNamed(node, "questName"))
+    order.requester = nodeText(childNamed(node, "requester"))
+    order.text = nodeText(childNamed(node, "questDescription"))
+    order.dueDate = parseIntOr(childNamed(node, "dueDate"), 0)
+    let durationText = nodeText(childNamed(node, "duration")).strip
+    order.duration = case durationText
+      of "Week": 0
+      of "TwoWeeks": 1
+      of "Month": 2
+      of "TwoDays": 3
+      of "ThreeDays": 4
+      else: parseIntOr(childNamed(node, "duration"), 0)
+    order.status = specialOrderStatus(nodeText(childNamed(node, "questState")))
+    for child in node:
+      if child.kind != xnElement:
+        continue
+      case child.tag
+      of "objectives":
+        var objective = ActiveObjective()
+        objective.kind = parseObjectiveKind(child.xmlType)
+        objective.current = parseIntOr(childNamed(child, "currentCount"), 0)
+        objective.maxCount = max(1, parseIntOr(childNamed(child, "maxCount"), 1))
+        objective.text = nodeText(childNamed(child, "description"))
+        objective.acceptedContextTags =
+          nodeText(childNamed(child, "acceptableContextTagSets"))
+        objective.dropBox = nodeText(childNamed(child, "dropBox"))
+        objective.dropBoxLocation =
+          nodeText(childNamed(child, "dropBoxGameLocation"))
+        order.objectives.add objective
+      of "rewards":
+        case parseRewardKind(child.xmlType)
+        of orkMoney:
+          order.rewardMoney += parseIntOr(
+            childNamed(childNamed(child, "amount"), "int"),
+            parseIntOr(childNamed(child, "amount"), 0))
+        of orkMail:
+          let mails = childNamed(child, "grantedMails")
+          if not mails.isNil:
+            for mail in mails:
+              if mail.kind == xnElement and mail.tag == "string":
+                order.rewardMail.add nodeText(mail)
+        of orkFriendship:
+          order.rewardFriendship = true
+        else:
+          discard
+      else:
+        discard
+    save.state.specialOrders.add order
+    save.specialOrderNodes[order.key] = node
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -881,6 +957,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.craftingRecipesValues = initTable[string, int]()
   result.cookingRecipesValues = initTable[string, int]()
   result.questNodes = initTable[string, XmlNode]()
+  result.specialOrderNodes = initTable[string, XmlNode]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
   # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
@@ -1068,6 +1145,10 @@ proc loadSaveXml*(xml: string): SaveDocument =
       result.state.farmer.questLog.add entry
       result.questNodes[entry.id] = node
 
+  # <specialOrders> lives on the SaveGame root (FarmerTeam.cs:93). Empty in the
+  # seed save; loaded orders keep their original nodes for round-trip.
+  result.loadSpecialOrders()
+
   let shirtItem = childNamed(result.playerNode, "shirtItem")
   let pantsItem = childNamed(result.playerNode, "pantsItem")
   result.state.farmer.shirtIndex = parseIntOr(
@@ -1176,6 +1257,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
   result.initialState.farmer.questLog =
     cloneQuests(result.state.farmer.questLog)
+  result.initialState.specialOrders =
+    cloneOrders(result.state.specialOrders)
   result.initialState.communityCenter =
     cloneCommunityCenter(result.state.communityCenter)
 
@@ -1782,6 +1865,119 @@ proc syncQuests(save: SaveDocument) =
       if save.questLogNode[index] == node:
         save.questLogNode.delete(index)
         break
+
+proc specialOrderNodeType(kind: OrderObjectiveKind): string =
+  case kind
+  of ookCollect: "CollectObjective"
+  of ookDonate: "DonateObjective"
+  of ookDeliver: "DeliverObjective"
+  of ookFish: "FishObjective"
+  of ookShip: "ShipObjective"
+  of ookSlay: "SlayObjective"
+  of ookGift: "GiftObjective"
+  of ookReachMineFloor: "ReachMineFloorObjective"
+  of ookJKScore: "JKScoreObjective"
+  else: "OrderObjective"
+
+proc createSpecialOrderNode(order: ActiveSpecialOrder): XmlNode =
+  ## Minimal XmlSerializer-compatible <SpecialOrder> for an order accepted at
+  ## runtime. Field order follows a real 1.6.15 save; XmlSerializer fills the
+  ## rest with defaults, so a PC client can still read it.
+  var children: seq[XmlNode]
+  proc field(name, value: string) =
+    children.add newItemText(name, value)
+  for objective in order.objectives:
+    var objectiveChildren: seq[XmlNode]
+    objectiveChildren.add newItemText("currentCount", $objective.current)
+    objectiveChildren.add newItemText("maxCount", $objective.maxCount)
+    objectiveChildren.add newItemText("description", objective.text)
+    objectiveChildren.add newItemText("failOnCompletion", "false")
+    if objective.acceptedContextTags.len > 0:
+      objectiveChildren.add newItemText("acceptableContextTagSets",
+                                        objective.acceptedContextTags)
+    if objective.dropBox.len > 0:
+      objectiveChildren.add newItemText("dropBox", objective.dropBox)
+    if objective.dropBoxLocation.len > 0:
+      objectiveChildren.add newItemText("dropBoxGameLocation",
+                                        objective.dropBoxLocation)
+    children.add newXmlTree("objectives", objectiveChildren,
+      {XsiTypeAttr: specialOrderNodeType(objective.kind)}.toXmlAttributes)
+  if order.rewardMoney > 0:
+    var rewardChildren: seq[XmlNode]
+    rewardChildren.add newXmlTree("amount",
+      @[newItemText("int", $order.rewardMoney)])
+    rewardChildren.add newXmlTree("multiplier",
+      @[newItemText("float", "1")])
+    children.add newXmlTree("rewards", rewardChildren,
+      {XsiTypeAttr: "MoneyReward"}.toXmlAttributes)
+  if order.rewardMail.len > 0:
+    var rewardChildren: seq[XmlNode]
+    rewardChildren.add newItemText("noLetter", "false")
+    var mails = newElement("grantedMails")
+    for mail in order.rewardMail:
+      mails.add newItemText("string", mail)
+    rewardChildren.add mails
+    rewardChildren.add newItemText("host", "false")
+    children.add newXmlTree("rewards", rewardChildren,
+      {XsiTypeAttr: "MailReward"}.toXmlAttributes)
+  field "questKey", order.key
+  field "questName", order.name
+  field "questDescription", order.text
+  field "requester", order.requester
+  field "orderType", ""
+  field "specialRule", ""
+  field "readyForRemoval", "false"
+  field "dueDate", $order.dueDate
+  field "duration", (case order.duration
+                     of 1: "TwoWeeks"
+                     of 2: "Month"
+                     else: "Week")
+  field "questState", (case order.status
+                       of osComplete: "Complete"
+                       of osFailed: "Failed"
+                       else: "InProgress")
+  newXmlTree("SpecialOrder", children)
+
+proc syncSpecialOrders(save: SaveDocument) =
+  ## Writes only the typed fields on retained <SpecialOrder> nodes (objective
+  ## currentCount, questState), appends a node for an order accepted at
+  ## runtime, and deletes exactly the node of an order that was retired.
+  if save.state.specialOrders == save.initialState.specialOrders:
+    return
+  for order in save.state.specialOrders:
+    var node = save.specialOrderNodes.getOrDefault(order.key)
+    if node.isNil:
+      if save.specialOrdersNode.isNil:
+        save.specialOrdersNode = newElement("specialOrders")
+        save.root.add save.specialOrdersNode
+      node = createSpecialOrderNode(order)
+      save.specialOrdersNode.add node
+      save.specialOrderNodes[order.key] = node
+      continue
+    var index = 0
+    for child in node:
+      if child.kind == xnElement and child.tag == "objectives":
+        if index < order.objectives.len:
+          discard setChildText(child, "currentCount",
+                               $order.objectives[index].current)
+        inc index
+    let stateText = case order.status
+      of osComplete: "Complete"
+      of osFailed: "Failed"
+      else: "InProgress"
+    discard setChildText(node, "questState", stateText)
+  var removed: seq[string]
+  for key in save.specialOrderNodes.keys:
+    if findOrder(save.state.specialOrders, key) < 0:
+      removed.add key
+  for key in removed:
+    let node = save.specialOrderNodes[key]
+    if not save.specialOrdersNode.isNil:
+      for index in 0 ..< save.specialOrdersNode.len:
+        if save.specialOrdersNode[index] == node:
+          save.specialOrdersNode.delete(index)
+          break
+    save.specialOrderNodes.del(key)
 
 proc syncFishCaught(save: SaveDocument) =
   ## Updates only the typed entries: existing <item> nodes keep their position
@@ -2390,6 +2586,7 @@ proc syncState(save: SaveDocument) =
                       save.state.farmer.mail.mailbox)
   if save.state.farmer.questLog != save.initialState.farmer.questLog:
     save.syncQuests()
+  save.syncSpecialOrders()
   if save.state.communityCenter != save.initialState.communityCenter:
     save.syncCommunityCenter()
   if save.state.farmer.fishingExperience !=

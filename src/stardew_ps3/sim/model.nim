@@ -2,7 +2,7 @@
 
 import std/[options, sets, tables]
 import ./[animals, buffs, calendar, community_center, crops, equipment, items,
-          machines, mines, progression, rng, shipping]
+          machines, mines, progression, rng, shipping, special_orders]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -240,6 +240,10 @@ type
     ## Community Center / Joja progress, mapped to the CommunityCenter
     ## location's saved net fields (CommunityCenter.cs:42-51, :103-107).
     communityCenter*: CommunityCenterState
+    ## FarmerTeam.specialOrders (FarmerTeam.cs:93), the accepted special
+    ## orders. The save layer keeps each <SpecialOrder> node and syncs only
+    ## the fields this typed view owns; unknown fields stay verbatim.
+    specialOrders*: seq[ActiveSpecialOrder]
 
 proc hasProfession*(farmer: FarmerState, id: int): bool =
   ## Farmer.professions.Contains(id).
