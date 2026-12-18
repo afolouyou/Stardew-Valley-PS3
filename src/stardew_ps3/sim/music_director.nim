@@ -32,7 +32,10 @@ type
     ## The locations the port loads today (host/locations.nim), kept as a
     ## sim-local enum so the director never imports the host layer.
     placeFarm, placeFarmHouse, placeTown, placeBusStop, placeForest,
-    placeBackwoods, placeSeedShop, placeFarmCave, placeMine, placeMountain
+    placeBackwoods, placeSeedShop, placeFarmCave, placeMine, placeMountain,
+    ## Shared bucket for the Town interiors (Saloon, Blacksmith, ...). They are
+    ## all indoor and have no extracted track, so chooseTrack returns silence.
+    placeInterior
 
   MusicInput* = object
     ## One frame's worth of world state the director reacts to.

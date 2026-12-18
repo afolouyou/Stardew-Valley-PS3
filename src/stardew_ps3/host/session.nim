@@ -522,6 +522,9 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   # farm cave, until the mine music is extracted and mapped.
   of locationMine: placeMine
   of locationMountain: placeMountain
+  # Town interiors share one silent indoor bucket until their tracks are
+  # extracted and mapped (SeedShop and FarmCave are silent the same way).
+  else: placeInterior
 
 proc musicInput*(s: Session): MusicInput =
   MusicInput(place: s.musicPlace(gLocation), season: s.world.state.date.season,

@@ -34,6 +34,19 @@ type
     locationBackwoods
     locationMine
     locationMountain
+    # Town interiors (wave 2). Appended so the existing ordinals and the
+    # shop-helper `LocationKind ord()` checks stay stable.
+    locationSaloon
+    locationBlacksmith
+    locationArchaeologyHouse
+    locationJojaMart
+    locationHospital
+    locationHarveyRoom
+    locationManorHouse
+    locationHaleyHouse
+    locationJoshHouse
+    locationSamHouse
+    locationTrailer
 
   LocationDef* = object
     id*: LocationKind
@@ -97,7 +110,59 @@ const
     LocationDef(id: locationMountain, name: "Mountain",
                 mapFile: "Mountain.json", interior: false,
                 seasonalSheets: true, spawnX: 15 * 64, spawnY: 40 * 64,
-                debugStart: true)
+                debugStart: true),
+    # Town interiors (wave 2). All reuse the already-staged townInterior,
+    # townInterior_2 and paths sheets, so they add no texture slots. They are
+    # lazy (heap: Town is already near the PS3 boot limit) and every spawn is
+    # the tile Town's door action warps to. CommunityCenter is not listed yet:
+    # its door uses the special "WarpCommunityCenter" action, which needs the
+    # community-center completion state before it can pick a variant.
+    LocationDef(id: locationSaloon, name: "Saloon", mapFile: "Saloon.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 14 * 64, spawnY: 24 * 64, debugStart: true,
+                lazyLoad: true),
+    LocationDef(id: locationBlacksmith, name: "Blacksmith",
+                mapFile: "Blacksmith.json", interior: true,
+                seasonalSheets: false, spawnX: 5 * 64, spawnY: 19 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationArchaeologyHouse, name: "ArchaeologyHouse",
+                mapFile: "ArchaeologyHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 3 * 64, spawnY: 14 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationJojaMart, name: "JojaMart",
+                mapFile: "JojaMart.json", interior: true,
+                seasonalSheets: false, spawnX: 13 * 64, spawnY: 29 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationHospital, name: "Hospital",
+                mapFile: "Hospital.json", interior: true,
+                seasonalSheets: false, spawnX: 10 * 64, spawnY: 19 * 64,
+                debugStart: true, lazyLoad: true),
+    # HarveyRoom is only reachable from Hospital's internal Warp (10 1 and
+    # 9 1 -> HarveyRoom 6 12); its own warp is 6 13 -> Hospital 10 2.
+    LocationDef(id: locationHarveyRoom, name: "HarveyRoom",
+                mapFile: "HarveyRoom.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 12 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationManorHouse, name: "ManorHouse",
+                mapFile: "ManorHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 11 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationHaleyHouse, name: "HaleyHouse",
+                mapFile: "HaleyHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 2 * 64, spawnY: 24 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationJoshHouse, name: "JoshHouse",
+                mapFile: "JoshHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 9 * 64, spawnY: 24 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationSamHouse, name: "SamHouse",
+                mapFile: "SamHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 23 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationTrailer, name: "Trailer",
+                mapFile: "Trailer.json", interior: true,
+                seasonalSheets: false, spawnX: 12 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true)
   ]
 
 static:

@@ -592,7 +592,17 @@ internal static class Program
             Console.WriteLine($"machines: {machines.Count} -> data/machines.json");
         }
 
-        foreach (string name in new[] { "Farm", "FarmHouse", "BusStop", "Town", "SeedShop" })
+        // Keep this list in sync with content/locations_data.nim LocationDefs:
+        // every registered location needs its converted map here, and each
+        // map's sheets are added to the texture list below automatically.
+        foreach (string name in new[]
+                 {
+                     "Farm", "FarmHouse", "BusStop", "Town", "SeedShop",
+                     "FarmCave", "Forest", "Backwoods", "Mine", "Mountain",
+                     "Saloon", "Blacksmith", "ArchaeologyHouse", "JojaMart",
+                     "Hospital", "HarveyRoom", "ManorHouse", "HaleyHouse",
+                     "JoshHouse", "SamHouse", "Trailer"
+                 })
         {
             var map = content.Load<Map>("Maps/" + name);
             string path = Path.Combine(output, "maps", name + ".json");
