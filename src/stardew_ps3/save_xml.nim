@@ -3,9 +3,9 @@
 ## source XML; typed mutations edit only their own nodes, then serialize the
 ## retained tree so unknown elements and attributes survive.
 
-import std/[options, sets, strutils, strtabs, tables, xmlparser, xmltree]
+import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[animals, calendar, crops, items, model, resources]
+import ./sim/[animals, calendar, crops, items, mines, model, resources]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -593,6 +593,32 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.positionY = parseFloatOr(childNamed(position, "Y"), 0)
   result.state.farmer.speed = parseIntOr(childNamed(result.playerNode, "Speed"), 5)
   result.state.farmer.facing = parseIntOr(childNamed(result.playerNode, "FacingDirection"), 2)
+  # Mine progress: SaveGame root fields (SaveGame.cs:177-185) and Farmer
+  # fields (Farmer.cs:1230-1240, :1507-1512). Absent nodes keep the defaults;
+  # the permanent-change table is a SerializableDictionary<int, MineInfo>.
+  result.state.mineLowestLevelReached =
+    parseIntOr(childNamed(result.root, "mine_lowestLevelReached"), 0)
+  result.state.mineLowestLevelReachedForOrder =
+    parseIntOr(childNamed(result.root, "mine_lowestLevelReachedForOrder"), -1)
+  let permanentChanges = childNamed(result.root, "mine_permanentMineChanges")
+  if not permanentChanges.isNil:
+    for item in permanentChanges:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let level = parseIntOr(childNamed(childNamed(item, "key"), "int"), -1)
+      if level < 0:
+        continue
+      let infoNode = childNamed(childNamed(item, "value"), "MineInfo")
+      result.state.minePermanentChanges[level] = MineInfo(
+        platformContainersLeft:
+          parseIntOr(childNamed(infoNode, "platformContainersLeft"), 0),
+        chestsLeft: parseIntOr(childNamed(infoNode, "chestsLeft"), 1),
+        coalCartsLeft: parseIntOr(childNamed(infoNode, "coalCartsLeft"), 1),
+        elevator: parseIntOr(childNamed(infoNode, "elevator"), 0))
+  result.state.deepestMineLevel =
+    parseIntOr(childNamed(result.playerNode, "deepestMineLevel"), 0)
+  result.state.timesReachedMineBottom =
+    parseIntOr(childNamed(result.playerNode, "timesReachedMineBottom"), 0)
   result.state.farmer.farmingLevel = parseIntOr(childNamed(result.playerNode, "farmingLevel"), 0)
   # Fishing skill: <fishingLevel> is the saved NetInt and experiencePoints[1]
   # is the fishing XP (Farmer.cs:3048; index 0 is farming).
@@ -692,6 +718,11 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadFriendships()
   result.loadCraftingRecipes()
   result.initialState = result.state
+  # Table assignment shares the backing sequence. Deep-copy the mine table so
+  # an in-place mutation of state can never leak into the round-trip baseline.
+  result.initialState.minePermanentChanges = initTable[int, MineInfo]()
+  for level, info in result.state.minePermanentChanges:
+    result.initialState.minePermanentChanges[level] = info
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -1173,6 +1204,36 @@ proc syncAnimals(save: SaveDocument) =
       node.syncAnimalField("currentProduce", $animal.currentProduce)
       node.syncAnimalField("moodMessage", $animal.moodMessage)
 
+proc syncMineChanges(save: SaveDocument) =
+  ## Rebuilds <mine_permanentMineChanges> only when the typed table changed.
+  ## The element is a SerializableDictionary<int, MineInfo>; XmlSerializer
+  ## emits <item><key><int>level</int></key><value><MineInfo>... in field
+  ## declaration order (MineInfo.cs:3-12).
+  let node = childNamed(save.root, "mine_permanentMineChanges")
+  if node.isNil:
+    return
+  clearChildren(node)
+  var levels: seq[int]
+  for level in save.state.minePermanentChanges.keys:
+    levels.add level
+  levels.sort()
+  for level in levels:
+    let info = save.state.minePermanentChanges[level]
+    let item = newElement("item")
+    let key = newElement("key")
+    key.add newIntText("int", level)
+    item.add key
+    let value = newElement("value")
+    let mineInfo = newElement("MineInfo")
+    mineInfo.add newIntText("platformContainersLeft",
+                            info.platformContainersLeft)
+    mineInfo.add newIntText("chestsLeft", info.chestsLeft)
+    mineInfo.add newIntText("coalCartsLeft", info.coalCartsLeft)
+    mineInfo.add newIntText("elevator", info.elevator)
+    value.add mineInfo
+    item.add value
+    node.add item
+
 proc syncState(save: SaveDocument) =
   save.syncAnimals()
   save.ensureTerrainNodes()
@@ -1216,6 +1277,26 @@ proc syncState(save: SaveDocument) =
   if save.state.weatherForTomorrow != save.initialState.weatherForTomorrow:
     discard setChildText(save.root, "weatherForTomorrow",
                          save.state.weatherForTomorrow)
+  # Mine progress. setChildText never fabricates a missing node, preserving the
+  # project rule for vanilla saves that lack these fields.
+  if save.state.mineLowestLevelReached !=
+       save.initialState.mineLowestLevelReached:
+    discard setChildText(save.root, "mine_lowestLevelReached",
+                         $save.state.mineLowestLevelReached)
+  if save.state.mineLowestLevelReachedForOrder !=
+       save.initialState.mineLowestLevelReachedForOrder:
+    discard setChildText(save.root, "mine_lowestLevelReachedForOrder",
+                         $save.state.mineLowestLevelReachedForOrder)
+  if save.state.minePermanentChanges !=
+       save.initialState.minePermanentChanges:
+    save.syncMineChanges()
+  if save.state.deepestMineLevel != save.initialState.deepestMineLevel:
+    discard setChildText(save.playerNode, "deepestMineLevel",
+                         $save.state.deepestMineLevel)
+  if save.state.timesReachedMineBottom !=
+       save.initialState.timesReachedMineBottom:
+    discard setChildText(save.playerNode, "timesReachedMineBottom",
+                         $save.state.timesReachedMineBottom)
   # S2: ROOT-level ids. setChildText only updates an existing node and returns
   # false otherwise; we never fabricate <uniqueIDForThisGame>/<latestID> into a
   # vanilla save that lacks them (they are always present in real 1.6.15 files,

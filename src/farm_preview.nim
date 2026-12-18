@@ -6,8 +6,9 @@ import std/[options, os, strformat, strutils]
 import stardew_ps3/[save_xml]
 import stardew_ps3/content/data
 import stardew_ps3/content/map as sdvmap
-import stardew_ps3/render/[scene, texture]
-import stardew_ps3/sim/[calendar, world as sdvworld]
+import stardew_ps3/content/mine_data
+import stardew_ps3/render/[mine_view, scene, texture]
+import stardew_ps3/sim/[calendar, mines, world as sdvworld]
 
 type
   Image = object
@@ -96,19 +97,27 @@ when isMainModule:
   var house = false
   var town = false
   var busStop = false
+  var mine = false
+  var mineLevel = 5
   var coords: seq[string]
   for i in 4 .. paramCount():
     case paramStr(i)
     of "--house": house = true
     of "--town": town = true
     of "--busstop": busStop = true
-    else: coords.add paramStr(i)
+    of "--mine": mine = true
+    else:
+      if paramStr(i).startsWith("--mine-level="):
+        mineLevel = parseInt(paramStr(i).split('=')[1])
+      else:
+        coords.add paramStr(i)
   let mapName =
-    if house: "FarmHouse"
+    if mine: "Mine"
+    elif house: "FarmHouse"
     elif town: "Town"
     elif busStop: "BusStop"
     else: "Farm"
-  let outdoorFarm = not house and not town and not busStop
+  let outdoorFarm = not house and not town and not busStop and not mine
 
   var save = loadSaveXml(readFile(savePath))
   let map = loadMap(assetDirectory & "/maps/" & mapName & ".json")
@@ -128,22 +137,34 @@ when isMainModule:
   elif busStop:
     world.state.farmer.positionX = 11 * 64
     world.state.farmer.positionY = 23 * 64
+  elif mine:
+    world.state.farmer.positionX = 18 * 64
+    world.state.farmer.positionY = 13 * 64
   if world.state.farmer.positionX <= 0 or world.state.farmer.positionY <= 0:
     world.state.farmer.positionX = 576
     world.state.farmer.positionY = 608
 
-  var view = loadFarmView(assetDirectory, map, indoor = house,
+  var view = loadFarmView(assetDirectory, map, indoor = house or mine,
                           farmer = world.state.farmer,
                           mapSlotStart = (if outdoorFarm or house: 2 else: 1),
                           loadFarmTextures = outdoorFarm or house,
-                          season = (if house: ""
+                          season = (if house or mine: ""
                                     else: seasonName(save.state.date.season)))
   if view.error.len > 0:
     stderr.writeLine "asset error: ", view.error
 
-  view.buildFarmScene(world, showFarmFeatures = outdoorFarm,
-                      showBuildings = outdoorFarm,
-                      showFurniture = house)
+  if mine:
+    let floor = createMineFloorForMap(mineLevel, map, uint32(world.state.daysPlayed),
+                                      world.state.uniqueIdForThisGame,
+                                      0, world.state.dailyLuck)
+    view.buildMineScene(map, floor, world.state.farmer)
+    echo &"mine level {floor.level} area {floor.area} layout {floor.layout}: " &
+      &"{floor.objects.len} objects, {floor.stonesLeft} stones, " &
+      &"ladder {floor.ladder.isSome}"
+  else:
+    view.buildFarmScene(world, showFarmFeatures = outdoorFarm,
+                        showBuildings = outdoorFarm,
+                        showFurniture = house)
   let image = view.rasterize(1280, 720)
   image.writePpm(outputPath)
   var sprites = 0

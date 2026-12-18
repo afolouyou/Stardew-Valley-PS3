@@ -11,12 +11,12 @@
 ## log/pump callbacks come from host/services so this file never imports the
 ## PS3 ABI. Sim modules never import this file.
 
-import std/options
-import ../content/[locations_data, map, warps]
+import std/[options, tables]
+import ../content/[locations_data, map, mine_data, warps]
 # LocationKind and its table are part of this module's public surface.
 export locations_data
 import ../render/scene
-import ../sim/[calendar, collision, mines, resources, types, world]
+import ../sim/[calendar, collision, mines, model, resources, types, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -80,9 +80,11 @@ var
   gStepDistance* = 0.0'f32
   gLastTouchTileX* = -1
   gLastTouchTileY* = -1
-  ## Mine progress (lowestLevelReached/permanentMineChanges). Generated
-  ## UndergroundMine floors are not wired yet; the lobby actions update this.
+  ## Mine progress (lowestLevelReached/permanentMineChanges). The current
+  ## floor's generated state lives next to it; the lobby is level 0.
   gMineState* = initMineState()
+  gMineFloor*: MineFloor
+  gMineFloorActive* = false
   locationHooks*: LocationHooks
 
 proc locationName*(location: LocationKind): string =
@@ -139,6 +141,11 @@ proc refreshMusicHook() =
 proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                   initial = false) =
   ensureLocationMap(location)
+  # Any location transition leaves the generated shaft floor; the lobby (and
+  # every other location) is level 0. enterMineLevel sets the floor again
+  # without warping, so this only runs on real map switches.
+  gMineFloorActive = false
+  gMineState.mineLevel = 0
   gLocation = location
   hostPump()
   hostLog("location " & locationName(location))
@@ -309,45 +316,108 @@ proc mineActionAt*(x, y: int): MineAction =
   ## The pure switch is sim/mines.mineActionForTile (MineShaft.cs:3053-3123).
   mineActionForTile(buildingTileIndexAt(x, y), gMineState.mineLevel)
 
-proc enterMineLevel*(level: int) =
-  ## Game1.enterMine(level) equivalent (Game1.cs:10569-10571). Generated
-  ## UndergroundMine floors are not implemented in this round, so this records
-  ## the mine state and logs instead of warping to a new location.
-  gMineState.mineLevel = max(0, level)
-  if gMineState.mineLevel >= 1:
-    gMineState.reachMineLevel(gMineState.mineLevel)
-  hostLog("mine: enter level " & $gMineState.mineLevel &
-          " (generated floors not implemented)")
-  notifyStatus("Mine level " & $gMineState.mineLevel)
+proc enterMineLevel*(world: FarmWorld, level: int) =
+  ## Game1.enterMine(level) equivalent (Game1.cs:10569-10571): level 0 is the
+  ## Mine lobby, 1+ is a generated UndergroundMine floor. The floor state is
+  ## generated here and drawn by render/mine_view; the lobby map stands in for
+  ## the per-level layout until Maps/Mines/<n> are dumped.
+  let target = max(0, level)
+  gMineState.mineLevel = target
+  if target >= 1:
+    gMineState.reachMineLevel(target)
+    gMineFloor = createMineFloorForMap(target, gMaps[locationMine],
+                                      uint32(world.state.daysPlayed),
+                                      world.state.uniqueIdForThisGame,
+                                      0, world.state.dailyLuck)
+    gMineFloorActive = true
+    hostLog("mine: enter level " & $target & " (" & $gMineFloor.objects.len &
+            " objects, ladder " & $gMineFloor.ladder.isSome & ")")
+    notifyStatus("Mine level " & $target)
+  else:
+    gMineFloorActive = false
+    gMineFloor = default(MineFloor)
+    hostLog("mine: back to the lobby")
+    notifyStatus("Mine lobby")
+
+proc breakMineStoneAt*(world: FarmWorld, x, y: int): MineBreakResult =
+  ## Pickaxe hit on a generated stone. Presentation/state glue only: the rule
+  ## (counter, ladder roll) is sim/mines.breakStoneAt.
+  if not gMineFloorActive:
+    return
+  result = gMineFloor.breakStoneAt(x, y, uint32(world.state.daysPlayed),
+                                   world.state.uniqueIdForThisGame, 0,
+                                   world.state.dailyLuck, noMonsters = true)
+  if result.broke:
+    if result.ladderSpawned:
+      notifyStatus("The stone cracked - a ladder appeared")
+    else:
+      notifyStatus("Broke a stone (" & $gMineFloor.stonesLeft & " left)")
 
 proc handleMineAction*(world: FarmWorld, x, y: int): bool =
   ## Resolves the Buildings tile in front of the farmer through the pure mine
-  ## switch and applies the MVP state effects (no generated floor, no monsters).
+  ## switch and applies the MVP state effects (no monsters, no chests).
   ## Returns true when the tile was a mine tile.
   let action = mineActionAt(x, y)
   case action
   of maNone:
     return false
   of maElevator:
-    let floors = elevatorFloors(gMineState.lowestLevelReached)
-    hostLog("mine: elevator " & $floors.len & " floors, top " & $floors[^1])
-    notifyStatus("Elevator: floor " & $floors[^1] & " unlocked")
+    if gMineFloorActive:
+      # Elevator from a shaft floor: MVP goes back to the lobby (the elevator
+      # menu itself is not drawn yet).
+      enterMineLevel(world, 0)
+    else:
+      # Lobby elevator: ride to the deepest unlocked floor, if any
+      # (MineElevatorMenu.cs:80-96). With no progress only floor 0 is listed,
+      # and selecting it keeps the player in the lobby (Mine 17,4).
+      let floors = elevatorFloors(gMineState.lowestLevelReached)
+      let deepest = floors[^1]
+      if deepest >= 1:
+        enterMineLevel(world, deepest)
+      else:
+        notifyStatus("Elevator: no floors unlocked yet")
   of maExit:
-    # The lobby exits are Warp tiles to Mountain (Maps/Mine Warp property);
-    # Mountain is not a ported location, so log instead of warping.
-    hostLog("mine: exit requested; Mountain is not a ported location")
-    notifyStatus("Leave mine (Mountain not available)")
+    if gMineFloorActive:
+      enterMineLevel(world, 0)
+    else:
+      # The lobby exits are Warp tiles to Mountain (Maps/Mine Warp property);
+      # Mountain is not a ported location, so log instead of warping.
+      hostLog("mine: exit requested; Mountain is not a ported location")
+      notifyStatus("Leave mine (Mountain not available)")
   of maLadderDown:
-    enterMineLevel(gMineState.mineLevel + 1)
+    enterMineLevel(world, gMineState.mineLevel + 1)
   of maShaftPrompt:
     let fall = rollShaftFall(gMineState.mineLevel,
                              world.state.uniqueIdForThisGame,
                              world.state.daysPlayed)
     hostLog("mine: shaft fall " & $fall.levelsDown & " levels, health cost " &
             $fall.healthCost)
-    enterMineLevel(gMineState.mineLevel + fall.levelsDown)
+    enterMineLevel(world, gMineState.mineLevel + fall.levelsDown)
   of maCoalCart:
     hostLog("mine: coal cart (containers not implemented)")
   of maChallengeStatue:
     hostLog("mine: challenge statue (Skull Cavern only)")
   true
+
+proc loadMineProgress*(save: GameSave) =
+  ## Seeds the host mine state from the typed save fields (SaveGame.cs:177-185,
+  ## Farmer.cs:1230-1240, :1507-1512) at boot.
+  gMineState.lowestLevelReached = save.mineLowestLevelReached
+  gMineState.deepestMineLevel = save.deepestMineLevel
+  gMineState.timesReachedMineBottom = save.timesReachedMineBottom
+  gMineState.permanentMineChanges = initTable[int, MineInfo]()
+  for level, info in save.minePermanentChanges:
+    gMineState.permanentMineChanges[level] = info
+  gMineState.mineLevel = 0
+  gMineFloorActive = false
+
+proc storeMineProgress*(save: var GameSave) =
+  ## Writes the host mine state back into the typed save fields before
+  ## serialization. Deep-copies the table so the save never shares its backing
+  ## sequence with the runtime state.
+  save.mineLowestLevelReached = gMineState.lowestLevelReached
+  save.deepestMineLevel = gMineState.deepestMineLevel
+  save.timesReachedMineBottom = gMineState.timesReachedMineBottom
+  save.minePermanentChanges = initTable[int, MineInfo]()
+  for level, info in gMineState.permanentMineChanges:
+    save.minePermanentChanges[level] = info

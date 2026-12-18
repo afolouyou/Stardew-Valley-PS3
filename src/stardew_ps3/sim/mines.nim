@@ -444,3 +444,97 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
                                         kind: moOre)
         tile = randomTile()                                  # :1836
         inc i
+
+# ---------------------------------------------------------------------------
+# Floor state (one generated level over a mine map)
+# ---------------------------------------------------------------------------
+
+type
+  MineFloor* = object
+    ## Runtime state of one `UndergroundMine<level>` floor. `width`/`height`
+    ## and the object list come from the mine map plus generateMineLevel.
+    level*: int
+    area*: int
+    layout*: int
+    width*, height*: int
+    objects*: seq[MineObject]
+    stonesLeft*: int
+    ladder*: Option[MineTile]
+    ladderKind*: LadderKind
+
+  MineBreakResult* = object
+    ## Outcome of breaking one breakable stone with a pickaxe.
+    broke*: bool
+    itemId*: string
+    ladderSpawned*: bool
+
+proc createMineFloor*(level, width, height: int, clear: openArray[bool],
+                      daysPlayed: uint32, uniqueIdForThisGame: uint64,
+                      luckLevel = 0, dailyLuck = 0.0): MineFloor =
+  ## Builds the runtime state for one generated floor. The caller supplies the
+  ## map-derived clear mask (content/mine_data does that for a GameMap), so
+  ## this module stays free of content/ imports like the rest of sim/.
+  doAssert width > 0 and height > 0
+  doAssert clear.len >= width * height
+  result.level = level
+  result.area = mineAreaForLevel(level)
+  result.layout = mineLayoutForLevel(level)
+  result.width = width
+  result.height = height
+  let generated = generateMineLevel(level, width, height, clear,
+                                    daysPlayed, uniqueIdForThisGame,
+                                    luckLevel, dailyLuck)
+  result.objects = generated.objects
+  result.stonesLeft = generated.stonesLeft
+  result.ladder = generated.ladder
+  result.ladderKind = generated.ladderKind
+
+proc breakStoneAt*(floor: var MineFloor, x, y: int, daysPlayed: uint32,
+                   uniqueIdForThisGame: uint64, luckLevel = 0,
+                   dailyLuck = 0.0, noMonsters = true,
+                   dwarfStatueBuff = false): MineBreakResult =
+  ## Pickaxe hits one breakable stone. Mirrors checkStoneForItems
+  ## (MineShaft.cs:3614-3637): the counter is decremented first, then the
+  ## ladder roll uses the remaining count.
+  var index = -1
+  for i, obj in floor.objects:
+    if obj.x == x and obj.y == y and obj.kind == moStone:
+      index = i
+      break
+  if index < 0:
+    return
+  result.broke = true
+  result.itemId = floor.objects[index].itemId
+  floor.objects.delete(index)
+  dec floor.stonesLeft
+  if floor.ladder.isNone and
+     rollLadderFromStone(daysPlayed, uniqueIdForThisGame, x, y, floor.level,
+                         floor.stonesLeft, luckLevel, dailyLuck, noMonsters,
+                         dwarfStatueBuff):
+    floor.ladder = some((x: x, y: y))
+    var kindRng = createDaySaveRandom(daysPlayed, uniqueIdForThisGame,
+                                     float64(x * 1000), float64(y),
+                                     float64(floor.level))
+    floor.ladderKind = rollLadderKind(kindRng, floor.area)
+    result.ladderSpawned = true
+
+proc descendMine*(state: var MineState): int =
+  ## Ladder (173): Game1.enterMine(mineLevel + 1) (MineShaft.cs:3083-3086).
+  inc state.mineLevel
+  state.reachMineLevel(state.mineLevel)
+  state.mineLevel
+
+proc exitMine*(state: var MineState) =
+  ## Exit (115) / return to the lobby. The current shaft level is runtime
+  ## state; vanilla stores it as the player's location name, not a save field
+  ## (SaveGame.cs:177-185).
+  state.mineLevel = 0
+
+proc useElevator*(state: var MineState, target: int): bool =
+  ## MineElevatorMenu click (:80-96): only floors in the unlocked list.
+  if not elevatorUnlocked(state, target):
+    return false
+  state.mineLevel = target
+  if target >= 1:
+    state.reachMineLevel(target)
+  true

@@ -25,7 +25,7 @@ import ../content/[actions, data, map, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
-                  intro_view,
+                  intro_view, mine_view,
                   menu_draw, menu_view, scene, shipping_view, shop_view,
                   slots, texture, title_view, uv]
 import ../sim/[calendar, collision, crafting, festival, items, machines,
@@ -914,6 +914,7 @@ proc installHostCallbacks*(s: Session, ) =
 proc saveNow*(s: Session, ) =
   if s.saveDocument.isNil or s.world.isNil:
     return
+  storeMineProgress(s.world.state)
   s.saveDocument.setGameState(s.world.state)
   # Hardware freeze probe: stamp the write so a suspend that invalidates the
   # app_home mount shows up as "saveNow start" with no matching end.
@@ -1242,7 +1243,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # Nobody in front: clear the seam so a stale index from an earlier frame
     # cannot leak into the next tick's routing once DialogueBox lands.
     gDialogueNpcIndex = -1
-    if s.tryMapAction():
+    if gLocation == locationMine and
+       handleMineAction(s.world, dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif gLocation == locationMine and
+         breakMineStoneAt(s.world, dialogueTarget.x, dialogueTarget.y).broke:
+      s.playSfx(sfxStoneStep)
+    elif s.tryMapAction():
       discard
     elif doorAhead(s.world):
       beginDoorWarp()
@@ -1427,12 +1434,18 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         tileX: machine.tileX, tileY: machine.tileY,
         spriteIndex: frame.spriteIndex, offset: frame.offset,
         flipX: machine.flipped)
-  gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
-                       showFarmFeatures = gLocation == locationFarm,
-                       showBuildings = gLocation == locationFarm,
-                       showFurniture = gLocation == locationFarmHouse,
-                       npcs = npcList, machines = machineList,
-                       farmerWalkFrame = WalkPhaseFrames[s.walkPhase])
+  if gMineFloorActive:
+    # Generated mina floor: the mine map layers plus stones/ores/ladder. The
+    # mine sheet rides the existing map slots, so no new atlas is bound.
+    gView.buildMineScene(gMaps[gLocation], gMineFloor, s.world.state.farmer,
+                         s.screenWidth, s.screenHeight)
+  else:
+    gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
+                         showFarmFeatures = gLocation == locationFarm,
+                         showBuildings = gLocation == locationFarm,
+                         showFurniture = gLocation == locationFarmHouse,
+                         npcs = npcList, machines = machineList,
+                         farmerWalkFrame = WalkPhaseFrames[s.walkPhase])
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -1721,6 +1734,9 @@ proc initSession*(s: Session): bool =
         int32(h) * 11'i32 + int32(s.saveDocument.state.date.day) *
             int32(s.saveDocument.state.date.year + 1)
     s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
+    # Mine progress lives in the save (lowest level, per-level MineInfo); the
+    # host floor state is seeded from it here and written back in saveNow.
+    loadMineProgress(s.world.state)
     # Day updates always run against the Farm location, even when the player
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
     s.world.farmMap = locations.mapFor(locationFarm)

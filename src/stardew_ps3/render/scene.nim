@@ -229,7 +229,7 @@ proc cameraTarget(map: GameMap, world: FarmWorld,
   else:
     result.y = clamp(centreY - viewportHeight div 2, 0, mapHeight - viewportHeight)
 
-proc drawTileLayer(view: var FarmView, map: GameMap, layerId: string) =
+proc drawTileLayer*(view: var FarmView, map: GameMap, layerId: string) =
   let index = map.findLayer(layerId)
   if index < 0:
     return

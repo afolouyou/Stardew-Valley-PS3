@@ -1,7 +1,7 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[animals, calendar, crops, items, machines, rng, shipping]
+import ./[animals, calendar, crops, items, machines, mines, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -139,6 +139,16 @@ type
     ## Game1.uniqueIDForThisGame, the fourth seed component of every
     ## Utility.CreateRandom call. Preserved from the save root.
     uniqueIdForThisGame*: uint64
+    ## Mine progress. SaveGame carries the lowest level and the per-level
+    ## MineInfo counters (SaveGame.cs:177-185); the Farmer carries the deepest
+    ## level and the times the bottom was reached (Farmer.cs:1230-1240,
+    ## :1507-1512). The current shaft level is the player's location name, not
+    ## a save field (MineShaft.cs:364).
+    mineLowestLevelReached*: int
+    mineLowestLevelReachedForOrder*: int
+    minePermanentChanges*: Table[int, MineInfo]
+    deepestMineLevel*: int
+    timesReachedMineBottom*: int
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
@@ -159,6 +169,9 @@ proc initGameSave*(): GameSave =
   result.farmer.inventory = initInventory(36)
   result.farmer.knownRecipes = initHashSet[string]()
   result.friendships = initTable[string, FriendshipState]()
+  result.minePermanentChanges = initTable[int, MineInfo]()
+  # SaveGame.mine_lowestLevelReachedForOrder defaults to -1 (SaveGame.cs:185).
+  result.mineLowestLevelReachedForOrder = -1
   # Fresh saves always wake up under clear skies: Game1.newGame seeds
   # weatherForTomorrow = "Sun" (Game1.cs:3171) and the day-1 guard in
   # getWeatherModificationsForDate keeps it that way through day 4.
