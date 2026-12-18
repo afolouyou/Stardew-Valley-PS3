@@ -1,6 +1,7 @@
 import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
+import stardew_ps3/content/locations_data
 from stardew_ps3/sim/interaction import giftToNpc
 import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
@@ -2298,6 +2299,67 @@ suite "map actions":
     # Vanilla also uses bare Buy on some counters (Casino, QiGemShop).
     check parseMapAction("Buy").kind == mapActionOpenShop
     check parseMapAction("Buy Bookseller").targetName == "Bookseller"
+
+  test "OpenShop carries its id, direction and time window":
+    let open = parseMapAction("OpenShop IceCreamStand down 900 1800 10 20 1 3")
+    check open.kind == mapActionOpenShop
+    check open.shopId == "IceCreamStand"
+    check open.direction == "down"
+    check open.openTime == 900 and open.closeTime == 1800
+    check open.shopAreaX == 10 and open.shopAreaY == 20
+    check open.shopAreaW == 1 and open.shopAreaH == 3
+    check open.isOpen(900)
+    check open.isOpen(1799)
+    check not open.isOpen(899)
+    check not open.isOpen(1800)
+    # A malformed area is rejected instead of half-applied.
+    check parseMapAction("OpenShop Shop down 900 1800 10 20 1").kind ==
+      mapActionUnsupported
+
+  test "location actions and hints map to their Data/Shops id":
+    check parseMapAction("Bookseller").kind == mapActionOpenShop
+    check parseMapAction("IceCreamStand").kind == mapActionOpenShop
+    check shopIdForAction(locationTown,
+                          parseMapAction("Bookseller")) == "Bookseller"
+    check shopIdForAction(locationTown,
+                          parseMapAction("IceCreamStand")) == "IceCreamStand"
+    check shopIdForAction(locationTown,
+                          parseMapAction("OpenShop Traveler")) == "Traveler"
+    # HandleBuyAction: SeedShop always opens its own shop regardless of hint.
+    check shopIdForAction(locationSeedShop,
+                          parseMapAction("Buy General")) == "SeedShop"
+    # No other port location has a Buy counter yet.
+    check shopIdForAction(locationForest,
+                          parseMapAction("Buy General")) == ""
+
+  test "shop direction and customer-side gates":
+    check shopActionAllowed(19, 18)
+    check not shopActionAllowed(17, 18)
+    # OpenShop direction is the player's side of the counter.
+    check shopDirectionAllowed(5, 11, 5, 10, "down")
+    check not shopDirectionAllowed(5, 9, 5, 10, "down")
+    check shopDirectionAllowed(5, 9, 5, 10, "up")
+    check shopDirectionAllowed(5, 5, 5, 5, "right")
+    check not shopDirectionAllowed(4, 5, 5, 5, "right")
+    check shopAreaContains(10, 20, 10, 20, 1, 3)
+    check not shopAreaContains(11, 20, 10, 20, 1, 3)
+    check shopAreaContains(99, 99, -1, -1, -1, -1)
+
+  test "traveling merchant day and bookseller days follow vanilla":
+    # Forest.cs:625-628: dayOfMonth % 7 % 5 == 0.
+    check not travelingMerchantDay(1)
+    check travelingMerchantDay(5)
+    check travelingMerchantDay(7)
+    check not travelingMerchantDay(10)
+    check travelingMerchantDay(14)
+    # Utility.cs:4893-4918: two days from the season table, stable per seed.
+    let date = GameDate(day: 1, season: Summer, year: 1)
+    let days = booksellerDaysThisSeason(date, 12345)
+    check days.len == 2
+    check days[0] != days[1]
+    for day in days:
+      check day in [9, 12, 18, 25, 27]
+    check booksellerDaysThisSeason(date, 12345) == days
 
 suite "farm actions":
   test "hoe, water, plant, grow and harvest":
@@ -7829,6 +7891,87 @@ suite "shop session":
     # Three-letter names parse too (WorldDate.TryGetDayOfWeekFor).
     env.date.day = 2
     check checkConditions(env, "DAY_OF_WEEK Tue")
+
+  test "the owner is chosen after conditions, by ShopOwnerType":
+    # IceCreamStand shape: OutOfSeason (AnyOrNone) outside summer, then a
+    # None placeholder, then the staffed Default (Any). Utility.cs:4234-4318.
+    let shop = ShopDef(currency: 0, applyProfitMargins: none(bool),
+      priceModifiers: @[], items: @[],
+      owners: @[
+        ShopOwnerDef(id: "OutOfSeason", name: "AnyOrNone", ownerType: 2,
+          condition: "!SEASON Summer", closedMessage: "not summer"),
+        ShopOwnerDef(id: "NobodyHere", name: "None", ownerType: 3,
+          closedMessage: "come back later"),
+        ShopOwnerDef(id: "Default", name: "Any", ownerType: 1)])
+    let spring = defaultConditionEnv(initGameDate(1, Spring, 1))
+    let summer = defaultConditionEnv(initGameDate(1, Summer, 1))
+    check selectShopOwner(shop, spring).get.id == "OutOfSeason"
+    # In summer the None placeholder is skipped in favour of the Any owner,
+    # standing in for the staffed stand (the port has no NPC presence test).
+    check selectShopOwner(shop, summer).get.id == "Default"
+
+  test "conditions the owner table uses today":
+    var env = defaultConditionEnv(initGameDate(1, Summer, 1))
+    env.achievements.incl 3
+    env.playerStats["Book_Roe"] = 1
+    check checkConditions(env, "PLAYER_HAS_ACHIEVEMENT Current 3")
+    check not checkConditions(env, "PLAYER_HAS_ACHIEVEMENT Current 4")
+    check not checkConditions(env, "PLAYER_HAS_ALL_ACHIEVEMENTS Current")
+    env.hasAllAchievements = true
+    check checkConditions(env, "PLAYER_HAS_ALL_ACHIEVEMENTS Current")
+    check checkConditions(env, "PLAYER_STAT Current Book_Roe 1")
+    check not checkConditions(env, "PLAYER_STAT Current Book_Roe 2")
+
+  assetTest "phase A shops open from the staged catalogue",
+            "build/ps3/run/assets/data/shops.json",
+            "build/ps3/run/assets/data/objects.json",
+            "build/ps3/run/assets/data/strings.json":
+    var content = ContentData()
+    content.shops = loadShops("build/ps3/run/assets/data/shops.json")
+    content.objects = loadObjects("build/ps3/run/assets/data/objects.json")
+    content.strings = loadStrings("build/ps3/run/assets/data/strings.json")
+    var state = initGameSave()
+    state.farmer.money = 100000
+    state.farmer.inventory = initInventory(12)
+    state.farmer.achievements.incl 0
+    state.date = initGameDate(1, Summer, 1)
+    var world = newFarmWorld(loadMapFromString(testMapJson), state, content, 1)
+    var session: ShopSession
+    # Town: the bookseller counter and the ice-cream stand.
+    check openShopSession(session, "Bookseller", world, content)
+    check session.entries.len > 0
+    check openShopSession(session, "IceCreamStand", world, content)
+    check session.entries.len > 0
+    check session.ownerName == "Any"
+    # Outside summer the stand is closed by its owner's ClosedMessage.
+    world.state.date = initGameDate(1, Spring, 1)
+    check not openShopSession(session, "IceCreamStand", world, content)
+    check session.closedMessage.len > 0
+    world.state.date = initGameDate(1, Summer, 1)
+    # Forest: the hat mouse (one achievement) and the traveling cart.
+    check openShopSession(session, "HatMouse", world, content)
+    check session.entries.len > 0
+    check openShopSession(session, "Traveler", world, content)
+    check session.entries.len > 0
+    # Seasonal rows vary with the real Data/Shops catalogue (SeedShop has rows
+    # for every season; Traveler's cart only stocks in spring/summer here).
+    var springIds: seq[string]
+    world.state.date = initGameDate(1, Spring, 1)
+    check openShopSession(session, "Traveler", world, content)
+    for entry in session.entries: springIds.add entry.item.itemId
+    var summerIds: seq[string]
+    world.state.date = initGameDate(1, Summer, 1)
+    check openShopSession(session, "SeedShop", world, content)
+    for entry in session.entries: summerIds.add entry.item.itemId
+    world.state.date = initGameDate(1, Spring, 1)
+    check openShopSession(session, "SeedShop", world, content)
+    var seedSpringIds: seq[string]
+    for entry in session.entries: seedSpringIds.add entry.item.itemId
+    check springIds.len > 0
+    check summerIds != seedSpringIds
+    # BooksellerTrade rows are trade-only; the unconditional ones resolve.
+    check openShopSession(session, "BooksellerTrade", world, content)
+    check session.entries.len > 0
 
 suite "localized string tokens":
   test "known keys resolve and unknown keys keep the token":

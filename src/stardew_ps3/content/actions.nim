@@ -20,6 +20,11 @@ type
     openTime*, closeTime*: int
     npcName*: string
     minFriendship*: int
+    ## OpenShop carries an explicit Data/Shops id plus an optional owner-facing
+    ## direction and counter area (GameLocation.cs:9086-9134).
+    shopId*: string
+    direction*: string
+    shopAreaX*, shopAreaY*, shopAreaW*, shopAreaH*: int
 
 proc parseIntAt(parts: seq[string], index: int, value: var int): bool =
   if index >= parts.len:
@@ -36,6 +41,10 @@ proc parseMapAction*(value: string): MapAction =
     return MapAction(kind: mapActionNone)
 
   result.name = parts[0]
+  # Optional time windows default to "no gate"; LockedDoorWarp and OpenShop
+  # overwrite them when the action carries times.
+  result.openTime = -1
+  result.closeTime = -1
   case result.name
   of "Warp":
     if parts.len < 4 or
@@ -64,6 +73,38 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionOpenShop
     if parts.len > 1:
       result.targetName = parts[1]
+  of "OpenShop":
+    # OpenShop <shopId> [direction] [openTime] [closeTime] [x y w h]
+    # (GameLocation.cs:9086-9134). Missing optional args keep their sentinel.
+    result.kind = mapActionOpenShop
+    result.openTime = -1
+    result.closeTime = -1
+    result.shopAreaX = -1
+    result.shopAreaY = -1
+    result.shopAreaW = -1
+    result.shopAreaH = -1
+    if parts.len < 2:
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    result.shopId = parts[1]
+    result.targetName = parts[1]
+    if parts.len > 2:
+      result.direction = parts[2]
+    if parts.len > 3 and not parseIntAt(parts, 3, result.openTime):
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    if parts.len > 4 and not parseIntAt(parts, 4, result.closeTime):
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    if parts.len > 5:
+      if parts.len < 9 or
+         not parseIntAt(parts, 5, result.shopAreaX) or
+         not parseIntAt(parts, 6, result.shopAreaY) or
+         not parseIntAt(parts, 7, result.shopAreaW) or
+         not parseIntAt(parts, 8, result.shopAreaH):
+        return MapAction(kind: mapActionUnsupported, name: result.name)
+  of "Bookseller", "IceCreamStand":
+    # Location-owned shop actions: the id is implied by the action name
+    # (GameLocation.cs:8751-8768, :9257-9262).
+    result.kind = mapActionOpenShop
+    result.targetName = result.name
   else:
     result.kind = mapActionUnsupported
 
@@ -84,11 +125,17 @@ proc parseTouchAction*(value: string): MapAction =
   result.targetName = parts[1]
 
 proc isOpen*(action: MapAction, timeOfDay: int): bool =
-  ## GameLocation.lockedDoorWarp uses open <= time < close (unless other
-  ## systems such as the Town Key, festivals, weather or friendship override
-  ## it; those systems are outside this MVP action layer).
-  action.kind != mapActionLockedDoorWarp or
-    (timeOfDay >= action.openTime and timeOfDay < action.closeTime)
+  ## LockedDoorWarp uses open <= time < close (GameLocation.lockedDoorWarp).
+  ## OpenShop applies the same half-open window only when a time was given
+  ## (GameLocation.cs:9105-9109); other action kinds are always open here.
+  case action.kind
+  of mapActionLockedDoorWarp:
+    timeOfDay >= action.openTime and timeOfDay < action.closeTime
+  of mapActionOpenShop:
+    (action.openTime < 0 or timeOfDay >= action.openTime) and
+      (action.closeTime < 0 or timeOfDay < action.closeTime)
+  else:
+    true
 
 proc clockLabel*(timeOfDay: int): string =
   let hour24 = timeOfDay div 100

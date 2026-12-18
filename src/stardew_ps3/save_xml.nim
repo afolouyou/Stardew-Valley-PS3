@@ -512,7 +512,16 @@ proc loadStats(save: SaveDocument) =
           counter, save.state.farmer.stepsTaken)
         loadedStepsTaken = true
       else:
-        discard
+        # Generic counters (Farmer.stats, Farmer.cs): keep every numeric value
+        # in the player's table so shops can evaluate PLAYER_STAT. The two
+        # fields above still have their dedicated consumers.
+        var counter = childNamed(valueNode, "unsignedInt")
+        if counter.isNil: counter = childNamed(valueNode, "long")
+        if counter.isNil: counter = childNamed(valueNode, "int")
+        if not counter.isNil:
+          save.state.farmer.playerStats[key] =
+            parseIntOr(counter, save.state.farmer.playerStats.getOrDefault(
+              key, 0))
   if not loadedDaysPlayed:
     let obsolete = childNamed(statsNode, "daysPlayed")
     if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
@@ -578,6 +587,17 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.name = nodeText(childNamed(result.playerNode, "name"))
   result.state.farmer.farmName = nodeText(childNamed(result.playerNode, "farmName"))
   result.state.farmer.money = parseIntOrZero(nodeText(childNamed(result.playerNode, "money")))
+  # Farmer.achievements (Farmer.cs:243, :2158): a NetIntHashSet serialized as
+  # <achievements><int>N</int>...</achievements>. Shop owner/stock conditions
+  # read it (HatMouse requires at least one).
+  let achievementsNode = childNamed(result.playerNode, "achievements")
+  if not achievementsNode.isNil:
+    for child in achievementsNode:
+      if child.kind == xnElement and child.tag == "int":
+        try:
+          result.state.farmer.achievements.incl parseInt(nodeText(child).strip)
+        except ValueError:
+          discard
   result.state.farmer.maxItems = parseIntOr(childNamed(result.playerNode, "maxItems"), 36)
   result.state.farmer.maxStamina = parseIntOr(childNamed(result.playerNode, "maxStamina"), 270)
   result.state.farmer.stamina = parseIntOr(childNamed(result.playerNode, "stamina"), result.state.farmer.maxStamina)
