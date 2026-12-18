@@ -581,6 +581,15 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.maxItems = parseIntOr(childNamed(result.playerNode, "maxItems"), 36)
   result.state.farmer.maxStamina = parseIntOr(childNamed(result.playerNode, "maxStamina"), 270)
   result.state.farmer.stamina = parseIntOr(childNamed(result.playerNode, "stamina"), result.state.farmer.maxStamina)
+  # Combat state (Farmer.cs:662-664, :7357): health is clamped by the runtime,
+  # maxHealth by the skill menu. Absent nodes keep the 100/100 defaults.
+  result.state.farmer.maxHealth =
+    parseIntOr(childNamed(result.playerNode, "maxHealth"), 100)
+  result.state.farmer.health =
+    parseIntOr(childNamed(result.playerNode, "health"),
+               result.state.farmer.maxHealth)
+  result.state.farmer.combatLevel =
+    parseIntOr(childNamed(result.playerNode, "combatLevel"), 0)
   result.state.farmer.homeLocation = nodeText(childNamed(result.playerNode, "homeLocation"))
   result.state.farmer.lastSleepLocation = nodeText(childNamed(result.playerNode, "lastSleepLocation"))
   if result.state.farmer.lastSleepLocation.len == 0:
@@ -631,6 +640,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
       if node.kind == xnElement and node.tag == "int":
         if skill == 1:
           result.state.farmer.fishingExperience = parseIntOrZero(nodeText(node))
+        elif skill == 4:
+          result.state.farmer.combatXp = parseIntOrZero(nodeText(node))
         inc skill
   # <fishCaught>: Farmer.caughtFish dictionary "(O)145" -> [count, maxSize]
   # (Farmer.cs:757-758, :2993-3024). Child order is kept for byte-exact
@@ -1174,6 +1185,35 @@ proc syncFishingSkill(save: SaveDocument) =
       save.playerNode.add newIntText("fishingLevel",
                                      save.state.farmer.fishingLevel)
 
+proc syncCombatSkill(save: SaveDocument) =
+  ## health/maxHealth/combatLevel and experiencePoints[4] (Farmer.cs:662-664,
+  ## :3048). Writes only when the typed value changed so an untouched save keeps
+  ## its exact digits and node order.
+  if save.state.farmer.health != save.initialState.farmer.health:
+    if not setChildText(save.playerNode, "health", $save.state.farmer.health):
+      save.playerNode.add newIntText("health", save.state.farmer.health)
+  if save.state.farmer.maxHealth != save.initialState.farmer.maxHealth:
+    if not setChildText(save.playerNode, "maxHealth",
+                        $save.state.farmer.maxHealth):
+      save.playerNode.add newIntText("maxHealth", save.state.farmer.maxHealth)
+  if save.state.farmer.combatLevel != save.initialState.farmer.combatLevel:
+    if not setChildText(save.playerNode, "combatLevel",
+                        $save.state.farmer.combatLevel):
+      save.playerNode.add newIntText("combatLevel",
+                                     save.state.farmer.combatLevel)
+  if save.state.farmer.combatXp != save.initialState.farmer.combatXp:
+    if save.experienceNode.isNil:
+      save.experienceNode = newElement("experiencePoints")
+      for _ in 0 ..< 6:
+        save.experienceNode.add newIntText("int", 0)
+      save.playerNode.add save.experienceNode
+    var skill = 0
+    for node in save.experienceNode:
+      if node.kind == xnElement and node.tag == "int":
+        if skill == 4:
+          setNodeText(node, $save.state.farmer.combatXp)
+        inc skill
+
 proc syncAnimalField(node: XmlNode, tag, value: string) =
   ## Writes the field only when the typed value differs from the text on disk:
   ## an untouched animal keeps its exact digits, and unknown siblings are
@@ -1375,6 +1415,11 @@ proc syncState(save: SaveDocument) =
        save.initialState.farmer.fishingExperience or
      save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
     save.syncFishingSkill()
+  if save.state.farmer.health != save.initialState.farmer.health or
+     save.state.farmer.maxHealth != save.initialState.farmer.maxHealth or
+     save.state.farmer.combatLevel != save.initialState.farmer.combatLevel or
+     save.state.farmer.combatXp != save.initialState.farmer.combatXp:
+    save.syncCombatSkill()
   for dirt in save.state.farm.terrain:
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)

@@ -1429,6 +1429,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.playSfx(sfxSelect)
     return
 
+  # Mine monsters tick on the fixed step; menus/festivals above already
+  # returned, so an open modal freezes them exactly like vanilla.
+  if gMineFloorActive:
+    updateMineMonsters(s.world, int(FixedStepSeconds * 1000.0))
+
   let oldSlot = s.world.selectedSlot
   if prevSlot:
     s.world.setSelectedSlot(s.world.selectedSlot - 1)
@@ -1494,7 +1499,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # Nobody in front: clear the seam so a stale index from an earlier frame
     # cannot leak into the next tick's routing once DialogueBox lands.
     gDialogueNpcIndex = -1
-    if gLocation == locationMine and
+    if gLocation == locationMine and gMineFloorActive and
+       attackMineMonsters(s.world, dialogueTarget.x, dialogueTarget.y):
+      s.playSfx(sfxHoe)
+    elif gLocation == locationMine and
        handleMineAction(s.world, dialogueTarget.x, dialogueTarget.y):
       discard
     elif gLocation == locationMine and
@@ -1712,6 +1720,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     # Generated mina floor: the mine map layers plus stones/ores/ladder. The
     # mine sheet rides the existing map slots, so no new atlas is bound.
     gView.buildMineScene(gMaps[gLocation], gMineFloor, s.world.state.farmer,
+                         gMineMonsters,
                          s.screenWidth, s.screenHeight)
   else:
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
@@ -1746,6 +1755,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     money: s.world.state.farmer.money,
     stamina: s.world.state.farmer.stamina,
     maxStamina: s.world.state.farmer.maxStamina,
+    health: s.world.state.farmer.health,
+    maxHealth: s.world.state.farmer.maxHealth,
+    inMine: gMineFloorActive,
     raining: s.world.state.isRaining,
     timePassing: shouldTimePass(),
     machinePrompt: s.machinePrompt,

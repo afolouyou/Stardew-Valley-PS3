@@ -94,6 +94,24 @@ internal static class Program
         File.WriteAllText(Path.Combine(output, "data", "furniture.json"),
             JsonSerializer.Serialize(furniture, Indented));
 
+        // Combat: Data/Monsters and Data/Weapons are Dictionary<string,string>
+        // tables (DataLoader.cs:364; Monster.parseMonsterInfo,
+        // Monster.cs:424-464). Keep the raw slash strings so the runtime parser
+        // (sim/monster_data, sim/weapon_data) is the single interpretation
+        // point, exactly like Data/Furniture above.
+        var monsters = content.Load<Dictionary<string, string>>("Data/Monsters");
+        File.WriteAllText(Path.Combine(output, "data", "monsters.json"),
+            JsonSerializer.Serialize(monsters, Indented));
+        var weapons = content.Load<Dictionary<string, string>>("Data/Weapons");
+        File.WriteAllText(Path.Combine(output, "data", "weapons.json"),
+            JsonSerializer.Serialize(weapons, Indented));
+        // Monster sprites live one file per Data/Monsters key under
+        // Characters/Monsters; the melee weapon sheet is TileSheets/weapons.
+        // Missing entries are skipped loudly by the texture pass below.
+        foreach (string monsterName in monsters.Keys)
+            textureNames.Add("Characters/Monsters/" + monsterName);
+        textureNames.Add("TileSheets/weapons");
+
         var buildings = content.Load<Dictionary<string, BuildingData>>("Data/Buildings");
         File.WriteAllText(Path.Combine(output, "data", "buildings.json"),
             JsonSerializer.Serialize(buildings, Indented));

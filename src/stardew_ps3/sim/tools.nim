@@ -276,6 +276,11 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
       world.usePickaxe(item, tx, ty)
     elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):
       world.useAxe(tx, ty)
+    elif item.itemType == "MeleeWeapon" or item.itemId.startsWith("(W)"):
+      # MeleeWeapon is a combat tool, not a farming tool. The mine host owns
+      # the monster hitbox; this dispatch only keeps the item from falling
+      # through to the harvest branch.
+      ActionResult(kind: actionNone, tileX: tx, tileY: ty, message: "Swing")
     elif world.content.isSeed(item.itemId):
       world.useSeed(item, tx, ty)
     else:

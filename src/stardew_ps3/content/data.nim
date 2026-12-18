@@ -6,6 +6,7 @@ import std/[json, options, os, strutils, tables]
 import ../sim/calendar
 import ../sim/gift_data
 import ./building_data
+import ./[monster_data, weapon_data]
 
 type
   CropData* = object
@@ -120,6 +121,10 @@ type
     ## Data/Buildings blueprints keyed by their asset id ("Coop", "Silo").
     ## Empty when the install predates the dump.
     buildings*: Table[string, BuildingData]
+    ## Data/Monsters rows (raw slash strings parsed by sim/monster_data) and
+    ## Data/Weapons entries. Empty when the install predates the dump.
+    monsters*: Table[string, MonsterData]
+    weapons*: Table[string, WeaponData]
     ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
@@ -639,6 +644,8 @@ proc loadContent*(dataDirectory: string): ContentData =
   result.giftTastes = loadGiftTastes(dataDirectory & "/gift_tastes.json")
   if fileExists(dataDirectory & "/buildings.json"):
     result.buildings = loadBuildingData(dataDirectory & "/buildings.json")
+  result.monsters = loadMonsterTable(dataDirectory & "/monsters.json")
+  result.weapons = loadWeaponTable(dataDirectory & "/weapons.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):

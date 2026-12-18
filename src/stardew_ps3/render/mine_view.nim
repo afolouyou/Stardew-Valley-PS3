@@ -10,7 +10,7 @@
 
 import std/[options, strutils]
 import ../content/map
-import ../sim/[mines, model]
+import ../sim/[mines, model, monster]
 import ./[scene, slots]
 
 proc mineCamera(map: GameMap, farmer: FarmerState,
@@ -29,8 +29,23 @@ proc mineCamera(map: GameMap, farmer: FarmerState,
   else:
     result.y = clamp(centreY - viewportHeight div 2, 0, mapHeight - viewportHeight)
 
+proc monsterTint(kind: MonsterKind): uint32 =
+  ## Debug silhouette until a packed monster atlas is staged. Colours are only
+  ## an on-screen discriminator, never gameplay state.
+  case kind
+  of mkGreenSlime: 0x8040C040'u32
+  of mkBat: 0x807040A0'u32
+  of mkDuggy: 0x80C08020'u32
+  of mkBug: 0x80A06020'u32
+  of mkGrub: 0x80E0E060'u32
+  of mkFly: 0x80808040'u32
+  of mkRockCrab: 0x80808080'u32
+  of mkRockGolem: 0x80606060'u32
+  of mkBlueSquid: 0x804060C0'u32
+
 proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      farmer: FarmerState,
+                     monsters: seq[MonsterState] = @[],
                      viewportWidth = 1280, viewportHeight = 720) =
   ## Builds the quad list for one floor: map layers in vanilla draw order,
   ## then generated stones/ores, the ladder marker, and a farmer marker.
@@ -77,6 +92,17 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      ladder.x * 64 - view.cameraX,
                      ladder.y * 64 - view.cameraY,
                      64, 64, srcX, srcY, sheet.tileWidth, sheet.tileHeight)
+
+  # Monster bodies. The real sprites live in Characters/Monsters/<name>.xnb,
+  # one texture per monster; they need to be packed into one atlas before
+  # they can occupy slot 7. Until then this is an explicit debug silhouette
+  # (hidden duggies draw nothing, matching IsInvisible).
+  for monster in monsters:
+    if monster.hidden or monster.health <= 0:
+      continue
+    view.addBlend(int(monster.positionX) - view.cameraX,
+                  int(monster.positionY) - view.cameraY,
+                  48, 64, monsterTint(monster.kind))
 
   # Farmer marker: the full farmer atlas draw lives in the host scene path;
   # the mine preview only needs to show where the player stands.

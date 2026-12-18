@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
+import stardew_ps3/sim/[animals, bed, calendar, collision, combat, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mine_monsters, mines, model, monster, monster_data, music_director, npc_runtime, resources, rng, shipping, shop, sound, weapon_data, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -719,6 +719,38 @@ suite "save fishing persistence":
     check reloaded.state.farmer.fishCaught[2].itemId == "(O)143"
     check reloaded.state.farmer.fishingExperience == 800
     check reloaded.state.farmer.fishingLevel == 3
+
+suite "save combat persistence":
+  ## health/maxHealth/combatLevel and experiencePoints[4] (Farmer.cs:662-664,
+  ## :3048) must round-trip without disturbing the DOM.
+  const combatFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Marnie</name><money>900</money><health>87</health><maxHealth>105</maxHealth><combatLevel>1</combatLevel><experiencePoints><int>0</int><int>0</int><int>0</int><int>0</int><int>120</int><int>0</int></experiencePoints><unknownPlayerField keep="yes">x</unknownPlayerField></player><dayOfMonth>5</dayOfMonth><season>spring</season><yearForSaveGame>1</yearForSaveGame></SaveGame>"""
+
+  test "combat fields load from the player node":
+    let save = loadSaveXml(combatFixture)
+    check save.state.farmer.health == 87
+    check save.state.farmer.maxHealth == 105
+    check save.state.farmer.combatLevel == 1
+    check save.state.farmer.combatXp == 120
+
+  test "an untouched combat save round-trips byte-for-byte":
+    let save = loadSaveXml(combatFixture)
+    check save.toXml() == combatFixture
+
+  test "mutating health and combat XP touches only the typed nodes":
+    let save = loadSaveXml(combatFixture)
+    save.state.farmer.health = 40
+    save.state.farmer.combatXp = 400
+    save.state.farmer.combatLevel = 2
+    let written = save.toXml()
+    check "<health>40</health>" in written
+    check "<combatLevel>2</combatLevel>" in written
+    check "<int>400</int>" in written
+    check "<unknownPlayerField keep=\"yes\">x</unknownPlayerField>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.health == 40
+    check reloaded.state.farmer.combatXp == 400
+    check reloaded.state.farmer.combatLevel == 2
 
 suite "save weather and stats persistence":
   const persistenceFixture = """<?xml version="1.0" encoding="utf-8"?>
@@ -8699,6 +8731,234 @@ suite "mines":
     check state.useElevator(5)
     check state.mineLevel == 5
     check not state.useElevator(10)
+
+suite "combat and mine monsters":
+  ## Pure rules from EXPANSION_COMBAT §1: Data/Monsters parsing, weapon
+  ## helpers, damageMonster/takeDamage, the slime/dugge AI timers and the
+  ## getMonsterForThisLevel draw order.
+
+  proc monsterFixture(name = "Green Slime", health = 24, damage = 5): MonsterData =
+    parseMonsterData($health & "/" & $damage & "/0/0/false/1000/766 .75 153 .1" &
+                     "/1/.01/4/2/.00/true/3/" & name)
+
+  proc swordFixture(): WeaponData =
+    WeaponData(minDamage: 2, maxDamage: 5, kind: wtStabbingSword,
+               knockback: 1.0, critChance: 0.0, critMultiplier: 3.0)
+
+  test "Data/Monsters parses every MVP field (Monster.cs:424-464)":
+    let data = monsterFixture()
+    check data.health == 24
+    check data.damageToFarmer == 5
+    check not data.isGlider
+    check data.drops.len == 2
+    check data.drops[0].itemId == "766"
+    check abs(data.drops[0].chance - 0.75) < 1e-12
+    check data.resilience == 1
+    check abs(data.jitteriness - 0.01) < 1e-12
+    check data.moveTowardPlayerThreshold == 4
+    check data.speed == 2
+    check data.missChance == 0.0
+    check data.isMineMonster
+    check data.experience == 3
+    check data.displayName == "Green Slime"
+    # Missing XP defaults to 1 (:455-462), short rows read zero.
+    let short = parseMonsterData("10/2")
+    check short.health == 10
+    check short.damageToFarmer == 2
+    check short.experience == 1
+
+  test "additional difficulty and mine-bottom bonuses (Monster.cs:401-460)":
+    var data = monsterFixture()
+    data.buffForAdditionalDifficulty(2)
+    check data.health == 424          # lerp(48, 800, .5)
+    check data.damageToFarmer == 23   # lerp(7, 40, .5)
+    check data.resilience == 3       # 1 + difficulty * 1
+    var rng = initCompatRandom(42)
+    var bottom = monsterFixture()
+    let beforeHealth = bottom.health
+    bottom.applyMineBottomBonus(rng, 1)
+    check bottom.resilience == 1 + 1 div 2
+    check bottom.missChance == 0.0
+    check bottom.health >= beforeHealth
+    # A non-mine monster is untouched.
+    var nonMine = monsterFixture()
+    nonMine.isMineMonster = false
+    var rng2 = initCompatRandom(42)
+    let snapshot = nonMine
+    nonMine.applyMineBottomBonus(rng2, 1)
+    check nonMine == snapshot
+
+  test "weapon type, knockback, speed and invulnerability (MeleeWeapon.cs)":
+    check normalizeWeaponType(0) == wtDefenseSword  # :143-161
+    check normalizeWeaponType(1) == wtDagger
+    check normalizeWeaponType(2) == wtClub
+    check normalizeWeaponType(3) == wtDefenseSword
+    check defaultKnockback(wtDagger) == 0.5
+    check defaultKnockback(wtStabbingSword) == 1.0
+    check defaultKnockback(wtClub) == 1.5
+    check invulnerabilityMs(wtStabbingSword) == 225  # 450/2
+    check invulnerabilityMs(wtClub) == 225
+    check invulnerabilityMs(wtDagger) == 150          # 450/3
+    check swingCooldownMs(wtDagger) == 3000
+    check swingCooldownMs(wtClub) == 6000
+    # 400 - speed*40, then /8, /5 (with club -8) or /4.
+    var weapon = swordFixture()
+    check swipeSpeedMs(weapon) == 50.0
+    weapon.kind = wtDagger
+    check swipeSpeedMs(weapon) == 100.0
+    weapon.kind = wtClub
+    check swipeSpeedMs(weapon) == 144.0  # (400 + 8*40) / 5
+
+  test "damageMonster keeps the vanilla draw order and trajectory":
+    var rng = initCompatRandom(1)
+    var health = 20
+    let hit = resolveWeaponHit(rng, swordFixture(), health, 0, 0.0,
+                               monsterX = 200, monsterY = 100,
+                               playerX = 100, playerY = 100, facing = 1)
+    check not hit.missed and not hit.critical
+    check hit.appliedDamage == 3
+    check health == 17
+    # Monster to the right: away vector points right (+X), delivered /3.
+    check hit.trajectoryX > 0
+    check hit.trajectoryY == 0
+    check hit.knockbackX == hit.trajectoryX / 3.0
+    # Resilience subtracts after the roll, minimum 1.
+    var rng2 = initCompatRandom(1)
+    var health2 = 20
+    let reduced = resolveWeaponHit(rng2, swordFixture(), health2, 2, 0.0,
+                                   200, 100, 100, 100, 1)
+    check reduced.appliedDamage == 1
+    check health2 == 19
+
+  test "critical multiply and forced miss":
+    var critical = swordFixture()
+    critical.critChance = 1.0
+    var rng = initCompatRandom(7)
+    var health = 50
+    let hit = resolveWeaponHit(rng, critical, health, 0, 0.0,
+                               200, 100, 100, 100, 1, attack = 1)
+    check hit.critical
+    # base 2..5 * 3, + Attack*3, then at least 1.
+    check hit.appliedDamage >= 9
+    check health == 50 - hit.appliedDamage
+    var rngMiss = initCompatRandom(7)
+    var healthMiss = 50
+    let missed = resolveWeaponHit(rngMiss, swordFixture(), healthMiss, 0, 1.0,
+                                  200, 100, 100, 100, 1)
+    check missed.missed
+    check missed.appliedDamage == -1
+    check healthMiss == 50
+
+  test "farmer damage jitter, defense and 1200 ms invulnerability":
+    var rng = initCompatRandom(3)
+    var health = 100
+    var invulnerable = 0
+    let first = farmerTakeDamage(rng, health, 10, invulnerabilityMs = invulnerable)
+    check first.damage >= 1
+    check invulnerable == PlayerInvulnerabilityMs
+    let before = health
+    let second = farmerTakeDamage(rng, health, 10, invulnerabilityMs = invulnerable)
+    check second.damage == 0
+    check health == before
+    tickInvulnerability(invulnerable, 1199)
+    check invulnerable == 1
+    tickInvulnerability(invulnerable, 1)
+    check invulnerable == 0
+    # Contact damage is +-25%, minimum 1 (Farmer.cs:7436).
+    var contactRng = initCompatRandom(9)
+    for _ in 0 ..< 40:
+      let d = contactDamage(contactRng, 8)
+      check d >= 1 and d <= 10
+
+  test "mine death, hospital and pass-out money rules (Event.cs)":
+    var rng = initCompatRandom(11)
+    check mineDeathMoneyLoss(rng, 1000) >= 0
+    check mineDeathMoneyLoss(rng, 1000) mod 100 == 0
+    var big = initCompatRandom(11)
+    check mineDeathMoneyLoss(big, 1_000_000) <= 15000
+    check hospitalDeathCost(500) == 500
+    check hospitalDeathCost(5000) == 1000
+    check passOutCost(500) == 50
+    check passOutCost(50000) == DefaultMaxPassOutCost
+
+  test "combat XP levels and max health (Farmer.cs:3109-3135)":
+    check combatLevelForXp(0) == 0
+    check combatLevelForXp(99) == 0
+    check combatLevelForXp(100) == 1
+    check combatLevelForXp(380) == 2
+    check combatLevelForXp(15000) == 10
+    check maxHealthForCombatLevel(0) == 100
+    check maxHealthForCombatLevel(1) == 105
+    check maxHealthForCombatLevel(5) == 120   # level 5 grants nothing here
+    check maxHealthForCombatLevel(10) == 140
+
+  test "slime jumps every 800 ms and debuffs 30% of contacts":
+    var rng = initCompatRandom(5)
+    var slime = initMonster(mkGreenSlime, monsterFixture(), 10, 3, 3, rng)
+    check slime.jumpTimerMs == SlimeJumpIntervalMs
+    slime.updateMonster(799, 0, 0, rng)
+    check slime.jumpTimerMs == 1
+    slime.updateMonster(1, 0, 0, rng)
+    check slime.jumpTimerMs == SlimeJumpIntervalMs
+    check slime.velocityX != 0 or slime.velocityY != 0
+    var debuffRng = initCompatRandom(13)
+    var debuffs = 0
+    for _ in 0 ..< 400:
+      if slimeAppliesDebuff(debuffRng): inc debuffs
+    check debuffs > 80 and debuffs < 160
+
+  test "dugge stays hidden until close, then only the exposed window damages":
+    var rng = initCompatRandom(17)
+    var duggy = initMonster(mkDuggy, monsterFixture("Duggy", 40, 6), 5,
+                            0, 0, rng)
+    check duggy.hidden
+    check duggy.damageToFarmer == 0
+    duggy.updateMonster(16, 1000, 1000, rng)
+    check duggy.hidden
+    duggy.updateMonster(16, 50, 50, rng)
+    check not duggy.hidden
+    check duggy.duggyPhase == dpEmerging
+    check duggy.damageToFarmer == 0
+    duggy.updateMonster(DuggyEmergeMs, 50, 50, rng)
+    check duggy.duggyPhase == dpExposed
+    check duggy.damageToFarmer == 8
+    duggy.updateMonster(DuggyExposedMs, 50, 50, rng)
+    check duggy.duggyPhase == dpBurrowing
+    check duggy.damageToFarmer == 0
+
+  test "getMonsterForThisLevel draw order is deterministic":
+    var first = initCompatRandom(12345)
+    var second = initCompatRandom(12345)
+    var kinds: seq[MonsterKind]
+    for _ in 0 ..< 12:
+      kinds.add monsterKindForThisLevel(first, 20, 20.0)
+    var again: seq[MonsterKind]
+    for _ in 0 ..< 12:
+      again.add monsterKindForThisLevel(second, 20, 20.0)
+    check kinds == again
+    check kinds == @[mkBug, mkGrub, mkBug, mkGreenSlime, mkBug, mkBug, mkBug,
+                     mkGrub, mkGrub, mkGreenSlime, mkGrub, mkFly]
+    # Levels above 30 never pick a slime or grub in the MVP branch.
+    var high = initCompatRandom(99)
+    for _ in 0 ..< 20:
+      let kind = monsterKindForThisLevel(high, 35, 20.0)
+      check kind in {mkBug, mkBat, mkRockGolem}
+
+  test "spawnMonsters is opt-in so legacy mine goldens stay stable":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    let legacy = generateMineLevel(2, 20, 20, clear, 1'u32, 12345'u64)
+    check legacy.monsters.len == 0
+    let a = generateMineLevel(2, 20, 20, clear, 1'u32, 12345'u64,
+                             spawnMonsters = true)
+    let b = generateMineLevel(2, 20, 20, clear, 1'u32, 12345'u64,
+                             spawnMonsters = true)
+    check a.monsters == b.monsters
+    check a.monsters == @[MonsterSpawn(kind: mkRockCrab, tileX: 19, tileY: 8,
+                                      level: 2)]
+    for spawn in a.monsters:
+      check clear[spawn.tileY * 20 + spawn.tileX]
 
 suite "mine lobby location":
   test "Mine is registered and accepted by debug_start":
