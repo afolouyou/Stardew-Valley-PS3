@@ -26,7 +26,8 @@ const
   BarMidSrc*: SrcRect = (682, 2081, 9, 1)        # :670
   BarBottomSrc*: SrcRect = (682, 2085, 9, 2)     # :671
   ReelSrc*: SrcRect = (257, 1990, 5, 10)         ## :672
-  FishSrc*: SrcRect = (614, 1840, 20, 20)        ## :679
+  FishSrc*: SrcRect = (614, 1840, 20, 20)        ## :679 (boss adds 20 to x)
+  TreasureSrc*: SrcRect = (638, 1865, 20, 24)    ## :684
 
   ## The minigame sprites draw at 4x, the fish at 2x (BobberBar.cs:669-679).
   MiniZoom* = 4
@@ -230,8 +231,35 @@ proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
   emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
                    px + 10, py + 474, ReelSrc.w, ReelSrc.h, MiniZoom, ReelSrc,
                    0xFFFFFF'u32, 255)
+  # Treasure chest (:681-687): origin (10,10)*2, scale 2*treasureScale. The
+  # golden chest lives in Cursors_1_6, which the port does not bind, so the
+  # ordinary chest is the fallback.
+  if state.bar.treasure and state.bar.treasureScale > 0.0:
+    let chestZoom = uiZoom(FishZoom)
+    let chestW = max(1, int(float(TreasureSrc.w * chestZoom) *
+                            state.bar.treasureScale))
+    let chestH = max(1, int(float(TreasureSrc.h * chestZoom) *
+                            state.bar.treasureScale))
+    emitSprite(commands, result, maxCommands, slot, texW, texH,
+               uiPx(px + 62 + state.bar.treasureShakeX),
+               uiPx(py + 16 + int(state.bar.treasurePosition) +
+                    state.bar.treasureShakeY),
+               chestW, chestH, TreasureSrc, 0xFFFFFF'u32, 255)
+    if state.bar.treasureCatchLevel > 0.0 and not state.bar.treasureCaught:
+      result = fill(commands, result, maxCommands,
+                    uiPx(px + 64),
+                    uiPx(py + 12 + int(state.bar.treasurePosition)),
+                    uiSpan(0, 40), uiSpan(0, 8), 0x80696969'u32)
+      result = fill(commands, result, maxCommands,
+                    uiPx(px + 64),
+                    uiPx(py + 12 + int(state.bar.treasurePosition)),
+                    uiSpan(0, int(state.bar.treasureCatchLevel * 40.0)),
+                    uiSpan(0, 8), 0xFFFFA500'u32)
   # Fish (:679): origin (10,10)*2 -> top-left (x+62, y+16+bobberPosition).
+  var fishSrc = FishSrc
+  if state.bar.bossFish:
+    fishSrc.x += 20
   emitScaledSprite(commands, result, maxCommands, slot, texW, texH,
                    px + 62, py + 16 + int(state.bar.fishPos),
-                   FishSrc.w, FishSrc.h, FishZoom, FishSrc,
+                   fishSrc.w, fishSrc.h, FishZoom, fishSrc,
                    0xFFFFFF'u32, 255)
