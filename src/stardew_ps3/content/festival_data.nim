@@ -76,6 +76,8 @@ proc variantCount*(rows: Table[string, string], key: string): int =
   ## Event.TryGetFestivalDataForYear walks the contiguous _y{n} chain upward
   ## to learn how many variants exist (Event.cs:4425-4430).
   result = 1
+  if rows.len == 0:
+    return
   while rows.hasKey(key & "_y" & $(result + 1)):
     inc result
 
@@ -111,6 +113,74 @@ proc afterIceFishingForYear*(row: FestivalDataRow, year: int): Option[string] =
 
 proc secretSantaForYear*(row: FestivalDataRow, year: int): Option[string] =
   scriptForYear(row, "secretSanta", year)
+
+proc splitScript(raw: string): seq[string] =
+  ## Quote-aware slash split, same rule as Event.SplitPreconditions: a '/'
+  ## inside a quoted dialogue run is text, not a command separator. Kept local
+  ## so this content module never imports the sim event parser.
+  var current = ""
+  var quoted = false
+  for ch in raw:
+    if ch == '"':
+      quoted = not quoted
+      current.add ch
+    elif ch == '/' and not quoted:
+      result.add current
+      current = ""
+    else:
+      current.add ch
+  result.add current
+
+proc scriptCommand*(script: string, name: string): Option[string] =
+  ## First command in a festival script whose verb matches name, e.g.
+  ## "changeToTemporaryMap" or "playerControl". Returns the whole command text.
+  for part in splitScript(script):
+    let tokens = part.splitWhitespace()
+    if tokens.len > 0 and tokens[0] == name:
+      return some(part.strip)
+  none(string)
+
+proc temporaryMapForYear*(row: FestivalDataRow, year: int): Option[string] =
+  ## The temporary map the Set-Up script swaps in (changeToTemporaryMap
+  ## Town-Christmas). The host falls back to the festival location's map when
+  ## this map was not staged.
+  let script = row.setUpForYear(year)
+  if script.isNone:
+    return none(string)
+  let command = scriptCommand(script.get, "changeToTemporaryMap")
+  if command.isNone:
+    return none(string)
+  let tokens = command.get.splitWhitespace()
+  if tokens.len > 1: some(tokens[1]) else: none(string)
+
+proc playerControlForYear*(row: FestivalDataRow, year: int): Option[string] =
+  ## The playerControl sequence the Set-Up script arms (eggFestival,
+  ## flowerFestival, luau, jellies, ...). sim/festival_days uses it to classify
+  ## the day's mechanic.
+  let script = row.setUpForYear(year)
+  if script.isNone:
+    return none(string)
+  let command = scriptCommand(script.get, "playerControl")
+  if command.isNone:
+    return none(string)
+  let tokens = command.get.splitWhitespace()
+  if tokens.len > 1: some(tokens[1]) else: none(string)
+
+proc hasMainEventForYear*(row: FestivalDataRow, year: int): bool =
+  row.mainEventForYear(year).isSome
+
+proc hostActorForYear*(row: FestivalDataRow, year: int): string =
+  ## First actor a festival script speaks through. Lewis opens every
+  ## ceremony, so this is the NPC the host interaction should target.
+  for key in ["mainEvent", "set-up"]:
+    let script = row.scriptForYear(key, year)
+    if script.isNone:
+      continue
+    for part in splitScript(script.get):
+      let tokens = part.splitWhitespace()
+      if tokens.len >= 2 and tokens[0] == "speak":
+        return tokens[1]
+  ""
 
 proc allFestivalIds*(dataset: FestivalDataset): seq[string] =
   ## Insertion order of the dump, useful for debug menus.
