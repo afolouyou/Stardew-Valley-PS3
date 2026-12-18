@@ -32,6 +32,10 @@ type
     charsShown*: int          ## typewriter reveal (a newline counts as one)
     pageChars*: int           ## flat length of the page
     pageIndex*, pageCount*: int
+    responses*: seq[string]   ## selectable answers ($q/$r/$y), shown after the
+                              ## page text finishes typing
+    selectedResponse*: int    ## highlighted answer (wraps in the host)
+    responsesShown*: bool     ## draw the answer list instead of more pages
 
 proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                       view: DialogueView): cint =
@@ -40,7 +44,7 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   ## face. Text is revealed one character per DialogueTypingFramesPerChar ticks
   ## by host/dialogue; the view only paints the revealed prefix.
   result = count
-  if view.lines.len == 0:
+  if view.lines.len == 0 and view.responses.len == 0:
     return
   # Size the box to the full page, not the revealed prefix, so it does not
   # jump while typing. Pagination already capped the page to the line count
@@ -54,7 +58,9 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   # 720p line step: fontLineHeight is the raw metric; lineHeight() would
   # already carry the UI scale and get scaled again here.
   let bodyStep = fontLineHeight(fontSprite) * bodySize
-  let neededH = DialogueHeaderH + view.lines.len * bodyStep + DialogueHintH
+  let responseLines = if view.responsesShown: view.responses.len else: 0
+  let neededH = DialogueHeaderH + (view.lines.len + responseLines) * bodyStep +
+                DialogueHintH
   let panelH720 = clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH)
   # The 720p layout of the screen; every drawn rect is its uiPx image, so a
   # text origin stays in one space (720p) and the font maps it once.
@@ -94,11 +100,25 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(bodySize), 0xFFFFFFFF'u32)
     remaining -= line.len + 1
     y += bodyStep
+  # Answers: one line each, the selected one highlighted with a '>' prefix and
+  # the warm header colour, like the vanilla response list. They share the
+  # body font and step so the panel height above is exact.
+  if view.responsesShown:
+    for i, response in view.responses:
+      let selected = i == view.selectedResponse
+      let label = (if selected: "> " else: "  ") & response
+      result = textCmds(commands, result, maxCommands, fontSprite,
+                        cint(px720 + DialoguePadX), cint(y), label,
+                        cint(bodySize),
+                        if selected: 0xFFFFE0A0'u32 else: 0xFFD8D0C0'u32)
+      y += bodyStep
   # Advance hint appears once every glyph is on screen; show the page counter
   # when the line split into more than one page.
   if view.charsShown >= view.pageChars:
     let hint =
-      if view.pageCount > 1:
+      if view.responsesShown:
+        "Cross: choose"
+      elif view.pageCount > 1:
         $(view.pageIndex + 1) & "/" & $view.pageCount & "  Cross >>"
       else:
         "Cross >>"

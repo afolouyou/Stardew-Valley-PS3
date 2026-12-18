@@ -459,6 +459,38 @@ type
                                ## not in the port, so the script stops there.
     fork*: bool               ## %fork was present.
 
+proc displayText*(response: DialogueResponse): string =
+  ## Label drawn for one selectable answer.
+  ## - `$r <id> <friendship> <responseKey>`: the NPC-facing branch lives in
+  ##   speaker.Dialogue[responseKey]; the TEXT shown is the page right after
+  ##   the command, stored in nextPage (Dialogue.cs:745, :1635).
+  ## - `$y`: the option word itself is `text` and the paired reply is
+  ##   nextPage (Dialogue.cs:800-802).
+  if response.hotkey >= 0 and response.nextPage.len > 0:
+    response.nextPage
+  else:
+    response.text
+
+proc branchFor*(response: DialogueResponse,
+                speakerLines: Table[string, string]): string =
+  ## Raw dialogue to parse after the player picks `response`.
+  ## - `$r`: Dialogue.chooseResponse parses speaker.Dialogue[responseKey]
+  ##   (Dialogue.cs:1635); the third `$r` argument is kept in `text`
+  ##   (Dialogue.cs:745), so that is the lookup key.
+  ## - `$y`: the quick reply (Dialogue.cs:802), already in nextPage.
+  ## A missing speaker key yields "" so the caller closes the box instead of
+  ## showing an empty page.
+  if response.hotkey >= 0:
+    speakerLines.getOrDefault(response.text)
+  else:
+    response.nextPage
+
+proc seenResponseId*(response: DialogueResponse): string =
+  ## `$r`'s first argument is the id recorded by Farmer.addSeenResponse
+  ## (Dialogue.cs:1621, Farmer.cs:9106); `$y` responses have no id
+  ## (Dialogue.cs:800 passes null).
+  if response.hotkey >= 0: response.key else: ""
+
 proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
                         speakerLines: Table[string, string],
                         rng: var CompatRandom): DialogueScript =

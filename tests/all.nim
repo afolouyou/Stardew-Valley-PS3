@@ -16,6 +16,7 @@ import ./wave4_npc
 import ./wave4_menu
 import ./wave5_buffs
 import ./wave5_combat3
+import ./wave5_npc2
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without

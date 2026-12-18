@@ -56,6 +56,17 @@ proc paginatePages*(pages: seq[string], maxWidth, maxLines: int,
       result.add lines[i ..< last]
       i = last
 
+proc moveSelection*(current, count, delta: int): int =
+  ## Move a dialogue answer cursor by `delta`, wrapping inside [0, count).
+  ## Vanilla's DialogueBox walks the response list with the same wrap
+  ## (Menus/DialogueBox.cs), and count 0 keeps the cursor at 0 so the caller can
+  ## test "no answers" with one branch.
+  if count <= 0:
+    return 0
+  result = (current + delta) mod count
+  if result < 0:
+    result += count
+
 proc pageLength*(lines: seq[string]): int =
   ## Number of display characters in a pre-wrapped page, counting the newline
   ## between lines. The typewriter advances over that separator as one tick,
