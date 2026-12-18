@@ -192,6 +192,11 @@ internal static class Program
             townCharacters.Add(new
             {
                 name = pair.Key,
+                // Festival placement index (CharacterData.FestivalVanillaActorIndex,
+                // Data/Characters). The Set-Up layer of a festival map stores
+                // tileIndex = actorIndex * 4 + facingDirection, so the event
+                // loader needs this exact index to name the actor (Event.cs:3282-3306).
+                festivalActorIndex = data.FestivalVanillaActorIndex,
                 displayName = data.DisplayName ?? pair.Key,
                 birthdaySeason,
                 birthdayDay = data.BirthDay > 0 ? data.BirthDay : 1,
@@ -860,6 +865,7 @@ internal static class Program
             patched.Add(new
             {
                 name = entry.TryGetProperty("name", out var nP) ? nP.GetString() ?? "" : "",
+                festivalActorIndex = entry.TryGetProperty("festivalActorIndex", out var faP) && faP.ValueKind == JsonValueKind.Number ? faP.GetInt32() : -1,
                 displayName = entry.TryGetProperty("displayName", out var dP) ? dP.GetString() ?? "" : "",
                 birthdaySeason = entry.TryGetProperty("birthdaySeason", out var bsP) ? bsP.GetString() ?? "spring" : "spring",
                 birthdayDay = entry.TryGetProperty("birthdayDay", out var bdP) && bdP.ValueKind == JsonValueKind.Number ? bdP.GetInt32() : 1,

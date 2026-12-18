@@ -46,6 +46,11 @@ type
     spritePath*: string   ## e.g. "Characters/Pierre"
     portraitPath*: string
     scheduleRaw*: Table[string, string]  ## key -> raw script ("spring","summer","default",...)
+    ## Festival placement index (CharacterData.FestivalVanillaActorIndex).
+    ## A festival map's Set-Up layer encodes tileIndex = index*4 + facing, so
+    ## this maps a tile back to the character (Event.cs:3282-3306). -1 means
+    ## the character is never placed by a festival.
+    festivalActorIndex*: int
     ## Wave 2 NPC atlas geometry. The assetdump packs each character's full
     ## sheet into two 64px columns of Characters_NPCs_atlas.rgba (128px wide),
     ## 4 directions x 16px cells of 16x32. atlasX/atlasY are the explicit
@@ -270,6 +275,7 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   # Wave 2 atlas geometry: number of 32px rows this character occupies in
   # Characters_NPCs_atlas.rgba. Defaults to 1 so every existing fixture (and
   # the pre-atlas single-row assumption) keeps working unchanged.
+  result.festivalActorIndex = node{"festivalActorIndex"}.getInt(-1)
   result.atlasRows = max(1, node{"atlasRows"}.getInt(1))
   # Two-column atlas origins. Both must be present and non-negative; skipped
   # sheets are written as -1 by the dumper and fall back to the legacy

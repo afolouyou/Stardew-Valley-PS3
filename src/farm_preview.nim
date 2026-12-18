@@ -99,6 +99,7 @@ when isMainModule:
   var busStop = false
   var mine = false
   var mineLevel = 5
+  var festival = false
   var coords: seq[string]
   for i in 4 .. paramCount():
     case paramStr(i)
@@ -106,6 +107,7 @@ when isMainModule:
     of "--town": town = true
     of "--busstop": busStop = true
     of "--mine": mine = true
+    of "--festival": festival = true
     else:
       if paramStr(i).startsWith("--mine-level="):
         mineLevel = parseInt(paramStr(i).split('=')[1])
@@ -113,11 +115,12 @@ when isMainModule:
         coords.add paramStr(i)
   let mapName =
     if mine: "Mine"
+    elif festival: "Town-Christmas"
     elif house: "FarmHouse"
     elif town: "Town"
     elif busStop: "BusStop"
     else: "Farm"
-  let outdoorFarm = not house and not town and not busStop and not mine
+  let outdoorFarm = not house and not town and not busStop and not mine and not festival
 
   var save = loadSaveXml(readFile(savePath))
   let map = loadMap(assetDirectory & "/maps/" & mapName & ".json")
@@ -140,16 +143,25 @@ when isMainModule:
   elif mine:
     world.state.farmer.positionX = 18 * 64
     world.state.farmer.positionY = 13 * 64
+  elif festival:
+    # The winter25 set-up header: farmer 12 54 1.
+    world.state.farmer.positionX = 12 * 64
+    world.state.farmer.positionY = 54 * 64
+    world.state.farmer.facing = 1
   if world.state.farmer.positionX <= 0 or world.state.farmer.positionY <= 0:
     world.state.farmer.positionX = 576
     world.state.farmer.positionY = 608
 
   var view = loadFarmView(assetDirectory, map, indoor = house or mine,
                           farmer = world.state.farmer,
-                          mapSlotStart = (if outdoorFarm or house: 2 else: 1),
+                          mapSlotStart = (if festival: 1
+                                          elif outdoorFarm or house: 2
+                                          else: 1),
                           loadFarmTextures = outdoorFarm or house,
                           season = (if house or mine: ""
-                                    else: seasonName(save.state.date.season)))
+                                    elif festival: "winter"
+                                    else: seasonName(save.state.date.season)),
+                          npcSlotOverride = (if festival: FestivalNpcSlot else: -1))
   if view.error.len > 0:
     stderr.writeLine "asset error: ", view.error
 
@@ -164,7 +176,8 @@ when isMainModule:
   else:
     view.buildFarmScene(world, showFarmFeatures = outdoorFarm,
                         showBuildings = outdoorFarm,
-                        showFurniture = house)
+                        showFurniture = house,
+                        showHud = not festival)
   let image = view.rasterize(1280, 720)
   image.writePpm(outputPath)
   var sprites = 0

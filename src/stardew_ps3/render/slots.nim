@@ -58,6 +58,11 @@ const
                         ## 12 with CloudsSlot on purpose: the overlay pool
                         ## (RHI_CONTRACT §8.3 R2) has one owner per slot at a
                         ## time, released on close (R5).
+  FestivalNpcSlot* = 13 ## NPC atlas while a festival map is active. The
+                        ## festival map needs eight map sheets at slots 1..8,
+                        ## so the usual NpcSlot (7) and ObjectsSlot (8) are
+                        ## taken; 13 is free in the world (title/shop/fishing
+                        ## overlays never draw during a festival).
   BobbersSlot* = 13    ## TileSheets/bobbers (39 styles, 16x32) - RESERVED for
                         ## the fishing view once tools/assetdump emits it
                         ## (requested from Arq C). Unused today: the bobber is

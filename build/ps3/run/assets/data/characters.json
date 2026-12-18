@@ -1,6 +1,7 @@
 [
   {
     "name": "Abigail",
+    "festivalActorIndex": 0,
     "displayName": "[LocalizedText Strings\\NPCNames:Abigail]",
     "birthdaySeason": "fall",
     "birthdayDay": 13,
@@ -43,6 +44,7 @@
   },
   {
     "name": "Alex",
+    "festivalActorIndex": 14,
     "displayName": "[LocalizedText Strings\\NPCNames:Alex]",
     "birthdaySeason": "summer",
     "birthdayDay": 13,
@@ -77,6 +79,7 @@
   },
   {
     "name": "Caroline",
+    "festivalActorIndex": 1,
     "displayName": "[LocalizedText Strings\\NPCNames:Caroline]",
     "birthdaySeason": "winter",
     "birthdayDay": 7,
@@ -107,6 +110,7 @@
   },
   {
     "name": "Clint",
+    "festivalActorIndex": 2,
     "displayName": "[LocalizedText Strings\\NPCNames:Clint]",
     "birthdaySeason": "winter",
     "birthdayDay": 26,
@@ -134,6 +138,7 @@
   },
   {
     "name": "Demetrius",
+    "festivalActorIndex": 3,
     "displayName": "[LocalizedText Strings\\NPCNames:Demetrius]",
     "birthdaySeason": "summer",
     "birthdayDay": 19,
@@ -163,6 +168,7 @@
   },
   {
     "name": "Elliott",
+    "festivalActorIndex": 5,
     "displayName": "[LocalizedText Strings\\NPCNames:Elliott]",
     "birthdaySeason": "fall",
     "birthdayDay": 5,
@@ -198,6 +204,7 @@
   },
   {
     "name": "Emily",
+    "festivalActorIndex": 6,
     "displayName": "[LocalizedText Strings\\NPCNames:Emily]",
     "birthdaySeason": "spring",
     "birthdayDay": 27,
@@ -232,6 +239,7 @@
   },
   {
     "name": "Evelyn",
+    "festivalActorIndex": 7,
     "displayName": "[LocalizedText Strings\\NPCNames:Evelyn]",
     "birthdaySeason": "winter",
     "birthdayDay": 20,
@@ -263,6 +271,7 @@
   },
   {
     "name": "George",
+    "festivalActorIndex": 8,
     "displayName": "[LocalizedText Strings\\NPCNames:George]",
     "birthdaySeason": "fall",
     "birthdayDay": 24,
@@ -291,6 +300,7 @@
   },
   {
     "name": "Gus",
+    "festivalActorIndex": 9,
     "displayName": "[LocalizedText Strings\\NPCNames:Gus]",
     "birthdaySeason": "summer",
     "birthdayDay": 8,
@@ -318,6 +328,7 @@
   },
   {
     "name": "Haley",
+    "festivalActorIndex": 10,
     "displayName": "[LocalizedText Strings\\NPCNames:Haley]",
     "birthdaySeason": "spring",
     "birthdayDay": 14,
@@ -353,6 +364,7 @@
   },
   {
     "name": "Harvey",
+    "festivalActorIndex": 11,
     "displayName": "[LocalizedText Strings\\NPCNames:Harvey]",
     "birthdaySeason": "winter",
     "birthdayDay": 14,
@@ -387,6 +399,7 @@
   },
   {
     "name": "Jas",
+    "festivalActorIndex": 12,
     "displayName": "[LocalizedText Strings\\NPCNames:Jas]",
     "birthdaySeason": "summer",
     "birthdayDay": 4,
@@ -419,6 +432,7 @@
   },
   {
     "name": "Jodi",
+    "festivalActorIndex": 13,
     "displayName": "[LocalizedText Strings\\NPCNames:Jodi]",
     "birthdaySeason": "fall",
     "birthdayDay": 11,
@@ -451,6 +465,7 @@
   },
   {
     "name": "Kent",
+    "festivalActorIndex": 15,
     "displayName": "[LocalizedText Strings\\NPCNames:Kent]",
     "birthdaySeason": "spring",
     "birthdayDay": 4,
@@ -477,6 +492,7 @@
   },
   {
     "name": "Leah",
+    "festivalActorIndex": 16,
     "displayName": "[LocalizedText Strings\\NPCNames:Leah]",
     "birthdaySeason": "winter",
     "birthdayDay": 23,
@@ -511,6 +527,7 @@
   },
   {
     "name": "Lewis",
+    "festivalActorIndex": 17,
     "displayName": "[LocalizedText Strings\\NPCNames:Lewis]",
     "birthdaySeason": "spring",
     "birthdayDay": 7,
@@ -550,6 +567,7 @@
   },
   {
     "name": "Linus",
+    "festivalActorIndex": 18,
     "displayName": "[LocalizedText Strings\\NPCNames:Linus]",
     "birthdaySeason": "winter",
     "birthdayDay": 3,
@@ -577,6 +595,7 @@
   },
   {
     "name": "Marlon",
+    "festivalActorIndex": 19,
     "displayName": "[LocalizedText Strings\\NPCNames:Marlon]",
     "birthdaySeason": "spring",
     "birthdayDay": 1,
@@ -595,6 +614,7 @@
   },
   {
     "name": "Marnie",
+    "festivalActorIndex": 20,
     "displayName": "[LocalizedText Strings\\NPCNames:Marnie]",
     "birthdaySeason": "fall",
     "birthdayDay": 18,
@@ -627,6 +647,7 @@
   },
   {
     "name": "Maru",
+    "festivalActorIndex": 21,
     "displayName": "[LocalizedText Strings\\NPCNames:Maru]",
     "birthdaySeason": "summer",
     "birthdayDay": 10,
@@ -663,6 +684,7 @@
   },
   {
     "name": "Pam",
+    "festivalActorIndex": 22,
     "displayName": "[LocalizedText Strings\\NPCNames:Pam]",
     "birthdaySeason": "spring",
     "birthdayDay": 18,
@@ -691,6 +713,7 @@
   },
   {
     "name": "Penny",
+    "festivalActorIndex": 23,
     "displayName": "[LocalizedText Strings\\NPCNames:Penny]",
     "birthdaySeason": "fall",
     "birthdayDay": 2,
@@ -732,6 +755,7 @@
   },
   {
     "name": "Pierre",
+    "festivalActorIndex": 24,
     "displayName": "[LocalizedText Strings\\NPCNames:Pierre]",
     "birthdaySeason": "spring",
     "birthdayDay": 26,
@@ -756,6 +780,7 @@
   },
   {
     "name": "Robin",
+    "festivalActorIndex": 25,
     "displayName": "[LocalizedText Strings\\NPCNames:Robin]",
     "birthdaySeason": "fall",
     "birthdayDay": 21,
@@ -784,6 +809,7 @@
   },
   {
     "name": "Sam",
+    "festivalActorIndex": 26,
     "displayName": "[LocalizedText Strings\\NPCNames:Sam]",
     "birthdaySeason": "summer",
     "birthdayDay": 17,
@@ -825,6 +851,7 @@
   },
   {
     "name": "Sebastian",
+    "festivalActorIndex": 27,
     "displayName": "[LocalizedText Strings\\NPCNames:Sebastian]",
     "birthdaySeason": "winter",
     "birthdayDay": 10,
@@ -863,6 +890,7 @@
   },
   {
     "name": "Shane",
+    "festivalActorIndex": 28,
     "displayName": "[LocalizedText Strings\\NPCNames:Shane]",
     "birthdaySeason": "spring",
     "birthdayDay": 20,
@@ -897,6 +925,7 @@
   },
   {
     "name": "Vincent",
+    "festivalActorIndex": 29,
     "displayName": "[LocalizedText Strings\\NPCNames:Vincent]",
     "birthdaySeason": "spring",
     "birthdayDay": 10,
@@ -929,6 +958,7 @@
   },
   {
     "name": "Willy",
+    "festivalActorIndex": 4,
     "displayName": "[LocalizedText Strings\\NPCNames:Willy]",
     "birthdaySeason": "summer",
     "birthdayDay": 24,

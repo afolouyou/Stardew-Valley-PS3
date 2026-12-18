@@ -28,10 +28,9 @@ import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view, mine_view,
                   menu_draw, menu_view, scene, shipping_view, shop_view,
                   slots, texture, title_view, uv]
-import ../sim/[calendar, collision, crafting, festival, items, machines,
-               model, movement, music_director, npc_facade, rng, shop,
-               sound, weather,
-               world]
+import ../sim/[calendar, collision, crafting, event_script, festival, items,
+               machines, model, movement, music_director, npc_facade, rng,
+               shop, sound, weather, world]
 import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
               shop_helpers, shop_page, shop_session, sleep_prompt, title,
               ux_hints, ux_machine]
@@ -54,6 +53,12 @@ type
   ## Title actions that wait for the black fade (P0.2 Load, P1.3 Exit).
   TitlePending* = enum
     tpendNone, tpendLoad, tpendExit
+
+  FestivalNamedActor* = object
+    ## A Set-Up tile resolved through Data/Characters. `name` is empty when
+    ## the index has no character (the actor is then parsed but not drawn).
+    actor*: FestivalActor
+    name*: string
 
   Session* = ref object
     saveDocument*: SaveDocument
@@ -148,6 +153,20 @@ type
     uploadedW*: array[15, int]
     uploadedH*: array[15, int]
     menuChromeBound*: bool
+    ## Festival-day MVP (Feast of the Winter Star). The pure event state lives
+    ## in world.festival; these are the host-side bits: the resolved actor
+    ## roster, the cached temporary map and the exit confirmation.
+    festivalActors*: seq[FestivalNamedActor]
+    festivalMap*: GameMap
+    festivalMapLoaded*: bool
+    festivalPromptOpen*: bool
+    festivalPromptYes*: bool
+    festivalPromptUpPrev*: bool
+    festivalPromptDownPrev*: bool
+    ## Festival id already finished today, so returning to Town after the
+    ## exit does not immediately re-open it. Cleared implicitly when the date's
+    ## key changes (festivalKey).
+    festivalLatch*: string
 
 proc newSession*(): Session =
   ## Same initial values the globals had at module init.
@@ -292,6 +311,45 @@ proc drawSleepConfirm*(s: Session, commands: ptr RhiCmd, count, maxCommands: cin
   let noX = px + cint(280)
   let choiceY = py + cint(100)
   if gSleepChoice == sleepYes:
+    result = cint(uiBlend(commands,int(result),int(maxCommands), yesX - cint(14),
+                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
+  else:
+    result = cint(uiBlend(commands,int(result),int(maxCommands), noX - cint(14),
+                     choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
+  result = textCmds(commands, result, maxCommands, fontSprite, yesX, choiceY,
+                    "Yes", cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSprite, noX, choiceY,
+                    "No", cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(34),
+                    "Cross confirm   Circle cancel",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+
+proc drawFestivalConfirm*(s: Session, commands: ptr RhiCmd,
+                          count, maxCommands: cint): cint =
+  ## Exit-festival prompt. Vanilla opens a ConfirmationDialog from
+  ## TryStartEndFestivalDialogue (Event.cs:12793-12804); this is the same
+  ## Yes/No pair drawn over the festival map, with no event engine.
+  result = count
+  let panelW = cint(460)
+  let panelH = cint(190)
+  let px = cint((s.screenWidth - int(panelW)) div 2)
+  let py = cint((s.screenHeight - int(panelH)) div 2)
+  result = cint(uiBlend(commands,int(result),int(maxCommands), px, py, panelW, panelH,
+                   0xE0201810'u32))
+  result = cint(uiFill(commands,int(result),int(maxCommands), px, py, panelW, cint(4),
+                  0xFFC8A060'u32))
+  result = cint(uiFill(commands,int(result),int(maxCommands), px, py + panelH - cint(4),
+                  panelW, cint(4), 0xFFC8A060'u32))
+  discard beginText(fontSprite)
+  let promptSize = vanillaScale(fontSprite, 2)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(20), "Leave the festival?",
+                    cint(promptSize), 0xFFFFFFFF'u32)
+  let yesX = px + cint(90)
+  let noX = px + cint(280)
+  let choiceY = py + cint(100)
+  if s.festivalPromptYes:
     result = cint(uiBlend(commands,int(result),int(maxCommands), yesX - cint(14),
                      choiceY - cint(8), cint(120), cint(44), 0x40FFFFFF'u32))
   else:
@@ -1007,6 +1065,145 @@ proc fishingLocationName*(s: Session, ): string =
 
 # --- the game tick -----------------------------------------------------------
 
+# --- festival day (Feast of the Winter Star MVP) ------------------------------
+
+proc festivalToday(s: Session): Option[FestivalInfo] =
+  festivalOn(s.festivals, s.world.state.date)
+
+proc festivalLatchKey(s: Session): string =
+  festivalKey(s.world.state.date)
+
+proc startFestival(s: Session): bool =
+  ## Entering the festival location inside the window starts the event, like
+  ## GameLocation.checkForEvents calling Event.tryToLoadFestival
+  ## (GameLocation.cs:15651-15665). One festival per day: after the player
+  ## confirms the exit the latch keeps Town from re-opening it.
+  if s.world.festival.phase != fpInactive:
+    return false
+  let info = s.festivalToday()
+  if info.isNone:
+    return false
+  let fest = info.get
+  if fest.setUp.len == 0 or fest.locationName.len == 0:
+    return false
+  if s.festivalLatch == s.festivalLatchKey:
+    return false
+  if locationName(gLocation) != fest.locationName:
+    return false
+  if not festivalOpenAt(fest, gClock.timeOfDay):
+    return false
+  let script = parseFestivalScript(fest.setUp)
+  var mapName = ""
+  for command in script.commands:
+    if command.kind == ecChangeToTemporaryMap and command.args.len > 1:
+      mapName = command.args[1]
+  if mapName.len == 0:
+    return false
+  var map: GameMap
+  if s.festivalMapLoaded and s.festivalMap.name == mapName:
+    map = s.festivalMap
+  else:
+    let path = s.assetRoot & "/maps/" & mapName & ".json"
+    if not fileExists(path):
+      return false
+    map = loadMap(path)
+    s.festivalMap = map
+    s.festivalMapLoaded = true
+  let layer = actorLayer(map, "Set-Up")
+  let originX = int(s.world.state.farmer.positionX)
+  let originY = int(s.world.state.farmer.positionY)
+  var state = initFestivalEvent(script, locationName(gLocation),
+                                originX, originY,
+                                int(s.world.state.farmer.facing), layer)
+  s.festivalActors.setLen(0)
+  if layer.isSome:
+    for actor in parseActorLayer(layer.get):
+      s.festivalActors.add FestivalNamedActor(
+        actor: actor,
+        name: npcFestivalActorName(s.npcHandle, actor.actorIndex))
+  useFestivalMap(s.world, map, state.farmerTileX * 64, state.farmerTileY * 64)
+  s.world.state.farmer.facing = state.farmerFacing
+  s.world.festival = state
+  s.playSfx(sfxSelect)
+  s.setStatus("Festival: " & fest.displayName)
+  true
+
+proc endFestival(s: Session) =
+  ## "Yes" on the exit confirmation: endBehaviors warps back (Event.cs:4475+).
+  ## The MVP restores the recorded origin instead of replaying the vanilla
+  ## exit-warp table, which is the behaviour the task specifies.
+  let state = s.world.festival
+  var target = locationTown
+  let found = locationFromName(state.originLocation)
+  if found.isSome:
+    target = found.get
+  useLocation(s.world, target, state.originX, state.originY)
+  s.world.state.farmer.positionX = float32(state.originX)
+  s.world.state.farmer.positionY = float32(state.originY)
+  s.world.state.farmer.facing = state.originFacing
+  s.festivalLatch = s.festivalLatchKey
+  s.festivalActors.setLen(0)
+  s.festivalPromptOpen = false
+  s.world.festival = FestivalEventState(phase: fpInactive)
+  s.playSfx(sfxBigSelect)
+  s.setStatus("Left the festival")
+
+proc tickFestival(s: Session, up, down, left, right, use, useHeld,
+                  openCraft, menu: bool): bool =
+  ## Restricted gameplay while the festival owns the map: walk, talk to the
+  ## Set-Up actors and leave through an edge. Tools, menus, warps, shipping
+  ## and the bed are all suppressed (the MVP has no shops or minigames).
+  if s.festivalPromptOpen:
+    let navUp = up or left
+    let navDown = down or right
+    if navUp and not s.festivalPromptUpPrev:
+      s.festivalPromptYes = true
+      s.playSfx(sfxSelect)
+    elif navDown and not s.festivalPromptDownPrev:
+      s.festivalPromptYes = false
+      s.playSfx(sfxSelect)
+    s.festivalPromptUpPrev = navUp
+    s.festivalPromptDownPrev = navDown
+    if use:
+      s.festivalPromptOpen = false
+      if s.world.festival.answerFestivalExit(confirm = s.festivalPromptYes):
+        s.endFestival()
+      return true
+    if openCraft or menu:
+      s.festivalPromptOpen = false
+      discard s.world.festival.answerFestivalExit(confirm = false)
+      s.playSfx(sfxCancel)
+    return true
+
+  if use:
+    let target = frontTile(int(s.world.state.farmer.positionX),
+                           int(s.world.state.farmer.positionY),
+                           movement.facing(s.world))
+    for named in s.festivalActors:
+      if named.actor.tileX == target.x and named.actor.tileY == target.y and
+         named.name.len > 0:
+        let npcIndex = npcIndexByName(s.npcHandle, named.name)
+        if npcIndex >= 0:
+          talkToNpc(npcIndex)
+        return true
+    return true
+
+  discard s.world.step(PlayerInput(up: up, down: down, left: left, right: right,
+                                   running: s.autoRun, useHeld: useHeld))
+  let deltaX = (if right: 1 else: 0) - (if left: 1 else: 0)
+  let deltaY = (if down: 1 else: 0) - (if up: 1 else: 0)
+  if festivalExitAtEdge(int(s.world.state.farmer.positionX) div 64,
+                        int(s.world.state.farmer.positionY) div 64,
+                        s.world.map.width, s.world.map.height,
+                        deltaX, deltaY):
+    if s.world.festival.requestFestivalExit():
+      s.festivalPromptOpen = true
+      s.festivalPromptYes = true
+      s.festivalPromptUpPrev = up
+      s.festivalPromptDownPrev = down
+      s.playSfx(sfxSelect)
+  true
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -1106,6 +1303,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       return
     tickDialogueInput(use)
     advanceClockAndTickNpcs()
+    return
+
+  # Festival day: entering Town inside the window starts the event; while it
+  # runs the restricted tick above owns the pad (walk, talk, exit).
+  if s.world.festival.phase == fpInactive:
+    discard s.startFestival()
+  if s.world.festival.phase != fpInactive:
+    discard s.tickFestival(up, down, left, right, use, useHeld, openCraft, menu)
     return
 
   if s.gameMenu.open:
@@ -1369,8 +1574,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     gWarpArmed = true
   if gWarpArmed:
     s.tryTouchAction()
+    let fest = s.festivalToday()
     discard tryMapWarp(s.world, PlayerInput(up: up, down: down, left: left,
-                                          right: right, running: s.autoRun))
+                                          right: right, running: s.autoRun),
+                       festivalLocationName = (if fest.isSome: fest.get.locationName
+                                              else: ""),
+                       festivalStart = (if fest.isSome: fest.get.startTime else: 0),
+                       festivalEnd = (if fest.isSome: fest.get.endTime else: 0),
+                       timeOfDay = gClock.timeOfDay)
 
 # --- the frame -----------------------------------------------------------------
 
@@ -1443,7 +1654,24 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   # explicit cint discipline stays intact. Filtered to the current location so
   # an NPC teleported off-map does not draw on the wrong screen.
   var npcList: seq[NpcDrawInfo] = @[]
-  if int(s.npcHandle) != -1:
+  if s.world.festival.phase != fpInactive:
+    # Festival actors stand where the Set-Up layer put them, not at their
+    # schedule positions. The entity only lends its sprite (srcX/srcY); the
+    # runtime state is never mutated.
+    for named in s.festivalActors:
+      if named.name.len == 0:
+        continue
+      let i = npcIndexByName(s.npcHandle, named.name)
+      if i < 0:
+        continue
+      npcList.add NpcDrawInfo(
+        positionX: float32(named.actor.tileX * 64),
+        positionY: float32(named.actor.tileY * 64),
+        facing: named.actor.direction,
+        srcX: npcSrcX(s.npcHandle, i),
+        srcY: npcSrcY(s.npcHandle, i),
+        sheet: npcAtlasSheet(s.npcHandle, i))
+  elif int(s.npcHandle) != -1:
     let liveCount = npcCount(s.npcHandle)
     for i in 0 ..< liveCount:
       if npcLocationName(s.npcHandle, i) == locationName(gLocation):
@@ -1487,11 +1715,12 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          s.screenWidth, s.screenHeight)
   else:
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
-                         showFarmFeatures = gLocation == locationFarm,
-                         showBuildings = gLocation == locationFarm,
-                         showFurniture = gLocation == locationFarmHouse,
-                         npcs = npcList, machines = machineList,
-                         farmerWalkFrame = WalkPhaseFrames[s.walkPhase])
+                         showFarmFeatures: gLocation == locationFarm,
+                         showBuildings: gLocation == locationFarm,
+                         showFurniture: gLocation == locationFarmHouse,
+                         npcs: npcList, machines: machineList,
+                         farmerWalkFrame: WalkPhaseFrames[s.walkPhase],
+                         showHud = s.world.festival.phase == fpInactive)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -1525,7 +1754,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     volumeMasterPercent: masterPercent,
     volumeMusicPercent: musicPercent,
     volumeSfxPercent: sfxPercent)
-  count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
+  # The festival screen has no HUD or hotbar (the map sheets occupy the slots
+  # the item atlas would use). The exit confirmation below is the only chrome.
+  if s.world.festival.phase == fpInactive:
+    count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
   if s.world.fishing.phase == fpMinigame:
     let liveView = FishingViewState(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
@@ -1551,6 +1783,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawDialogueBox(commands, cint(count), maxCommands))
   if gSleepConfirmOpen:
     count = int(s.drawSleepConfirm(commands, cint(count), maxCommands))
+  if s.festivalPromptOpen:
+    count = int(s.drawFestivalConfirm(commands, cint(count), maxCommands))
   if gShippingOpen.open:
     count = int(s.drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands,
@@ -1681,6 +1915,10 @@ proc initSession*(s: Session): bool =
     let debugShipping = debugStart == "shipping"
     let debugDoor = debugStart == "door"
     let debugTown = debugStart == "town"
+    # Jump straight into the Feast of the Winter Star without waiting for the
+    # calendar: Winter 25, 9:00, Town entrance. The festival then starts on the
+    # first tick through the same path a normal festival day uses.
+    let debugFestival = debugStart == "festival"
     let debugTownBridge = debugStart == "townbridge"
     let debugTownWater = debugStart == "townwater"
     let debugTownPierre = debugStart == "townpierre"
@@ -1696,7 +1934,8 @@ proc initSession*(s: Session): bool =
     let savedLocation = locationFromName(
       s.saveDocument.summary.currentLocation)
     var startLocation = locationFarm
-    if debugTown or debugTownBridge or debugTownWater or debugTownPierre:
+    if debugTown or debugTownBridge or debugTownWater or debugTownPierre or
+       debugFestival:
       startLocation = locationTown
     elif debugSeedShop:
       startLocation = locationSeedShop
@@ -1723,7 +1962,11 @@ proc initSession*(s: Session): bool =
         s.saveDocument.state.farmer.lastSleepPointY * 64
       else: 9 * 64
     let spawn =
-      if debugTown:
+      if debugFestival:
+        # The set-up header puts the farmer at 12,54; spawn near the Town entry
+        # so the temporary-map switch is the only teleport.
+        safeSpawn(startMap, 12 * 64, 54 * 64, 0, 54 * 64)
+      elif debugTown:
         safeSpawn(startMap, 0, 54 * 64, 0, 54 * 64)
       elif debugTownPierre:
         safeSpawn(startMap, 43 * 64, 57 * 64, 43 * 64, 58 * 64)
@@ -1786,6 +2029,11 @@ proc initSession*(s: Session): bool =
     # Day updates always run against the Farm location, even when the player
     # sleeps in the FarmHouse (interaction.sleep -> advanceToNextDay).
     s.world.farmMap = locations.mapFor(locationFarm)
+    if debugFestival:
+      # Winter 25 year 1 at the festival start time. The year stays 1 so the
+      # base set-up (Town-Christmas) runs; the _y2 map is not staged.
+      s.world.state.date = initGameDate(25, Winter, 1)
+      gClock.timeOfDay = 900
     # Host clock layer: hand it the live world and the loaded data tables, and
     # wire the glue that stays in this file (save, music, status, the menus the
     # clock does not own). installWeatherReroll below uses clockEnv.

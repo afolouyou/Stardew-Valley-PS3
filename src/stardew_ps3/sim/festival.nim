@@ -54,6 +54,10 @@ type
     displayName*: string
     locationName*: string
     startTime*, endTime*: int   ## HHMM, same units as GameClock.timeOfDay.
+    ## The event script vanilla runs on the festival day (Data/Festivals/<id>
+    ## "set-up", with the _yN variant already resolved). Empty when the dump
+    ## did not carry the structural keys; the host then has nothing to run.
+    setUp*: string
     dialogueRows*: Table[string, string]
     ## Per-NPC speech rows lifted verbatim from Data/Festivals/<id>, structural
     ## keys filtered out by tools/assetdump's IsFestivalStructuralKey. Keys are
@@ -101,6 +105,52 @@ proc festivalOn*(festivals: seq[FestivalInfo], date: GameDate): Option[FestivalI
     if info.id == want:
       return some(info)
   none(FestivalInfo)
+
+proc festivalOpenAt*(info: FestivalInfo, timeOfDay: int): bool =
+  ## Event.tryToLoadFestival's window (Event.cs:4373): the festival event only
+  ## loads from startTime up to but NOT including endTime.
+  timeOfDay >= info.startTime and timeOfDay < info.endTime
+
+proc festivalEntryAllowed*(info: FestivalInfo, timeOfDay: int): bool =
+  ## The warp gate is looser than the event load: Game1.cs:9967-9970 tests
+  ## `timeOfDay <= endTime`, so the closing minute still lets you warp in even
+  ## though the event will not start there.
+  timeOfDay >= info.startTime and timeOfDay <= info.endTime
+
+type
+  FestivalWarpGate* = enum
+    fwgAllow       ## no special handling
+    fwgTooEarly    ## before start: vanilla refuses / redirects to BusStop
+    fwgCloses      ## at or after end: the festival day is over
+
+proc festivalWarpGate*(info: FestivalInfo, targetLocation: string,
+                       timeOfDay: int): FestivalWarpGate =
+  ## Game1.cs:9956-9985 applies the gate only when the warp target IS the
+  ## festival location. Before the start time the player is returned to the
+  ## previous position (or sent to BusStop); inside [start, end] the warp is
+  ## allowed; after end nothing special happens.
+  if targetLocation != info.locationName:
+    return fwgAllow
+  if timeOfDay > info.endTime:
+    return fwgCloses
+  if timeOfDay < info.startTime:
+    return fwgTooEarly
+  fwgAllow
+
+proc whereIsTodaysFest*(festivals: seq[FestivalInfo],
+                        date: GameDate): Option[string] =
+  ## Game1.whereIsTodaysFest (Game1.cs:5913-5921): the festival location for
+  ## today, set once the clock reaches the festival start. Returns none when
+  ## today has no festival row or the row has no location.
+  let info = festivalOn(festivals, date)
+  if info.isNone or info.get.locationName.len == 0:
+    return none(string)
+  some(info.get.locationName)
+
+proc storesClosedForFestival*(info: FestivalInfo): bool =
+  ## GameLocation.AreStoresClosedForFestival (GameLocation.cs:12740-12746):
+  ## stores close on a festival day whose start time is before 19:00.
+  info.startTime < 1900
 
 proc resolveFestivalVariant(rows: Table[string, string], key: string,
                              year: int): Option[string] =
@@ -188,12 +238,19 @@ proc loadFestivals*(path: string): seq[FestivalInfo] =
       for key, value in node["dialogueRows"]:
         if value.kind == JString:
           rows[key] = value.getStr
+    # Structural festival fields (set-up, mainEvent, secretSanta) live under
+    # "structural" so dialogue keys can never collide with them. Only set-up
+    # is consumed by the MVP; the rest stay in the JSON untouched.
+    var setUp = ""
+    if node.hasKey("structural") and node["structural"].kind == JObject:
+      setUp = node["structural"]{"set-up"}.getStr("")
     result.add FestivalInfo(
       id: node{"id"}.getStr(""),
       displayName: node{"displayName"}.getStr(""),
       locationName: node{"locationName"}.getStr(""),
       startTime: node{"startTime"}.getInt(0),
       endTime: node{"endTime"}.getInt(0),
+      setUp: setUp,
       dialogueRows: rows)
 
 proc loadPassiveFestivals*(path: string): Table[string, PassiveFestivalInfo] =

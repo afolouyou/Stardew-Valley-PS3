@@ -198,6 +198,35 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   if not initial:
     notifyStatus("Entered " & locationName(location))
 
+proc useFestivalMap*(world: FarmWorld, map: GameMap, spawnX, spawnY: int) =
+  ## changeToTemporaryMap (Event.cs:2880-2900): the festival runs on its own
+  ## GameMap, not on the regular location with substitutions. gLocation stays
+  ## Town because that is the location the festival belongs to (NPC and
+  ## dialogue filtering key off it), while world.map becomes the temporary map.
+  ## Town-Christmas has eight tile sheets, so they take slots 1..8 and the NPC
+  ## atlas moves to FestivalNpcSlot; the hotbar/object atlas is not bound.
+  gLocation = locationTown
+  world.map = map
+  world.state.farmer.positionX = float32(spawnX)
+  world.state.farmer.positionY = float32(spawnY)
+  gView = default(FarmView)
+  gView = loadFarmView(AssetRoot, world.map,
+                       indoor = false,
+                       farmer = world.state.farmer,
+                       mapSlotStart = 1,
+                       loadFarmTextures = false,
+                       season = seasonName(world.state.date.season),
+                       npcSlotOverride = FestivalNpcSlot)
+  if gView.error.len > 0:
+    gError = gView.error
+  presentView(gView)
+  world.notice = ""
+  gStepDistance = 0.0'f32
+  gWarpArmed = false
+  gLastTouchTileX = -1
+  gLastTouchTileY = -1
+  refreshMusicHook()
+
 proc rebindSeasonalView*(world: FarmWorld, initial: bool) =
   ## B2: recompose the texture bank for the CURRENT season without a warp.
   ## useLocation already does this on entry; day advance and sleep must do it
@@ -290,7 +319,13 @@ proc advanceFade*(world: FarmWorld) =
     if gFade <= 0:
       gFadeDirection = 0
 
-proc tryMapWarp*(world: FarmWorld, input: PlayerInput): bool =
+proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
+                 festivalLocationName = "", festivalStart = 0,
+                 festivalEnd = 0, timeOfDay = 0): bool =
+  ## festival* describe today's festival when there is one. Before its start
+  ## time a warp INTO the festival location is refused and the player is sent
+  ## to BusStop instead (Game1.cs:9956-9985); during the window the warp is
+  ## allowed. Defaults disable the gate, so debug/test callers are unchanged.
   if not gWarpArmed or gFadeDirection != 0:
     return false
   let found = warps.findWarp(
@@ -301,6 +336,13 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput): bool =
   if found.isSome:
     let target = locationFromName(found.get.targetName)
     if target.isSome:
+      if festivalLocationName.len > 0 and timeOfDay <= festivalEnd and
+         locationName(target.get) == festivalLocationName and
+         timeOfDay < festivalStart:
+        # Too early for the festival: vanilla redirects the warp to BusStop
+        # (34, 23) instead of letting the player into the still-empty venue.
+        beginWarp(locationBusStop, 34, 23, sfxDoorClose)
+        return true
       beginWarp(target.get, found.get.targetX, found.get.targetY,
                 sfxDoorClose)
       return true

@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
+import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -5191,6 +5191,167 @@ suite "festival and passive-festival calendar gates":
     for leaked in ["conditions", "name", "set-up", "set-up_y2",
                    "secretSanta", "secretSanta_y2"]:
       check not rows.hasKey(leaked)
+
+suite "festival day and event script (Winter Star MVP)":
+  ## Pure state of the festival day: the seasonal window, where the festival
+  ## is, the set-up script subset and the actor layer. Fixtures mirror the
+  ## real winter25 row staged by tools/assetdump.
+  const winterSetUp = "christmasTheme/-1000 -1000/farmer 12 54 1/" &
+    "changeToTemporaryMap Town-Christmas/viewport -1000 -1000/" &
+    "loadActors Set-Up/viewport player clamp true unfreeze/" &
+    "globalFadeToClear/playerControl christmas"
+
+  proc festivalInfo(): FestivalInfo =
+    FestivalInfo(id: "winter25", displayName: "Feast of the Winter Star",
+                 locationName: "Town", startTime: 900, endTime: 1400,
+                 setUp: winterSetUp)
+
+  proc setUpLayer(): MapLayer =
+    ## Three painted Set-Up tiles: actor 0 facing left, actor 1 facing right
+    ## and actor 34 facing left (Marlon is index 34 in Data/Characters).
+    result = MapLayer(id: "Set-Up", width: 4, height: 3)
+    result.tiles = newSeq[int32](12)
+    result.tiles[1 * 4 + 2] = encodeTile(0, 3)
+    result.tiles[2 * 4 + 1] = encodeTile(0, 5)
+    result.tiles[1 * 4 + 3] = encodeTile(0, 139)
+
+  test "winter25 set-up header and command subset":
+    # Event.InitializeEvent reads the first three entries as music, camera and
+    # character positions (Event.cs:5028-5046); commands start at index 3.
+    let script = parseFestivalScript(winterSetUp)
+    check script.music == "christmasTheme"
+    check script.camera == "-1000 -1000"
+    check script.characters == "farmer 12 54 1"
+    check script.options.len == 0
+    check script.commands.len == 6
+    check script.commands[0].kind == ecChangeToTemporaryMap
+    check script.commands[0].args[1] == "Town-Christmas"
+    check script.commands[1].kind == ecViewport
+    check script.commands[2].kind == ecLoadActors
+    check script.commands[2].args[1] == "Set-Up"
+    check script.commands[3].kind == ecViewport
+    check script.commands[4].kind == ecGlobalFadeToClear
+    check script.commands[5].kind == ecPlayerControl
+
+  test "set-up layer splits actor index and facing":
+    # Event.LoadActors (Event.cs:3284-3292): tileIndex / 4 is the actor and
+    # tileIndex % 4 the direction; the layer is data only, never drawn.
+    let actors = parseActorLayer(setUpLayer())
+    check actors.len == 3
+    check actors[0].actorIndex == 0
+    check actors[0].direction == 3
+    check actors[0].tileX == 2 and actors[0].tileY == 1
+    check actors[1].actorIndex == 34
+    check actors[1].direction == 3
+    check actors[1].tileX == 3 and actors[1].tileY == 1
+    check actors[2].actorIndex == 1
+    check actors[2].direction == 1
+    check actors[2].tileX == 1 and actors[2].tileY == 2
+
+  test "init runs the MVP commands and records the origin":
+    let state = initFestivalEvent(parseFestivalScript(winterSetUp),
+                                  "Town", 100, 200, 2, some(setUpLayer()))
+    check state.phase == fpRunning
+    check state.mapName == "Town-Christmas"
+    check state.music == "christmasTheme"
+    check state.farmerTileX == 12 and state.farmerTileY == 54
+    check state.farmerFacing == 1
+    check state.playerControl
+    check state.fadeToClear
+    check state.viewportFollowsPlayer and state.viewportClamp
+    check state.viewportUnfreeze
+    check state.actors.len == 3
+    check state.originLocation == "Town"
+    check state.originX == 100 and state.originY == 200
+    check state.originFacing == 2
+
+  test "exit confirmation only restores on Yes":
+    # TryStartEndFestivalDialogue opens the ConfirmationDialog
+    # (Event.cs:12793-12804); No resumes the festival.
+    var state = initFestivalEvent(parseFestivalScript(winterSetUp),
+                                  "Town", 100, 200, 2, none(MapLayer))
+    check state.requestFestivalExit()
+    check state.phase == fpAwaitingExit
+    check not state.festivalRunning
+    check not state.answerFestivalExit(confirm = false)
+    check state.phase == fpRunning
+    check state.requestFestivalExit()
+    check state.answerFestivalExit(confirm = true)
+    check state.phase == fpDone
+    # A second request while awaiting is ignored.
+    check not state.answerFestivalExit(confirm = true)
+
+  test "borders request the exit only when pushing outward":
+    check festivalExitAtEdge(0, 5, 20, 20, -1, 0)
+    check festivalExitAtEdge(5, 0, 20, 20, 0, -1)
+    check festivalExitAtEdge(19, 5, 20, 20, 1, 0)
+    check festivalExitAtEdge(5, 19, 20, 20, 0, 1)
+    check not festivalExitAtEdge(5, 5, 20, 20, -1, 0)
+    check not festivalExitAtEdge(0, 5, 20, 20, 1, 0)
+    check not festivalExitAtEdge(5, 19, 20, 20, 0, -1)
+
+  test "festival window: load is [start, end), warp gate is [start, end]":
+    # Event.tryToLoadFestival requires timeOfDay >= start and < end
+    # (Event.cs:4373); the warp gate in Game1.cs:9967-9970 uses <= end.
+    let info = festivalInfo()
+    check festivalOpenAt(info, 900)
+    check festivalOpenAt(info, 1399)
+    check not festivalOpenAt(info, 1400)
+    check not festivalOpenAt(info, 899)
+    check festivalEntryAllowed(info, 1400)
+    check not festivalEntryAllowed(info, 1401)
+
+  test "warp gate only special-cases the festival location":
+    # Game1.cs:9956-9985: before the start the warp to the festival location
+    # is refused (BusStop redirect); other locations are untouched.
+    let info = festivalInfo()
+    check festivalWarpGate(info, "Town", 899) == fwgTooEarly
+    check festivalWarpGate(info, "Town", 900) == fwgAllow
+    check festivalWarpGate(info, "Town", 1400) == fwgAllow
+    check festivalWarpGate(info, "Town", 1401) == fwgCloses
+    check festivalWarpGate(info, "Farm", 899) == fwgAllow
+
+  test "whereIsTodaysFest and festival store hours":
+    let festivals = @[festivalInfo()]
+    let today = initGameDate(25, Winter, 1)
+    check whereIsTodaysFest(festivals, today).get == "Town"
+    check whereIsTodaysFest(festivals,
+                            initGameDate(24, Winter, 1)).isNone
+    # GameLocation.AreStoresClosedForFestival: start < 1900 closes shops
+    # (GameLocation.cs:12740-12746).
+    check storesClosedForFestival(festivalInfo())
+    var evening = festivalInfo()
+    evening.startTime = 1900
+    check not storesClosedForFestival(evening)
+
+  test "loader reads set-up but keeps it out of dialogueRows":
+    let path = "/tmp/opencode/festival_structural.json"
+    writeFile(path, """[{"id":"winter25","displayName":"Feast","locationName":"Town",""" &
+      """"startTime":900,"endTime":1400,"dialogueRows":{"Lewis":"Hi"},""" &
+      """"structural":{"set-up":"christmasTheme/-1000 -1000/farmer 12 54 1/""" &
+      """changeToTemporaryMap Town-Christmas/playerControl christmas"}}]""")
+    let loaded = loadFestivals(path)
+    check loaded.len == 1
+    check loaded[0].setUp.contains "changeToTemporaryMap Town-Christmas"
+    check not loaded[0].dialogueRows.hasKey("set-up")
+    check loaded[0].dialogueRows["Lewis"] == "Hi"
+
+  assetTest "staged winter25 carries its set-up script",
+            "build/ps3/run/assets/data/festivals.json",
+            "build/ps3/run/assets/maps/Town-Christmas.json":
+    let loaded = loadFestivals("build/ps3/run/assets/data/festivals.json")
+    var winter25: Option[FestivalInfo] = none(FestivalInfo)
+    for info in loaded:
+      if info.id == "winter25":
+        winter25 = some(info)
+    check winter25.isSome
+    check winter25.get.setUp.contains "changeToTemporaryMap Town-Christmas"
+    let script = parseFestivalScript(winter25.get.setUp)
+    check script.commands.len >= 1
+    let map = loadMap("build/ps3/run/assets/maps/Town-Christmas.json")
+    let layer = actorLayer(map, "Set-Up")
+    check layer.isSome
+    check parseActorLayer(layer.get).len > 0
 
 suite "crafting system":
   proc makeTestRecipe(): CraftingRecipeData =
