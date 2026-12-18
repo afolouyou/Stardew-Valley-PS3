@@ -233,7 +233,10 @@ proc rebindSeasonalView*(world: FarmWorld, initial: bool) =
   ## too, otherwise crossing spring->summer shows stale seasonal sheets until
   ## the next door transition (useLocation).
   let farmLike = gLocation == locationFarm or gLocation == locationFarmHouse
-  let indoor = gLocation == locationFarmHouse or gLocation == locationSeedShop
+  # Every row marked interior (FarmHouse, SeedShop, the Town interiors, ...)
+  # uses the indoor sheet set; a new interior must not fall into the seasonal
+  # branch just because it is not one of the two original names.
+  let indoor = locationDef(gLocation).interior
   # Release the previous bank before allocating the new one so warping between
   # large seasonal maps never peaks above the 128 MiB PS3 heap.
   gView = default(FarmView)
@@ -291,6 +294,42 @@ proc switchLocation*(world: FarmWorld) =
   of locationBusStop:
     useLocation(world, locationTown, 0, 54 * 64)
   of locationTown:
+    # Cycle the Town interiors before SeedShop so R2 still reaches every new
+    # map. Each spawn is the row's default (the door arrival tile).
+    useLocation(world, locationSaloon, defaultSpawn(locationSaloon).x,
+                defaultSpawn(locationSaloon).y)
+  of locationSaloon:
+    useLocation(world, locationBlacksmith, defaultSpawn(locationBlacksmith).x,
+                defaultSpawn(locationBlacksmith).y)
+  of locationBlacksmith:
+    useLocation(world, locationArchaeologyHouse,
+                defaultSpawn(locationArchaeologyHouse).x,
+                defaultSpawn(locationArchaeologyHouse).y)
+  of locationArchaeologyHouse:
+    useLocation(world, locationJojaMart, defaultSpawn(locationJojaMart).x,
+                defaultSpawn(locationJojaMart).y)
+  of locationJojaMart:
+    useLocation(world, locationHospital, defaultSpawn(locationHospital).x,
+                defaultSpawn(locationHospital).y)
+  of locationHospital:
+    useLocation(world, locationHarveyRoom, defaultSpawn(locationHarveyRoom).x,
+                defaultSpawn(locationHarveyRoom).y)
+  of locationHarveyRoom:
+    useLocation(world, locationManorHouse, defaultSpawn(locationManorHouse).x,
+                defaultSpawn(locationManorHouse).y)
+  of locationManorHouse:
+    useLocation(world, locationHaleyHouse, defaultSpawn(locationHaleyHouse).x,
+                defaultSpawn(locationHaleyHouse).y)
+  of locationHaleyHouse:
+    useLocation(world, locationJoshHouse, defaultSpawn(locationJoshHouse).x,
+                defaultSpawn(locationJoshHouse).y)
+  of locationJoshHouse:
+    useLocation(world, locationSamHouse, defaultSpawn(locationSamHouse).x,
+                defaultSpawn(locationSamHouse).y)
+  of locationSamHouse:
+    useLocation(world, locationTrailer, defaultSpawn(locationTrailer).x,
+                defaultSpawn(locationTrailer).y)
+  of locationTrailer:
     useLocation(world, locationSeedShop, 6 * 64, 29 * 64)
   of locationSeedShop:
     useLocation(world, locationFarmCave, 8 * 64, 11 * 64)

@@ -9073,6 +9073,121 @@ suite "mine lobby location":
       check not locations.tryMapWarp(world,
         PlayerInput(up: false, down: true, left: false, right: false))
 
+suite "town interior locations":
+  ## The wave-2 Town interiors. All of them reuse the staged townInterior /
+  ## townInterior_2 / paths sheets, are lazy-loaded and hang off a Town door
+  ## action that already exists in Town.json.
+  const townInteriors = [
+    (locationSaloon, "Saloon", 14, 24),
+    (locationBlacksmith, "Blacksmith", 5, 19),
+    (locationArchaeologyHouse, "ArchaeologyHouse", 3, 14),
+    (locationJojaMart, "JojaMart", 13, 29),
+    (locationHospital, "Hospital", 10, 19),
+    (locationHarveyRoom, "HarveyRoom", 6, 12),
+    (locationManorHouse, "ManorHouse", 4, 11),
+    (locationHaleyHouse, "HaleyHouse", 2, 24),
+    (locationJoshHouse, "JoshHouse", 9, 24),
+    (locationSamHouse, "SamHouse", 4, 23),
+    (locationTrailer, "Trailer", 12, 9)
+  ]
+
+  test "registry rows are lazy interiors with door-arrival spawns":
+    for entry in townInteriors:
+      let kind = entry[0]
+      let name = entry[1]
+      let def = locationDef(kind)
+      check def.name == name
+      check def.mapFile == name & ".json"
+      check def.interior
+      check not def.seasonalSheets
+      check def.lazyLoad
+      check def.debugStart
+      check def.spawnX == entry[2] * 64
+      check def.spawnY == entry[3] * 64
+      check locationForName(name) == some(kind)
+      check locationForDebugName(def.debugKey) == some(kind)
+
+  test "Town doors round-trip through every interior warp":
+    ## HarveyRoom is the exception: it has no Town door, it hangs off
+    ## Hospital's internal warp (covered by the next test).
+    let assets = "build/ps3/run/assets"
+    var missing: seq[string]
+    for entry in townInteriors:
+      if entry[0] == locationHarveyRoom:
+        continue
+      if not fileExists(assets & "/maps/" & entry[1] & ".json"):
+        missing.add entry[1]
+    if not fileExists(assets & "/maps/Town.json"):
+      missing.add "Town"
+    if missing.len > 0:
+      echo "  [SKIP] Town doors round-trip: missing ", missing.join(", ")
+    else:
+      let town = loadMap(assets & "/maps/Town.json")
+      # Town's interior doors are Buildings Action tiles, not map Warp rows.
+      var doorTargets = initTable[string, tuple[x, y: int]]()
+      for layer in town.layers:
+        if layer.id != "Buildings":
+          continue
+        for key, props in layer.tileProperties:
+          if not props.hasKey("Action"):
+            continue
+          let action = parseMapAction(props["Action"])
+          if action.kind == mapActionLockedDoorWarp and
+             not doorTargets.hasKey(action.targetName):
+            doorTargets[action.targetName] = (action.targetX, action.targetY)
+      for entry in townInteriors:
+        if entry[0] == locationHarveyRoom:
+          continue
+        let name = entry[1]
+        let interior = loadMap(assets & "/maps/" & name & ".json")
+        # The Town door's arrival tile must be walkable in the interior.
+        check doorTargets.hasKey(name)
+        if doorTargets.hasKey(name):
+          let arrival = doorTargets[name]
+          check interior.isRectPassable(farmerBox(arrival.x * 64,
+                                                 arrival.y * 64))
+        # The interior's own Warp back to Town must leave from a walkable
+        # tile and land on a walkable Town tile.
+        var exit: MapWarp
+        var foundExit = false
+        for warp in parseWarps(interior):
+          if warp.targetName == "Town":
+            exit = warp
+            foundExit = true
+            break
+        check foundExit
+        if foundExit:
+          # Interior exits are usually edge warps (source row == map height):
+          # the walkable tile is the last row inside the map, not the source.
+          let approachY = min(exit.sourceY, interior.height - 1)
+          check interior.isRectPassable(farmerBox(exit.sourceX * 64,
+                                                 approachY * 64))
+          check town.isRectPassable(farmerBox(exit.targetX * 64,
+                                             exit.targetY * 64))
+
+  test "Hospital and HarveyRoom warps connect both ways":
+    let assets = "build/ps3/run/assets"
+    if not (fileExists(assets & "/maps/Hospital.json") and
+            fileExists(assets & "/maps/HarveyRoom.json")):
+      echo "  [SKIP] Hospital/HarveyRoom: maps not staged"
+    else:
+      let hospital = loadMap(assets & "/maps/Hospital.json")
+      let harveyRoom = loadMap(assets & "/maps/HarveyRoom.json")
+      var intoRoom = false
+      for warp in parseWarps(hospital):
+        if warp.targetName == "HarveyRoom":
+          intoRoom = true
+          check harveyRoom.isRectPassable(farmerBox(warp.targetX * 64,
+                                                    warp.targetY * 64))
+      check intoRoom
+      var backToHospital = false
+      for warp in parseWarps(harveyRoom):
+        if warp.targetName == "Hospital":
+          backToHospital = true
+          check hospital.isRectPassable(farmerBox(warp.targetX * 64,
+                                                  warp.targetY * 64))
+      check backToHospital
+
 suite "animals":
 
   proc chickenData(): AnimalData =
