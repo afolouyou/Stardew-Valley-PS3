@@ -248,6 +248,36 @@ suite "rhi golden: hud clock and stamina":
     check (cmds[37].x, cmds[37].y, cmds[37].w, cmds[37].h) ==
       (1236'i32, 528'i32, 24'i32, 4'i32)
 
+  test "at 1080 the volume panel contains its text":
+    # Regression: lineY started at uiPx(VolumeTextY) and then added unscaled
+    # line heights, so textCmds scaled an already-scaled origin.
+    setUiScaleForScreenHeight(1080)
+    defer: setUiScaleForScreenHeight(720)
+    var state = hudState()
+    state.screenWidth = 1920
+    state.screenHeight = 1080
+    state.volumeHudTicks = 60
+    var cache = HudClockCache()
+    var buffer = newSceneBuffer()
+    let count = int(drawHud(addr buffer[0], 0, cint(buffer.len), state, cache))
+    let cmds = recordScene(buffer, count)
+    # The volume panel is the only 0xC0202010 blend in the HUD stream.
+    let panelIdx = cmds.findIt(rhiKind(it.kind) == RhiKindBlendRect and
+                               it.color == 0xC0202010'u32)
+    check panelIdx >= 0
+    let panel = cmds[panelIdx]
+    # Its four lines are the contiguous run of glyph quads that follows.
+    var lines = 0
+    for i in panelIdx + 1 ..< cmds.len:
+      let c = cmds[i]
+      if rhiKind(c.kind) != RhiKindTexturedQuadAlpha or
+         rhiCmdSlot(c.kind) != FontSlot:
+        break
+      inc lines
+      check c.x >= panel.x and c.x + c.w <= panel.x + panel.w
+      check c.y >= panel.y and c.y + c.h <= panel.y + panel.h
+    check lines > 0
+
   test "at 1080 the notice text stays inside its box":
     # Regression: the box was laid out with the real screen size while the
     # glyphs were mapped again by textCmds, so at 150% the text left the box

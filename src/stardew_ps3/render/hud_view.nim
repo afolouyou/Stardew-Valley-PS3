@@ -322,29 +322,32 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let hintSize = vanillaScale(fontSmall, 1)
     let valueH = lineHeight(fontSprite, valueSize)
     let hintH = lineHeight(fontSmall, hintSize)
-    let panelH = valueH * 3 + hintH + uiPx(VolumePanelPad)
+    # One space: the panel and the lines are laid out in 720p and mapped by
+    # uiPx once. Starting lineY at uiPx(VolumeTextY) and then adding unscaled
+    # line heights made textCmds scale an already-scaled origin at 1080p.
+    let panelH = valueH * 3 + hintH + VolumePanelPad
     result = cint(uiBlend(commands,int(result),int(maxCommands),
                    cint(uiPx(VolumePanelX)), cint(uiPx(VolumePanelY)),
                    cint(uiPx(VolumePanelW)),
-                   cint(panelH), 0xC0202010'u32))
-    var lineY = uiPx(VolumeTextY)
+                   cint(uiPx(panelH)), 0xC0202010'u32))
+    var lineY = VolumeTextY
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(uiPx(VolumeTextX)),
+                      cint(VolumeTextX),
                       cint(lineY), "Master  " & $master & "%",
                       cint(valueSize), 0xFFFFFFFF'u32)
     lineY += valueH
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(uiPx(VolumeTextX)),
+                      cint(VolumeTextX),
                       cint(lineY), "Music   " & $music & "%",
                       cint(valueSize), 0xFFFFE0A0'u32)
     lineY += valueH
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(uiPx(VolumeTextX)),
+                      cint(VolumeTextX),
                       cint(lineY), "SFX     " & $sfx & "%",
                       cint(valueSize), 0xFFA0E0FF'u32)
-    lineY += valueH + uiPx(VolumeHintGap)
+    lineY += valueH + VolumeHintGap
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(uiPx(VolumeTextX)),
+                      cint(VolumeTextX),
                       cint(lineY), "Select/L2 + arrows, X/V",
                       cint(hintSize), 0xFFC0C0C0'u32)
 
