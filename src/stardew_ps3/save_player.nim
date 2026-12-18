@@ -5,7 +5,7 @@
 
 import std/[options, strutils, xmltree]
 import ./save_dom
-import ./sim/items
+import ./sim/[items, progression]
 
 proc createItemNode*(item: ItemStack): XmlNode =
   ## Minimal XmlSerializer-compatible item. Existing PC items keep their full
@@ -70,6 +70,91 @@ proc createItemNode*(item: ItemStack): XmlNode =
     field "minutesUntilReady", "0"
     field "uses", "0"
   newXmlTree("Item", children, {XsiTypeAttr: xsiType}.toXmlAttributes)
+
+proc createQuestNode*(entry: QuestEntry): XmlNode =
+  ## Materializes a <Quest xsi:type="..."> node for an entry accepted at
+  ## runtime. Field order mirrors a real 1.6 save: the shared Quest fields
+  ## first (Quest.cs:47-105), then the concrete subclass fields. Only fields
+  ## the port models are written; XmlSerializer fills the rest with defaults,
+  ## so a PC client can still read the quest.
+  var children: seq[XmlNode]
+  proc field(name, value: string) =
+    children.add newItemText(name, value)
+  field "_currentObjective", entry.objective
+  field "_questDescription", entry.description
+  field "_questTitle", entry.title
+  field "rewardDescription", entry.rewardDescription
+  field "accepted", $entry.accepted
+  field "completed", $entry.completed
+  field "dailyQuest", $entry.dailyQuest
+  field "showNew", $entry.showNew
+  field "canBeCancelled", $entry.canBeCancelled
+  field "destroy", "false"
+  field "id", entry.id
+  field "moneyReward", $entry.moneyReward
+  field "questType", $entry.questType
+  field "daysLeft", $entry.daysLeft
+  field "dayQuestAccepted", "-1"
+  var nextQuests = newElement("nextQuests")
+  for next in entry.nextQuests:
+    nextQuests.add newItemText("int", next)
+  children.add nextQuests
+  field "questTitle", entry.title
+  case entry.xsiType
+  of "ItemHarvestQuest":
+    field "itemIndex", entry.itemId
+    field "number", $entry.number
+  of "SlayMonsterQuest":
+    field "monsterName", entry.monsterName
+    field "target", (if entry.targetNpc.len > 0: entry.targetNpc else: "null")
+    field "numberToKill", $max(1, entry.numberToKill)
+    field "reward", "0"
+    field "numberKilled", $entry.numberKilled
+    field "parts", ""
+    field "dialogueparts", ""
+    field "objective", ""
+    field "ignoreFarmMonsters", "true"
+  of "CraftingQuest":
+    field "indexToCraft", entry.itemId
+  of "ItemDeliveryQuest":
+    field "target", entry.targetNpc
+    field "item", entry.itemId
+    field "number", $entry.number
+    field "parts", ""
+    field "dialogueparts", ""
+    field "objective", ""
+  of "GoSomewhereQuest":
+    field "whereToGo", entry.whereToGo
+  of "HaveBuildingQuest":
+    field "buildingType", entry.buildingType
+  of "FishingQuest":
+    field "target", entry.targetNpc
+    field "numberToFish", $max(1, entry.number)
+    field "reward", "0"
+    field "numberFished", "0"
+    field "whichFish", entry.itemId
+    field "parts", ""
+    field "dialogueparts", ""
+    field "objective", ""
+  of "SocializeQuest":
+    var whoToGreet = newElement("whoToGreet")
+    children.add whoToGreet
+    field "total", "0"
+    field "parts", ""
+    field "objective", ""
+  of "LostItemQuest":
+    field "npcName", entry.targetNpc
+    field "locationOfItem", entry.whereToGo
+    field "itemIndex", entry.itemId
+    field "tileX", $entry.tileX
+    field "tileY", $entry.tileY
+    field "itemFound", "false"
+    field "objective", ""
+  else:
+    discard
+  newXmlTree("Quest", children,
+             {XsiTypeAttr: (if entry.xsiType.len > 0: entry.xsiType
+                            else: "Quest")}.toXmlAttributes)
 
 proc syncItemNode*(node: XmlNode, item: ItemStack) =
   discard setChildText(node, "stack", $item.stack)

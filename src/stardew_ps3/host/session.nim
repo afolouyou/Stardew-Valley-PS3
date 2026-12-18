@@ -25,7 +25,8 @@ import ../content/[actions, animal_data, building_data, cc_data, cooking_data, d
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[carpenter_view, craft_view, cooking_view, dialogue_view,
-                  fishing_view, font, hud_view, intro_view, mine_view,
+                  fishing_view, font, hud_view, intro_view, letter_view as letter_render,
+                  mine_view,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
 import ../sim/[animals, calendar, carpenter, collision, community_center,
@@ -33,7 +34,8 @@ import ../sim/[animals, calendar, carpenter, collision, community_center,
                mine_loot, machines, model, movement, music_director,
                npc_facade, progression, quests, rng, shop, sound, weather,
                world]
-import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, machine_adapter,
+import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, letter_view as letter_ui,
+              machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
               shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
@@ -106,6 +108,8 @@ type
     ## viewer is simulated: the HUD notice shows the first line and this log
     ## keeps the full body for tests and later UI.
     mailLog*: seq[string]
+    ## Open mailbox letter viewer (ui/letter_view). Runtime only.
+    letterView*: letter_ui.LetterViewState
     presentationHz*: int
     screenWidth*: int
     screenHeight*: int
@@ -1302,7 +1306,10 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("The mailbox is empty.")
     elif letter.text.len > 0:
       s.mailLog.add letter.text
-      s.showActionNotice(letter.text.splitLines()[0])
+      # LetterViewerMenu(mail, mailTitle): the full body opens in the viewer
+      # instead of only the first line in the HUD notice.
+      s.letterView.openLetter(letter.id, letter.text,
+                              s.world.state.farmer.name)
     else:
       s.mailLog.add letter.id
       s.showActionNotice("Letter: " & letter.id)
@@ -1605,6 +1612,24 @@ proc progressQuests(s: Session, event: QuestEvent) =
     for next in reward.nextQuests:
       discard s.questEngine.accept(s.world.state.farmer.questLog, next)
     s.setStatus("Quest complete: " & update.questId)
+
+proc attackMineMonstersWithQuests(s: Session, x, y: int): bool =
+  ## Wraps the melee hit and turns the monsters that disappeared into
+  ## qeMonsterSlain events. locations.nim owns the kill; diffing the roster
+  ## here avoids a second kill path and keeps the combat module untouched.
+  var before: seq[string]
+  for monster in gMineMonsters:
+    before.add monster.dataName
+  result = attackMineMonsters(s.world, x, y)
+  if not result:
+    return
+  for monster in gMineMonsters:
+    let index = before.find(monster.dataName)
+    if index >= 0:
+      before.delete(index)
+  for name in before:
+    s.progressQuests(QuestEvent(kind: qeMonsterSlain, monsterName: name,
+                                count: 1))
 
 proc sortedBundleIndices(s: Session): seq[int] =
   for index in s.bundles.keys:
@@ -2494,6 +2519,19 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # processing/empty/no-held returns false and lets the tool path run.
     return
 
+  # Mailbox letter viewer: opened from the mailbox action, owns the pad while
+  # open. The clock keeps running underneath like every other menu.
+  if s.letterView.open:
+    let action = letter_ui.handleLetter(s.letterView, letter_ui.LetterViewInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, back: menu or openCraft))
+    case action
+    of lvaClose: s.playSfx(sfxCancel)
+    of lvaChanged: s.playSfx(sfxSelect)
+    of lvaNone: discard
+    advanceClockAndTickNpcs()
+    return
+
   # Progression panel: Square (secondary) opens it from the world; while open
   # it owns the pad and the clock keeps running underneath like a vanilla menu.
   if s.questLogTick(upPressed, downPressed, leftPressed, rightPressed,
@@ -2581,7 +2619,17 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
       # giveGiftToNpc returns false when there is nothing to give, so the
       # talk still happens for an empty hand or a refused reaction.
+      let giftSlot = s.world.state.farmer.currentToolIndex
+      let giftItem =
+        if giftSlot >= 0 and giftSlot < s.world.state.farmer.inventory.slots.len:
+          s.world.state.farmer.inventory.slots[giftSlot]
+        else:
+          none(ItemStack)
       if giveGiftToNpc(npcIndex):
+        if giftItem.isSome:
+          s.progressQuests(QuestEvent(kind: qeItemDelivered,
+            itemId: giftItem.get.itemId, category: giftItem.get.category,
+            count: 1, npcName: npcInternalName(s.npcHandle, npcIndex)))
         return
       talkToNpc(npcIndex)
       s.progressQuests(QuestEvent(kind: qeNpcSpoke,
@@ -2591,7 +2639,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # cannot leak into the next tick's routing once DialogueBox lands.
     gDialogueNpcIndex = -1
     if gLocation == locationMine and gMineFloorActive and
-       attackMineMonsters(s.world, dialogueTarget.x, dialogueTarget.y):
+       s.attackMineMonstersWithQuests(dialogueTarget.x, dialogueTarget.y):
       s.playSfx(sfxHoe)
     elif gLocation == locationMine and
        handleMineAction(s.world, dialogueTarget.x, dialogueTarget.y):
@@ -2651,12 +2699,22 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.playSfx(sfxSeeds)
   of actionHarvested:
     s.playSfx(sfxHarvest)
+    # Crop harvest and forage pickup both land in the inventory here, which
+    # is exactly ItemHarvestQuest.OnItemReceived (ItemHarvestQuest.cs:32-46).
+    for item in action.items:
+      s.progressQuests(QuestEvent(kind: qeItemReceived, itemId: item.itemId,
+                                  category: item.category, count: item.stack))
   of actionChopped, actionMined:
     # Dedicated axchop/hammer cues are not extracted yet; the hoe hit is the
     # closest thud in the current bank.
     s.playSfx(sfxHoe)
   of actionShipped:
     s.playSfx(sfxShip)
+    # Vanilla has no shipping quest type; expose the event without advancing
+    # a harvest objective (the item was already counted when it was gained).
+    for item in action.items:
+      s.progressQuests(QuestEvent(kind: qeItemShipped, itemId: item.itemId,
+                                  category: item.category, count: item.stack))
   of actionCast:
     s.playSfx(sfxWater)
   of actionBite:
@@ -2912,6 +2970,14 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   if s.questLog.open:
     # Same topmost layer as the GameMenu; the two never open together.
     count = int(s.drawQuestLogPanel(commands, cint(count), maxCommands))
+  if s.letterView.open:
+    # Mailbox letter viewer, above the journal like LetterViewerMenu.
+    count = int(letter_render.drawLetterView(commands, cint(count), maxCommands,
+      letter_render.LetterView(
+        screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+        title: s.letterView.title,
+        lines: letter_ui.currentPage(s.letterView),
+        page: s.letterView.page, pageCount: s.letterView.pageCount)))
   if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
     count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
   if gFade > 0:

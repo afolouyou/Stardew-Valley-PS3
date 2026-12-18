@@ -415,6 +415,7 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
       world.state.shippingBin.add item
       world.state.farmer.inventory.slots[slotIndex] = none(ItemStack)
       return ActionResult(kind: actionShipped, tileX: tx, tileY: ty,
+                          items: @[item],
                           message: "Shipped " & item.name)
     return ActionResult(kind: actionBlocked, tileX: tx, tileY: ty,
                         message: "Only items can be shipped")
