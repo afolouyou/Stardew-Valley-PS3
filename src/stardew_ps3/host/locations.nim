@@ -98,6 +98,10 @@ var
   gMineState* = initMineState()
   gMineFloor*: MineFloor
   gMineFloorActive* = false
+  ## Real level map currently loaded (Maps/Mines/<layout>), or the lobby
+  ## stand-in when the level has no dump. world.map follows it while a floor is
+  ## live so collision and rendering read the same geometry.
+  gMineMap*: GameMap
   ## Live monsters for the current mine floor and the farmer's temporary
   ## invulnerability timer (Farmer.cs:7357). Host state, never serialized.
   gMineMonsters*: seq[MonsterState]
@@ -509,26 +513,66 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
 
 proc buildingTileIndexAt*(x, y: int): int =
   ## Buildings-layer tile index at a tile, or -1 when the tile is empty.
-  let tile = gMaps[gLocation].tileAt("Buildings", x, y)
+  ## A live shaft floor reads its own map, not the lobby stand-in.
+  let map = if gMineFloorActive: gMineMap else: gMaps[gLocation]
+  let tile = map.tileAt("Buildings", x, y)
   if tile.present: tile.index else: -1
 
 proc mineActionAt*(x, y: int): MineAction =
   ## The pure switch is sim/mines.mineActionForTile (MineShaft.cs:3053-3123).
-  mineActionForTile(buildingTileIndexAt(x, y), gMineState.mineLevel)
+  ## A ladder created by the generator is not written into the map, so it is
+  ## checked here as well (createLadderDown writes tile 173/174, :3587-3612).
+  let fromTile = mineActionForTile(buildingTileIndexAt(x, y),
+                                   gMineState.mineLevel)
+  if fromTile != maNone:
+    return fromTile
+  if gMineFloorActive and gMineFloor.ladder.isSome:
+    let ladder = gMineFloor.ladder.get
+    if ladder.x == x and ladder.y == y:
+      return if gMineFloor.ladderKind == lkShaft: maShaftPrompt
+             else: maLadderDown
+  maNone
+
+proc showMineMap(world: FarmWorld, map: GameMap) =
+  ## Binds one mine map (real layout or lobby stand-in) to the world and the
+  ## texture bank. The mine sheet set is small (one sheet per level), so the
+  ## per-descent reload stays cheap; releasing the old bank first keeps the
+  ## upload peak at a single sheet.
+  gMineMap = map
+  world.map = map
+  gView = default(FarmView)
+  gView = loadFarmView(AssetRoot, map,
+                       indoor = true,
+                       farmer = world.state.farmer,
+                       mapSlotStart = 1,
+                       loadFarmTextures = false,
+                       onSlot = locationHooks.uploadSlot)
+  if gView.error.len > 0:
+    gError = gView.error
+  presentView(gView)
 
 proc enterMineLevel*(world: FarmWorld, level: int) =
   ## Game1.enterMine(level) equivalent (Game1.cs:10569-10571): level 0 is the
-  ## Mine lobby, 1+ is a generated UndergroundMine floor. The floor state is
-  ## generated here and drawn by render/mine_view; the lobby map stands in for
-  ## the per-level layout until Maps/Mines/<n> are dumped.
+  ## Mine lobby, 1+ is a generated UndergroundMine floor. The real
+  ## Maps/Mines/<layout> map is used when staged; otherwise the lobby map is
+  ## the documented stand-in geometry.
   let target = max(0, level)
+  let wasInShaft = gMineFloorActive
   gMineState.mineLevel = target
+  gMineState.closeElevatorMenu()
   gMineMonsters.setLen(0)
   gMineProjectiles.setLen(0)
   gPlayerInvulnerabilityMs = 0
   if target >= 1:
     gMineState.reachMineLevel(target)
-    gMineFloor = createMineFloorForMap(target, gMaps[locationMine],
+    let realMap = loadMineMap(AssetRoot, target)
+    let floorMap = realMap.get(gMaps[locationMine])
+    showMineMap(world, floorMap)
+    # Game1.enterMine warps the farmer to (6, 6) facing down.
+    world.state.farmer.positionX = float32(6 * 64)
+    world.state.farmer.positionY = float32(6 * 64)
+    world.state.farmer.facing = 2
+    gMineFloor = createMineFloorForMap(target, floorMap,
                                       uint32(world.state.daysPlayed),
                                       world.state.uniqueIdForThisGame,
                                       0, world.state.dailyLuck,
@@ -548,13 +592,45 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
                                     spawn.tileX, spawn.tileY, gMineMonsterRng)
     hostLog("mine: enter level " & $target & " (" & $gMineFloor.objects.len &
             " objects, " & $gMineMonsters.len & " monsters, ladder " &
-            $gMineFloor.ladder.isSome & ")")
+            $gMineFloor.ladder.isSome & ", map " & $floorMap.width & "x" &
+            $floorMap.height & ")")
     notifyStatus("Mine level " & $target)
   else:
     gMineFloorActive = false
     gMineFloor = default(MineFloor)
+    showMineMap(world, gMaps[locationMine])
+    if wasInShaft:
+      # Elevator floor 0 from a shaft warps back to the lobby entrance
+      # (MineElevatorMenu.cs:84-88: Mine 17,4).
+      world.state.farmer.positionX = float32(17 * 64)
+      world.state.farmer.positionY = float32(4 * 64)
     hostLog("mine: back to the lobby")
     notifyStatus("Mine lobby")
+
+proc tickMineElevator*(world: FarmWorld, up, down, use, back: bool): bool =
+  ## MineElevatorMenu input. Returns true while the menu owns the pad.
+  ## Directions are press edges; Cross selects, Circle/Start closes. Selecting
+  ## the current floor does nothing (MineElevatorMenu.cs:89-91).
+  if not gMineState.elevatorOpen:
+    return false
+  if up:
+    gMineState.moveElevatorCursor(-1)
+  elif down:
+    gMineState.moveElevatorCursor(1)
+  if use:
+    let target = gMineState.chooseElevatorFloor()
+    if target.isSome:
+      if target.get == 0 and not gMineFloorActive:
+        # Already standing in the lobby: floor 0 does nothing
+        # (MineElevatorMenu.cs:82-86).
+        gMineState.closeElevatorMenu()
+      elif target.get == gMineState.mineLevel:
+        gMineState.closeElevatorMenu()   # riding to the current floor: no-op
+      else:
+        enterMineLevel(world, target.get)
+  elif back:
+    gMineState.closeElevatorMenu()
+  true
 
 proc breakMineStoneAt*(world: FarmWorld, x, y: int): MineBreakResult =
   ## Pickaxe hit on a generated stone. Presentation/state glue only: the rule
@@ -737,20 +813,10 @@ proc handleMineAction*(world: FarmWorld, x, y: int): bool =
   of maNone:
     return false
   of maElevator:
-    if gMineFloorActive:
-      # Elevator from a shaft floor: MVP goes back to the lobby (the elevator
-      # menu itself is not drawn yet).
-      enterMineLevel(world, 0)
-    else:
-      # Lobby elevator: ride to the deepest unlocked floor, if any
-      # (MineElevatorMenu.cs:80-96). With no progress only floor 0 is listed,
-      # and selecting it keeps the player in the lobby (Mine 17,4).
-      let floors = elevatorFloors(gMineState.lowestLevelReached)
-      let deepest = floors[^1]
-      if deepest >= 1:
-        enterMineLevel(world, deepest)
-      else:
-        notifyStatus("Elevator: no floors unlocked yet")
+    # Tile 112 opens MineElevatorMenu both in the lobby and inside a shaft
+    # (MineShaft.cs:3066-3071); tickMineElevator owns the pad until it closes.
+    gMineState.openElevatorMenu()
+    emitSfx(sfxSelect)
   of maExit:
     if gMineFloorActive:
       enterMineLevel(world, 0)
