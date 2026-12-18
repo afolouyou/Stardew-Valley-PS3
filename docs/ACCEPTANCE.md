@@ -51,3 +51,4 @@ each milestone and records the numbers here.
 | --- | --- | --- | --- | --- |
 | 2026-12-16 | `b8a5ad0` | 59.9 | 37 title / 1235 shop | before the session shim |
 | 2026-12-17 | `4d33358` | 59.9-60.1 | 44 boot / 1763 farm / 338 menu | session shim on device |
+| 2026-12-18 | `802f1be` | 59.9 | 731 mine lobby / 44 title; tex 9 | mines floors, festival, machines, animals, audio merged; 530 tests |
