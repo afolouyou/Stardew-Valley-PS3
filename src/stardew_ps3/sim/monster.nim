@@ -24,6 +24,24 @@ type
     dpExposed
     dpBurrowing
 
+  MonsterProjectileKind* = enum
+    mpkBasic    ## BasicProjectile: plain damage
+    mpkDebuff   ## DebuffingProjectile: damage plus a debuff id
+
+  MonsterProjectile* = object
+    ## One monster projectile in flight. Pure data: the host owns the list,
+    ## advances it with updateProjectiles and applies the farmer damage. Speed
+    ## components are pixels per 16 ms tick, matching moveToward's unit.
+    kind*: MonsterProjectileKind
+    x*, y*: float32
+    vx*, vy*: float32
+    damage*: int
+    debuffId*: string
+    maxDistance*: float32
+    traveled*: float32
+    height*: float32
+    alive*: bool
+
   MonsterState* = object
     kind*: MonsterKind
     dataName*: string
@@ -54,6 +72,15 @@ type
     animMs*: int
     attackMs*: int
     deathMs*: int
+    ## Ranged / special-attack state shared by the shooting kinds.
+    spottedPlayer*: bool
+    shotCooldownMs*: int
+    castMs*: int
+    ## Leaper's leap interpolation (Leaper.cs:11-19,168-235).
+    leapMs*: int
+    leapStartX*, leapStartY*, leapEndX*, leapEndY*: float32
+    ## Dust Spirit charge (DustSpirit.cs:132-202).
+    charging*: bool
 
 const
   MonsterBoxWidth* = 48
@@ -63,6 +90,17 @@ const
   DuggyExposedMs* = 880         ## 4 frames * 220 ms (Duggy.cs:154)
   DuggyBurrowMs* = 400
   RockGolemEmergeMs* = 600       ## 8 frames * 75 ms (RockGolem.cs:245)
+  ShadowShamanCastMs* = 500      ## coolDown set when casting starts (ShadowShaman.cs:275)
+  ShadowShamanCooldownMs* = 1500 ## coolDown after the spell resolves (:230)
+  ShadowShamanProjectileDamage* = 7 ## DebuffingProjectile("14", 7, ...) (:192)
+  ShadowShamanProjectileSpeed* = 4
+  SkeletonThrowMs* = 600         ## 4 frames * 150 ms (Skeleton.cs:196)
+  SkeletonProjectileSpeed* = 4   ## BasicProjectile(damage, 4, ...) (:214)
+  SquidKidFireballDamage* = 15   ## BasicProjectile(15, 10, ...) (SquidKid.cs:233)
+  SquidKidFireballSpeed* = 10
+  LeaperLeapMs* = 750           ## leapDuration 0.75 s (Leaper.cs:11)
+  MonsterProjectileMaxDistance* = 640 ## 10 tiles
+  MonsterProjectileHeight* = 8
 
 proc monsterBox*(monster: MonsterState): tuple[x, y, w, h: int] =
   ## MVP collision box: the vanilla monster bounding box varies per sprite, so
@@ -135,6 +173,10 @@ proc initMonster*(kind: MonsterKind, data: MonsterData, level, tileX, tileY: int
     result.aiTimerMs = RockGolemEmergeMs
   of mkGrub:
     result.pupating = false
+  of mkLeaper:
+    # Leaper.cs:32: nextLeap starts at 1-1.5 s. A fixed value avoids consuming
+    # an extra RNG draw and shifting every later spawn.
+    result.shotCooldownMs = 1000
   else:
     discard
 
@@ -184,11 +226,75 @@ proc isDead*(monster: MonsterState): bool =
   monster.health <= 0 or monster.deathMs > 0
 
 proc beginDeath*(monster: var MonsterState) =
-  ## Starts the short corpse fade. The regular mine host removes a dead monster
-  ## from its list immediately (GameLocation.removeMonster), so this stays a
-  ## presentation helper for scenes that keep a corpse list.
+  ## Starts the short corpse fade. A dying monster stops moving and stops
+  ## dealing contact damage, but stays in the list until deathMs runs out so the
+  ## renderer can fade it (Monster.cs's death shake/fade, GameLocation removes it
+  ## afterwards).
   if monster.deathMs <= 0:
     monster.deathMs = MonsterDeathMs
+    monster.damageToFarmer = 0
+    monster.velocityX = 0
+    monster.velocityY = 0
+    monster.charging = false
+
+proc velocityToward(fromX, fromY, toX, toY: float32,
+                    speed: float32): tuple[x, y: float32] =
+  var dx = toX - fromX
+  var dy = toY - fromY
+  let length = sqrt(dx * dx + dy * dy)
+  if length <= 0.0'f32:
+    return (x: 0.0'f32, y: 0.0'f32)
+  dx /= length
+  dy /= length
+  (x: dx * speed, y: dy * speed)
+
+proc shoot*(projectiles: var seq[MonsterProjectile], monster: MonsterState,
+            playerX, playerY: int, damage, speed: int,
+            kind = mpkBasic, debuffId = "",
+            maxDistance = MonsterProjectileMaxDistance,
+            height = 0) =
+  ## Spawns one projectile from the monster centre toward the farmer. The
+  ## per-class call sites pass their own damage/speed/debuff constants.
+  let c = monster.center
+  let velocity = velocityToward(float32(c.x), float32(c.y),
+                                float32(playerX), float32(playerY),
+                                float32(speed))
+  if velocity.x == 0.0'f32 and velocity.y == 0.0'f32:
+    return
+  projectiles.add MonsterProjectile(
+    kind: kind, x: float32(c.x), y: float32(c.y),
+    vx: velocity.x, vy: velocity.y, damage: damage, debuffId: debuffId,
+    maxDistance: float32(maxDistance), height: float32(height), alive: true)
+
+proc updateProjectiles*(projectiles: var seq[MonsterProjectile], dtMs: int) =
+  ## Advances every projectile and drops the ones past their travel limit.
+  ## Pure: no map collision, because the mine floor's map lives in the host.
+  let step = float32(dtMs) / 16.0'f32
+  var index = 0
+  while index < projectiles.len:
+    var p = projectiles[index]
+    if not p.alive:
+      projectiles.delete(index)
+      continue
+    p.x += p.vx * step
+    p.y += p.vy * step
+    p.traveled += sqrt(p.vx * p.vx + p.vy * p.vy) * step
+    if p.traveled >= p.maxDistance:
+      p.alive = false
+    projectiles[index] = p
+    if not p.alive:
+      projectiles.delete(index)
+    else:
+      inc index
+
+proc projectileHitsFarmer*(p: MonsterProjectile, farmerX, farmerY: int,
+                           width = 48, height = 32): bool =
+  ## Farmer bounding box is 48x32 at the farmer position
+  ## (Farmer.cs:5933-5941); the projectile is an 8x8 point box.
+  let px = int(p.x)
+  let py = int(p.y)
+  px < farmerX + width and px + 8 > farmerX and
+    py < farmerY + height and py + 8 > farmerY
 
 proc beginAttack*(monster: var MonsterState) =
   ## Holds the attack row for one four-frame cycle.
@@ -201,14 +307,18 @@ proc animState*(monster: MonsterState): MonsterAnimState =
   else: masWalk
 
 proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
-                    rng: var CompatRandom) =
+                    rng: var CompatRandom,
+                    projectiles: var seq[MonsterProjectile]) =
   ## One fixed-step update. Invincibility and stun always tick (Monster.cs:
-  ## 688-718); the per-kind behaviour only runs while not stunned.
+  ## 688-718); the per-kind behaviour only runs while not stunned. Ranged
+  ## kinds append to `projectiles`, which the host owns and advances with
+  ## updateProjectiles.
   monster.animMs += dtMs
   if monster.attackMs > 0:
     monster.attackMs = max(0, monster.attackMs - dtMs)
-  if monster.deathMs > 0:
-    monster.deathMs = max(1, monster.deathMs - dtMs)
+  if monster.health <= 0 or monster.deathMs > 0:
+    if monster.deathMs > 0:
+      monster.deathMs = max(0, monster.deathMs - dtMs)
     return
   if monster.invincibleMs > 0:
     monster.invincibleMs = max(0, monster.invincibleMs - dtMs)
@@ -306,14 +416,119 @@ proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
       monster.aiTimerMs -= dtMs
     elif withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
-  of mkBlueSquid, mkDustSpirit, mkGhost, mkSquidKid, mkLeaper:
-    # Gliders / flying chargers: straight chase while the player is in range
-    # (Monster.cs:637-670 keeps the moveTowardPlayerThreshold gate).
+  of mkBlueSquid, mkGhost:
+    # Gliders: straight chase while the player is in range (Monster.cs:
+    # 637-670 keeps the moveTowardPlayerThreshold gate).
     if withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
-  of mkSkeleton, mkMetalHead, mkShadowBrute, mkShadowShaman:
-    # Ground chasers. Their projectiles/auras are separate systems and stay
-    # out of this wave; the body still closes in and deals contact damage.
+  of mkDustSpirit:
+    # DustSpirit.cs:132-202: it bounces around until it sees the farmer, then
+    # accelerates into a charge capped at 5 px/tick. Destroying adjacent
+    # stones on a hop is a map action and stays in the host.
+    if not monster.charging:
+      if monster.spottedPlayer:
+        monster.charging = true
+      elif distance <= 8 * 64.0:
+        monster.spottedPlayer = true
+    if monster.charging:
+      let c = monster.center
+      let step = float32(dtMs) / 150.0'f32
+      monster.velocityX += float32(playerX - c.x) / max(1.0'f32,
+        sqrt(float32((playerX - c.x) * (playerX - c.x) +
+                     (playerY - c.y) * (playerY - c.y)))) * step
+      monster.velocityY += float32(playerY - c.y) / max(1.0'f32,
+        sqrt(float32((playerX - c.x) * (playerX - c.x) +
+                     (playerY - c.y) * (playerY - c.y)))) * step
+      monster.velocityX = clamp(monster.velocityX, -5.0'f32, 5.0'f32)
+      monster.velocityY = clamp(monster.velocityY, -5.0'f32, 5.0'f32)
+      monster.positionX += monster.velocityX * float32(dtMs) / 16.0'f32
+      monster.positionY += monster.velocityY * float32(dtMs) / 16.0'f32
+      if rng.nextDouble() < 0.0001:      # DustSpirit.cs:170
+        monster.charging = false
+        monster.spottedPlayer = false
+  of mkSquidKid:
+    # SquidKid.cs:185-250: face the player, then every 1.2-3.5 s a 1% roll
+    # launches a 15-damage fireball at speed 10.
+    if monster.shotCooldownMs > 0:
+      monster.shotCooldownMs -= dtMs
+    if withinThreshold and monster.shotCooldownMs <= 0 and
+       rng.nextDouble() < 0.01:
+      shoot(projectiles, monster, playerX, playerY, SquidKidFireballDamage,
+                    SquidKidFireballSpeed, maxDistance = 64 * 10,
+                    height = 48)
+      monster.shotCooldownMs = int(rng.nextInt(1200, 3500))
+    elif withinThreshold:
+      monster.moveToward(playerX, playerY, dtMs)
+  of mkLeaper:
+    # Leaper.cs:168-235: interpolates a 750 ms leap to a point near the
+    # farmer, then rests 0.6-1.5 s.
+    if monster.leapMs > 0:
+      monster.leapMs -= dtMs
+      let progress = 1.0'f32 -
+        float32(max(0, monster.leapMs)) / float32(LeaperLeapMs)
+      monster.positionX = monster.leapStartX +
+        (monster.leapEndX - monster.leapStartX) * progress
+      monster.positionY = monster.leapStartY +
+        (monster.leapEndY - monster.leapStartY) * progress
+      if monster.leapMs <= 0:
+        monster.shotCooldownMs = int(rng.nextInt(600, 1500))
+    elif monster.shotCooldownMs > 0:
+      monster.shotCooldownMs -= dtMs
+    elif withinThreshold:
+      monster.leapMs = LeaperLeapMs
+      monster.leapStartX = monster.positionX
+      monster.leapStartY = monster.positionY
+      monster.leapEndX = float32(playerX + int(rng.nextInt(-64, 64)))
+      monster.leapEndY = float32(playerY + int(rng.nextInt(-64, 64)))
+    else:
+      monster.moveToward(playerX, playerY, dtMs)
+  of mkSkeleton:
+    # Skeleton.cs:167-245: line-of-sight spot, then a 600 ms wind-up before
+    # throwing a bone (Skeleton Warrior/mage throws a flame spell instead).
+    let isMage = monster.dataName == "Skeleton Warrior"
+    if distance <= 8 * 64.0:
+      monster.spottedPlayer = true
+    if monster.castMs > 0:
+      monster.castMs -= dtMs
+      if monster.castMs <= 0:
+        if isMage:
+          shoot(projectiles, monster, playerX, playerY,
+                        monster.damageToFarmer * 2, 9, mpkDebuff, "19")
+        else:
+          shoot(projectiles, monster, playerX, playerY,
+                        monster.damageToFarmer, SkeletonProjectileSpeed)
+    elif monster.spottedPlayer and
+         rng.nextDouble() < (if isMage: 0.009 else: 0.003):
+      monster.castMs = SkeletonThrowMs
+    elif withinThreshold:
+      monster.moveToward(playerX, playerY, dtMs)
+  of mkShadowShaman:
+    # ShadowShaman.cs:159-290: spots the farmer, casts for 500 ms, then either
+    # lobs a debuff projectile (60%) or heals. The multi-monster heal target
+    # selection is simplified to self-healing because updateMonster only sees
+    # one monster (documented divergence).
+    if distance <= 8 * 64.0:
+      monster.spottedPlayer = true
+    if monster.castMs > 0:
+      monster.castMs -= dtMs
+      if monster.castMs <= 0:
+        if rng.nextDouble() < 0.6:
+          shoot(projectiles, monster, playerX, playerY,
+                        ShadowShamanProjectileDamage,
+                        ShadowShamanProjectileSpeed, mpkDebuff, "14")
+        else:
+          monster.health = min(monster.maxHealth, monster.health + 60)
+        monster.shotCooldownMs = ShadowShamanCooldownMs
+    else:
+      if monster.shotCooldownMs > 0:
+        monster.shotCooldownMs -= dtMs
+      elif monster.spottedPlayer and rng.nextDouble() < 0.02:
+        monster.castMs = ShadowShamanCastMs
+        monster.shotCooldownMs = ShadowShamanCastMs
+      elif withinThreshold:
+        monster.moveToward(playerX, playerY, dtMs)
+  of mkMetalHead, mkShadowBrute:
+    # Ground chasers (MetalHead.cs, ShadowBrute.cs).
     if withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
   of mkLavaCrab:
@@ -323,4 +538,12 @@ proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
       monster.shelled = false
     if not monster.shelled and withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
+
+proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
+                    rng: var CompatRandom) =
+  ## Convenience overload for callers that do not track projectiles (previews
+  ## and unit tests). Ranged monsters still run their timers, but the spawned
+  ## projectiles go to a local sequence and are dropped.
+  var dropped: seq[MonsterProjectile]
+  updateMonster(monster, dtMs, playerX, playerY, rng, dropped)
 

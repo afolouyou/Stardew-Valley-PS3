@@ -61,10 +61,12 @@ proc rollChestLoot*(x, y, level, daysPlayed, count = 3): seq[MineLoot]
   ## Forward declaration: barrel case 4 reuses the chest pool.
 
 proc rollBarrelLoot*(x, y, level, daysPlayed: int,
-                     itemId = BarrelId): seq[MineLoot] =
+                     itemId = BarrelId,
+                     timesReachedMineBottom = 0): seq[MineLoot] =
   ## BreakableContainer.releaseContents for the regular mine, no additional
   ## difficulty, no Qi beans/mystery boxes/trinkets (outside this wave).
   ## Draw order follows the vanilla method exactly for the branches kept.
+  ## `timesReachedMineBottom` only changes the frozen-tear branch (:357/:391).
   var random = createRandom(float64(x), float64(y) * 10000.0,
                             float64(daysPlayed), float64(level))
   # :203-212: 20% of barrels are empty; inside that, 10% drops a seed.
@@ -89,10 +91,14 @@ proc rollBarrelLoot*(x, y, level, daysPlayed: int,
         of 4:
           result.addObject("388", int(random.nextInt(2, 3)))
         of 5:
-          if random.nextBool():
+          # :357: once the bottom is reached the drop is Quartz (80),
+          # otherwise one of Frozen Tear (92) or Earth Crystal (370). The
+          # count draw happens after the item choice in both branches.
+          if timesReachedMineBottom > 0:
             result.addObject("80", int(random.choose([2, 3])))
           else:
-            result.addObject("92", int(random.choose([2, 3])))
+            result.addObject(random.choose(["92", "370"]),
+                             int(random.choose([2, 3])))
         of 6:
           result.addObject("388", int(random.nextInt(2, 6)))
         of 7:
@@ -155,17 +161,26 @@ proc rollBarrelLoot*(x, y, level, daysPlayed: int,
 proc rollChestLoot*(x, y, level, daysPlayed, count = 3): seq[MineLoot] =
   ## Basic treasure chest. MineShaft.getSpecialItemForThisMineLevel (:2390-
   ## 2586) is a large weighted table; this subset keeps the mine currency
-  ## (gems/ore) plus a rare weapon, using one deterministic stream per chest.
+  ## (gems/ore/geodes) plus a rare weapon and coin, using one deterministic
+  ## stream per chest.
   var random = createRandom(float64(x) + 0.25, float64(y) * 10000.0,
                             float64(daysPlayed), float64(level) + 0.5)
   # Gem/ore pool shared with the stone nodes; ids are the mine's own.
   const pool = ["378", "380", "382", "384", "386", "388", "390", "70", "72"]
   for _ in 0 ..< max(0, count):
-    if random.nextDouble() < 0.08:
+    let roll = random.nextDouble()
+    if roll < 0.08:
       # Rare weapon: the mine weapon table is Data/Weapons; ids 1..10 are the
       # early mine tier. The host resolves the name from content.weapons.
       result.add MineLoot(kind: mlkWeapon,
                           itemId: $int(random.nextInt(1, 10)), count: 1)
+    elif roll < 0.20:
+      # Geode (535): the Blacksmith can open it for gems later.
+      result.add MineLoot(kind: mlkObject, itemId: "535",
+                          count: int(random.nextInt(1, 4)))
+    elif roll < 0.30:
+      result.add MineLoot(kind: mlkMoney, itemId: "",
+                          count: int(random.nextInt(20, 120)))
     else:
       let item = random.choose(pool)
       result.addObject(item, int(random.nextInt(1, 4)))

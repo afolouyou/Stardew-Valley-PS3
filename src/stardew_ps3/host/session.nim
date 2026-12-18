@@ -2821,7 +2821,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     s.ensureMineMonsterAtlas()
     gView.buildMineScene(gMaps[gLocation], gMineFloor, s.world.state.farmer,
                          gMineMonsters, s.monsterAtlas,
-                         s.screenWidth, s.screenHeight)
+                         s.screenWidth, s.screenHeight,
+                         projectiles = gMineProjectiles)
   else:
     s.monsterAtlasBound = false
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
