@@ -12,6 +12,7 @@ import ./wave4_memoria
 import ./wave4_quests
 import ./wave4_cooking
 import ./wave4_npc
+import ./wave4_menu
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without

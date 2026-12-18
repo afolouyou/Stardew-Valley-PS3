@@ -1,0 +1,43 @@
+## Collections page (StardewValley.Menus/CollectionsPage.cs).
+##
+## Vanilla keeps one tab per collection (shipped, fish, minerals, artifacts,
+## cooking, crafting, achievements, letters) and pages through the entries.
+## The port fills the tabs whose data the save actually carries and leaves the
+## others empty with an explicit note in the renderer.
+
+import ./pages_common
+
+type
+  CollectionsPageState* = object
+    nav*: PageNav
+    tab*: CollectionTab
+
+proc currentEntries*(state: CollectionsPageState, data: MenuData): seq[CollectionEntry] =
+  entriesFor(data.collections, state.tab)
+
+proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
+                        data: MenuData): bool =
+  ## Left/right switch the collection tab (the shoulder-button behaviour in
+  ## vanilla), up/down move inside the list.
+  if input.left or input.right:
+    let delta = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
+    let count = collectionTabCount()
+    let next = ((ord(state.tab) + delta) mod count + count) mod count
+    if next != ord(state.tab):
+      state.tab = CollectionTab(next)
+      state.nav = PageNav()
+      return true
+    return false
+  if input.up or input.down:
+    let before = state.nav.cursor
+    state.nav.moveCursor(state.currentEntries(data).len,
+                         (if input.down: 1 else: -1), 9)
+    return state.nav.cursor != before
+  false
+
+proc focusedEntry*(state: CollectionsPageState,
+                   data: MenuData): CollectionEntry =
+  let entries = state.currentEntries(data)
+  if entries.len == 0:
+    return CollectionEntry()
+  entries[max(0, min(state.nav.cursor, entries.len - 1))]

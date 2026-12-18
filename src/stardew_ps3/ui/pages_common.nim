@@ -1,0 +1,168 @@
+## Shared vocabulary for the GameMenu pages (Skills, Social, Map, Collections,
+## Animals, Powers, Options). Pure data and cursor rules only: no RSX, no
+## platform, no world mutation, so the host suite can pin every rule.
+##
+## Vanilla anchors used by this file:
+## - SocialPage shows five entries per page (`slotsOnPage = 5`,
+##   SocialPage.cs:145).
+## - PowersTab lays its icons out in a 9-column grid (PowersTab.cs:65-76).
+## - CollectionsPage keeps one tab per collection and moves between them with
+##   the shoulder buttons (CollectionsPage.cs tab list).
+## - SkillsPage draws five skill bars plus luck (SkillsPage.cs:152-197, :521).
+
+type
+  GameMenuInput* = object
+    ## Edge-triggered actions for one host tick. The host derives these from
+    ## the pad press edges, never from held state. Lives here (not in
+    ## game_menu) so the page modules can take it without a circular import.
+    up*, down*, left*, right*: bool
+    confirm*, secondary*, back*: bool
+    prevTab*, nextTab*: bool
+
+  SkillInfo* = object
+    ## One of the five skills. `tracked` is false when the save model does not
+    ## carry that skill's experience yet; the page then says so instead of
+    ## inventing a level.
+    name*: string
+    level*: int
+    xp*: int
+    tracked*: bool
+
+  SocialEntry* = object
+    ## One <friendshipData> row (Friendship.cs:9-30).
+    name*: string
+    points*: int
+    hearts*: int
+    status*: string
+    giftsThisWeek*: int
+    talkedToToday*: bool
+
+  AnimalEntry* = object
+    ## One FarmAnimal from a building's <indoors> (FarmAnimal.cs:77-156).
+    name*: string
+    species*: string
+    building*: string
+    friendship*: int
+    happiness*: int
+    age*: int
+    produceReady*: bool
+
+  PowerEntry* = object
+    ## A special item/power. `owned` comes from the mail flag the vanilla
+    ## property checks (Farmer.cs:1324-1450).
+    name*: string
+    mailId*: string
+    owned*: bool
+
+  CollectionEntry* = object
+    name*: string
+    detail*: string
+    got*: bool
+
+  CollectionTab* = enum
+    ctShipped, ctFish, ctMinerals, ctArtifacts, ctCooking, ctCrafting,
+    ctAchievements, ctLetters
+
+  CollectionsData* = object
+    ## One list per tab. Empty lists are honest "not tracked in this save"
+    ## states; the renderer prints a note instead of a fake grid.
+    shipped*, fish*, minerals*, artifacts*, cooking*, crafting*,
+      achievements*, letters*: seq[CollectionEntry]
+
+  MenuData* = object
+    ## Everything the GameMenu pages read about the player, gathered once by
+    ## the host from real save state.
+    playerName*, farmName*, dateText*, locationName*: string
+    money*: int64
+    skills*: seq[SkillInfo]
+    professions*: seq[string]
+    luck*: float64
+    social*: seq[SocialEntry]
+    animals*: seq[AnimalEntry]
+    powers*: seq[PowerEntry]
+    collections*: CollectionsData
+    mapExits*: seq[string]
+
+  PageNav* = object
+    ## Cursor plus the first visible row of a scrolling list.
+    cursor*: int
+    scroll*: int
+
+const
+  SocialSlotsPerPage* = 5   ## SocialPage.cs:145
+  PowersGridColumns* = 9    ## PowersTab.cs:65
+
+proc collectionTabName*(tab: CollectionTab): string =
+  case tab
+  of ctShipped: "Shipped"
+  of ctFish: "Fish"
+  of ctMinerals: "Minerals"
+  of ctArtifacts: "Artifacts"
+  of ctCooking: "Cooking"
+  of ctCrafting: "Crafting"
+  of ctAchievements: "Achievements"
+  of ctLetters: "Letters"
+
+proc collectionTabCount*(): int =
+  ord(high(CollectionTab)) + 1
+
+proc entriesFor*(data: CollectionsData, tab: CollectionTab): seq[CollectionEntry] =
+  case tab
+  of ctShipped: data.shipped
+  of ctFish: data.fish
+  of ctMinerals: data.minerals
+  of ctArtifacts: data.artifacts
+  of ctCooking: data.cooking
+  of ctCrafting: data.crafting
+  of ctAchievements: data.achievements
+  of ctLetters: data.letters
+
+proc gotCount*(entries: seq[CollectionEntry]): int =
+  for entry in entries:
+    if entry.got:
+      inc result
+
+proc heartsForPoints*(points: int): int =
+  ## Friendship.cs: one heart per 250 points, ten hearts maximum.
+  max(0, min(10, points div 250))
+
+proc ensureVisible*(nav: var PageNav, visible: int) =
+  ## Keeps the cursor inside the visible window; callers pass the row count
+  ## their page actually draws.
+  if visible <= 0:
+    nav.scroll = 0
+    return
+  if nav.cursor < nav.scroll:
+    nav.scroll = nav.cursor
+  elif nav.cursor >= nav.scroll + visible:
+    nav.scroll = nav.cursor - visible + 1
+  if nav.scroll < 0:
+    nav.scroll = 0
+
+proc moveCursor*(nav: var PageNav, count, delta: int, visible: int) =
+  ## Up/down on a list. Clamps at the ends (vanilla lists do not wrap) and
+  ## scrolls just enough to keep the selection on screen.
+  if count <= 0:
+    nav.cursor = 0
+    nav.scroll = 0
+    return
+  nav.cursor = max(0, min(nav.cursor + delta, count - 1))
+  nav.ensureVisible(visible)
+
+proc clampCursor*(nav: var PageNav, count, visible: int) =
+  ## Re-clamps after the underlying list changed (e.g. a new day).
+  nav.cursor = if count <= 0: 0 else: max(0, min(nav.cursor, count - 1))
+  nav.ensureVisible(visible)
+
+proc moveGridCursor*(nav: var PageNav, count, columns, dCol, dRow, visible: int) =
+  ## Grid cursor for the Powers page: columns wrap inside a row, rows clamp.
+  if count <= 0 or columns <= 0:
+    nav.cursor = 0
+    return
+  var col = nav.cursor mod columns
+  var row = nav.cursor div columns
+  col = ((col + dCol) mod columns + columns) mod columns
+  row = max(0, row + dRow)
+  let next = row * columns + col
+  nav.cursor = if next >= count: count - 1 else: next
+  nav.ensureVisible(visible)

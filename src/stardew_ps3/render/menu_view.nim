@@ -12,8 +12,8 @@
 import std/options
 import bones_rhi
 import ../sim/items
-import ../ui/[game_menu, layout, ui_scale, ux_hints]
-import ./[font, menu_box, scene, uv]
+import ../ui/[game_menu, layout, pages_common, pages_options, ui_scale, ux_hints]
+import ./[font, menu_box, pages_menu, scene, uv]
 export menu_box
 
 type
@@ -31,6 +31,10 @@ type
     noticeTicks*: int
     inventory*: Inventory
     held*: Option[ItemStack]
+    ## Page state and the real save snapshot behind it (ui/menu_data).
+    pages*: MenuPages
+    options*: MenuOptions
+    data*: MenuData
     objects*: MenuIconTex
     cursors*: MenuIconTex   ## LooseSprites/Cursors: the tab icons
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
@@ -217,6 +221,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
 
   case view.tab
   of gmInventory:
+    ## The live inventory grid stays here; every other page is emitted by
+    ## render/pages_menu so this module keeps owning the shell.
     let origin = layout.inventoryOrigin(menu)
     let inv = view.inventory
     let selected = view.selected
@@ -290,20 +296,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
     menuLabel(commands, result, maxCommands,
               infoX - textWidth(fontSprite, view.dateText) div 2,
               infoY + 448, view.dateText, 2, 0xFF2E1C0C'u32)
-  of gmExit:
-    ## Catadora B's 1.6.15 reference: ExitPage shows "Exit to Title" and
-    ## "Exit to Desktop" and asks nothing. The port has no title screen, so it
-    ## keeps only the Desktop action, labelled "Quit game", and quits on the
-    ## first Cross.
-    let cx = menu.x + menu.w div 2
-    menuLabel(commands, result, maxCommands, cx - 70, menu.y + 260,
-              "Quit game", 3, 0xFF3A2410'u32)
-    menuLabel(commands, result, maxCommands, cx - 90, menu.y + 330,
-              buttonLabel(padCross) & " quit   " & hintText(hintBack),
-              1, 0xFF6A4A28'u32)
   else:
-    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 180,
-              "Not implemented yet", 2, 0xFF6A4A28'u32)
-    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 220,
-              hintText(hintPage) & " switches tabs; the inventory page is live.",
-              1, 0xFF6A4A28'u32)
+    result = drawMenuPages(commands, result, maxCommands, view.tab,
+                           view.pages, view.data, view.options, menu,
+                           view.selected)
