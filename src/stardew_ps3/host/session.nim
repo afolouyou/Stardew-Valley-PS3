@@ -21,19 +21,19 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, data, map, warps]
+import ../content/[actions, cooking_data, data, map, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
-                  intro_view, mine_view,
+import ../render/[craft_view, cooking_view, dialogue_view, fishing_view, font,
+                  hud_view, intro_view, mine_view,
                   menu_draw, menu_view, scene, shipping_view, shop_view,
                   slots, texture, title_view, uv]
-import ../sim/[calendar, collision, crafting, event_script, festival, items,
-               machines, model, movement, music_director, npc_facade,
+import ../sim/[calendar, collision, cooking, crafting, event_script, festival,
+               items, machines, model, movement, music_director, npc_facade,
                progression, rng, shop, sound, weather, world]
-import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
-              shop_helpers, shop_page, shop_session, sleep_prompt, title,
-              ux_hints, ux_machine]
+import ../ui/[cooking_ui, game_menu, intro, machine_adapter, machine_ui,
+              shipping_summary, shop_helpers, shop_page, shop_session,
+              sleep_prompt, title, ux_hints, ux_machine]
 
 const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
@@ -120,6 +120,10 @@ type
     craftReady*: seq[bool]
     craftCursor*: int
     craftScroll*: int
+    ## Cooking / fridge page (stove and fridge interaction).
+    cooking*: CookingData
+    cookPage*: CookingPageState
+    cookRows*: seq[CookRow]
     gameMenu*: GameMenuState
     ## Nim->C hand-off for the Exit tab's Quit row.
     exitRequested*: bool
@@ -191,7 +195,8 @@ proc newSession*(): Session =
     intro: initIntro(),
     introActive: true,
     title: initTitle(),
-    machineFocus: -1)
+    machineFocus: -1,
+    cooking: CookingData(recipes: initTable[string, CookingRecipeData]()))
 
 # --- status line ------------------------------------------------------------
 
@@ -244,6 +249,52 @@ proc drawCraftMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint):
                                s.content),
           count: ing.count)
   craft_view.drawCraftMenu(commands, count, maxCommands, view)
+
+proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
+                      count, maxCommands: cint): cint =
+  ## Host adapter for the cooking/fridge page: resolve rows and the selected
+  ## recipe's ingredient ownership, then let render/cooking_view emit.
+  var view = cooking_view.CookingMenuView(
+    screenWidth: s.screenWidth,
+    screenHeight: s.screenHeight,
+    title: if s.cookPage.mode == cookingRecipes:
+             "Cooking  (" & $s.cookRows.len & " recipes)"
+           else:
+             "Fridge  (" & $s.world.state.fridge.len & " stacks)",
+    cursor: s.cookPage.cursor,
+    scroll: s.cookPage.scroll,
+    notice: s.cookPage.notice,
+    footer: if s.cookPage.mode == cookingRecipes:
+              "DPad select   Cross cook   Square put away   L1/R1 fridge   Circle close"
+            else:
+              "DPad select   Cross take   L1/R1 recipes   Circle close")
+  if s.cookPage.mode == cookingRecipes:
+    for row in s.cookRows:
+      view.rows.add cooking_view.CookingRowView(
+        label: row.name, known: row.known, ready: row.ready,
+        count: max(1, row.produced))
+    if s.cookPage.cursor >= 0 and s.cookPage.cursor < s.cookRows.len:
+      let name = s.cookRows[s.cookPage.cursor].name
+      if s.cooking.recipes.hasKey(name):
+        let recipe = s.cooking.recipes[name]
+        view.detailTitle = "Ingredients: " & name
+        for ing in recipe.ingredients:
+          view.detailLines.add cooking_view.CookingLineView(
+            label: ingredientLabel(ing.itemId, s.content),
+            owned: countMatching(s.world.state.farmer.inventory, ing.itemId,
+                                 s.content),
+            count: ing.count)
+  else:
+    for item in s.world.state.fridge:
+      view.rows.add cooking_view.CookingRowView(
+        label: item.name & "  (" & item.itemId & ")",
+        known: true, ready: true, count: item.stack)
+    view.detailTitle = "Stored ingredients"
+  if s.cookPage.held.isSome:
+    let held = s.cookPage.held.get
+    view.heldLabel = held.name & " x" & $held.stack &
+      (if held.quality == 2: "  (gold)" else: "")
+  cooking_view.drawCookingMenu(commands, count, maxCommands, view)
 
 proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
@@ -788,6 +839,119 @@ proc tickCraftInput*(s: Session, up, down, use, prevSlot, nextSlot: bool) =
   if use:
     s.craftSelected()
 
+# --- cooking and fridge -----------------------------------------------------
+
+proc rebuildCookRows*(s: Session) =
+  ## Menu rows come from the loaded Data/CookingRecipes plus the farmer's
+  ## learned set; readiness is cached because hasIngredients allocates.
+  s.cookRows = buildCookRows(s.cooking,
+                             s.world.state.farmer.knownCookingRecipes,
+                             s.world.state.farmer.inventory, s.content)
+  s.cookPage.clampCursor(s.cookRows.len, s.world.state.fridge.len)
+
+proc openCookingMenu*(s: Session, mode = cookingRecipes) =
+  ## Stove/Kitchen action opens the cooking page; the fridge tile opens the
+  ## same page on its storage side (FarmHouse.cs:694-704).
+  if mode == cookingRecipes and s.cooking.recipes.len == 0:
+    s.showActionNotice("No cooking recipes loaded")
+    return
+  s.cookPage.open = true
+  s.cookPage.mode = mode
+  s.cookPage.cursor = 0
+  s.cookPage.scroll = 0
+  s.rebuildCookRows()
+  s.playSfx(sfxSelect)
+
+proc closeCookingMenu*(s: Session) =
+  if not s.cookPage.returnHeld(s.world.state.farmer.inventory):
+    s.cookPage.setNotice("Inventory full")
+    s.playSfx(sfxCancel)
+    return
+  s.cookPage.open = false
+  s.cookPage.notice = ""
+  s.playSfx(sfxCancel)
+
+proc cookSelected*(s: Session) =
+  if s.cookRows.len == 0:
+    return
+  let row = s.cookRows[s.cookPage.cursor]
+  if not row.known:
+    s.cookPage.setNotice("Recipe not learned")
+    s.playSfx(sfxCancel)
+    return
+  let (outcome, seasoningUsed) = cookRecipe(
+    s.world.state.farmer.inventory, s.cookPage.held, row.name, s.cooking,
+    s.world.state.farmer.knownCookingRecipes, s.content, s.world.rng)
+  case outcome
+  of cookOk:
+    s.playSfx(sfxCoin)
+    if seasoningUsed:
+      s.cookPage.setNotice("Used seasoning: gold quality")
+    else:
+      s.cookPage.setNotice("Cooked " & row.name)
+  of cookMissingIngredients:
+    s.playSfx(sfxCancel)
+    s.cookPage.setNotice("Missing ingredients")
+  of cookHeldFull:
+    s.playSfx(sfxCancel)
+    s.cookPage.setNotice("Hands full")
+  of cookNotKnown:
+    s.playSfx(sfxCancel)
+    s.cookPage.setNotice("Recipe not learned")
+  of cookUnknownRecipe:
+    s.playSfx(sfxCancel)
+    s.cookPage.setNotice("Recipe unavailable")
+  s.rebuildCookRows()
+
+proc fridgeSelected*(s: Session) =
+  if fridgeTake(s.world.state.fridge, s.world.state.farmer.inventory,
+                s.cookPage.cursor):
+    s.playSfx(sfxPickup)
+    s.cookPage.setNotice("Took from fridge")
+  else:
+    s.playSfx(sfxCancel)
+    s.cookPage.setNotice("Inventory full")
+  s.rebuildCookRows()
+
+proc putAwayHeld*(s: Session) =
+  ## Gamepad crafting page returns the held dish to the bag automatically
+  ## (CraftingPage.cs:499-503); Square is the explicit button here.
+  if s.cookPage.held.isNone:
+    return
+  if s.world.state.farmer.inventory.add(s.cookPage.held.get) == 0:
+    s.cookPage.held = none(ItemStack)
+    s.playSfx(sfxCoin)
+  else:
+    s.cookPage.setNotice("Inventory full")
+    s.playSfx(sfxCancel)
+
+proc tickCookingInput*(s: Session, up, down, use, secondary,
+                       prevSlot, nextSlot, cancel: bool) =
+  ## One input sample for the cooking page. Circle closes (returning the held
+  ## dish), L1/R1 switch recipe/fridge, Cross cooks or takes, Square puts the
+  ## held dish away.
+  s.cookPage.tickNotice()
+  if cancel:
+    s.closeCookingMenu()
+    return
+  if prevSlot or nextSlot:
+    s.cookPage.switchMode(s.cookRows.len, s.world.state.fridge.len)
+    s.playSfx(sfxSelect)
+    return
+  if up:
+    s.cookPage.moveCursor(-1, s.cookRows.len, s.world.state.fridge.len)
+    s.playSfx(sfxSelect)
+  elif down:
+    s.cookPage.moveCursor(1, s.cookRows.len, s.world.state.fridge.len)
+    s.playSfx(sfxSelect)
+  if use:
+    if s.cookPage.mode == cookingRecipes:
+      s.cookSelected()
+    else:
+      s.fridgeSelected()
+  elif secondary:
+    s.putAwayHeld()
+
 # --- machine interaction ----------------------------------------------------
 
 proc hydrateMachineHeld*(s: Session, index: int) =
@@ -937,6 +1101,19 @@ proc tryMapAction*(s: Session, ): bool =
   let target = frontTile(int(s.world.state.farmer.positionX),
                          int(s.world.state.farmer.positionY),
                          movement.facing(s.world))
+  # FarmHouse kitchen: the stove (Kitchen action) opens cooking and the fridge
+  # tile opens the same page on its storage side (FarmHouse.cs:694-704,
+  # GameLocation.cs:9001-9004). Checked before the generic Action parser,
+  # which does not know "Kitchen".
+  case kitchenSpotAt(s.world.map, target.x, target.y)
+  of kitchenStove:
+    s.openCookingMenu(cookingRecipes)
+    return true
+  of kitchenFridge:
+    s.openCookingMenu(cookingFridge)
+    return true
+  of kitchenNone:
+    discard
   let value = s.world.map.effectiveTileProperty("Buildings", target.x,
                                                 target.y, "Action")
   let action = parseMapAction(value)
@@ -1454,6 +1631,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  if s.cookPage.open:
+    # Cooking/fridge page owns the pad. Circle or the debug Triangle closes;
+    # L1/R1 switch sides, Cross cooks/takes and Square puts the held dish away.
+    s.tickCookingInput(upPressed, downPressed, use, secondary, prevSlot,
+                       nextSlot, advanceDay or openCraft)
+    advanceClockAndTickNpcs()
+    return
+
   if gSleepConfirmOpen:
     # The bed prompt owns the pad. D-pad toggles Yes/No, Cross confirms, and
     # Circle or the debug Triangle cancels. Returning without an internal
@@ -1881,6 +2066,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawShop(commands, cint(count), maxCommands))
   if s.craftOpen:
     count = int(s.drawCraftMenu(commands, cint(count), maxCommands))
+  if s.cookPage.open:
+    count = int(s.drawCookingMenu(commands, cint(count), maxCommands))
   if gDialogueNpcIndex >= 0:
     # The dialogue modal sits above the HUD/shop chrome but below the fade so a
     # day-end or warp transition still washes it out cleanly.
@@ -1945,11 +2132,13 @@ proc initSession*(s: Session): bool =
             $s.saveDocument.state.farm.objects.len).cstring)
     platformPump()
     s.content = loadContent(s.assetRoot & "/data")
+    s.cooking = loadCookingData(s.assetRoot & "/data/cooking_recipes.json")
     platformPump()
     s.machineRules = machine_content.loadMachineRuleSet(
       s.assetRoot & "/data/machines.json")
     platformLog("content parsed")
     platformLog(("crafting recipes loaded: " & $s.content.craftingRecipes.len).cstring)
+    platformLog(("cooking recipes loaded: " & $s.cooking.recipes.len).cstring)
     platformLog(("big craftables loaded: " & $s.content.bigCraftables.len).cstring)
     # Wave 2 social core: try loading real dialogue from dialogues.json first;
     # fall back to hand-authored placeholders when the asset dump has not been
@@ -2012,6 +2201,15 @@ proc initSession*(s: Session): bool =
       gMaps[def.id] = loadMap(s.assetRoot & "/maps/" & def.mapFile)
       gWarps[def.id] = warps.parseWarps(gMaps[def.id])
       platformLog(("map parsed: " & def.name).cstring)
+    # FarmHouse.mapPath is "Maps\FarmHouse" plus the upgrade level
+    # (FarmHouse.cs:1804). The dump may only carry the starter map, so use the
+    # upgraded file when it exists instead of showing a kitchenless house.
+    if s.saveDocument.state.farmer.houseUpgradeLevel >= 1 and
+       fileExists(s.assetRoot & "/maps/FarmHouse1.json"):
+      gMaps[locationFarmHouse] =
+        loadMap(s.assetRoot & "/maps/FarmHouse1.json")
+      gWarps[locationFarmHouse] = warps.parseWarps(gMaps[locationFarmHouse])
+      platformLog("map parsed: FarmHouse (upgraded)")
     gClock = newGameClock()
 
     let debugStart = readTextFile(s.installRoot & "/debug_start.txt").strip
@@ -2034,6 +2232,7 @@ proc initSession*(s: Session): bool =
     # ("farmcave", "forest", ...) and spawns at its default spawn.
     let debugGeneric = locationForDebugName(debugStart)
     let debugCraftMenu = debugStart == "craftmenu"
+    let debugCookingMenu = debugStart == "cooking"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
       s.saveDocument.summary.currentLocation)
@@ -2152,8 +2351,8 @@ proc initSession*(s: Session): bool =
     clockHooks.refreshMusic = proc() = s.refreshMusic()
     clockHooks.setStatus = proc(message: string) = s.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
-      s.titleActive or s.shop.open or s.craftOpen or s.gameMenu.open or
-        machineUxBlocksTime(s.machineUx)
+      s.titleActive or s.shop.open or s.craftOpen or s.cookPage.open or
+        s.gameMenu.open or machineUxBlocksTime(s.machineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.
@@ -2251,6 +2450,15 @@ proc initSession*(s: Session): bool =
           inc readyCount
       platformLog(("craft menu built: " & $s.craftRecipes.len & " recipes, " &
               $readyCount & " craftable").cstring)
+    if debugCookingMenu:
+      # RPCS3 smoke affordance mirroring craftmenu: learn every loaded recipe
+      # so the cooking list is usable before the kitchen map is staged, then
+      # open the page at boot.
+      for name in s.cooking.order:
+        s.world.state.farmer.knownCookingRecipes.incl name
+      s.openCookingMenu()
+      platformLog(("cooking menu built: " & $s.cooking.recipes.len &
+              " recipes").cstring)
     return true
     true
   except CatchableError as error:
