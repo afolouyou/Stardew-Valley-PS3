@@ -5,7 +5,7 @@
 
 import std/[options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[calendar, crops, items, model, resources]
+import ./sim/[animals, calendar, crops, items, model, resources]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -50,6 +50,10 @@ type
     machineNodes: Table[(int, int), XmlNode]
     nextUid: int
     itemNodes: Table[int, XmlNode]
+    # <FarmAnimal> nodes inside each Building's <indoors>, keyed by myID.
+    # syncAnimals edits only the typed fields, so unknown animal fields and
+    # the rest of the interior stay verbatim.
+    animalNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
     dirtNodes: Table[int, XmlNode]
     # Player fishing state: <fishCaught> dictionary and <experiencePoints>
@@ -120,6 +124,60 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   some(item)
 
 
+proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
+                     buildingNode: XmlNode) =
+  ## <indoors><GameLocation><animals><item><key><long>id</long></key>
+  ## <value><FarmAnimal>...</FarmAnimal></value></item></animals>
+  ## (GameLocation.cs:190-191, Building.cs:51-53). Only chickens are typed
+  ## today: any other <type> stays in the DOM and is never rewritten, because
+  ## Data/FarmAnimals comes from the assetdump later.
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  let animalsNode = childNamed(location, "animals")
+  if animalsNode.isNil:
+    return
+  for item in animalsNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let id = parseInt64Or(childNamed(childNamed(item, "key"), "long"), 0)
+    let valueNode = childNamed(item, "value")
+    if valueNode.isNil:
+      continue
+    var animalNode: XmlNode
+    for child in valueNode:
+      if child.kind == xnElement:
+        animalNode = child
+        break
+    if animalNode.isNil:
+      continue
+    let kind =
+      case nodeText(childNamed(animalNode, "type")).strip
+      of "White Chicken": some(akWhiteChicken)
+      of "Brown Chicken": some(akBrownChicken)
+      else: none(AnimalKind)
+    if kind.isNone:
+      continue
+    let animalId = int(id)
+    building.animals.add AnimalState(
+      kind: kind.get, id: animalId,
+      age: parseIntOr(childNamed(animalNode, "age"), 0),
+      daysOwned: parseIntOr(childNamed(animalNode, "daysOwned"), 0),
+      health: parseIntOr(childNamed(animalNode, "health"), 0),
+      friendship: parseIntOr(childNamed(animalNode, "friendshipTowardFarmer"), 0),
+      happiness: parseIntOr(childNamed(animalNode, "happiness"), 0),
+      fullness: parseIntOr(childNamed(animalNode, "fullness"), 0),
+      produceQuality: parseIntOr(childNamed(animalNode, "produceQuality"), 0),
+      daysSinceLastLay: parseIntOr(childNamed(animalNode, "daysSinceLastLay"), 0),
+      wasPet: save_dom.parseBool(nodeText(childNamed(animalNode, "wasPet"))),
+      wasAutoPet: save_dom.parseBool(nodeText(childNamed(animalNode, "wasAutoPet"))),
+      currentProduce: nodeText(childNamed(animalNode, "currentProduce")).strip,
+      moodMessage: parseIntOr(childNamed(animalNode, "moodMessage"), 0))
+    save.animalNodes[animalId] = animalNode
+
 proc loadBuildings(save: SaveDocument) =
   if save.farmNode.isNil:
     return
@@ -130,7 +188,7 @@ proc loadBuildings(save: SaveDocument) =
     if node.kind != xnElement or node.tag != "Building":
       continue
     let door = childNamed(node, "humanDoor")
-    save.state.buildings.add BuildingState(
+    var building = BuildingState(
       buildingType: nodeText(childNamed(node, "buildingType")),
       tileX: parseIntOr(childNamed(node, "tileX"), 0),
       tileY: parseIntOr(childNamed(node, "tileY"), 0),
@@ -139,6 +197,8 @@ proc loadBuildings(save: SaveDocument) =
       humanDoorX: parseIntOr(childNamed(door, "X"), -1),
       humanDoorY: parseIntOr(childNamed(door, "Y"), -1)
     )
+    save.loadAnimalsInto(building, node)
+    save.state.buildings.add building
 
 proc loadFurniture(save: SaveDocument) =
   let locations = childNamed(save.root, "locations")
@@ -1083,7 +1143,38 @@ proc syncFishingSkill(save: SaveDocument) =
       save.playerNode.add newIntText("fishingLevel",
                                      save.state.farmer.fishingLevel)
 
+proc syncAnimalField(node: XmlNode, tag, value: string) =
+  ## Writes the field only when the typed value differs from the text on disk:
+  ## an untouched animal keeps its exact digits, and unknown siblings are
+  ## never reordered or removed.
+  let child = childNamed(node, tag)
+  if child.isNil or nodeText(child).strip == value:
+    return
+  discard setChildText(node, tag, value)
+
+proc syncAnimals(save: SaveDocument) =
+  ## Mirrors the typed AnimalState back into the original <FarmAnimal> nodes
+  ## (save_xml loadAnimalsInto). Only owned fields are touched.
+  for building in save.state.buildings:
+    for animal in building.animals:
+      if not save.animalNodes.hasKey(animal.id):
+        continue
+      let node = save.animalNodes[animal.id]
+      node.syncAnimalField("friendshipTowardFarmer", $animal.friendship)
+      node.syncAnimalField("age", $animal.age)
+      node.syncAnimalField("daysOwned", $animal.daysOwned)
+      node.syncAnimalField("health", $animal.health)
+      node.syncAnimalField("produceQuality", $animal.produceQuality)
+      node.syncAnimalField("daysSinceLastLay", $animal.daysSinceLastLay)
+      node.syncAnimalField("happiness", $animal.happiness)
+      node.syncAnimalField("fullness", $animal.fullness)
+      node.syncAnimalField("wasPet", $animal.wasPet)
+      node.syncAnimalField("wasAutoPet", $animal.wasAutoPet)
+      node.syncAnimalField("currentProduce", $animal.currentProduce)
+      node.syncAnimalField("moodMessage", $animal.moodMessage)
+
 proc syncState(save: SaveDocument) =
+  save.syncAnimals()
   save.ensureTerrainNodes()
   save.syncTerrainFeatures()
   save.syncFarmObjects()

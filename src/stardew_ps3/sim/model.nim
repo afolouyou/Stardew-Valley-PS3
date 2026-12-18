@@ -1,7 +1,7 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[calendar, crops, items, machines, rng, shipping]
+import ./[animals, calendar, crops, items, machines, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -69,6 +69,10 @@ type
     tileX*, tileY*: int
     tilesWide*, tilesHigh*: int
     humanDoorX*, humanDoorY*: int
+    ## Animals living in this building's <indoors> (Coop/Barn interiors).
+    ## Typed view of the <animals> dictionary; the DOM layer preserves every
+    ## unknown FarmAnimal field. Empty for buildings without an interior.
+    animals*: seq[AnimalState]
 
   FriendshipStatus* = enum
     ## Mirrors StardewValley.FriendshipStatus (Friendship.cs / the Status enum).
