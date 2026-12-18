@@ -36,6 +36,12 @@ type
     ## ...). Read-only metadata used by the shipping category mapping; the
     ## writer never rewrites it (unknown item nodes stay in the DOM).
     preserve*: string
+    ## Object.preservedParentSheetIndex: the source item id a flavored item
+    ## keeps (Object.cs:1000-1003). Empty for ordinary items.
+    preservedParentSheetIndex*: string
+    ## Data/Objects ContextTags (ItemContextTagManager.cs:45-98). Machine
+    ## triggers match against these plus the category-derived tags.
+    contextTags*: seq[string]
 
   Inventory* = object
     slots*: seq[Option[ItemStack]]
@@ -68,6 +74,7 @@ proc applyObjectData*(item: var ItemStack, data: ObjectData) =
   item.objType = data.kind
   item.edibility = data.edibility
   item.spriteIndex = data.spriteIndex
+  item.contextTags = data.contextTags
 
 proc applyBigCraftableData*(item: var ItemStack, data: BigCraftableData) =
   ## The big-craftable constructor (Object.cs:860-879): name/price from

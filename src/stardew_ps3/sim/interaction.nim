@@ -130,9 +130,9 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # Overnight machine pass first: Game1.cs:7906 passTimeForObjects runs before
   # the location DayUpdate, so a machine timed to finish before 6am is already
   # ready when the crops/objects update. The caller supplies the minutes from
-  # Utility.CalculateMinutesUntilMorning(timeWentToSleep).
-  if minutesUntilMorning > 0:
-    world.state.advanceMachineMinutes(minutesUntilMorning)
+  # Utility.CalculateMinutesUntilMorning(timeWentToSleep); whole-day outputs
+  # complete even when that is zero.
+  world.state.advanceMachineOvernight(max(minutesUntilMorning, 0))
   # Farm terrain first: crop newDay (season death/growth), winter cleanup and
   # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
   # then does outdoor rain water the soil (Game1.cs:8490-8507).

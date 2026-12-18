@@ -190,6 +190,8 @@ proc parseMachineItemNode(node: XmlNode): Option[ItemStack] =
   item.edibility = parseIntOr(childNamed(node, "edibility"), -300)
   item.spriteIndex = parseIntOr(childNamed(node, "parentSheetIndex"), -1)
   item.preserve = nodeText(childNamed(node, "preserve")).strip
+  item.preservedParentSheetIndex =
+    nodeText(childNamed(node, "preservedParentSheetIndex"))
   some(item)
 
 proc parseMachineObject*(node: XmlNode, tileX, tileY: int): Option[MachineState] =
@@ -265,6 +267,9 @@ proc syncMachineItemNode(node: XmlNode, item: ItemStack) =
   setOrAddText(node, "edibility", $item.edibility)
   if item.preserve.len > 0:
     setOrAddText(node, "preserve", item.preserve)
+  if item.preservedParentSheetIndex.len > 0:
+    setOrAddText(node, "preservedParentSheetIndex",
+                 item.preservedParentSheetIndex)
 
 proc syncOptionalItem(parent: XmlNode, tag: string, item: Option[ItemStack]) =
   let existing = childNamed(parent, tag)

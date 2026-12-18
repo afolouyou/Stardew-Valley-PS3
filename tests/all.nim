@@ -916,27 +916,27 @@ suite "processing machines":
   test "parser exposes per-machine sprite/load flags with false default":
     let rules = fixtureRules()
     # Furnace row sets the working flag true and the ready flag false.
-    check rules.flags[machineFurnace].showNextIndexWhileWorking
-    check not rules.flags[machineFurnace].showNextIndexWhenReady
-    check not rules.flags[machineFurnace].allowLoadWhenFull
-    check not rules.flags[machineFurnace].onlyCompleteOvernight
+    check rules.machineFlags(machineFurnace).showNextIndexWhileWorking
+    check not rules.machineFlags(machineFurnace).showNextIndexWhenReady
+    check not rules.machineFlags(machineFurnace).allowLoadWhenFull
+    check not rules.machineFlags(machineFurnace).onlyCompleteOvernight
     # Keg row omits every flag: absent means false, not inherited/guessed.
-    check not rules.flags[machineKeg].showNextIndexWhileWorking
-    check not rules.flags[machineKeg].showNextIndexWhenReady
-    check not rules.flags[machineKeg].allowLoadWhenFull
-    check not rules.flags[machineKeg].onlyCompleteOvernight
+    check not rules.machineFlags(machineKeg).showNextIndexWhileWorking
+    check not rules.machineFlags(machineKeg).showNextIndexWhenReady
+    check not rules.machineFlags(machineKeg).allowLoadWhenFull
+    check not rules.machineFlags(machineKeg).onlyCompleteOvernight
     # Jar row (asked for explicitly) flips the other two.
     let jarOnly = parseMachineRuleSet(parseJson(jarRulesJson),
-                                      {machinePreservesJar})
-    check not jarOnly.flags[machinePreservesJar].showNextIndexWhileWorking
-    check jarOnly.flags[machinePreservesJar].showNextIndexWhenReady
-    check jarOnly.flags[machinePreservesJar].allowLoadWhenFull
-    check not jarOnly.flags[machinePreservesJar].onlyCompleteOvernight
+                                      [machinePreservesJar])
+    check not jarOnly.machineFlags(machinePreservesJar).showNextIndexWhileWorking
+    check jarOnly.machineFlags(machinePreservesJar).showNextIndexWhenReady
+    check jarOnly.machineFlags(machinePreservesJar).allowLoadWhenFull
+    check not jarOnly.machineFlags(machinePreservesJar).onlyCompleteOvernight
     # True onlyCompleteOvernight survives from a row that sets it.
     let daysRules = parseMachineRuleSet(parseJson(daysRuleJson))
-    check daysRules.flags[machineFurnace].onlyCompleteOvernight
+    check daysRules.machineFlags(machineFurnace).onlyCompleteOvernight
 
-  test "parser keeps tag/condition and DaysUntilReady rows inert":
+  test "parser keeps tag/condition rows and expands DaysUntilReady":
     let rules = fixtureRules()
     let keg = machineRules(rules, machineKeg)
     check keg.len == 4
@@ -951,32 +951,42 @@ suite "processing machines":
     # Rice pins 2 Vinegar (MinStack/MaxStack 2).
     check findMachineRule(machineKeg, initItemStack("Object", "423", 1), rules)
       .get.directOutput.get.outputCount == 2
-    # The FLAVORED_ITEM row is loaded with its tag trigger but cannot run:
-    # category tags are derived from Object.Category and the output needs the
-    # preserve pipeline, so a vegetable reports wrongItem for now.
+    # The FLAVORED_ITEM row matches a vegetable through its category tag.
     var juice = keg[^1]
     check juice.id == "Default_Juice"
     check juice.triggers[0].requiredTags == @["category_vegetable"]
     check juice.outputs[0].itemId.startsWith("FLAVORED_ITEM")
     check juice.directOutput.isNone
-    check findMachineRule(machineKeg, initItemStack("Object", "24", 1),
-                          rules).isNone
-    # daysUntilReady is stored raw and refused until a clock supplies the time.
+    var parsnip = initItemStack("Object", "24", 1)
+    parsnip.category = -75
+    check findMachineRule(machineKeg, parsnip, rules).isSome
+    # daysUntilReady waits for the overnight pass, not the minute tick.
     let daysRules = parseMachineRuleSet(parseJson(daysRuleJson))
     let daysRule = machineRules(daysRules, machineFurnace)[0]
     check daysRule.daysUntilReady == 2
-    check not daysRule.canRunNow
-    check findMachineRule(machineFurnace, initItemStack("Object", "378", 5),
-                          daysRules).isNone
+    check daysRule.canRunNow
+    var dayMachine = initMachine(machineFurnace, 0, 0)
+    check dayMachine.beginProcessing(daysRule,
+                                     initItemStack("Object", "378", 5))
+    check dayMachine.daysUntilReady == 2
+    check dayMachine.minutesUntilReady == -1
+    dayMachine.minutesElapsed(100000)
+    check not dayMachine.isReady
+    dayMachine.completeOvernight()
+    check dayMachine.daysUntilReady == 1
+    check not dayMachine.isReady
+    dayMachine.completeOvernight()
+    check dayMachine.daysUntilReady == 0
+    check dayMachine.isReady
 
-  test "Preserves Jar is out of the production parser, mechanics stay ready":
-    ## Scope decision: "(BC)15" only has tag/condition triggers and
-    ## FLAVORED_ITEM outputs, so the default ruleset leaves it empty. Asking
-    ## for the kind explicitly proves the parser and the tag/condition fields.
+  test "Preserves Jar parses by default and its tags survive":
+    ## "(BC)15" has tag/condition triggers and FLAVORED_ITEM outputs; the
+    ## registry parser keeps the row, the tag/condition fields survive, and the
+    ## flavored output resolves through the preserve pipeline.
     let defaultRules = parseMachineRuleSet(parseJson(jarRulesJson))
-    check machineRules(defaultRules, machinePreservesJar).len == 0
+    check machineRules(defaultRules, machinePreservesJar).len == 1
     let jarOnly = parseMachineRuleSet(parseJson(jarRulesJson),
-                                      {machinePreservesJar})
+                                      [machinePreservesJar])
     check machineRules(jarOnly, machinePreservesJar).len == 1
     check machineRules(jarOnly, machineFurnace).len == 0
     let pickledData = machineRules(jarOnly, machinePreservesJar)[0]
@@ -1017,13 +1027,242 @@ suite "processing machines":
       check machineRules(rules, machineKeg).len == 8
       # Data/BigCraftables rows carried by assetdump: Furnace animates while
       # working, Keg does not; neither shows a ready-next cell.
-      check rules.flags[machineFurnace].showNextIndexWhileWorking
-      check not rules.flags[machineFurnace].showNextIndexWhenReady
-      check not rules.flags[machineFurnace].onlyCompleteOvernight
-      check not rules.flags[machineKeg].showNextIndexWhileWorking
-      check not rules.flags[machineKeg].onlyCompleteOvernight
-      let jarOnly = loadMachineRuleSet(path, {machinePreservesJar})
+      check rules.machineFlags(machineFurnace).showNextIndexWhileWorking
+      check not rules.machineFlags(machineFurnace).showNextIndexWhenReady
+      check not rules.machineFlags(machineFurnace).onlyCompleteOvernight
+      check not rules.machineFlags(machineKeg).showNextIndexWhileWorking
+      check not rules.machineFlags(machineKeg).onlyCompleteOvernight
+      let jarOnly = loadMachineRuleSet(path, [machinePreservesJar])
       check machineRules(jarOnly, machinePreservesJar).len == 4
+
+  ## Real rows for the expansion machines, trimmed from
+  ## build/ps3/run/assets/data/machines.json to the rules these tests assert.
+  const expansionRulesJson = """{
+    "(BC)16": {"outputRules":[
+      {"id":"Default_Milk","minutesUntilReady":200,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)184","requiredCount":1}],
+       "outputs":[{"id":"(O)424","itemId":"(O)424","minStack":-1,"maxStack":-1}]}]},
+    "(BC)17": {"showNextIndexWhenReady":true,"outputRules":[
+      {"id":"Default","minutesUntilReady":240,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)440","requiredCount":1}],
+       "outputs":[{"id":"(O)428","itemId":"(O)428","minStack":-1,"maxStack":-1}]}]},
+    "(BC)19": {"outputRules":[
+      {"id":"Default_Truffle","minutesUntilReady":360,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)430","requiredCount":1}],
+       "outputs":[{"id":"(O)432","itemId":"(O)432","minStack":-1,"maxStack":-1}]}]},
+    "(BC)20": {"outputRules":[
+      {"id":"Default_Trash","minutesUntilReady":60,"daysUntilReady":-1,
+       "useFirstValidOutput":true,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)168","requiredCount":1}],
+       "outputs":[{"id":"(O)382","itemId":"(O)382","minStack":1,"maxStack":3},
+                  {"id":"(O)380","itemId":"(O)380","minStack":1,"maxStack":3},
+                  {"id":"(O)390","itemId":"(O)390","minStack":1,"maxStack":3}]}]},
+    "(BC)21": {"outputRules":[
+      {"id":"Default","minutesUntilReady":5000,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"OutputCollected","requiredCount":1},
+                   {"trigger":"ItemPlacedInMachine","requiredTags":["category_gem","!crystalarium_banned"],"requiredCount":1},
+                   {"trigger":"ItemPlacedInMachine","requiredTags":["category_minerals","!crystalarium_banned"],"requiredCount":1}],
+       "outputs":[{"id":"DROP_IN","itemId":"DROP_IN","minStack":-1,"maxStack":-1}]}]},
+    "(BC)24": {"outputRules":[
+      {"id":"Default_LargeEgg","minutesUntilReady":180,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredTags":["large_egg_item","egg_item"],"requiredCount":1}],
+       "outputs":[{"id":"(O)306","itemId":"(O)306","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_Egg","minutesUntilReady":180,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredTags":["egg_item"],"requiredCount":1}],
+       "outputs":[{"id":"(O)306","itemId":"(O)306","minStack":-1,"maxStack":-1}]}]},
+    "(BC)25": {"outputRules":[
+      {"id":"Default","minutesUntilReady":20,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredTags":["!seedmaker_banned"],"requiredCount":1}],
+       "outputs":[{"id":"SeedMaker","outputMethod":"StardewValley.Object, Stardew Valley: OutputSeedMaker","minStack":-1,"maxStack":-1}]}]},
+    "(BC)114": {"outputRules":[
+      {"id":"Default","minutesUntilReady":30,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)388","requiredCount":10}],
+       "outputs":[{"id":"(O)382","itemId":"(O)382","minStack":-1,"maxStack":-1}]}]},
+    "(BC)158": {"outputRules":[
+      {"id":"Default","minutesUntilReady":1200,"daysUntilReady":-1,
+       "useFirstValidOutput":true,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)766","requiredCount":100}],
+       "outputs":[{"id":"(O)439","itemId":"(O)439","minStack":-1,"maxStack":-1},
+                  {"id":"(O)437","itemId":"(O)437","minStack":-1,"maxStack":-1}]}]},
+    "(BC)Dehydrator": {"outputRules":[
+      {"id":"DriedFruit","minutesUntilReady":-1,"daysUntilReady":1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredTags":["category_fruits"],"requiredCount":5}],
+       "outputs":[{"id":"DriedFruit","itemId":"FLAVORED_ITEM DriedFruit DROP_IN_ID","minStack":-1,"maxStack":-1}]}]},
+    "(BC)15": {"outputRules":[
+      {"id":"Default_SturgeonRoe","minutesUntilReady":6000,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)812","requiredTags":["preserve_sheet_index_698"],"requiredCount":1}],
+       "outputs":[{"id":"(O)445","itemId":"(O)445","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_Roe","minutesUntilReady":4000,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)812","requiredCount":1}],
+       "outputs":[{"id":"AgedRoe","itemId":"FLAVORED_ITEM AgedRoe DROP_IN_ID DROP_IN_PRESERVE","minStack":-1,"maxStack":-1}]},
+      {"id":"Default_Pickled","minutesUntilReady":4000,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredTags":["category_vegetable"],"requiredCount":1}],
+       "outputs":[{"id":"Pickle","itemId":"FLAVORED_ITEM Pickle DROP_IN_ID","minStack":-1,"maxStack":-1}]}]}
+  }"""
+
+  test "registry resolves the ten expansion machines by id":
+    let rules = parseMachineRuleSet(parseJson(expansionRulesJson))
+    for kind in [machineMayonnaise, machineCheesePress, machineLoom,
+                 machineOilMaker, machineRecycling, machineCrystalarium,
+                 machineSlimePress, machineCharcoalKiln, machineDehydrator,
+                 machineSeedMaker]:
+      check kind in KnownMachineIds
+      check machineRules(rules, kind).len > 0
+    # Direct-id rows.
+    check findMachineRule(machineCheesePress,
+                          initItemStack("Object", "184", 1), rules).isSome
+    check findMachineRule(machineLoom,
+                          initItemStack("Object", "440", 1), rules).isSome
+    check findMachineRule(machineOilMaker,
+                          initItemStack("Object", "430", 1), rules).isSome
+    check findMachineRule(machineCharcoalKiln,
+                          initItemStack("Object", "388", 10), rules).isSome
+    check findMachineRule(machineCharcoalKiln,
+                          initItemStack("Object", "388", 9), rules).isNone
+    check findMachineRule(machineSlimePress,
+                          initItemStack("Object", "766", 100), rules).isSome
+
+  test "context tags match egg, gem, preserve and category queries":
+    let rules = parseMachineRuleSet(parseJson(expansionRulesJson))
+    var egg = initItemStack("Object", "176", 1)
+    egg.contextTags = @["egg_item"]
+    check findMachineRule(machineMayonnaise, egg, rules).get.id == "Default_Egg"
+    var largeEgg = initItemStack("Object", "174", 1)
+    largeEgg.contextTags = @["egg_item", "large_egg_item"]
+    check findMachineRule(machineMayonnaise, largeEgg, rules).get.id ==
+      "Default_LargeEgg"
+    # Category tag derived from Object.Category (-2 gem).
+    var diamond = initItemStack("Object", "72", 1)
+    diamond.category = -2
+    check "category_gem" in contextTags(diamond)
+    check findMachineRule(machineCrystalarium, diamond, rules).isSome
+    # A banned gem is refused by !crystalarium_banned.
+    var shard = initItemStack("Object", "74", 1)
+    shard.category = -2
+    shard.contextTags = @["crystalarium_banned"]
+    check findMachineRule(machineCrystalarium, shard, rules).isNone
+    # preserve_sheet_index_* comes from preservedParentSheetIndex.
+    var roe = initItemStack("Object", "812", 1)
+    roe.preservedParentSheetIndex = "698"
+    check "preserve_sheet_index_698" in contextTags(roe)
+    check findMachineRule(machinePreservesJar, roe, rules).get.id ==
+      "Default_SturgeonRoe"
+
+  test "outputs resolve DROP_IN, FLAVORED_ITEM and random stack ranges":
+    let rules = parseMachineRuleSet(parseJson(expansionRulesJson))
+    # Crystalarium copies the gem back out (DROP_IN).
+    var diamond = initItemStack("Object", "72", 1)
+    diamond.category = -2
+    var crystal = initMachine(machineCrystalarium, 0, 0)
+    var context = defaultMachineContext()
+    check crystal.beginProcessing(
+      findMachineRule(machineCrystalarium, diamond, rules).get, diamond, context)
+    check crystal.heldObject.get.qualifiedId == "(O)72"
+    check crystal.heldObject.get.stack == 1
+    # Recycling picks the first output and rolls 1..3 from the shared stream.
+    var trash = initItemStack("Object", "168", 1)
+    var recycling = initMachine(machineRecycling, 0, 0)
+    var seeded = MachineContext(rng: initCompatRandom(123), timeOfDay: 600)
+    check recycling.beginProcessing(
+      findMachineRule(machineRecycling, trash, rules).get, trash, seeded)
+    check recycling.heldObject.get.qualifiedId == "(O)382"
+    check recycling.heldObject.get.stack in 1 .. 3
+    var again = initMachine(machineRecycling, 0, 0)
+    var seededAgain = MachineContext(rng: initCompatRandom(123), timeOfDay: 600)
+    check again.beginProcessing(
+      findMachineRule(machineRecycling, trash, rules).get, trash, seededAgain)
+    check again.heldObject.get.stack == recycling.heldObject.get.stack
+    # Pickles carry the flavor: name, doubled price + 50 and preserve id.
+    var parsnip = initItemStack("Object", "24", 1, price = 35)
+    parsnip.name = "Parsnip"
+    parsnip.edibility = 10
+    parsnip.category = -75
+    var jar = initMachine(machinePreservesJar, 1, 1)
+    var jarContext = defaultMachineContext()
+    check jar.beginProcessing(
+      findMachineRule(machinePreservesJar, parsnip, rules).get, parsnip,
+      jarContext)
+    let pickle = jar.heldObject.get
+    check pickle.qualifiedId == "(O)342"
+    check pickle.preserve == "Pickle"
+    check pickle.preservedParentSheetIndex == "24"
+    check pickle.name == "Pickled Parsnip"
+    check pickle.price == 120
+    check pickle.edibility == 17
+
+  test "Dehydrator finishes on the overnight pass, not by minutes":
+    let rules = parseMachineRuleSet(parseJson(expansionRulesJson))
+    var apple = initItemStack("Object", "613", 5)
+    apple.category = -79
+    apple.name = "Apple"
+    apple.price = 100
+    var dehydrator = initMachine(machineDehydrator, 2, 2)
+    var context = defaultMachineContext()
+    check dehydrator.beginProcessing(
+      findMachineRule(machineDehydrator, apple, rules).get, apple, context)
+    check dehydrator.daysUntilReady == 1
+    check dehydrator.minutesUntilReady == -1
+    dehydrator.minutesElapsed(100000)
+    check not dehydrator.isReady
+    dehydrator.completeOvernight()
+    check dehydrator.isReady
+    check dehydrator.heldObject.get.preserve == "DriedFruit"
+    check dehydrator.heldObject.get.preservedParentSheetIndex == "613"
+
+  test "Seed Maker resolves through Data/Crops and the day-save stream":
+    let rules = parseMachineRuleSet(parseJson(expansionRulesJson))
+    var parsnip = initItemStack("Object", "24", 1)
+    parsnip.category = -75
+    var context = MachineContext(rng: initCompatRandom(7), timeOfDay: 900,
+                                 harvestToSeed: initTable[string, string]())
+    context.harvestToSeed["24"] = "472"
+    var seedMaker = initMachine(machineSeedMaker, 5, 6)
+    check seedMaker.beginProcessing(
+      findMachineRule(machineSeedMaker, parsnip, rules).get, parsnip, context)
+    let seeds = seedMaker.heldObject.get
+    check seeds.qualifiedId in ["(O)472", "(O)499", "(O)770"]
+    if seeds.qualifiedId == "(O)472":
+      check seeds.stack in 1 .. 3
+    # Same tile/time always gives the same draw.
+    var repeat = initMachine(machineSeedMaker, 5, 6)
+    var repeatContext = MachineContext(rng: initCompatRandom(99), timeOfDay: 900,
+                                       harvestToSeed: initTable[string, string]())
+    repeatContext.harvestToSeed["24"] = "472"
+    check repeat.beginProcessing(
+      findMachineRule(machineSeedMaker, parsnip, rules).get, parsnip,
+      repeatContext)
+    check repeat.heldObject.get.qualifiedId == seeds.qualifiedId
+    check repeat.heldObject.get.stack == seeds.stack
+
+  test "OnlyCompleteOvernight holds the harvest flag until morning":
+    const overnightJson = """{"(BC)13": {"onlyCompleteOvernight":true, "outputRules":[
+      {"id":"Quick","minutesUntilReady":10,"daysUntilReady":-1,
+       "useFirstValidOutput":false,
+       "triggers":[{"trigger":"ItemPlacedInMachine","requiredItemId":"(O)378","requiredCount":5}],
+       "outputs":[{"id":"(O)334","itemId":"(O)334","minStack":-1,"maxStack":-1}]}]}}"""
+    let rules = parseMachineRuleSet(parseJson(overnightJson))
+    var furnace = initMachine(machineFurnace, 0, 0)
+    var context = defaultMachineContext()
+    check furnace.loadIntoMachine(initItemStack("Object", "378", 5), rules,
+                                  context).status == machineUseSuccess
+    check furnace.onlyCompleteOvernight
+    furnace.minutesElapsed(10)
+    check furnace.minutesUntilReady == 0
+    check not furnace.readyForHarvest
+    furnace.completeOvernight()
+    check furnace.readyForHarvest
 
   test "loading follows PlaceInMachine and OutputMachine":
     let rules = fixtureRules()
