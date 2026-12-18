@@ -169,7 +169,8 @@ proc compositedLight*(outdoor, ambient: LightRgb, outdoors,
   ## The colour DrawLighting hands to the lightmap
   ## (Game1.cs:14306-14307): outdoorLight when the ambient is white or the
   ## player is outdoors in the rain, otherwise ambientLight.
-  if ambient == LightWhite or (outdoors and isRaining):
+  if (ambient.r == 255 and ambient.g == 255 and ambient.b == 255) or
+     (outdoors and isRaining):
     outdoor
   else:
     ambient
@@ -178,7 +179,9 @@ proc shouldDrawLighting*(outdoor, ambient: LightRgb, outdoors: bool): bool =
   ## Game1.drawLighting gate (Game1.cs:6544): outdoors only when a light
   ## colour is not white; indoors whenever the ambient differs. The mine has
   ## its own lighting and is handled by the caller.
-  (outdoors and outdoor != LightWhite) or ambient != LightWhite
+  let outdoorWhite = outdoor.r == 255 and outdoor.g == 255 and outdoor.b == 255
+  let ambientWhite = ambient.r == 255 and ambient.g == 255 and ambient.b == 255
+  (outdoors and not outdoorWhite) or not ambientWhite
 
 proc overlayFor*(light: LightRgb): tuple[shade, tint: Overlay] =
   ## Alpha-blend approximation of `scene - light`.
@@ -192,7 +195,7 @@ proc overlayFor*(light: LightRgb): tuple[shade, tint: Overlay] =
   ##        produces (yellow night leaves a blue cast, indoor green a pink one).
   ## A white light returns two zero layers, mirroring Game1.drawLighting's
   ## "skip when the light is white" gate (Game1.cs:6544).
-  if light == LightWhite:
+  if light.r == 255 and light.g == 255 and light.b == 255:
     return (shade: Overlay(color: 0x000000, alpha: 0),
             tint: Overlay(color: 0x000000, alpha: 0))
   let mx = max(light.r, max(light.g, light.b))
