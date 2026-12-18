@@ -80,6 +80,76 @@ type
     ecBgColor
     ecFork
     ecSwitchEvent
+    ecAddMailReceived
+    ecHostMail
+    ecMailToday
+    ecStopSound
+    ecAction
+    ecTextAboveHead
+    ecItemAboveHead
+    ecAddCookingRecipe
+    ecAddCraftingRecipe
+    ecScreenFlash
+    ecJump
+    ecAddFloorProp
+    ecRemoveTile
+    ecChangeMapTile
+    ecChangeSprite
+    ecChangePortrait
+    ecChangeName
+    ecAddTemporaryActor
+    ecExtendSourceRect
+    ecDrawOffset
+    ecHideShadow
+    ecAnimateHeight
+    ecFarmerEat
+    ecStopRunning
+    ecEyes
+    ecShowKissFrame
+    ecPlayFramesAhead
+    ecWaitForAllStationary
+    ecProceedPosition
+    ecAdvancedMove
+    ecStopAdvancedMoves
+    ecBeginSimultaneousCommand
+    ecEndSimultaneousCommand
+    ecResetVariable
+    ecAddWorldState
+    ecEventSeen
+    ecQuestionAnswered
+    ecGainSkill
+    ecDump
+    ecBroadcastEvent
+    ecAddConversationTopic
+    ecUnskippable
+    ecSetSkipActions
+    ecLocationSpecificCommand
+    ecAddSpecialOrder
+    ecRemoveSpecialOrder
+    ecAwardFestivalPrize
+    ecCutscene
+    ecCave
+    ecUpdateMinigame
+    ecStartJittering
+    ecStopJittering
+    ecAddLantern
+    ecRustyKey
+    ecSwimming
+    ecStopSwimming
+    ecTutorialMenu
+    ecAnimalNaming
+    ecCatQuestion
+    ecElliottBookTalk
+    ecRequestMovieEnd
+    ecRestoreStashedItem
+    ecAttachCharacterToTempSprite
+    ecWaitForTempSprite
+    ecSpecificTemporarySprite
+    ecTossConcession
+    ecPlayPetSound
+    ecMineDeath
+    ecHospitalDeath
+    ecShowItemsLost
     ecOther
 
   EventCommand* = object
@@ -261,6 +331,76 @@ proc commandKind(name: string): EventCommandKind =
   of "bgcolor": ecBgColor
   of "fork": ecFork
   of "switchevent": ecSwitchEvent
+  of "addmailreceived": ecAddMailReceived
+  of "hostmail": ecHostMail
+  of "mailtoday": ecMailToday
+  of "stopsound": ecStopSound
+  of "action": ecAction
+  of "textabovehead": ecTextAboveHead
+  of "itemabovehead": ecItemAboveHead
+  of "addcookingrecipe": ecAddCookingRecipe
+  of "addcraftingrecipe": ecAddCraftingRecipe
+  of "screenflash": ecScreenFlash
+  of "jump": ecJump
+  of "addfloorprop": ecAddFloorProp
+  of "removetile": ecRemoveTile
+  of "changemaptile": ecChangeMapTile
+  of "changesprite": ecChangeSprite
+  of "changeportrait": ecChangePortrait
+  of "changename": ecChangeName
+  of "addtemporaryactor": ecAddTemporaryActor
+  of "extendsourcerect": ecExtendSourceRect
+  of "drawoffset": ecDrawOffset
+  of "hideshadow": ecHideShadow
+  of "animateheight": ecAnimateHeight
+  of "farmereat": ecFarmerEat
+  of "stoprunning": ecStopRunning
+  of "eyes": ecEyes
+  of "showkissframe": ecShowKissFrame
+  of "playframesahead": ecPlayFramesAhead
+  of "waitforallstationary": ecWaitForAllStationary
+  of "proceedposition": ecProceedPosition
+  of "advancedmove": ecAdvancedMove
+  of "stopadvancedmoves": ecStopAdvancedMoves
+  of "beginsimultaneouscommand": ecBeginSimultaneousCommand
+  of "endsimultaneouscommand": ecEndSimultaneousCommand
+  of "resetvariable": ecResetVariable
+  of "addworldstate": ecAddWorldState
+  of "eventseen": ecEventSeen
+  of "questionanswered": ecQuestionAnswered
+  of "gainskill": ecGainSkill
+  of "dump": ecDump
+  of "broadcastevent": ecBroadcastEvent
+  of "addconversationtopic": ecAddConversationTopic
+  of "unskippable": ecUnskippable
+  of "setskipactions": ecSetSkipActions
+  of "locationspecificcommand": ecLocationSpecificCommand
+  of "addspecialorder": ecAddSpecialOrder
+  of "removespecialorder": ecRemoveSpecialOrder
+  of "awardfestivalprize": ecAwardFestivalPrize
+  of "cutscene": ecCutscene
+  of "cave": ecCave
+  of "updateminigame": ecUpdateMinigame
+  of "startjittering": ecStartJittering
+  of "stopjittering": ecStopJittering
+  of "addlantern": ecAddLantern
+  of "rustykey": ecRustyKey
+  of "swimming": ecSwimming
+  of "stopswimming": ecStopSwimming
+  of "tutorialmenu": ecTutorialMenu
+  of "animalnaming": ecAnimalNaming
+  of "catquestion": ecCatQuestion
+  of "elliottbooktalk": ecElliottBookTalk
+  of "requestmovieend": ecRequestMovieEnd
+  of "restorestasheditem": ecRestoreStashedItem
+  of "attachcharactertotempsprite": ecAttachCharacterToTempSprite
+  of "waitfortempsprite": ecWaitForTempSprite
+  of "specifictemporarysprite": ecSpecificTemporarySprite
+  of "tossconcession": ecTossConcession
+  of "playpetsound": ecPlayPetSound
+  of "minedeath": ecMineDeath
+  of "hospitaldeath": ecHospitalDeath
+  of "showitemslost": ecShowItemsLost
   else: ecOther
 
 proc parseEventCommand*(raw: string): EventCommand =

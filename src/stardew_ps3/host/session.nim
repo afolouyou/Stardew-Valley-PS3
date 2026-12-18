@@ -248,6 +248,13 @@ type
     eventVm*: EventVm
     eventActive*: bool
     eventIsFestival*: bool
+    ## Festival/xN data with every structural field, for fork/switchEvent.
+    festivalDataset*: FestivalDataset
+    ## A local event swapped maps (changeToTemporaryMap/changeLocation); the
+    ## origin is restored when the event finishes.
+    eventOriginLocation*: LocationKind
+    eventOriginX*, eventOriginY*: int
+    eventTempMapActive*: bool
     ## Current event dialogue line and question, drawn by drawEventDialogue.
     eventLine*: string
     eventChoices*: seq[string]
@@ -1743,11 +1750,14 @@ proc buildEventContext(s: Session): EventContext =
   result.isFestivalDay = s.festivalToday().isSome
   result.money = s.world.state.farmer.money
   result.female = s.world.state.farmer.female
-  # No farmhouse upgrade model in the port yet: the L precondition fails
-  # closed, exactly like an unanswerable vanilla precondition.
-  result.farmhouseUpgradeLevel = 0
   for name, state in s.world.state.friendships:
     result.friendship[name] = state.points
+    if state.status == friendMarried:
+      result.spouseName = name
+    elif state.status == friendDated or state.status == friendEngaged:
+      result.datingNpcs.incl name
+  result.hasPet = false
+  result.farmhouseUpgradeLevel = s.world.state.farmer.houseUpgradeLevel
   for mail in s.world.state.farmer.mail.received:
     result.mailReceived.incl mail
   for mail in s.world.state.farmer.mail.forTomorrow:
@@ -1782,6 +1792,68 @@ proc syncFestivalActorsFromVm(s: Session) =
 
 proc eventDialogueUp(s: Session): bool =
   s.eventLine.len > 0
+
+proc eventSfx(name: string): Sfx =
+  ## Map a vanilla sound cue name (the string passed to Game1.playSound by
+  ## event commands) onto the staged Sfx table. Only cues the port has audio
+  ## for resolve; everything else stays sfxNone and is silent, not wrong.
+  case name.toLowerAscii
+  of "coin": sfxCoin
+  of "smallselect": sfxSelect
+  of "bigselect", "bigdeslect": sfxBigSelect
+  of "cancel": sfxCancel
+  of "harvest": sfxHarvest
+  of "hoehit": sfxHoe
+  of "wateringcan": sfxWater
+  of "seeds": sfxSeeds
+  of "pickupitem": sfxPickup
+  of "dooropen": sfxDoorOpen
+  of "doorclose": sfxDoorClose
+  of "busdooropen": sfxBusDoor
+  of "toolswap": sfxToolSwap
+  of "ship": sfxShip
+  of "cowboy_footstep": sfxFootstep
+  of "grassystep": sfxGrassStep
+  of "woodystep": sfxWoodStep
+  of "stonestep": sfxStoneStep
+  of "cowboy_gunshot": sfxGunshot
+  of "mouseclick": sfxMouseClick
+  of "duck": sfxDuck
+  of "fishslap": sfxFishSlap
+  of "moss_cut": sfxMossCut
+  of "springbirds": sfxBirds
+  of "crickets": sfxCrickets
+  of "rainsound": sfxRainSound
+  else: sfxNone
+
+proc resolveEventScript(s: Session, key: string): Option[string] =
+  ## Fork/SwitchEvent lookup (Event.cs:1836-1901): a festival field first when
+  ## the event is a festival, then a Data/Events row by id.
+  if s.eventIsFestival and s.eventVm.festivalId.len > 0:
+    let row = s.festivalDataset.festivalData(s.eventVm.festivalId)
+    if row.isSome:
+      let script = scriptForYear(row.get, key, s.world.state.date.year)
+      if script.isSome:
+        return script
+  let row = s.eventsData.anyRowById(key)
+  if row.isSome:
+    return some(row.get.script)
+  none(string)
+
+proc setViewportBoundsForEvent*(s: Session) =
+  ## Hand the VM the real map and screen size so `viewport` can compute
+  ## vanilla's centred/clamped camera origin (Event.cs:3552-3595).
+  s.eventVm.setViewportBounds(s.world.map.width * PixelsPerTile,
+                              s.world.map.height * PixelsPerTile,
+                              s.screenWidth, s.screenHeight)
+
+proc rememberEventOrigin(s: Session) =
+  if s.eventTempMapActive:
+    return
+  s.eventOriginLocation = gLocation
+  s.eventOriginX = int(s.world.state.farmer.positionX)
+  s.eventOriginY = int(s.world.state.farmer.positionY)
+  s.eventTempMapActive = true
 
 proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
   ## Host side of the pure VM: map effects onto world, inventory, audio and the
@@ -1845,9 +1917,30 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
       var state = s.world.state.friendships.getOrDefault(effect.text)
       state.points += effect.durationMs
       s.world.state.friendships[effect.text] = state
+    of efSound:
+      let sfx = eventSfx(effect.text)
+      if sfx != sfxNone:
+        s.playSfx(sfx)
     of efMail:
       if effect.text.len > 0 and effect.text notin s.world.state.farmer.mail.received:
         s.world.state.farmer.mail.received.add effect.text
+    of efMailReceived:
+      if effect.text.len > 0:
+        if effect.flipped:
+          var kept: seq[string] = @[]
+          for mail in s.world.state.farmer.mail.received:
+            if mail != effect.text:
+              kept.add mail
+          s.world.state.farmer.mail.received = kept
+        elif effect.text notin s.world.state.farmer.mail.received:
+          s.world.state.farmer.mail.received.add effect.text
+    of efHostMail, efMailToday:
+      if effect.text.len > 0:
+        if effect.kind == efMailToday:
+          if effect.text notin s.world.state.farmer.mail.forTomorrow:
+            s.world.state.farmer.mail.forTomorrow.add effect.text
+        elif effect.text notin s.world.state.farmer.mail.received:
+          s.world.state.farmer.mail.received.add effect.text
     of efQuest:
       s.setStatus((if effect.flipped: "Quest removed: " else: "Quest: ") &
                   effect.text)
@@ -1862,10 +1955,65 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         # instead of ending the whole day when the timer expires.
         s.eventVm.phase = epPlayerControl
         s.eventVm.playerControl = true
+    of efChangeLocation:
+      let target = locationFromName(effect.text)
+      if target.isSome:
+        s.rememberEventOrigin()
+        useLocation(s.world, target.get,
+                    int(s.world.state.farmer.positionX),
+                    int(s.world.state.farmer.positionY))
+        s.eventVm.confirmLocationChange()
+      else:
+        s.eventVm.declineScriptRequest("changeLocation: unknown location '" &
+                                       effect.text & "'")
+    of efChangeMap:
+      ## changeToTemporaryMap (Event.cs:2885-2910). A festival map is already
+      ## swapped by startFestival; a local event either names a known location
+      ## or a map file the asset dump staged.
+      if not s.eventIsFestival:
+        let asLocation = locationFromName(effect.text)
+        if asLocation.isSome:
+          s.rememberEventOrigin()
+          useLocation(s.world, asLocation.get,
+                      int(s.world.state.farmer.positionX),
+                      int(s.world.state.farmer.positionY))
+        else:
+          let path = s.assetRoot & "/maps/" & effect.text & ".json"
+          if fileExists(path):
+            s.rememberEventOrigin()
+            let map = loadMap(path)
+            useFestivalMap(s.world, map,
+                           int(s.world.state.farmer.positionX),
+                           int(s.world.state.farmer.positionY))
+          else:
+            s.setStatus("Event map not available: " & effect.text)
+    of efScriptRequest:
+      let script = s.resolveEventScript(effect.text)
+      if script.isSome:
+        s.eventVm.supplyScript(script.get)
+      else:
+        s.eventVm.declineScriptRequest("can't load event script '" &
+                                       effect.text & "'")
     of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
-       efSound, efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
+       efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
-       efWarpOut, efSkip, efChangeMap, efNone:
+       efWarpOut, efSkip, efChangeMap, efFestivalSequenceEnd, efFestivalSequenceEnd, efNone, efStopSound,
+       efTextAboveHead, efItemAboveHead, efAction, efAddObject, efRemoveObject,
+       efAddProp, efRemoveTile, efChangeMapTile, efGlow, efStopGlowing, efShake,
+       efAmbientLight, efBgColor, efScreenFlash, efJump, efWorldState,
+       efEventSeen, efQuestionAnswered, efGainSkill, efAddCookingRecipe,
+       efAddCraftingRecipe, efSpecialOrder, efAwardFestivalPrize, efCutscene,
+       efCave, efUpdateMinigame, efStartJittering, efStopJittering,
+       efAddLantern, efRustyKey, efSwimming, efStopSwimming, efTutorialMenu,
+       efAnimalNaming, efCatQuestion, efElliottBookTalk, efRequestMovieEnd,
+       efRestoreStashedItem, efAttachCharacterToTempSprite, efWaitForTempSprite,
+       efSpecificTemporarySprite, efTossConcession, efPlayPetSound, efMineDeath,
+       efHospitalDeath, efShowItemsLost, efBeginSimultaneous,
+       efEndSimultaneous, efResetVariable, efBroadcastEvent,
+       efAddConversationTopic, efDump, efChangeName, efChangeSprite,
+       efChangePortrait, efExtendSourceRect, efDrawOffset, efHideShadow,
+       efAnimateHeight, efFarmerEat, efStopRunning, efEyes, efShowKissFrame,
+       efPlayFramesAhead:
       discard
   s.syncFestivalActorsFromVm()
 
@@ -1876,6 +2024,10 @@ proc stepEventVm(s: Session, dtMs = 16): bool =
     return false
   let effects = s.eventVm.stepEvent(dtMs)
   s.applyEventEffects(effects)
+  ## The event owns the screen fade while it runs: globalFade/globalFadeToClear
+  ## animate vm.fadeLevel and drawFrame paints gFade as a full-screen blend, so
+  ## the fade is real and gradual instead of an instant jump.
+  gFade = s.eventVm.fadeAlpha()
   s.eventActive = s.eventVm.phase notin {epDone} 
   s.eventActive
 
@@ -1979,6 +2131,7 @@ proc startFestival(s: Session): bool =
                           farmer.facing, isFestival = true,
                           festivalId = fest.id,
                           actorLayer = s.eventActorLayer())
+  s.setViewportBoundsForEvent()
   s.eventActive = true
   s.eventIsFestival = true
   s.eventMusic = ""
@@ -2031,9 +2184,11 @@ proc endFestival(s: Session) =
   s.world.festival = FestivalEventState(phase: fpInactive)
   s.eventActive = false
   s.eventIsFestival = false
+  s.eventTempMapActive = false
   s.eventMusic = ""
   s.eventLine = ""
   s.eventChoices = @[]
+  gFade = 0
   s.playSfx(sfxBigSelect)
   s.setStatus("Left the festival")
 
@@ -2323,32 +2478,48 @@ proc startLocalEvent(s: Session): bool =
   if found.isNone:
     return false
   let row = found.get
-  # Map swaps, location changes and actor-layer loading need the festival
-  # machinery (or NPC schedules). Skip those scripts rather than run half an
-  # event; they stay eligible for a later wave.
-  for command in parseFestivalScript(row.script).commands:
-    if command.kind in {ecChangeToTemporaryMap, ecChangeLocation, ecLoadActors}:
-      return false
+  # Map swaps, location changes and actor-layer loading now have VM and host
+  # support (changeToTemporaryMap/changeLocation/loadActors); no command is
+  # skipped up front any more.
   let tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
   let tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
+  var actorLayer: seq[EventActor] = @[]
+  let setup = actorLayer(s.world.map, "Set-Up")
+  if setup.isSome:
+    for actor in parseActorLayer(setup.get):
+      let name = npcFestivalActorName(s.npcHandle, actor.actorIndex)
+      if name.len == 0:
+        continue
+      actorLayer.add EventActor(name: name, kind: akNpc,
+                                px: float32(actor.tileX * PixelsPerTile),
+                                py: float32(actor.tileY * PixelsPerTile),
+                                facing: actor.direction, speed: 2,
+                                visible: true)
   s.eventVm = initEventVm(row.script, tileX, tileY,
-                          int(s.world.state.farmer.facing))
+                          int(s.world.state.farmer.facing),
+                          actorLayer = actorLayer)
+  s.setViewportBoundsForEvent()
   s.eventActive = true
   s.eventIsFestival = false
   s.eventMusic = ""
   s.eventLine = ""
   s.eventChoices = @[]
+  s.eventTempMapActive = false
   s.eventsSeen.incl row.eventId
   s.setStatus("Event: " & row.eventId)
   true
 
 proc finishLocalEvent(s: Session) =
+  if s.eventTempMapActive:
+    useLocation(s.world, s.eventOriginLocation, s.eventOriginX, s.eventOriginY)
+    s.eventTempMapActive = false
   s.eventActive = false
   s.eventMusic = ""
   s.eventLine = ""
   s.eventChoices = @[]
   s.eventScanLocation = ""
   s.eventScanTime = -1
+  gFade = 0
 
 proc tickLocalEvent(s: Session, up, down, left, right, use, useHeld: bool): bool =
   ## Same dialogue overlay rules as tickFestival, minus the festival map.
