@@ -28,9 +28,6 @@ const
   RecastDelayMs* = 200.0
     ## doneFishing returns movement after a short pause
     ## (FishingRod.cs:1744, :2304-2353).
-  CatchXpPerDifficulty* = 3
-    ## gainExperience(1, max(1,(difficulty+1)*3 + behavior/3) ...),
-    ## FishingRod.cs:1188-1203.
 
 proc isRodItem*(item: ItemStack): bool =
   ## The equipped tool is a fishing rod (FishingRod.cs, Tool type). itemType
@@ -66,6 +63,24 @@ proc biteParams(world: FarmWorld, firstCast: bool): BiteParams =
   BiteParams(fishingLevel: world.state.farmer.fishingLevel,
              isFirstCast: firstCast)
 
+proc catchExperience*(difficulty, behavior: int, perfect = false,
+                       treasure = false, boss = false): int =
+  ## XP of one catch, verbatim from doPullFishFromWater
+  ## (FishingRod.cs:1190-1201):
+  ##   int num5 = Math.Max(1, (num2 + 1) * 3 + num3 / 3);
+  ##   if (treasure) num5 += (int)((float)num5 * 1.2f);
+  ##   if (perfect)  num5 += (int)((float)num5 * 1.4f);
+  ##   if (boss)     num5 *= 5;
+  ## The perfect bonus is ADDED to the base (a perfect catch grants ~2.4x),
+  ## it does not replace the base with 1.4x.
+  result = max(1, (difficulty + 1) * 3 + behavior div 3)
+  if treasure:
+    result += int(float32(result) * 1.2'f32)
+  if perfect:
+    result += int(float32(result) * 1.4'f32)
+  if boss:
+    result *= 5
+
 proc addFishCaught(world: FarmWorld, itemId: string, size: int) =
   ## Farmer.caughtFish (Farmer.cs:2993-3024): count + max size per item id.
   for entry in world.state.farmer.fishCaught.mitems:
@@ -93,10 +108,9 @@ proc catchFish*(world: FarmWorld): ActionResult =
                         message: "Inventory full, the " & fish.name & " got away")
   let size = fish.minSize + int(world.rng.nextInt(int32(fish.maxSize - fish.minSize + 1)))
   world.addFishCaught("(O)" & fish.itemId, size)
-  var xp = max(1, (fish.difficulty + 1) * CatchXpPerDifficulty +
-                  ord(fish.behavior) div 3)
-  if world.fishing.bar.perfect:
-    xp = int(float64(xp) * 1.4)     # perfect catch, FishingRod.cs:1188-1203
+  # No treasure/boss in the MVP, so only the perfect flag is passed.
+  let xp = catchExperience(fish.difficulty, ord(fish.behavior),
+                           perfect = world.fishing.bar.perfect)
   world.state.farmer.fishingExperience += xp
   world.state.farmer.fishingLevel =
     levelForFishingXp(world.state.farmer.fishingExperience)

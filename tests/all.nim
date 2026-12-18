@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -444,6 +444,19 @@ suite "fishing":
     check redToGreenLerp(0.0) == 0xFFFF0000'u32
     check redToGreenLerp(0.5) == 0xFFFFFF00'u32
     check redToGreenLerp(1.0) == 0xFF00FF00'u32
+
+  test "catch XP adds the perfect bonus to the base":
+    # FishingRod.cs:1190-1201: base max(1,(diff+1)*3+behavior/3), then the
+    # treasure 1.2x and perfect 1.4x bonuses are ADDED (not applied as a
+    # replacement multiplier), then boss x5.
+    check catchExperience(15, ord(fbMixed)) == 48              # (15+1)*3
+    check catchExperience(15, ord(fbFloater)) == 49            # + 4 div 3
+    check catchExperience(15, ord(fbMixed), perfect = true) == 115  # +67
+    check catchExperience(15, ord(fbMixed), treasure = true) == 105 # +57
+    check catchExperience(15, ord(fbMixed), perfect = true,
+                          treasure = true) == 252
+    check catchExperience(15, ord(fbMixed), boss = true) == 240
+    check catchExperience(-5, 0) == 1                          # max(1, ...)
 
   test "the extracted fish table carries the Data/Fish columns":
     let sunfish = fishById("145").get
