@@ -8,9 +8,9 @@
 ##
 ## Presentation-only: sim/mines owns the rules; this file never mutates state.
 
-import std/[options, strutils]
-import ../content/map
-import ../sim/[mines, model, monster]
+import std/[options, strutils, tables]
+import ../content/[map, monster_data]
+import ../sim/[mines, model, monster, monster_sprite]
 import ./[scene, slots]
 
 proc mineCamera(map: GameMap, farmer: FarmerState,
@@ -42,10 +42,20 @@ proc monsterTint(kind: MonsterKind): uint32 =
   of mkRockCrab: 0x80808080'u32
   of mkRockGolem: 0x80606060'u32
   of mkBlueSquid: 0x804060C0'u32
+  of mkDustSpirit: 0x80A0A0A0'u32
+  of mkSkeleton: 0x80D0D0C0'u32
+  of mkGhost: 0x80C0E0E0'u32
+  of mkMetalHead: 0x809090A0'u32
+  of mkShadowBrute: 0x80402040'u32
+  of mkShadowShaman: 0x80603060'u32
+  of mkLavaCrab: 0x80C05020'u32
+  of mkSquidKid: 0x80C04060'u32
+  of mkLeaper: 0x80704040'u32
 
 proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      farmer: FarmerState,
                      monsters: seq[MonsterState] = @[],
+                     monsterAtlas: MonsterAtlas = MonsterAtlas(),
                      viewportWidth = 1280, viewportHeight = 720) =
   ## Builds the quad list for one floor: map layers in vanilla draw order,
   ## then generated stones/ores, the ladder marker, and a farmer marker.
@@ -93,16 +103,48 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      ladder.y * 64 - view.cameraY,
                      64, 64, srcX, srcY, sheet.tileWidth, sheet.tileHeight)
 
-  # Monster bodies. The real sprites live in Characters/Monsters/<name>.xnb,
-  # one texture per monster; they need to be packed into one atlas before
-  # they can occupy slot 7. Until then this is an explicit debug silhouette
-  # (hidden duggies draw nothing, matching IsInvisible).
-  for monster in monsters:
-    if monster.hidden or monster.health <= 0:
+  # Containers (barrels/chests) come from the Objects atlas, exactly like the
+  # mine's stones and ores (BreakableContainer is a big craftable Object).
+  for container in floor.containers:
+    if container.opened:
       continue
-    view.addBlend(int(monster.positionX) - view.cameraX,
-                  int(monster.positionY) - view.cameraY,
-                  48, 64, monsterTint(monster.kind))
+    let source = objectSourceRect(container.itemId)
+    if source.isNone:
+      continue
+    let rect = source.get
+    view.addSprite(ObjectsSlot,
+                   container.x * 64 - view.cameraX,
+                   container.y * 64 - view.cameraY,
+                   64, 64, rect.x, rect.y, rect.w, rect.h)
+
+  # Monster bodies from the packed monsters atlas (slot 7 while the mine floor
+  # is live). Hidden duggies draw nothing (IsInvisible); a sheet cell missing
+  # from the atlas falls back to the debug silhouette so the mine still shows
+  # the monster.
+  for monster in monsters:
+    if monster.hidden:
+      continue
+    let alpha = deathAlpha(monster.deathMs)
+    if monster.invincibleMs > 0 and
+       not flashVisible(monster.invincibleMs, monster.animMs):
+      continue
+    let key = "Characters/Monsters/" & monster.dataName
+    if monsterAtlas.sprites.len > 0 and monsterAtlas.sprites.hasKey(key):
+      let sprite = monsterAtlas.sprites[key]
+      let frame = monsterFrame(sprite.x, sprite.y, sprite.h, monster.kind,
+                               monster.animState, monster.animMs)
+      let frameH = monsterFrameHeight(monster.kind)
+      let drawH = frameH * 4
+      view.addSprite(MonsterSlot,
+                     int(monster.positionX) - 8 - view.cameraX,
+                     int(monster.positionY) + 32 - drawH - view.cameraY,
+                     MonsterFrameWidth * 4, drawH,
+                     frame.x, frame.y, frame.w, frame.h,
+                     alpha = alpha)
+    else:
+      view.addBlend(int(monster.positionX) - view.cameraX,
+                    int(monster.positionY) - view.cameraY,
+                    48, 64, monsterTint(monster.kind))
 
   # Farmer marker: the full farmer atlas draw lives in the host scene path;
   # the mine preview only needs to show where the player stands.

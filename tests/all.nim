@@ -9654,3 +9654,4 @@ suite "mine save persistence":
     check reloaded.state.minePermanentChanges[10].coalCartsLeft == 0
 
 import ./wave4_farming
+import ./wave4_combat2

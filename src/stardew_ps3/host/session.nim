@@ -21,7 +21,7 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, cc_data, cooking_data, data, map, quests_data, warps]
+import ../content/[actions, cc_data, cooking_data, data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, cooking_view, dialogue_view, fishing_view, font,
@@ -29,13 +29,12 @@ import ../render/[craft_view, cooking_view, dialogue_view, fishing_view, font,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
 import ../sim/[calendar, collision, community_center, cooking, crafting,
-               event_script, festival, items, machines, model, movement,
-               music_director, npc_facade, progression, quests, rng, shop,
-               sound, weather, world]
+               event_script, festival, items, mines, mine_loot, machines,
+               model, movement, music_director, npc_facade, progression,
+               quests, rng, shop, sound, weather, world]
 import ../ui/[cooking_ui, game_menu, intro, machine_adapter, machine_ui, quest_log,
               shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ux_hints, ux_machine]
-
 const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
   ## each. Presentation only; the sim owns the position.
@@ -90,6 +89,11 @@ type
     errorStage*: int
     installRoot*: string
     assetRoot*: string
+    ## Packed monster atlas index and whether slot 7 currently holds it.
+    ## Bound only while a generated mine floor is live (render/slots.nim):
+    ## the mine has no NPCs, so it shares slot 7 with NpcSlot safely.
+    monsterAtlas*: MonsterAtlas
+    monsterAtlasBound*: bool
     savePath*: string
     defaultSavePath*: string
     status*: string
@@ -498,6 +502,20 @@ proc uploadTextureSlot*(s: Session, bank: var TextureBank, slot: int) =
 proc uploadTextureBank*(s: Session, bank: var TextureBank) =
   for slot in 0 ..< bank.len:
     s.uploadTextureSlot(bank, slot)
+
+proc ensureMineMonsterAtlas*(s: Session) =
+  ## Binds the packed monster sheet to slot 7 the first frame of a mine floor.
+  ## The index JSON is tiny; the RGBA sheet is uploaded once and its CPU copy
+  ## released by uploadTextureSlot, so the PS3 heap cost is transient.
+  if s.monsterAtlas.sprites.len == 0:
+    s.monsterAtlas = loadMonsterAtlas(s.assetRoot & "/data/monster_atlas.json")
+  if s.monsterAtlasBound or s.monsterAtlas.sprites.len == 0:
+    return
+  gView.bank[MonsterSlot] =
+    loadTexture(s.assetRoot & "/textures/Monsters_atlas.rgba")
+  if gView.bank[MonsterSlot].width > 0:
+    s.uploadTextureSlot(gView.bank, MonsterSlot)
+    s.monsterAtlasBound = true
 
 
 proc releaseTexturePixels*(s: Session, bank: var TextureBank) =
@@ -1663,6 +1681,61 @@ proc drawQuestLogPanel(s: Session, commands: ptr RhiCmd, count,
                        maxCommands: cint): cint =
   quest_view.drawQuestLog(commands, count, maxCommands, s.questLogView())
 
+
+proc addMineLoot(s: Session, loot: seq[MineLoot]) =
+  ## Converts rolled mine loot into inventory items/money. Object ids resolve
+  ## through Data/Objects exactly like Object's constructor (Object.cs:886-
+  ## 900); weapons keep their Data/Weapons name. A full inventory drops the
+  ## remainder silently, which is the MVP's known limitation (vanilla turns it
+  ## into Debris on the ground).
+  for entry in loot:
+    case entry.kind
+    of mlkMoney:
+      s.world.state.farmer.money += int64(entry.count)
+    of mlkWeapon:
+      var item = initItemStack("MeleeWeapon", entry.itemId, max(1, entry.count))
+      if s.world.content.weapons.hasKey(entry.itemId):
+        item.name = s.world.content.weapons[entry.itemId].name
+      discard s.world.state.farmer.inventory.add(item)
+    of mlkObject:
+      var item = initItemStack("Object", entry.itemId, max(1, entry.count))
+      let data = s.world.content.objectById(entry.itemId)
+      if data.isSome:
+        item.applyObjectData(data.get)
+      discard s.world.state.farmer.inventory.add(item)
+
+proc breakMineAndLoot(s: Session, x, y: int): bool =
+  ## Pickaxe on a mine tile: a stone uses the normal ladder path, a barrel
+  ## yields BreakableContainer loot. Returns true only when something broke so
+  ## the caller can fall through to map actions otherwise.
+  let broken = breakMineStoneAt(s.world, x, y)
+  if broken.broke:
+    s.playSfx(sfxStoneStep)
+    return true
+  if broken.containerBroken:
+    s.playSfx(sfxStoneStep)
+    if broken.loot.len > 0:
+      s.addMineLoot(broken.loot)
+      s.setStatus("Found something in the barrel")
+    else:
+      s.setStatus("The barrel cracked")
+    return true
+  false
+
+proc openMineChest(s: Session, x, y: int): bool =
+  ## Basic treasure chest: one open per chest, contents rolled from the mine
+  ## table on first use (MineShaft.getSpecialItemForThisMineLevel subset).
+  if not gMineFloorActive:
+    return false
+  let index = gMineFloor.containerAt(x, y)
+  if index < 0 or gMineFloor.containers[index].kind != mcChest:
+    return false
+  let loot = gMineFloor.openChestAt(x, y, int(s.world.state.daysPlayed))
+  s.addMineLoot(loot)
+  s.setStatus("Opened the chest")
+  s.playSfx(sfxPickup)
+  true
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -1985,9 +2058,12 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif gLocation == locationMine and
        handleMineAction(s.world, dialogueTarget.x, dialogueTarget.y):
       discard
+    elif gLocation == locationMine and gMineFloorActive and
+         s.openMineChest(dialogueTarget.x, dialogueTarget.y):
+      discard
     elif gLocation == locationMine and
-         breakMineStoneAt(s.world, dialogueTarget.x, dialogueTarget.y).broke:
-      s.playSfx(sfxStoneStep)
+         s.breakMineAndLoot(dialogueTarget.x, dialogueTarget.y):
+      discard
     elif s.tryMapAction():
       discard
     elif doorAhead(s.world):
@@ -2200,12 +2276,16 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         spriteIndex: frame.spriteIndex, offset: frame.offset,
         flipX: machine.flipped)
   if gMineFloorActive:
-    # Generated mina floor: the mine map layers plus stones/ores/ladder. The
-    # mine sheet rides the existing map slots, so no new atlas is bound.
+    # Generated mina floor: the mine map layers plus stones/ores/ladder and
+    # real monster sprites. Slot 7 is re-bound to the packed monster atlas
+    # here (the floor has no NPCs); useLocation restores the NPC atlas when
+    # the player leaves the shaft.
+    s.ensureMineMonsterAtlas()
     gView.buildMineScene(gMaps[gLocation], gMineFloor, s.world.state.farmer,
-                         gMineMonsters,
+                         gMineMonsters, s.monsterAtlas,
                          s.screenWidth, s.screenHeight)
   else:
+    s.monsterAtlasBound = false
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
                          showFarmFeatures = gLocation == locationFarm,
                          showBuildings = gLocation == locationFarm,

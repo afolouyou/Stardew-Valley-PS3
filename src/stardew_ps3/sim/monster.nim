@@ -15,7 +15,7 @@
 ## exercise every timer with plain coordinates.
 
 import std/[math]
-import ./[mine_monsters, monster_data, rng]
+import ./[mine_monsters, monster_data, monster_sprite, rng]
 
 type
   DuggyPhase* = enum
@@ -49,6 +49,11 @@ type
     shellHealth*: int
     pupating*: bool
     pupateTimerMs*: int
+    ## Presentation-facing timers. They never feed gameplay decisions, so the
+    ## host tests can drive them with a plain integer just like the AI timers.
+    animMs*: int
+    attackMs*: int
+    deathMs*: int
 
 const
   MonsterBoxWidth* = 48
@@ -120,7 +125,7 @@ proc initMonster*(kind: MonsterKind, data: MonsterData, level, tileX, tileY: int
     result.hidden = true
     result.damageToFarmer = 0
     result.duggyPhase = dpBuried
-  of mkRockCrab:
+  of mkRockCrab, mkLavaCrab:
     # RockCrab.cs:19, :96-121: a five-hit shell; the pickaxe breaks it.
     result.shelled = true
     result.shellHealth = 5
@@ -175,10 +180,36 @@ proc awayVector(rng: var CompatRandom, monster: MonsterState,
   y *= float32(50 + int(rng.nextInt(-20, 20)))
   (x: x, y: y)
 
+proc isDead*(monster: MonsterState): bool =
+  monster.health <= 0 or monster.deathMs > 0
+
+proc beginDeath*(monster: var MonsterState) =
+  ## Starts the short corpse fade. The regular mine host removes a dead monster
+  ## from its list immediately (GameLocation.removeMonster), so this stays a
+  ## presentation helper for scenes that keep a corpse list.
+  if monster.deathMs <= 0:
+    monster.deathMs = MonsterDeathMs
+
+proc beginAttack*(monster: var MonsterState) =
+  ## Holds the attack row for one four-frame cycle.
+  monster.attackMs = MonsterFrameMs * 4
+
+proc animState*(monster: MonsterState): MonsterAnimState =
+  if monster.isDead: masDeath
+  elif monster.attackMs > 0: masAttack
+  elif monster.invincibleMs > 0: masFlash
+  else: masWalk
+
 proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
                     rng: var CompatRandom) =
   ## One fixed-step update. Invincibility and stun always tick (Monster.cs:
   ## 688-718); the per-kind behaviour only runs while not stunned.
+  monster.animMs += dtMs
+  if monster.attackMs > 0:
+    monster.attackMs = max(0, monster.attackMs - dtMs)
+  if monster.deathMs > 0:
+    monster.deathMs = max(1, monster.deathMs - dtMs)
+    return
   if monster.invincibleMs > 0:
     monster.invincibleMs = max(0, monster.invincibleMs - dtMs)
   if monster.stunMs > 0:
@@ -275,7 +306,21 @@ proc updateMonster*(monster: var MonsterState, dtMs, playerX, playerY: int,
       monster.aiTimerMs -= dtMs
     elif withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
-  of mkBlueSquid:
+  of mkBlueSquid, mkDustSpirit, mkGhost, mkSquidKid, mkLeaper:
+    # Gliders / flying chargers: straight chase while the player is in range
+    # (Monster.cs:637-670 keeps the moveTowardPlayerThreshold gate).
     if withinThreshold:
+      monster.moveToward(playerX, playerY, dtMs)
+  of mkSkeleton, mkMetalHead, mkShadowBrute, mkShadowShaman:
+    # Ground chasers. Their projectiles/auras are separate systems and stay
+    # out of this wave; the body still closes in and deals contact damage.
+    if withinThreshold:
+      monster.moveToward(playerX, playerY, dtMs)
+  of mkLavaCrab:
+    # Same shell rule as RockCrab (RockCrab.cs:96-121); Lava Crab is the lava
+    # area variant (MineShaft.cs:4212).
+    if monster.shelled and distance <= 4 * 64.0:
+      monster.shelled = false
+    if not monster.shelled and withinThreshold:
       monster.moveToward(playerX, playerY, dtMs)
 

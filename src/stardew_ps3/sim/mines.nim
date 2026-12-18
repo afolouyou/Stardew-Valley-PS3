@@ -21,7 +21,8 @@
 import std/[math, options, strutils, tables]
 import ./rng
 import ./mine_monsters
-export mine_monsters
+import ./mine_loot
+export mine_monsters, mine_loot
 
 const
   MineFrostLevel* = 40       ## first frost area level (MineShaft.cs:3787-3858)
@@ -409,6 +410,7 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
   gemStoneChance /= 2.0                                      # :1273
 
   # The Back-layer pass is skipped on every 10th level (:1404).
+  var ghostAdded = false                                   # :94, :1328
   if level mod 10 != 0:
     for j in 0 ..< width:                                     # :1407 x outer
       for k in 0 ..< height:                                  # :1409 y inner
@@ -429,8 +431,9 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
                                         (k - startY) * (k - startY)))
             let isDiggable = diggable.len > k * width + j and
               diggable[k * width + j]
-            let kind = monsterKindForThisLevel(rng, level, distance,
-                                               diggable = isDiggable)
+            let kind = monsterKindTracked(rng, level, distance,
+                                          result.area, ghostAdded,
+                                          diggable = isDiggable)
             result.monsters.add MonsterSpawn(kind: kind, tileX: j, tileY: k,
                                              level: level)
           if monsterRoll > monsterChance:
@@ -483,12 +486,15 @@ type
     ladder*: Option[MineTile]
     ladderKind*: LadderKind
     monsters*: seq[MonsterSpawn]
+    containers*: seq[MineContainer]
 
   MineBreakResult* = object
-    ## Outcome of breaking one breakable stone with a pickaxe.
+    ## Outcome of breaking one breakable stone or mine container.
     broke*: bool
     itemId*: string
     ladderSpawned*: bool
+    containerBroken*: bool
+    loot*: seq[MineLoot]
 
 proc createMineFloor*(level, width, height: int, clear: openArray[bool],
                       daysPlayed: uint32, uniqueIdForThisGame: uint64,
@@ -518,19 +524,49 @@ proc createMineFloor*(level, width, height: int, clear: openArray[bool],
   result.ladderKind = generated.ladderKind
   result.monsters = generated.monsters
 
+proc containerAt*(floor: MineFloor, x, y: int): int =
+  ## Index of the live container on a tile, or -1. Chests stay in the list
+  ## after opening (`opened`), barrels are removed when destroyed.
+  for i, container in floor.containers:
+    if container.x == x and container.y == y and not container.opened:
+      return i
+  -1
+
+proc openChestAt*(floor: var MineFloor, x, y: int,
+                  daysPlayed: int): seq[MineLoot] =
+  ## Opens a basic chest once. Returns its rolled contents, or an empty seq
+  ## when the tile has no unopened chest.
+  let index = floor.containerAt(x, y)
+  if index < 0 or floor.containers[index].kind != mcChest:
+    return
+  floor.containers[index].opened = true
+  result = rollChestLoot(x, y, floor.level, daysPlayed)
+
 proc breakStoneAt*(floor: var MineFloor, x, y: int, daysPlayed: uint32,
                    uniqueIdForThisGame: uint64, luckLevel = 0,
                    dailyLuck = 0.0, noMonsters = true,
                    dwarfStatueBuff = false): MineBreakResult =
-  ## Pickaxe hits one breakable stone. Mirrors checkStoneForItems
+  ## Pickaxe hits one breakable stone or barrel. Mirrors checkStoneForItems
   ## (MineShaft.cs:3614-3637): the counter is decremented first, then the
-  ## ladder roll uses the remaining count.
+  ## ladder roll uses the remaining count. Barrels use BreakableContainer's
+  ## own loot roll and never affect the ladder.
   var index = -1
   for i, obj in floor.objects:
     if obj.x == x and obj.y == y and obj.kind == moStone:
       index = i
       break
   if index < 0:
+    let containerIndex = floor.containerAt(x, y)
+    if containerIndex < 0 or floor.containers[containerIndex].kind == mcChest:
+      return
+    var container = floor.containers[containerIndex]
+    dec container.health
+    result.containerBroken = true
+    if container.health <= 0:
+      container.opened = true
+      result.loot = rollBarrelLoot(x, y, floor.level, int(daysPlayed),
+                                   container.itemId)
+    floor.containers[containerIndex] = container
     return
   result.broke = true
   result.itemId = floor.objects[index].itemId

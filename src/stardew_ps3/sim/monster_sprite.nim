@@ -1,0 +1,89 @@
+## Monster sprite-sheet geometry and the basic animation state machine.
+##
+## Pure presentation math: no textures, no map, no render imports. The atlas
+## itself is packed by tools/assetdump (content/monster_data owns the JSON
+## rects); this module only says which 16xH cell of a monster's sheet a given
+## state shows.
+##
+## Reference decompilation (read-only):
+##   SV/StardewValley/AnimatedSprite.cs  default frame grid (4 columns,
+##       SpriteWidth 16, SpriteHeight 24)
+##   SV/StardewValley.Monsters/GreenSlime.cs:302,338   SpriteHeight = 24
+##   SV/StardewValley.Monsters/Bug.cs:38,80            SpriteHeight = 16
+##   SV/StardewValley.Monsters/Grub.cs:74              SpriteHeight = 24
+##   SV/StardewValley.Monsters/RockCrab.cs:78          SpriteHeight = 24
+## Every other mine monster keeps AnimatedSprite's 24 px default.
+##
+## Row meaning in the packed sheets is art data, not gameplay. The port uses
+## row 0 for walking/idle and row 1 for the attack pose, clamped to the rows the
+## packed rect actually contains, so a trimmed sheet can never sample outside
+## its rectangle.
+
+import ./mine_monsters
+
+type
+  MonsterAnimState* = enum
+    masWalk
+    masAttack
+    masFlash
+    masDeath
+
+const
+  MonsterFrameWidth* = 16
+  MonsterFrameMs* = 100          ## four-frame cycle, 100 ms per frame
+  MonsterDeathMs* = 500         ## fade-out used by beginDeath
+
+proc monsterFrameHeight*(kind: MonsterKind): int =
+  ## Per-class SpriteHeight from the anchors above; 24 is the AnimatedSprite
+  ## default.
+  case kind
+  of mkBug:
+    16
+  else:
+    24
+
+proc monsterFrameColumn*(animMs: int): int =
+  ## Four-frame loop. Negative time (uninitialised) clamps to frame 0.
+  if animMs <= 0: 0
+  else: (animMs div MonsterFrameMs) mod 4
+
+proc monsterFrameRow*(state: MonsterAnimState): int =
+  ## Row 0 is the idle/walk cycle shared by every monster sheet; row 1 is the
+  ## attack pose when the sheet has one.
+  case state
+  of masAttack: 1
+  else: 0
+
+proc monsterFrame*(spriteX, spriteY, spriteH: int, kind: MonsterKind,
+                   state: MonsterAnimState, animMs: int):
+    tuple[x, y, w, h: int] =
+  ## Source rect inside the packed atlas for one frame. `spriteX/spriteY` are
+  ## the monster's rect origin from monster_atlas.json and `spriteH` its
+  ## trimmed height. The row is clamped to the remaining rows so trimmed
+  ## sheets stay inside their rect.
+  let frameH = monsterFrameHeight(kind)
+  let rows = max(1, spriteH div frameH)
+  var row = monsterFrameRow(state)
+  if row >= rows:
+    row = rows - 1
+  let column = monsterFrameColumn(animMs)
+  (x: spriteX + column * MonsterFrameWidth,
+   y: spriteY + row * frameH,
+   w: MonsterFrameWidth,
+   h: frameH)
+
+proc flashVisible*(invincibleMs, animMs: int): bool =
+  ## Monster invincibility blinks the sprite. 80 ms on / 80 ms off during the
+  ## 450 ms post-hit window (Monster.cs:72, :588).
+  if invincibleMs <= 0:
+    return true
+  (animMs div 80) mod 2 == 0
+
+proc deathAlpha*(deathMs: int): uint8 =
+  ## Fade the corpse out over MonsterDeathMs. `deathMs` is the remaining time:
+  ## 500 is the first frame (fully opaque), 1 the last (transparent), and 0
+  ## means "not dying" (no fade started) so the sprite stays opaque.
+  if deathMs <= 0:
+    return 255
+  let remaining = min(MonsterDeathMs, deathMs)
+  uint8(255 * (remaining - 1) div (MonsterDeathMs - 1))
