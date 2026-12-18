@@ -113,12 +113,12 @@ proc mapFor*(location: LocationKind): GameMap =
   gMaps[location]
 
 proc ensureLocationMap*(location: LocationKind) =
-  ## Town is already close to the PS3's 128 MiB heap limit during startup.
-  ## Rows marked lazyLoad (SeedShop) are only needed after a successful door
-  ## action, so defer their JSON/property-table allocation until then instead
-  ## of penalizing every Farm/Town boot.
+  ## Parse a location's map the first time it is needed. The boot only loads
+  ## the start location and the Farm; every interior and every other outdoor
+  ## map is deferred to its first warp or debug switch. width == 0 is the
+  ## "not loaded" sentinel, so a second call is a no-op.
   let def = locationDef(location)
-  if def.lazyLoad and gMaps[location].width == 0:
+  if gMaps[location].width == 0:
     gMaps[location] = loadMap(AssetRoot & "/maps/" & def.mapFile)
     gWarps[location] = warps.parseWarps(gMaps[location])
     hostLog(def.name & " map parsed")

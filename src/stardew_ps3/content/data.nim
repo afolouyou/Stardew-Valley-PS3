@@ -123,6 +123,10 @@ type
     objects*: Table[string, ObjectData]
     bigCraftables*: Table[string, BigCraftableData]
     shops*: Table[string, ShopDef]
+    ## True once shops is populated. loadContent can defer Data/Shops (10 MB of
+    ## parsed tables on the PS3) until the first shop opens; ensureShops fills
+    ## it then. Eager callers leave it true from the start.
+    shopsLoaded*: bool
     craftingRecipes*: Table[string, CraftingRecipeData]
     ## Data/Buildings blueprints keyed by their asset id ("Coop", "Silo").
     ## Empty when the install predates the dump.
@@ -659,11 +663,26 @@ proc loadCraftingRecipes*(path: string,
       result[key] = parseCraftingRecipe(node.getStr)
       order.add(key)
 
-proc loadContent*(dataDirectory: string): ContentData =
+proc ensureShops*(content: var ContentData, dataDirectory: string) =
+  ## Populate Data/Shops on first use. The shop tables are the largest single
+  ## content allocation, and nothing outside a shop menu reads them, so the
+  ## PS3 boot defers them; every other caller still gets them eagerly from
+  ## loadContent.
+  if content.shopsLoaded:
+    return
+  content.shops = loadShops(dataDirectory & "/shops.json")
+  content.shopsLoaded = true
+
+proc loadContent*(dataDirectory: string, lazyShops = false): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")
   result.bigCraftables = loadBigCraftables(dataDirectory & "/big_craftables.json")
-  result.shops = loadShops(dataDirectory & "/shops.json")
+  if lazyShops:
+    result.shops = initTable[string, ShopDef]()
+    result.shopsLoaded = false
+  else:
+    result.shops = loadShops(dataDirectory & "/shops.json")
+    result.shopsLoaded = true
   result.strings = loadStrings(dataDirectory & "/strings.json")
   result.mail = loadMail(dataDirectory & "/mail.json")
   result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
