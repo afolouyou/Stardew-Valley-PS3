@@ -1,13 +1,17 @@
 ## Crop and HoeDirt state matching the save format and Crop.newDay ordering.
 
-import std/[options, sets, tables]
+import std/[math, options, sets, strutils, tables]
 import ../content/data
-import ./[calendar, items, rng]
+import ./[calendar, forage, items, rng, terrain_features]
 
 type
   CropState* = object
     uid*: int
     phaseDays*: seq[int]
+    ## Crop's pristine DaysInPhase + 99999. HoeDirt.applySpeedIncreases resets
+    ## from this before applying fertilizer/paddy boosts, so applying a second
+    ## fertilizer can never double-reduce the phases (HoeDirt.cs:618-663).
+    basePhaseDays*: seq[int]
     rowInSpriteSheet*: int
     phaseToShow*: int
     currentPhase*: int
@@ -76,6 +80,19 @@ type
     ## object-drop model the port skips those tiles rather than delete an
     ## object it cannot represent.
     otherObjectTiles*: HashSet[(int, int)]
+    ## Typed terrain features besides HoeDirt (Tree/Grass/Bush) and seasonal
+    ## forage objects. Trees/grass/bushes come from the save and are written
+    ## back; forage is runtime-only (see sim/forage.nim).
+    trees*: seq[TreeState]
+    grasses*: seq[GrassState]
+    bushes*: seq[BushState]
+    forage*: seq[ForageState]
+    ## GameLocation.SeedsIgnoreSeasonsHere (HoeDirt.cs:558, Crop.cs:355-365):
+    ## the Greenhouse/sunroom sets this, so planting and seasonal death skip
+    ## the season check. The Farm outdoors keeps false.
+    seedsIgnoreSeasons*: bool
+    ## Farm.ShouldSpawnForestFarmForage / map property gate (Farm.cs:465).
+    spawnsForage*: bool
 
   HarvestResult* = object
     items*: seq[ItemStack]
@@ -107,14 +124,16 @@ proc isWildSeedCrop*(crop: CropState): bool =
   crop.overrideTexturePath.len == 0 and crop.rowInSpriteSheet == 23
 
 proc advanceDay*(crop: var CropState, watered: bool, season: Season,
-                 outdoors = true) =
+                 outdoors = true, seedsIgnoreSeasons = false) =
   ## Crop.newDay(), minus giant crops, wild-seed drops and the harvestable
   ## notice, which need location/object context. `season` and `outdoors` drive
   ## the leading seasonal-death gate (Crop.cs:835-839): an outdoor crop that is
   ## already dead or out of season is killed and stops growing that day.
+  ## IsInSeason returns true for a Greenhouse/sunroom (Crop.cs:355-365).
   if crop.dead or crop.phaseDays.len == 0:
     return
-  if outdoors and crop.seasons.len > 0 and season notin crop.seasons:
+  if outdoors and not seedsIgnoreSeasons and crop.seasons.len > 0 and
+     season notin crop.seasons:
     # Crop.Kill (Crop.cs:824-828).
     crop.dead = true
     crop.raisedSeeds = false
@@ -156,21 +175,24 @@ proc vanillaNextBool(rng: var CompatRandom, chance: float64): bool =
   rng.nextDouble() < chance
 
 proc dayUpdate*(dirt: var HoeDirtState, rng: var CompatRandom, season: Season,
-                outdoors = true) =
-  ## HoeDirt.dayUpdate for ordinary soil (HoeDirt.cs dayUpdate):
+                outdoors = true, seedsIgnoreSeasons = false) =
+  ## HoeDirt.dayUpdate for ordinary soil (HoeDirt.cs:923-950):
   ##   1. crop.newDay(state) — seasonal death, then growth if watered or the
   ##      crop does not need water;
   ##   2. winter cleanup: an outdoor, non-wild crop that is out of season is
   ##      destroyed (dirt stays);
   ##   3. water retention: one NextBool(fertilizer chance) draw, including for
   ##      dirt without a crop. Deluxe retaining soil (920) short-circuits and
-  ##      consumes no draw. Paddy water is deferred; the port's Farm is
-  ##      outdoors, so greenhouse exemptions are not modelled.
+  ##      consumes no draw. Paddy water is deferred because CropData.IsPaddyCrop
+  ##      is not exposed by the port's content loader (documented in the lane
+  ##      report); a Greenhouse sets seedsIgnoreSeasons.
   if dirt.crop.isSome:
     var crop = dirt.crop.get
-    crop.advanceDay(dirt.state == DirtWatered, season, outdoors)
+    crop.advanceDay(dirt.state == DirtWatered, season, outdoors,
+                    seedsIgnoreSeasons)
     dirt.crop = some(crop)
-    if outdoors and season == Winter and dirt.crop.isSome:
+    if outdoors and not seedsIgnoreSeasons and season == Winter and
+       dirt.crop.isSome:
       let grown = dirt.crop.get
       # Empty seasons means the crop data was never hydrated (hand-built
       # fixture); keep the crop instead of deleting what we cannot classify.
@@ -181,11 +203,104 @@ proc dayUpdate*(dirt: var HoeDirtState, rng: var CompatRandom, season: Season,
     dirt.state = DirtDry
 
 proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
-                outdoors = true) =
+                outdoors = true, dayOfMonth = 0) =
   ## Farm.DayUpdate's terrain pass. Runs before the day's litter respawn and
   ## before the outdoor rain watering, matching Game1.cs's DayUpdate ordering.
+  ## Trees/grass/bushes follow the HoeDirt loop (GameLocation.DayUpdate walks
+  ## every terrain feature, GameLocation.cs:5065-5140); tree seed spread is
+  ## left to the caller because it needs the map.
   for dirt in farm.terrain.mitems:
-    dirt.dayUpdate(rng, season, outdoors)
+    dirt.dayUpdate(rng, season, outdoors, farm.seedsIgnoreSeasons)
+  for tree in farm.trees.mitems:
+    tree.treeDayUpdate(rng, season, farm.seedsIgnoreSeasons)
+  for grass in farm.grasses.mitems:
+    grass.grassDayUpdate(rng, season)
+  for bush in farm.bushes.mitems:
+    bush.bushDayUpdate(season, dayOfMonth)
+
+# --- fertilizer -----------------------------------------------------------
+
+type
+  FertilizerApplyStatus* = enum
+    ## HoeDirt.CheckApplyFertilizerRules (HoeDirt.cs:1066-1083).
+    fasOkay
+    fasHasAnotherFertilizer
+    fasHasThisFertilizer
+    fasCropAlreadySprouted
+
+proc sameItemId*(a, b: string): bool =
+  ## The save stores either "465" or "(O)465"; vanilla qualifies both sides
+  ## before comparing (HoeDirt.cs:1070-1077).
+  proc bare(id: string): string =
+    if id.startsWith("(O)"): id[3 .. ^1] else: id
+  bare(a) == bare(b)
+
+proc checkApplyFertilizerRules*(dirt: HoeDirtState,
+                                fertilizerId: string): FertilizerApplyStatus =
+  if dirt.fertilizer.len > 0:
+    if not sameItemId(fertilizerId, dirt.fertilizer):
+      return fasHasAnotherFertilizer
+    return fasHasThisFertilizer
+  if dirt.crop.isSome and dirt.crop.get.currentPhase != 0 and
+     (sameItemId(fertilizerId, "368") or sameItemId(fertilizerId, "369")):
+    # Basic and quality fertilizer cannot be applied after the first phase.
+    return fasCropAlreadySprouted
+  fasOkay
+
+proc canApplyFertilizer*(dirt: HoeDirtState, fertilizerId: string): bool =
+  dirt.checkApplyFertilizerRules(fertilizerId) == fasOkay
+
+proc fertilizerSpeedBoost*(fertilizer: string): float =
+  ## HoeDirt.GetFertilizerSpeedBoost (HoeDirt.cs:1085-1101).
+  if sameItemId(fertilizer, "465"): 0.1
+  elif sameItemId(fertilizer, "466"): 0.25
+  elif sameItemId(fertilizer, "918"): 0.33
+  else: 0.0
+
+proc applySpeedIncreases*(dirt: var HoeDirtState, hasAgriculturist = false,
+                          paddyWater = false) =
+  ## HoeDirt.applySpeedIncreases (HoeDirt.cs:618-663). Resets from the
+  ## pristine phase days, then removes ceil(totalDays * boost) days, at most
+  ## one pass per phase and at most three passes. A phase stays >= 1 (or the
+  ## first phase > 1) and 99999 is never touched.
+  if dirt.crop.isNone:
+    return
+  var crop = dirt.crop.get
+  let boost = fertilizerSpeedBoost(dirt.fertilizer)
+  if boost == 0.0 and not hasAgriculturist and not paddyWater:
+    return
+  if crop.basePhaseDays.len == 0:
+    return
+  crop.phaseDays = crop.basePhaseDays
+  var total = 0
+  for i in 0 ..< crop.phaseDays.len - 1:
+    total += crop.phaseDays[i]
+  var multiplier = boost
+  if paddyWater:
+    multiplier += 0.25
+  if hasAgriculturist:
+    multiplier += 0.1
+  var remaining = int(ceil(float64(total) * float64(multiplier)))
+  var passes = 0
+  while remaining > 0 and passes < 3:
+    for j in 0 ..< crop.phaseDays.len:
+      if (j > 0 or crop.phaseDays[j] > 1) and crop.phaseDays[j] != 99999 and
+         crop.phaseDays[j] > 0:
+        dec crop.phaseDays[j]
+        dec remaining
+      if remaining <= 0:
+        break
+    inc passes
+  dirt.crop = some(crop)
+
+proc applyFertilizer*(dirt: var HoeDirtState, fertilizerId: string,
+                      hasAgriculturist = false): FertilizerApplyStatus =
+  ## HoeDirt.plant(itemId, who, isFertilizer: true) (HoeDirt.cs:536-551).
+  result = dirt.checkApplyFertilizerRules(fertilizerId)
+  if result != fasOkay:
+    return
+  dirt.fertilizer = fertilizerId
+  dirt.applySpeedIncreases(hasAgriculturist)
 
 proc hydrateCrops*(farm: var FarmState, content: ContentData) =
   ## Save XML carries growth state but not CropData fields like regrow days.
@@ -229,6 +344,42 @@ proc removeObjectAt*(farm: var FarmState, x, y: int): bool =
   farm.objects.delete(index)
   true
 
+proc treeIndexAt*(farm: FarmState, x, y: int): int =
+  for i, tree in farm.trees:
+    if tree.tileX == x and tree.tileY == y:
+      return i
+  -1
+
+proc grassIndexAt*(farm: FarmState, x, y: int): int =
+  for i, grass in farm.grasses:
+    if grass.tileX == x and grass.tileY == y:
+      return i
+  -1
+
+proc bushIndexAt*(farm: FarmState, x, y: int): int =
+  for i, bush in farm.bushes:
+    if bush.tileX == x and bush.tileY == y:
+      return i
+  -1
+
+proc terrainFeatureAt*(farm: FarmState, x, y: int): bool =
+  ## Any typed or untyped terrain feature on the tile, for placement checks.
+  for dirt in farm.terrain:
+    if dirt.tileX == x and dirt.tileY == y: return true
+  farm.treeIndexAt(x, y) >= 0 or farm.grassIndexAt(x, y) >= 0 or
+    farm.bushIndexAt(x, y) >= 0 or farm.otherTerrainTiles.contains((x, y))
+
+proc blocksMovement*(farm: FarmState, x, y: int): bool =
+  ## GameLocation.isCollidingPosition's terrain-feature branch: trees and
+  ## bushes block, grass does not.
+  let tree = farm.treeIndexAt(x, y)
+  if tree >= 0 and farm.trees[tree].treeBlocks:
+    return true
+  let bush = farm.bushIndexAt(x, y)
+  if bush >= 0 and farm.bushes[bush].bushBlocks:
+    return true
+  false
+
 proc dirtIndexAt*(farm: FarmState, x, y: int): int =
   for i, dirt in farm.terrain:
     if dirt.tileX == x and dirt.tileY == y:
@@ -252,9 +403,18 @@ proc ensureDirt*(farm: var FarmState, x, y: int): int =
   farm.terrain.add HoeDirtState(tileX: x, tileY: y, state: DirtDry)
 
 proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
-                tileX, tileY, day: int, rng: var CompatRandom): bool =
-  ## Crop(string seedId, ...) for an ordinary crop.
+                tileX, tileY, day: int, rng: var CompatRandom,
+                season = Spring, seedsIgnoreSeasons = false,
+                hasAgriculturist = false): bool =
+  ## Crop(string seedId, ...) for an ordinary crop, plus HoeDirt.plant's
+  ## season gate (HoeDirt.cs:592-615): an out-of-season seed is refused unless
+  ## the location ignores seasons (Greenhouse/sunroom, Crop.cs:355-365).
+  ## A crop with no season set is left plantable so hand-built fixtures keep
+  ## their historical behavior; vanilla would reject data.Seasons.Count == 0.
   if dirt.crop.isSome or data.daysInPhase.len == 0:
+    return false
+  if not seedsIgnoreSeasons and data.seasons.len > 0 and
+     season notin data.seasons:
     return false
   var crop = CropState(
     phaseDays: data.daysInPhase,
@@ -269,9 +429,12 @@ proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
     flip: rng.nextBool()
   )
   crop.phaseDays.add FinalPhaseLength
+  crop.basePhaseDays = crop.phaseDays
   if data.texture.len > 0 and data.texture != "TileSheets\\crops":
     crop.overrideTexturePath = data.texture
   dirt.crop = some(crop)
+  # HoeDirt.plant ends with applySpeedIncreases(who) (HoeDirt.cs:601).
+  dirt.applySpeedIncreases(hasAgriculturist)
   true
 
 proc fertilizerQualityBoostLevel*(fertilizer: string): int =

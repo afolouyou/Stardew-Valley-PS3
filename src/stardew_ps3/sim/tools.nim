@@ -10,7 +10,8 @@
 
 import std/[options, strutils]
 import ../content/[data, map]
-import ./[collision, crops, fatigue, interaction, items, model, movement, resources, types]
+import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
+          resources, terrain_features, types]
 
 ## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
 ## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
@@ -104,15 +105,23 @@ proc useSeed*(world: FarmWorld, item: var ItemStack, tx, ty: int): ActionResult 
     result.message = "Already planted"
     return
   if not world.state.farm.terrain[index].plantCrop(
-      cropData.get, item.itemId, tx, ty, world.state.date.day, world.rng):
-    result.message = "Can't plant here"
+      cropData.get, item.itemId, tx, ty, world.state.date.day, world.rng,
+      world.state.date.season, world.state.farm.seedsIgnoreSeasons):
+    # HoeDirt.plant's season gate (HoeDirt.cs:592-615): out of season and not
+    # in a Greenhouse.
+    result.message = "Can't plant out of season"
     return
   dec item.stack
   result.kind = actionPlanted
   result.message = "Planted"
 
+proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult
+
 proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
+  let found = world.collectForage(tx, ty)
+  if found.kind != actionBlocked:
+    return found
   let index = world.state.farm.dirtIndexAt(tx, ty)
   if index < 0:
     result.message = "Nothing to harvest"
@@ -164,6 +173,8 @@ proc collectDrops(world: FarmWorld, drops: openArray[ResourceDrop],
     action.items.add item
   true
 
+proc terrainDrops(drops: openArray[TerrainDrop]): seq[ResourceDrop]
+
 const
   AxeBaseCost* = 2      ## Axe.cs:68: (float)(2 * power) with power = 1 from
                         ## Farmer.useTool; ForagingLevel reduction is 0 until
@@ -178,6 +189,43 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
   if not world.map.isTileOnMap(tx, ty):
     result.message = "Out of bounds"
     return
+  # Terrain features first: vanilla performToolAction walks the terrain
+  # feature dictionary before the object dictionary (GameLocation.cs tool
+  # action order).
+  let treeIndex = world.state.farm.treeIndexAt(tx, ty)
+  if treeIndex >= 0:
+    var tree = world.state.farm.trees[treeIndex]
+    let chop = tree.treeChop(0, world.state.daysPlayed,
+                             world.state.uniqueIdForThisGame,
+                             world.state.dailyLuck)
+    if not chop.acted:
+      result.message = "The tree is tapped"
+      return
+    spendStamina(world.state.farmer.stamina, AxeBaseCost)
+    if chop.destroyed:
+      world.state.farm.trees.delete(treeIndex)
+    else:
+      world.state.farm.trees[treeIndex] = tree
+    if not world.collectDrops(terrainDrops(chop.drops), result):
+      return
+    result.kind = actionChopped
+    result.message = if chop.becameStump: "Tree felled" else: "Chopped"
+    return
+  let bushIndex = world.state.farm.bushIndexAt(tx, ty)
+  if bushIndex >= 0:
+    var bush = world.state.farm.bushes[bushIndex]
+    let chop = bush.bushChop(0)
+    if chop.acted:
+      spendStamina(world.state.farmer.stamina, AxeBaseCost)
+      if chop.destroyed:
+        world.state.farm.bushes.delete(bushIndex)
+      else:
+        world.state.farm.bushes[bushIndex] = bush
+      if not world.collectDrops(terrainDrops(chop.drops), result):
+        return
+      result.kind = actionChopped
+      result.message = "Chopped bush"
+      return
   let index = world.state.farm.objectIndexAt(tx, ty)
   if index < 0:
     result.message = "Nothing to chop"
@@ -245,16 +293,123 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
   result.kind = actionMined
   result.message = "Stone broken"
 
+proc isFertilizer*(item: ItemStack): bool =
+  ## Object.hasTypeObject("fertilizer")-style check reduced to the ids HoeDirt
+  ## actually understands: growth/retention/quality fertilizers
+  ## (HoeDirt.cs:1085-1142). The seed/save may store the qualified form.
+  for id in ["368", "369", "919", "465", "466", "918", "370", "371", "920"]:
+    if sameItemId(item.itemId, id):
+      return true
+
+proc useFertilizer*(world: FarmWorld, item: var ItemStack,
+                    tx, ty: int): ActionResult =
+  ## HoeDirt.plant(itemId, who, isFertilizer: true) through Object use
+  ## (HoeDirt.cs:536-551): only tilled soil accepts fertilizer, one per tile.
+  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
+  let index = world.state.farm.dirtIndexAt(tx, ty)
+  if index < 0:
+    result.message = "Fertilizer needs tilled soil"
+    return
+  let status = world.state.farm.terrain[index].applyFertilizer(item.itemId)
+  case status
+  of fasOkay:
+    dec item.stack
+    result.kind = actionWatered
+    result.message = "Fertilized"
+  of fasHasAnotherFertilizer:
+    result.message = "This soil already has fertilizer"
+  of fasHasThisFertilizer:
+    result.message = "This soil already has that fertilizer"
+  of fasCropAlreadySprouted:
+    result.message = "Too late for this fertilizer"
+
+proc terrainDrops(drops: openArray[TerrainDrop]): seq[ResourceDrop] =
+  for drop in drops:
+    result.add ResourceDrop(itemId: drop.itemId, count: drop.count)
+
+proc useScythe*(world: FarmWorld, item: ItemStack,
+                tx, ty: int): ActionResult =
+  ## MeleeWeapon.DoFunction for a scythe (MeleeWeapon.cs type 0) against the
+  ## Farm's terrain features: Grass.performToolAction (Grass.cs:365-400),
+  ## Object.cutWeed for weeds (Object.cs:1445-1470), and clearing dead crops.
+  ## Harvest method Scythe crops (sunflower etc.) are deferred because the
+  ## port's CropData does not expose HarvestMethod.
+  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
+  let grassIndex = world.state.farm.grassIndexAt(tx, ty)
+  if grassIndex >= 0:
+    var grass = world.state.farm.grasses[grassIndex]
+    let cut = grass.grassCut(world.rng, item.itemId, world.state.date.season)
+    if cut.destroyed:
+      world.state.farm.grasses.delete(grassIndex)
+    else:
+      world.state.farm.grasses[grassIndex] = grass
+    if not world.collectDrops(terrainDrops(cut.drops), result):
+      return
+    result.kind = actionChopped
+    result.message = "Cut grass"
+    return
+  let objectIndex = world.state.farm.objectIndexAt(tx, ty)
+  if objectIndex >= 0 and world.state.farm.objects[objectIndex].isWeeds:
+    let drops = cutWeedDrops(world.state.date.season, world.rng)
+    if not world.collectDrops(drops, result):
+      return
+    world.state.farm.objects.delete(objectIndex)
+    result.kind = actionChopped
+    result.message = "Cut weeds"
+    return
+  let dirtIndex = world.state.farm.dirtIndexAt(tx, ty)
+  if dirtIndex >= 0 and world.state.farm.terrain[dirtIndex].crop.isSome and
+     world.state.farm.terrain[dirtIndex].crop.get.dead:
+    # A dead crop is removed by any scythe swing (Crop.cs harvest path).
+    world.state.farm.terrain[dirtIndex].crop = none(CropState)
+    result.kind = actionChopped
+    result.message = "Cleared dead crop"
+    return
+  result.message = "Nothing to scythe"
+
+proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
+  ## Walking over a spawned forage object picks it up (GameLocation.checkAction
+  ## / Object.isSpawnedObject). The port has no debris layer, so the item goes
+  ## straight to the inventory, and a full inventory leaves it on the map.
+  result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
+  let index = forageAt(world.state.farm.forage, tx, ty)
+  if index < 0:
+    return
+  let spawned = world.state.farm.forage[index]
+  var item = initItemStack("Object", spawned.itemId, 1, spawned.quality)
+  let data = world.content.objectById(spawned.itemId)
+  if data.isSome:
+    item.applyObjectData(data.get)
+  if not world.state.farmer.inventory.canAddAll([item]):
+    result.message = "Inventory full"
+    return
+  discard world.state.farmer.inventory.add(item)
+  world.state.farm.forage.delete(index)
+  result.kind = actionHarvested
+  result.items.add item
+  result.message = "Found " & item.name
+
 proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
   ## Uses the selected inventory item on a tile. This is the action-button path;
   ## walked-over crop harvesting and charged tools are added with the input map.
   let slotIndex = world.selectedSlot
   if slotIndex < 0 or slotIndex >= world.state.farmer.inventory.slots.len:
+    let found = world.collectForage(tx, ty)
+    if found.kind != actionBlocked: return found
     return world.useHarvest(tx, ty)
   if world.state.farmer.inventory.slots[slotIndex].isNone:
+    let found = world.collectForage(tx, ty)
+    if found.kind != actionBlocked: return found
     return world.useHarvest(tx, ty)
 
   var item = world.state.farmer.inventory.slots[slotIndex].get
+  if isFertilizer(item):
+    result = world.useFertilizer(item, tx, ty)
+    if item.stack <= 0:
+      world.state.farmer.inventory.slots[slotIndex] = none(ItemStack)
+    else:
+      world.state.farmer.inventory.slots[slotIndex] = some(item)
+    return
   if world.shippingBinAt(tx, ty):
     if item.itemType == "Object" and item.stack > 0:
       world.state.shippingBin.add item
@@ -276,6 +431,11 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
       world.usePickaxe(item, tx, ty)
     elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):
       world.useAxe(tx, ty)
+    elif item.itemType == "MeleeWeapon" and
+         (item.itemId == "(W)47" or item.itemId == "(W)53" or
+          item.itemId == "(W)66" or item.itemId == "47" or
+          item.itemId == "53" or item.itemId == "66"):
+      world.useScythe(item, tx, ty)
     elif item.itemType == "MeleeWeapon" or item.itemId.startsWith("(W)"):
       # MeleeWeapon is a combat tool, not a farming tool. The mine host owns
       # the monster hitbox; this dispatch only keeps the item from falling

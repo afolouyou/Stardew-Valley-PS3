@@ -7,7 +7,8 @@
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
 import std/[options, strutils, tables]
-import ./[bed, calendar, collision, crops, daily_rng, gifting, items, model, resources, rng, types]
+import ../content/map
+import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, resources, rng, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -136,11 +137,24 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # Farm terrain first: crop newDay (season death/growth), winter cleanup and
   # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
   # then does outdoor rain water the soil (Game1.cs:8490-8507).
-  world.state.farm.updateDay(world.rng, world.state.date.season)
+  world.state.farm.updateDay(world.rng, world.state.date.season,
+                             dayOfMonth = world.state.date.day)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
                             world.state.date, world.state.isRaining,
                             world.rng)
+  # Farm.DayUpdate's forage loop (Farm.cs:465-536) runs for farms that spawn
+  # forage (Forest Farm / map property). The standard Farm keeps the flag off,
+  # so it consumes no draws and its litter sequence is unchanged.
+  if world.state.farm.spawnsForage and world.state.date.season != Winter:
+    let map = world.dayUpdateMap
+    discard spawnFarmForage(world.state.farm.forage, world.state.date.season,
+      map.width, map.height,
+      proc(x, y: int): bool =
+        map.effectiveTileProperty("Back", x, y, "Type") == "Grass" and
+          not map.tileAt("AlwaysFront", x, y).present and
+          canPlaceHere(world.state.farm, map, world.state.buildings, x, y),
+      world.rng)
   # Game1 rain pass: after every location's DayUpdate (and therefore after the
   # Farm litter spawn), outdoor raining locations water each HoeDirt unless it
   # is invisible (state 2). The port only simulates the outdoor Farm.

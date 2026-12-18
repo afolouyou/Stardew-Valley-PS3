@@ -11,7 +11,7 @@
 ## ps3_main. Direction/TileSize/farmerBox/Rect/directionVector/isTilePassable/
 ## isBuildingPassable live in ./collision and are NEVER redefined here.
 
-import std/[options, strutils]
+import std/[options, strutils, tables]
 import ../content/[data, map]
 import ./[calendar, collision, crops, items, model, rng, types]
 # Extracted domains. All four modules depend only on ./types + leaf sim modules,
@@ -33,6 +33,13 @@ proc newFarmWorld*(map: GameMap, state: GameSave, content: ContentData,
   result.content = content
   result.rng = initCompatRandom(seed)
   result.state.farm.hydrateCrops(content)
+  # GameLocation map property gate used by Farm.ShouldSpawnForestFarmForage
+  # (Farm.cs:1667-1680). A standard Farm map has no such property.
+  result.state.farm.spawnsForage =
+    map.properties.getOrDefault("SpawnForestFarmForage", "").len > 0
+  # GameLocation.IsGreenhouse comes from the map property (GameLocation.cs:
+  # 1985-1988) and SeedsIgnoreSeasonsHere returns it (GameLocation.cs:658-661).
+  result.state.farm.seedsIgnoreSeasons = map.properties.hasKey("IsGreenhouse")
 
 # --- Thin wrappers preserving the public API ----------------------------------
 # Each wrapper delegates to the corresponding extracted module so that callers

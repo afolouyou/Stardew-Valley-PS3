@@ -314,6 +314,41 @@ proc drawDirt(view: var FarmView, state: GameSave) =
     if dirt.state == DirtWatered:
       view.addSprite(view.dirtSlot, x, y, 64, 64, 64, 0, 16, 16)
 
+proc drawTerrainFills(view: var FarmView, state: GameSave) =
+  ## Procedural stand-ins for trees, grass and forage: no tree/grass atlas is
+  ## staged and inventing one would mean shipping game art, so each feature is
+  ## a small number of solid quads with vanilla-shaped footprints
+  ## (Tree.cs: getBoundingBox, Grass.cs draw, Bush.cs:302-320).
+  ## Command cost: 2 per grown tree (1 per sapling), 1 per grass clump,
+  ## 1 per forage object.
+  let camX = view.cameraX
+  let camY = view.cameraY
+  template visible(x, y: int): bool =
+    x > -64 and x < view.viewportWidth and y > -64 and y < view.viewportHeight
+  for tree in state.farm.trees:
+    let x = tree.tileX * 64 - camX
+    let y = tree.tileY * 64 - camY
+    if not visible(x, y):
+      continue
+    if tree.growthStage >= 5:
+      view.addFill(x + 24, y + 16, 16, 48, 0xFF5A3A1E'u32)
+      view.addFill(x + 2, y - 40, 60, 64, 0xFF2F7A32'u32)
+    elif tree.growthStage >= 1:
+      view.addFill(x + 20, y + 32, 24, 24, 0xFF3E8E3E'u32)
+  for grass in state.farm.grasses:
+    let x = grass.tileX * 64 - camX
+    let y = grass.tileY * 64 - camY
+    if not visible(x, y):
+      continue
+    let h = 8 + min(grass.numberOfWeeds, 4) * 4
+    view.addFill(x + 12, y + 64 - h, 40, h, 0xFF4C9A2A'u32)
+  for f in state.farm.forage:
+    let x = f.tileX * 64 - camX
+    let y = f.tileY * 64 - camY
+    if not visible(x, y):
+      continue
+    view.addFill(x + 20, y + 36, 24, 24, 0xFFE0B33A'u32)
+
 type BuildingSprite = object
   sourceX, sourceY, sourceW, sourceH: int
   offsetX, offsetY: float
@@ -739,6 +774,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.drawLayerGroup(world.map, "Buildings")
   if showFarmFeatures:
     view.drawDirt(world.state)
+    view.drawTerrainFills(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
                           farmerWalkFrame)

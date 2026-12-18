@@ -5,7 +5,8 @@
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[animals, calendar, crops, items, mines, model, resources]
+import ./sim/[animals, calendar, crops, items, mines, model, resources,
+                    terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -56,6 +57,10 @@ type
     animalNodes: Table[int, XmlNode]
     cropNodes: Table[int, XmlNode]
     dirtNodes: Table[int, XmlNode]
+    # Tree/Grass/Bush <item> nodes keyed by tile, so a chopped feature can
+    # delete exactly its own node and a grown tree can update its fields
+    # without touching unknown children.
+    terrainFeatureNodes: Table[(int, int), XmlNode]
     # Player fishing state: <fishCaught> dictionary and <experiencePoints>
     # array, captured at load so sync edits only owned fields.
     fishCaughtNode: XmlNode
@@ -335,8 +340,37 @@ proc loadFarm(save: SaveDocument) =
                            parseIntOr(childNamed(valueTile, "X"), 0))
     let tileY = parseIntOr(childNamed(keyTile, "Y"),
                            parseIntOr(childNamed(valueTile, "Y"), 0))
-    if feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt":
-      # Trees, grass, flooring: not simulated, but their tiles still block
+    let featureKind =
+      if feature.xmlType.len > 0: feature.xmlType else: feature.tag
+    if featureKind == "Tree":
+      save.state.farm.trees.add TreeState(
+        tileX: tileX, tileY: tileY,
+        growthStage: parseIntOr(childNamed(feature, "growthStage"), 0),
+        treeType: nodeText(childNamed(feature, "treeType")),
+        health: float(parseFloat64Or(childNamed(feature, "health"), 10.0)),
+        stump: save_dom.parseBool(nodeText(childNamed(feature, "stump"))),
+        tapped: save_dom.parseBool(nodeText(childNamed(feature, "tapped"))),
+        fertilized: save_dom.parseBool(
+          nodeText(childNamed(feature, "fertilized"))))
+      save.terrainFeatureNodes[(tileX, tileY)] = item
+      continue
+    if featureKind == "Grass":
+      save.state.farm.grasses.add GrassState(
+        tileX: tileX, tileY: tileY,
+        grassType: parseIntOr(childNamed(feature, "grassType"), 1),
+        numberOfWeeds: parseIntOr(childNamed(feature, "numberOfWeeds"), 1))
+      save.terrainFeatureNodes[(tileX, tileY)] = item
+      continue
+    if featureKind == "Bush":
+      save.state.farm.bushes.add BushState(
+        tileX: tileX, tileY: tileY,
+        size: parseIntOr(childNamed(feature, "size"), 0),
+        tileSheetOffset: parseIntOr(childNamed(feature, "tileSheetOffset"), 0),
+        health: parseIntOr(childNamed(feature, "health"), 0))
+      save.terrainFeatureNodes[(tileX, tileY)] = item
+      continue
+    if featureKind != "HoeDirt":
+      # Flooring or another unmodelled feature: its tile still blocks
       # overnight litter placement (GameLocation.cs:15298-15330).
       save.state.farm.otherTerrainTiles.incl (tileX, tileY)
       continue
@@ -1156,16 +1190,38 @@ proc syncFarmObjects(save: SaveDocument) =
       if not valueNode.isNil:
         save.machineNodes[tile] = valueNode
 
+proc initialTree(save: SaveDocument, x, y: int): TreeState =
+  for tree in save.initialState.farm.trees:
+    if tree.tileX == x and tree.tileY == y: return tree
+  TreeState(tileX: x, tileY: y)
+
+proc initialGrass(save: SaveDocument, x, y: int): GrassState =
+  for grass in save.initialState.farm.grasses:
+    if grass.tileX == x and grass.tileY == y: return grass
+  GrassState(tileX: x, tileY: y)
+
 proc syncTerrainFeatures(save: SaveDocument) =
-  ## Typed state is authoritative for HoeDirt. Overnight weeds can destroy a
-  ## tilled tile (GameLocation.cs:15413-15426), so drop any HoeDirt node whose
-  ## tile no longer exists in farm.terrain. Other terrain features (trees,
-  ## grass, flooring) are not simulated and stay byte-for-byte untouched.
+  ## Typed state is authoritative for HoeDirt, Tree, Grass and Bush.
+  ## Overnight weeds can destroy a tilled tile (GameLocation.cs:15413-15426) and
+  ## a chopped tree/grass is removed, so any node whose tile no longer exists
+  ## in the typed lists is deleted. Fields of surviving features are written
+  ## only when they differ from the loaded state, so untouched features keep
+  ## their original child elements.
+  ## Flooring and other unmodelled features stay byte-for-byte untouched.
   if save.terrainNode.isNil:
     return
-  var liveTiles: Table[(int, int), bool]
+  var liveDirt: Table[(int, int), bool]
   for dirt in save.state.farm.terrain:
-    liveTiles[(dirt.tileX, dirt.tileY)] = true
+    liveDirt[(dirt.tileX, dirt.tileY)] = true
+  var liveTrees: Table[(int, int), TreeState]
+  for tree in save.state.farm.trees:
+    liveTrees[(tree.tileX, tree.tileY)] = tree
+  var liveGrass: Table[(int, int), GrassState]
+  for grass in save.state.farm.grasses:
+    liveGrass[(grass.tileX, grass.tileY)] = grass
+  var liveBushes: Table[(int, int), BushState]
+  for bush in save.state.farm.bushes:
+    liveBushes[(bush.tileX, bush.tileY)] = bush
   var removals: seq[XmlNode]
   for item in save.terrainNode:
     if item.kind != xnElement or item.tag != "item":
@@ -1173,16 +1229,48 @@ proc syncTerrainFeatures(save: SaveDocument) =
     let feature = firstValueElement(item)
     if feature.isNil:
       continue
-    if feature.xmlType != "HoeDirt" and feature.tag != "HoeDirt":
-      continue
+    let kind = if feature.xmlType.len > 0: feature.xmlType else: feature.tag
     let keyTile = childNamed(childNamed(item, "key"), "Vector2")
     let valueTile = childNamed(feature, "Tile")
     let tileX = parseIntOr(childNamed(keyTile, "X"),
                            parseIntOr(childNamed(valueTile, "X"), 0))
     let tileY = parseIntOr(childNamed(keyTile, "Y"),
                            parseIntOr(childNamed(valueTile, "Y"), 0))
-    if not liveTiles.hasKey((tileX, tileY)):
-      removals.add item
+    if kind == "HoeDirt":
+      if not liveDirt.hasKey((tileX, tileY)):
+        removals.add item
+      continue
+    if kind == "Tree":
+      if not liveTrees.hasKey((tileX, tileY)):
+        removals.add item
+        continue
+      let tree = liveTrees[(tileX, tileY)]
+      let initial = save.initialTree(tileX, tileY)
+      if tree.growthStage != initial.growthStage:
+        discard setChildText(feature, "growthStage", $tree.growthStage)
+      if tree.health != initial.health:
+        discard setChildText(feature, "health", $tree.health)
+      if tree.stump != initial.stump:
+        discard setChildText(feature, "stump", $tree.stump)
+      if tree.hasSeed != initial.hasSeed:
+        discard setChildText(feature, "hasSeed", $tree.hasSeed)
+      continue
+    if kind == "Grass":
+      if not liveGrass.hasKey((tileX, tileY)):
+        removals.add item
+        continue
+      let grass = liveGrass[(tileX, tileY)]
+      let initial = save.initialGrass(tileX, tileY)
+      if grass.numberOfWeeds != initial.numberOfWeeds:
+        discard setChildText(feature, "numberOfWeeds", $grass.numberOfWeeds)
+      continue
+    if kind == "Bush":
+      if not liveBushes.hasKey((tileX, tileY)):
+        removals.add item
+        continue
+      let bush = liveBushes[(tileX, tileY)]
+      discard setChildText(feature, "tileSheetOffset", $bush.tileSheetOffset)
+      continue
   for item in removals:
     var index = -1
     for i in 0 ..< save.terrainNode.len:
