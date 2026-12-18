@@ -1,53 +1,467 @@
 {
   "texture": "Monsters_atlas",
   "width": 512,
-  "height": 280,
+  "height": 1735,
   "sprites": {
-    "Characters/Monsters/Bat": {
+    "Characters/Monsters/Angry Roger": {
       "x": 320,
-      "y": 0,
-      "w": 64,
-      "h": 112
+      "y": 640,
+      "w": 128,
+      "h": 160
     },
-    "Characters/Monsters/Bug": {
-      "x": 448,
-      "y": 0,
+    "Characters/Monsters/Armored Bug": {
+      "x": 64,
+      "y": 1464,
       "w": 64,
       "h": 80
     },
-    "Characters/Monsters/Duggy": {
-      "x": 384,
+    "Characters/Monsters/Armored Bug_dangerous": {
+      "x": 128,
+      "y": 1464,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Assassin Bug": {
+      "x": 192,
+      "y": 1464,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Bat": {
+      "x": 256,
+      "y": 1136,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Bat_dangerous": {
+      "x": 320,
+      "y": 1136,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Big Slime": {
+      "x": 0,
+      "y": 1639,
+      "w": 128,
+      "h": 64
+    },
+    "Characters/Monsters/Blue Squid": {
+      "x": 128,
+      "y": 1639,
+      "w": 120,
+      "h": 64
+    },
+    "Characters/Monsters/Bug": {
+      "x": 256,
+      "y": 1464,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Bug_dangerous": {
+      "x": 320,
+      "y": 1464,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Carbon Ghost": {
+      "x": 0,
+      "y": 1136,
+      "w": 64,
+      "h": 120
+    },
+    "Characters/Monsters/Cat": {
+      "x": 128,
+      "y": 1256,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/Crow": {
+      "x": 0,
       "y": 0,
+      "w": 256,
+      "h": 384
+    },
+    "Characters/Monsters/Duggy": {
+      "x": 352,
+      "y": 1368,
       "w": 64,
       "h": 95
     },
-    "Characters/Monsters/Fly": {
-      "x": 128,
-      "y": 0,
+    "Characters/Monsters/Duggy_dangerous": {
+      "x": 416,
+      "y": 1368,
+      "w": 64,
+      "h": 95
+    },
+    "Characters/Monsters/Dust Spirit": {
+      "x": 312,
+      "y": 1639,
+      "w": 64,
+      "h": 40
+    },
+    "Characters/Monsters/Dust Spirit_dangerous": {
+      "x": 248,
+      "y": 1639,
+      "w": 64,
+      "h": 48
+    },
+    "Characters/Monsters/Dwarvish Sentry": {
+      "x": 192,
+      "y": 1256,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/False Magma Cap": {
+      "x": 192,
+      "y": 832,
       "w": 64,
       "h": 144
     },
-    "Characters/Monsters/Green Slime": {
-      "x": 0,
+    "Characters/Monsters/Fireball": {
+      "x": 376,
+      "y": 1639,
+      "w": 32,
+      "h": 32
+    },
+    "Characters/Monsters/Fly": {
+      "x": 256,
+      "y": 832,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Fly_dangerous": {
+      "x": 320,
+      "y": 832,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Frog": {
+      "x": 408,
+      "y": 1639,
+      "w": 64,
+      "h": 32
+    },
+    "Characters/Monsters/Frost Bat": {
+      "x": 384,
+      "y": 1136,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Frost Bat_dangerous": {
+      "x": 448,
+      "y": 1136,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Frost Jelly": {
+      "x": 256,
       "y": 0,
       "w": 64,
       "h": 280
     },
-    "Characters/Monsters/Grub": {
-      "x": 192,
+    "Characters/Monsters/Ghost": {
+      "x": 64,
+      "y": 1136,
+      "w": 64,
+      "h": 120
+    },
+    "Characters/Monsters/Green Slime": {
+      "x": 256,
       "y": 0,
+      "w": 64,
+      "h": 280
+    },
+    "Characters/Monsters/Green Slime_dangerous": {
+      "x": 320,
+      "y": 0,
+      "w": 64,
+      "h": 264
+    },
+    "Characters/Monsters/Grub": {
+      "x": 384,
+      "y": 832,
       "w": 64,
       "h": 144
     },
+    "Characters/Monsters/Grub_dangerous": {
+      "x": 448,
+      "y": 832,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Haunted Skull": {
+      "x": 384,
+      "y": 1464,
+      "w": 32,
+      "h": 80
+    },
+    "Characters/Monsters/Haunted Skull_dangerous": {
+      "x": 416,
+      "y": 1464,
+      "w": 32,
+      "h": 80
+    },
+    "Characters/Monsters/Hot Head": {
+      "x": 0,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Iridium Bat": {
+      "x": 0,
+      "y": 1256,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Iridium Crab": {
+      "x": 64,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Iridium Golem": {
+      "x": 64,
+      "y": 640,
+      "w": 64,
+      "h": 168
+    },
+    "Characters/Monsters/Lava Bat": {
+      "x": 64,
+      "y": 1256,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Lava Crab": {
+      "x": 128,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Lava Crab_dangerous": {
+      "x": 192,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Lava Lurk": {
+      "x": 0,
+      "y": 1703,
+      "w": 64,
+      "h": 32
+    },
+    "Characters/Monsters/Magma Duggy": {
+      "x": 0,
+      "y": 1464,
+      "w": 64,
+      "h": 95
+    },
+    "Characters/Monsters/Magma Sparker": {
+      "x": 0,
+      "y": 1559,
+      "w": 112,
+      "h": 80
+    },
+    "Characters/Monsters/Magma Sprite": {
+      "x": 112,
+      "y": 1559,
+      "w": 112,
+      "h": 80
+    },
+    "Characters/Monsters/Metal Head": {
+      "x": 224,
+      "y": 1559,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Metal Head_dangerous": {
+      "x": 288,
+      "y": 1559,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Mummy": {
+      "x": 448,
+      "y": 640,
+      "w": 64,
+      "h": 160
+    },
+    "Characters/Monsters/Mummy_dangerous": {
+      "x": 0,
+      "y": 832,
+      "w": 64,
+      "h": 160
+    },
+    "Characters/Monsters/Pepper Rex": {
+      "x": 0,
+      "y": 384,
+      "w": 128,
+      "h": 256
+    },
+    "Characters/Monsters/Putrid Ghost": {
+      "x": 256,
+      "y": 384,
+      "w": 64,
+      "h": 216
+    },
     "Characters/Monsters/Rock Crab": {
       "x": 256,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Rock Crab_dangerous": {
+      "x": 320,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Royal Serpent": {
+      "x": 256,
+      "y": 1256,
+      "w": 160,
+      "h": 96
+    },
+    "Characters/Monsters/Serpent": {
+      "x": 0,
+      "y": 1368,
+      "w": 160,
+      "h": 96
+    },
+    "Characters/Monsters/Shadow Brute": {
+      "x": 128,
+      "y": 384,
+      "w": 64,
+      "h": 256
+    },
+    "Characters/Monsters/Shadow Brute_dangerous": {
+      "x": 192,
+      "y": 384,
+      "w": 64,
+      "h": 256
+    },
+    "Characters/Monsters/Shadow Girl": {
+      "x": 160,
+      "y": 1368,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/Shadow Guy": {
+      "x": 160,
+      "y": 1368,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/Shadow Shaman": {
+      "x": 128,
+      "y": 1136,
+      "w": 64,
+      "h": 120
+    },
+    "Characters/Monsters/Shadow Shaman_dangerous": {
+      "x": 192,
+      "y": 1136,
+      "w": 64,
+      "h": 120
+    },
+    "Characters/Monsters/Shadow Sniper": {
+      "x": 64,
+      "y": 832,
+      "w": 128,
+      "h": 160
+    },
+    "Characters/Monsters/Skeleton": {
+      "x": 320,
+      "y": 384,
+      "w": 64,
+      "h": 192
+    },
+    "Characters/Monsters/Skeleton Mage": {
+      "x": 384,
+      "y": 384,
+      "w": 64,
+      "h": 192
+    },
+    "Characters/Monsters/Skeleton Mage_dangerous": {
+      "x": 448,
+      "y": 384,
+      "w": 64,
+      "h": 192
+    },
+    "Characters/Monsters/Skeleton Warrior": {
+      "x": 320,
+      "y": 384,
+      "w": 64,
+      "h": 192
+    },
+    "Characters/Monsters/Skeleton_dangerous": {
+      "x": 0,
+      "y": 640,
+      "w": 64,
+      "h": 192
+    },
+    "Characters/Monsters/Sludge": {
+      "x": 256,
       "y": 0,
+      "w": 64,
+      "h": 280
+    },
+    "Characters/Monsters/Spider": {
+      "x": 352,
+      "y": 1559,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Spiker": {
+      "x": 64,
+      "y": 1703,
+      "w": 32,
+      "h": 32
+    },
+    "Characters/Monsters/Squid Kid": {
+      "x": 224,
+      "y": 1368,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/Squid Kid_dangerous": {
+      "x": 288,
+      "y": 1368,
+      "w": 64,
+      "h": 96
+    },
+    "Characters/Monsters/Stick Bug": {
+      "x": 384,
+      "y": 992,
       "w": 64,
       "h": 144
     },
     "Characters/Monsters/Stone Golem": {
-      "x": 64,
+      "x": 128,
+      "y": 640,
+      "w": 64,
+      "h": 168
+    },
+    "Characters/Monsters/Stone Golem_dangerous": {
+      "x": 192,
+      "y": 640,
+      "w": 64,
+      "h": 168
+    },
+    "Characters/Monsters/Tiger Slime": {
+      "x": 384,
       "y": 0,
+      "w": 64,
+      "h": 264
+    },
+    "Characters/Monsters/Truffle Crab": {
+      "x": 448,
+      "y": 992,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Wilderness Golem": {
+      "x": 256,
+      "y": 640,
       "w": 64,
       "h": 168
     }

@@ -1,0 +1,2797 @@
+{
+  "format": "sdv-map-1",
+  "width": 30,
+  "height": 18,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {
+    "ViewportFollowPlayer": "True",
+    "Warp": "14 18 IslandWest 77 40",
+    "SeasonOverride": "summer",
+    "LocationContext": "Island",
+    "WallIDs": "UpperLeft, UpperRight, Kitchen, BottomRight_Left, BottomRight_Right",
+    "FloorIDs": "UpperLeft, Kitchen, UpperRight, BottomRight"
+  },
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "indoor",
+      "image": "Maps/townInterior",
+      "sheetWidth": 32,
+      "sheetHeight": 68,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 2176,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "untitled tile sheet",
+      "image": "Maps/farmhouse_tiles",
+      "sheetWidth": 12,
+      "sheetHeight": 22,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 264,
+      "tileProperties": {}
+    },
+    {
+      "index": 2,
+      "id": "walls_and_floors",
+      "image": "Maps/walls_and_floors",
+      "sheetWidth": 16,
+      "sheetHeight": 35,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 560,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 30,
+      "height": 18,
+      "properties": {},
+      "tiles": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        65537,
+        65537,
+        65537,
+        3,
+        65537,
+        65537,
+        65537,
+        1,
+        1,
+        1,
+        65537,
+        65537,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        1,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        607,
+        1,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        575,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        607,
+        1,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        639,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        607,
+        1,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        639,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131073,
+        131073,
+        65718,
+        65718,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        607,
+        1,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131089,
+        131089,
+        65718,
+        65718,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        131089,
+        639,
+        1,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        0,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        0,
+        0,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        0,
+        0,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        0,
+        0,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        131409,
+        131410,
+        0,
+        0,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        0,
+        0,
+        65718,
+        0,
+        0,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        131425,
+        131426,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65718,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {
+        "31": {
+          "WallID": "UpperLeft"
+        },
+        "32": {
+          "WallID": "UpperLeft"
+        },
+        "33": {
+          "WallID": "UpperLeft"
+        },
+        "34": {
+          "WallID": "UpperLeft"
+        },
+        "35": {
+          "WallID": "UpperLeft"
+        },
+        "36": {
+          "WallID": "UpperLeft"
+        },
+        "37": {
+          "WallID": "UpperLeft"
+        },
+        "38": {
+          "WallID": "UpperLeft"
+        },
+        "39": {
+          "WallID": "UpperLeft"
+        },
+        "40": {
+          "WallID": "UpperLeft"
+        },
+        "41": {
+          "WallID": "UpperLeft"
+        },
+        "48": {
+          "WallID": "UpperRight"
+        },
+        "49": {
+          "WallID": "UpperRight"
+        },
+        "50": {
+          "WallID": "UpperRight"
+        },
+        "51": {
+          "WallID": "UpperRight"
+        },
+        "52": {
+          "WallID": "UpperRight"
+        },
+        "53": {
+          "WallID": "UpperRight"
+        },
+        "54": {
+          "WallID": "UpperRight"
+        },
+        "55": {
+          "WallID": "UpperRight"
+        },
+        "56": {
+          "WallID": "UpperRight"
+        },
+        "57": {
+          "WallID": "UpperRight"
+        },
+        "58": {
+          "WallID": "UpperRight"
+        },
+        "91": {
+          "FloorID": "UpperLeft"
+        },
+        "92": {
+          "FloorID": "UpperLeft"
+        },
+        "93": {
+          "FloorID": "UpperLeft"
+        },
+        "94": {
+          "FloorID": "UpperLeft"
+        },
+        "95": {
+          "FloorID": "UpperLeft"
+        },
+        "96": {
+          "FloorID": "UpperLeft"
+        },
+        "97": {
+          "FloorID": "UpperLeft"
+        },
+        "98": {
+          "FloorID": "UpperLeft"
+        },
+        "99": {
+          "FloorID": "UpperLeft"
+        },
+        "100": {
+          "FloorID": "UpperLeft"
+        },
+        "108": {
+          "FloorID": "UpperRight"
+        },
+        "109": {
+          "FloorID": "UpperRight"
+        },
+        "110": {
+          "FloorID": "UpperRight"
+        },
+        "111": {
+          "FloorID": "UpperRight"
+        },
+        "112": {
+          "FloorID": "UpperRight"
+        },
+        "113": {
+          "FloorID": "UpperRight"
+        },
+        "114": {
+          "FloorID": "UpperRight"
+        },
+        "115": {
+          "FloorID": "UpperRight"
+        },
+        "116": {
+          "FloorID": "UpperRight"
+        },
+        "117": {
+          "FloorID": "UpperRight"
+        },
+        "118": {
+          "FloorID": "UpperRight"
+        },
+        "121": {
+          "FloorID": "UpperLeft"
+        },
+        "122": {
+          "FloorID": "UpperLeft"
+        },
+        "123": {
+          "FloorID": "UpperLeft"
+        },
+        "124": {
+          "FloorID": "UpperLeft"
+        },
+        "125": {
+          "FloorID": "UpperLeft"
+        },
+        "126": {
+          "FloorID": "UpperLeft"
+        },
+        "127": {
+          "FloorID": "UpperLeft"
+        },
+        "128": {
+          "FloorID": "UpperLeft"
+        },
+        "129": {
+          "FloorID": "UpperLeft"
+        },
+        "130": {
+          "FloorID": "UpperLeft"
+        },
+        "138": {
+          "FloorID": "UpperRight"
+        },
+        "139": {
+          "FloorID": "UpperRight"
+        },
+        "140": {
+          "FloorID": "UpperRight"
+        },
+        "141": {
+          "FloorID": "UpperRight"
+        },
+        "142": {
+          "FloorID": "UpperRight"
+        },
+        "143": {
+          "FloorID": "UpperRight"
+        },
+        "144": {
+          "FloorID": "UpperRight"
+        },
+        "145": {
+          "FloorID": "UpperRight"
+        },
+        "146": {
+          "FloorID": "UpperRight"
+        },
+        "147": {
+          "FloorID": "UpperRight"
+        },
+        "148": {
+          "FloorID": "UpperRight"
+        },
+        "151": {
+          "FloorID": "UpperLeft"
+        },
+        "152": {
+          "FloorID": "UpperLeft"
+        },
+        "153": {
+          "FloorID": "UpperLeft"
+        },
+        "154": {
+          "FloorID": "UpperLeft"
+        },
+        "155": {
+          "FloorID": "UpperLeft"
+        },
+        "156": {
+          "FloorID": "UpperLeft"
+        },
+        "157": {
+          "FloorID": "UpperLeft"
+        },
+        "158": {
+          "FloorID": "UpperLeft"
+        },
+        "159": {
+          "FloorID": "UpperLeft"
+        },
+        "160": {
+          "FloorID": "UpperLeft"
+        },
+        "162": {
+          "WallID": "Kitchen"
+        },
+        "163": {
+          "WallID": "Kitchen"
+        },
+        "164": {
+          "WallID": "Kitchen"
+        },
+        "165": {
+          "WallID": "Kitchen"
+        },
+        "166": {
+          "WallID": "Kitchen"
+        },
+        "168": {
+          "FloorID": "UpperRight"
+        },
+        "169": {
+          "FloorID": "UpperRight"
+        },
+        "170": {
+          "FloorID": "UpperRight"
+        },
+        "171": {
+          "FloorID": "UpperRight"
+        },
+        "172": {
+          "FloorID": "UpperRight"
+        },
+        "173": {
+          "FloorID": "UpperRight"
+        },
+        "174": {
+          "FloorID": "UpperRight"
+        },
+        "175": {
+          "FloorID": "UpperRight"
+        },
+        "176": {
+          "FloorID": "UpperRight"
+        },
+        "177": {
+          "FloorID": "UpperRight"
+        },
+        "178": {
+          "FloorID": "UpperRight"
+        },
+        "181": {
+          "FloorID": "UpperLeft"
+        },
+        "182": {
+          "FloorID": "UpperLeft"
+        },
+        "183": {
+          "FloorID": "UpperLeft"
+        },
+        "184": {
+          "FloorID": "UpperLeft"
+        },
+        "185": {
+          "FloorID": "UpperLeft"
+        },
+        "186": {
+          "FloorID": "UpperLeft"
+        },
+        "187": {
+          "FloorID": "UpperLeft"
+        },
+        "188": {
+          "FloorID": "UpperLeft"
+        },
+        "189": {
+          "FloorID": "UpperLeft"
+        },
+        "190": {
+          "FloorID": "UpperLeft"
+        },
+        "198": {
+          "FloorID": "UpperRight"
+        },
+        "199": {
+          "FloorID": "UpperRight"
+        },
+        "200": {
+          "FloorID": "UpperRight"
+        },
+        "201": {
+          "FloorID": "UpperRight"
+        },
+        "202": {
+          "FloorID": "UpperRight"
+        },
+        "203": {
+          "FloorID": "UpperRight"
+        },
+        "204": {
+          "FloorID": "UpperRight"
+        },
+        "205": {
+          "FloorID": "UpperRight"
+        },
+        "206": {
+          "FloorID": "UpperRight"
+        },
+        "207": {
+          "FloorID": "UpperRight"
+        },
+        "208": {
+          "FloorID": "UpperRight"
+        },
+        "211": {
+          "FloorID": "UpperLeft"
+        },
+        "212": {
+          "FloorID": "UpperLeft"
+        },
+        "213": {
+          "FloorID": "UpperLeft"
+        },
+        "214": {
+          "FloorID": "UpperLeft"
+        },
+        "215": {
+          "FloorID": "UpperLeft"
+        },
+        "216": {
+          "FloorID": "UpperLeft"
+        },
+        "217": {
+          "FloorID": "UpperLeft"
+        },
+        "218": {
+          "FloorID": "UpperLeft"
+        },
+        "219": {
+          "FloorID": "UpperLeft"
+        },
+        "220": {
+          "FloorID": "UpperLeft"
+        },
+        "221": {
+          "FloorID": "Kitchen"
+        },
+        "222": {
+          "FloorID": "Kitchen"
+        },
+        "223": {
+          "FloorID": "Kitchen"
+        },
+        "224": {
+          "FloorID": "Kitchen"
+        },
+        "225": {
+          "FloorID": "Kitchen"
+        },
+        "226": {
+          "FloorID": "Kitchen"
+        },
+        "228": {
+          "FloorID": "UpperRight"
+        },
+        "229": {
+          "FloorID": "UpperRight"
+        },
+        "230": {
+          "FloorID": "UpperRight"
+        },
+        "231": {
+          "FloorID": "UpperRight"
+        },
+        "232": {
+          "FloorID": "UpperRight"
+        },
+        "233": {
+          "FloorID": "UpperRight"
+        },
+        "234": {
+          "FloorID": "UpperRight"
+        },
+        "235": {
+          "FloorID": "UpperRight"
+        },
+        "236": {
+          "FloorID": "UpperRight"
+        },
+        "237": {
+          "FloorID": "UpperRight"
+        },
+        "238": {
+          "FloorID": "UpperRight"
+        },
+        "241": {
+          "FloorID": "UpperLeft"
+        },
+        "242": {
+          "FloorID": "UpperLeft"
+        },
+        "243": {
+          "FloorID": "UpperLeft"
+        },
+        "244": {
+          "FloorID": "UpperLeft"
+        },
+        "245": {
+          "FloorID": "UpperLeft"
+        },
+        "246": {
+          "FloorID": "UpperLeft"
+        },
+        "247": {
+          "FloorID": "UpperLeft"
+        },
+        "248": {
+          "FloorID": "UpperLeft"
+        },
+        "249": {
+          "FloorID": "UpperLeft"
+        },
+        "250": {
+          "FloorID": "UpperLeft"
+        },
+        "251": {
+          "FloorID": "Kitchen"
+        },
+        "252": {
+          "FloorID": "Kitchen"
+        },
+        "253": {
+          "FloorID": "Kitchen"
+        },
+        "254": {
+          "FloorID": "Kitchen"
+        },
+        "255": {
+          "FloorID": "Kitchen"
+        },
+        "256": {
+          "FloorID": "Kitchen"
+        },
+        "258": {
+          "FloorID": "UpperRight"
+        },
+        "259": {
+          "FloorID": "UpperRight"
+        },
+        "260": {
+          "NoFurniture": "T",
+          "FloorID": "UpperRight"
+        },
+        "261": {
+          "Bed": "T",
+          "NoFurniture": "T",
+          "FloorID": "UpperRight"
+        },
+        "262": {
+          "Bed": "T",
+          "NoFurniture": "T",
+          "TouchAction": "Sleep",
+          "FloorID": "UpperRight"
+        },
+        "263": {
+          "Bed": "T",
+          "NoFurniture": "T",
+          "TouchAction": "Sleep2",
+          "FloorID": "UpperRight"
+        },
+        "264": {
+          "FloorID": "UpperRight"
+        },
+        "265": {
+          "FloorID": "UpperRight"
+        },
+        "266": {
+          "FloorID": "UpperRight"
+        },
+        "267": {
+          "FloorID": "UpperRight"
+        },
+        "268": {
+          "FloorID": "UpperRight"
+        },
+        "271": {
+          "FloorID": "UpperLeft"
+        },
+        "272": {
+          "FloorID": "UpperLeft"
+        },
+        "273": {
+          "FloorID": "UpperLeft"
+        },
+        "274": {
+          "FloorID": "UpperLeft"
+        },
+        "275": {
+          "FloorID": "UpperLeft"
+        },
+        "276": {
+          "FloorID": "UpperLeft"
+        },
+        "277": {
+          "FloorID": "UpperLeft"
+        },
+        "278": {
+          "FloorID": "UpperLeft"
+        },
+        "279": {
+          "FloorID": "UpperLeft"
+        },
+        "280": {
+          "FloorID": "UpperLeft"
+        },
+        "281": {
+          "FloorID": "Kitchen"
+        },
+        "282": {
+          "FloorID": "Kitchen"
+        },
+        "283": {
+          "FloorID": "Kitchen"
+        },
+        "284": {
+          "FloorID": "Kitchen"
+        },
+        "285": {
+          "FloorID": "Kitchen"
+        },
+        "286": {
+          "FloorID": "Kitchen"
+        },
+        "287": {
+          "WallID": "BottomRight_Left"
+        },
+        "288": {
+          "WallID": "BottomRight_Left"
+        },
+        "291": {
+          "WallID": "BottomRight_Right"
+        },
+        "292": {
+          "WallID": "BottomRight_Right"
+        },
+        "293": {
+          "WallID": "BottomRight_Right"
+        },
+        "294": {
+          "WallID": "BottomRight_Right"
+        },
+        "295": {
+          "WallID": "BottomRight_Right"
+        },
+        "296": {
+          "WallID": "BottomRight_Right"
+        },
+        "297": {
+          "WallID": "BottomRight_Right"
+        },
+        "298": {
+          "WallID": "BottomRight_Right"
+        },
+        "301": {
+          "FloorID": "UpperLeft"
+        },
+        "302": {
+          "FloorID": "UpperLeft"
+        },
+        "303": {
+          "FloorID": "UpperLeft"
+        },
+        "304": {
+          "FloorID": "UpperLeft"
+        },
+        "305": {
+          "FloorID": "UpperLeft"
+        },
+        "306": {
+          "FloorID": "UpperLeft"
+        },
+        "307": {
+          "FloorID": "UpperLeft"
+        },
+        "308": {
+          "FloorID": "UpperLeft"
+        },
+        "309": {
+          "FloorID": "UpperLeft"
+        },
+        "310": {
+          "FloorID": "UpperLeft"
+        },
+        "311": {
+          "FloorID": "Kitchen"
+        },
+        "312": {
+          "FloorID": "Kitchen"
+        },
+        "313": {
+          "FloorID": "Kitchen"
+        },
+        "314": {
+          "FloorID": "Kitchen"
+        },
+        "315": {
+          "FloorID": "Kitchen"
+        },
+        "316": {
+          "FloorID": "Kitchen"
+        },
+        "331": {
+          "FloorID": "UpperLeft"
+        },
+        "332": {
+          "FloorID": "UpperLeft"
+        },
+        "333": {
+          "FloorID": "UpperLeft"
+        },
+        "334": {
+          "FloorID": "UpperLeft"
+        },
+        "335": {
+          "FloorID": "UpperLeft"
+        },
+        "336": {
+          "FloorID": "UpperLeft"
+        },
+        "337": {
+          "FloorID": "UpperLeft"
+        },
+        "338": {
+          "FloorID": "UpperLeft"
+        },
+        "339": {
+          "FloorID": "UpperLeft"
+        },
+        "340": {
+          "FloorID": "UpperLeft"
+        },
+        "341": {
+          "FloorID": "Kitchen"
+        },
+        "342": {
+          "FloorID": "Kitchen"
+        },
+        "343": {
+          "FloorID": "Kitchen"
+        },
+        "344": {
+          "FloorID": "Kitchen"
+        },
+        "345": {
+          "FloorID": "Kitchen"
+        },
+        "346": {
+          "FloorID": "Kitchen"
+        },
+        "347": {
+          "FloorID": "BottomRight"
+        },
+        "348": {
+          "FloorID": "BottomRight"
+        },
+        "349": {
+          "FloorID": "BottomRight"
+        },
+        "350": {
+          "FloorID": "BottomRight"
+        },
+        "351": {
+          "FloorID": "BottomRight"
+        },
+        "352": {
+          "FloorID": "BottomRight"
+        },
+        "353": {
+          "FloorID": "BottomRight"
+        },
+        "354": {
+          "FloorID": "BottomRight"
+        },
+        "355": {
+          "FloorID": "BottomRight"
+        },
+        "356": {
+          "FloorID": "BottomRight"
+        },
+        "357": {
+          "FloorID": "BottomRight"
+        },
+        "358": {
+          "FloorID": "BottomRight"
+        },
+        "361": {
+          "FloorID": "UpperLeft"
+        },
+        "362": {
+          "FloorID": "UpperLeft"
+        },
+        "363": {
+          "FloorID": "UpperLeft"
+        },
+        "364": {
+          "FloorID": "UpperLeft"
+        },
+        "365": {
+          "FloorID": "UpperLeft"
+        },
+        "366": {
+          "FloorID": "UpperLeft"
+        },
+        "367": {
+          "FloorID": "UpperLeft"
+        },
+        "368": {
+          "FloorID": "UpperLeft"
+        },
+        "369": {
+          "FloorID": "UpperLeft"
+        },
+        "370": {
+          "FloorID": "UpperLeft"
+        },
+        "371": {
+          "FloorID": "Kitchen"
+        },
+        "372": {
+          "FloorID": "Kitchen"
+        },
+        "373": {
+          "FloorID": "Kitchen"
+        },
+        "374": {
+          "FloorID": "Kitchen"
+        },
+        "375": {
+          "FloorID": "Kitchen"
+        },
+        "376": {
+          "FloorID": "Kitchen"
+        },
+        "377": {
+          "FloorID": "BottomRight"
+        },
+        "378": {
+          "FloorID": "BottomRight"
+        },
+        "379": {
+          "FloorID": "BottomRight"
+        },
+        "380": {
+          "FloorID": "BottomRight"
+        },
+        "381": {
+          "FloorID": "BottomRight"
+        },
+        "382": {
+          "FloorID": "BottomRight"
+        },
+        "383": {
+          "FloorID": "BottomRight"
+        },
+        "384": {
+          "FloorID": "BottomRight"
+        },
+        "385": {
+          "FloorID": "BottomRight"
+        },
+        "386": {
+          "FloorID": "BottomRight"
+        },
+        "387": {
+          "FloorID": "BottomRight"
+        },
+        "388": {
+          "FloorID": "BottomRight"
+        },
+        "391": {
+          "FloorID": "UpperLeft"
+        },
+        "392": {
+          "FloorID": "UpperLeft"
+        },
+        "393": {
+          "FloorID": "UpperLeft"
+        },
+        "394": {
+          "FloorID": "UpperLeft"
+        },
+        "395": {
+          "FloorID": "UpperLeft"
+        },
+        "396": {
+          "FloorID": "UpperLeft"
+        },
+        "397": {
+          "FloorID": "UpperLeft"
+        },
+        "398": {
+          "FloorID": "UpperLeft"
+        },
+        "399": {
+          "FloorID": "UpperLeft"
+        },
+        "400": {
+          "FloorID": "UpperLeft"
+        },
+        "401": {
+          "FloorID": "Kitchen"
+        },
+        "402": {
+          "FloorID": "Kitchen"
+        },
+        "403": {
+          "FloorID": "Kitchen"
+        },
+        "404": {
+          "FloorID": "Kitchen"
+        },
+        "405": {
+          "FloorID": "Kitchen"
+        },
+        "406": {
+          "FloorID": "Kitchen"
+        },
+        "407": {
+          "FloorID": "BottomRight"
+        },
+        "408": {
+          "FloorID": "BottomRight"
+        },
+        "409": {
+          "FloorID": "BottomRight"
+        },
+        "410": {
+          "FloorID": "BottomRight"
+        },
+        "411": {
+          "FloorID": "BottomRight"
+        },
+        "412": {
+          "FloorID": "BottomRight"
+        },
+        "413": {
+          "FloorID": "BottomRight"
+        },
+        "414": {
+          "FloorID": "BottomRight"
+        },
+        "415": {
+          "FloorID": "BottomRight"
+        },
+        "416": {
+          "FloorID": "BottomRight"
+        },
+        "417": {
+          "FloorID": "BottomRight"
+        },
+        "418": {
+          "FloorID": "BottomRight"
+        },
+        "421": {
+          "FloorID": "UpperLeft"
+        },
+        "422": {
+          "FloorID": "UpperLeft"
+        },
+        "423": {
+          "FloorID": "UpperLeft"
+        },
+        "424": {
+          "FloorID": "UpperLeft"
+        },
+        "425": {
+          "FloorID": "UpperLeft"
+        },
+        "426": {
+          "FloorID": "UpperLeft"
+        },
+        "427": {
+          "FloorID": "UpperLeft"
+        },
+        "428": {
+          "FloorID": "UpperLeft"
+        },
+        "429": {
+          "FloorID": "UpperLeft"
+        },
+        "430": {
+          "FloorID": "UpperLeft"
+        },
+        "431": {
+          "FloorID": "Kitchen"
+        },
+        "432": {
+          "FloorID": "Kitchen"
+        },
+        "433": {
+          "FloorID": "Kitchen"
+        },
+        "434": {
+          "FloorID": "Kitchen"
+        },
+        "435": {
+          "FloorID": "Kitchen"
+        },
+        "436": {
+          "FloorID": "Kitchen"
+        },
+        "437": {
+          "FloorID": "BottomRight"
+        },
+        "438": {
+          "FloorID": "BottomRight"
+        },
+        "439": {
+          "FloorID": "BottomRight"
+        },
+        "440": {
+          "FloorID": "BottomRight"
+        },
+        "441": {
+          "FloorID": "BottomRight"
+        },
+        "442": {
+          "FloorID": "BottomRight"
+        },
+        "443": {
+          "FloorID": "BottomRight"
+        },
+        "444": {
+          "FloorID": "BottomRight"
+        },
+        "445": {
+          "FloorID": "BottomRight"
+        },
+        "446": {
+          "FloorID": "BottomRight"
+        },
+        "447": {
+          "FloorID": "BottomRight"
+        },
+        "448": {
+          "FloorID": "BottomRight"
+        },
+        "451": {
+          "FloorID": "UpperLeft"
+        },
+        "452": {
+          "FloorID": "UpperLeft"
+        },
+        "453": {
+          "FloorID": "UpperLeft"
+        },
+        "454": {
+          "FloorID": "UpperLeft"
+        },
+        "455": {
+          "FloorID": "UpperLeft"
+        },
+        "456": {
+          "FloorID": "UpperLeft"
+        },
+        "457": {
+          "FloorID": "UpperLeft"
+        },
+        "458": {
+          "FloorID": "UpperLeft"
+        },
+        "459": {
+          "FloorID": "UpperLeft"
+        },
+        "460": {
+          "FloorID": "UpperLeft"
+        },
+        "461": {
+          "FloorID": "Kitchen"
+        },
+        "462": {
+          "FloorID": "Kitchen"
+        },
+        "463": {
+          "FloorID": "Kitchen"
+        },
+        "464": {
+          "FloorID": "Kitchen"
+        },
+        "465": {
+          "FloorID": "Kitchen"
+        },
+        "466": {
+          "FloorID": "Kitchen"
+        },
+        "467": {
+          "FloorID": "BottomRight"
+        },
+        "468": {
+          "FloorID": "BottomRight"
+        },
+        "469": {
+          "FloorID": "BottomRight"
+        },
+        "470": {
+          "FloorID": "BottomRight"
+        },
+        "471": {
+          "FloorID": "BottomRight"
+        },
+        "472": {
+          "FloorID": "BottomRight"
+        },
+        "473": {
+          "FloorID": "BottomRight"
+        },
+        "474": {
+          "FloorID": "BottomRight"
+        },
+        "475": {
+          "FloorID": "BottomRight"
+        },
+        "476": {
+          "FloorID": "BottomRight"
+        },
+        "477": {
+          "FloorID": "BottomRight"
+        },
+        "478": {
+          "FloorID": "BottomRight"
+        },
+        "497": {
+          "FloorID": "BottomRight"
+        },
+        "498": {
+          "FloorID": "BottomRight"
+        },
+        "499": {
+          "FloorID": "BottomRight"
+        },
+        "500": {
+          "FloorID": "BottomRight"
+        },
+        "501": {
+          "FloorID": "BottomRight"
+        },
+        "502": {
+          "FloorID": "BottomRight"
+        },
+        "503": {
+          "FloorID": "BottomRight"
+        },
+        "504": {
+          "FloorID": "BottomRight"
+        },
+        "505": {
+          "FloorID": "BottomRight"
+        },
+        "506": {
+          "FloorID": "BottomRight"
+        },
+        "507": {
+          "FloorID": "BottomRight"
+        },
+        "508": {
+          "FloorID": "BottomRight"
+        }
+      }
+    },
+    {
+      "id": "Buildings",
+      "width": 30,
+      "height": 18,
+      "properties": {},
+      "tiles": [
+        2,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        0,
+        3,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        10,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        4,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        69,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        131105,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65766,
+        3,
+        3,
+        3,
+        3,
+        3,
+        65768,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65636,
+        0,
+        0,
+        0,
+        0,
+        0,
+        133,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65648,
+        65730,
+        65730,
+        65730,
+        0,
+        65730,
+        133,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65660,
+        65742,
+        65742,
+        131105,
+        131105,
+        131105,
+        20,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65672,
+        0,
+        0,
+        65793,
+        65794,
+        65795,
+        194,
+        195,
+        0,
+        0,
+        194,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65717,
+        65719,
+        0,
+        0,
+        65717,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65729,
+        65731,
+        0,
+        0,
+        65729,
+        65730,
+        65730,
+        65730,
+        65730,
+        65730,
+        65730,
+        65730,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65741,
+        65743,
+        0,
+        0,
+        65741,
+        65742,
+        65742,
+        65742,
+        65742,
+        65742,
+        65742,
+        65742,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        161,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        133,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        65537,
+        65,
+        0,
+        69,
+        97,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        168,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        65537,
+        65,
+        0,
+        69,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "tileProperties": {
+        "254": {
+          "Action": "kitchen"
+        },
+        "255": {
+          "Action": "kitchen"
+        }
+      }
+    },
+    {
+      "id": "Front",
+      "width": 30,
+      "height": 18,
+      "properties": {},
+      "tiles": [
+        10,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        0,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65769,
+        65770,
+        65771,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65781,
+        65782,
+        65783,
+        0,
+        163,
+        0,
+        0,
+        164,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        131,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        12,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        164,
+        163,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        162,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        131,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        97,
+        163,
+        0,
+        164,
+        163,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        65,
+        0,
+        69,
+        0,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        167,
+        168,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        97,
+        166,
+        131,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {
+        "524": {
+          "NoFurniture": "T"
+        }
+      }
+    }
+  ]
+}
