@@ -5,7 +5,8 @@
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[animals, calendar, crops, items, mines, model, resources]
+import ./sim/[animals, calendar, community_center, crops, items, mines, model,
+                 resources]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -69,6 +70,15 @@ type
     # only owned fields (and removes only entries the day pass expired).
     questLogNode: XmlNode
     questNodes: Table[string, XmlNode]
+    # CommunityCenter location net fields (CommunityCenter.cs:42-51,
+    # :103-107). The node is optional: a fixture or save without the location
+    # keeps the default state and sync does nothing.
+    ccNode: XmlNode
+    bundlesNode: XmlNode
+    bundleRewardsNode: XmlNode
+    areasCompleteNode: XmlNode
+    warehouseNode: XmlNode
+    starsNode: XmlNode
     # S2: ROOT-level <SaveGame> fields (SaveGame.cs:110, :167). Captured at
     # load so syncState reproduces the original digits verbatim on round-trip.
     uniqueIDForThisGame*: uint64
@@ -309,6 +319,71 @@ proc loadFarmObjects(save: SaveDocument) =
       flipped: save_dom.parseBool(nodeText(childNamed(objectNode, "flipped")))
     )
     save.objectNodes[(tileX, tileY)] = item
+
+proc parseBoolArray(node: XmlNode): seq[bool] =
+  ## Tolerant reader for a NetArray<bool,NetBool> value: the XML serializer
+  ## may wrap the booleans in <ArrayOfBoolean> (the item-value shape) or list
+  ## them directly under the property element.
+  if node.isNil:
+    return
+  for child in node:
+    if child.kind != xnElement:
+      continue
+    if child.tag == "boolean":
+      result.add save_dom.parseBool(nodeText(child))
+    elif child.tag.startsWith("ArrayOf"):
+      let nested = parseBoolArray(child)
+      for value in nested:
+        result.add value
+
+proc loadCommunityCenter(save: SaveDocument) =
+  ## Types the CommunityCenter location's net fields: bundles and
+  ## bundleRewards (NetWorldState, serialized here through
+  ## CommunityCenter.cs:103-107), areasComplete/warehouse/stars
+  ## (CommunityCenter.cs:42-51, :173). Unknown children stay in the DOM.
+  let locations = childNamed(save.root, "locations")
+  if locations.isNil:
+    return
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    if save_dom.xmlType(location) != "CommunityCenter" and
+       nodeText(childNamed(location, "name")) != "CommunityCenter":
+      continue
+    save.ccNode = location
+    break
+  if save.ccNode.isNil:
+    return
+  save.bundlesNode = childNamed(save.ccNode, "bundles")
+  save.bundleRewardsNode = childNamed(save.ccNode, "bundleRewards")
+  save.areasCompleteNode = childNamed(save.ccNode, "areasComplete")
+  save.warehouseNode = childNamed(save.ccNode, "warehouse")
+  save.starsNode = childNamed(save.ccNode, "numberOfStarsOnPlaque")
+  if not save.bundlesNode.isNil:
+    for item in save.bundlesNode:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let index = parseIntOr(childNamed(childNamed(item, "key"), "int"), -1)
+      if index < 0:
+        continue
+      save.state.communityCenter.bundles[index] =
+        parseBoolArray(childNamed(item, "value"))
+  if not save.bundleRewardsNode.isNil:
+    for item in save.bundleRewardsNode:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let index = parseIntOr(childNamed(childNamed(item, "key"), "int"), -1)
+      if index < 0:
+        continue
+      save.state.communityCenter.bundleRewards[index] = save_dom.parseBool(
+        nodeText(childNamed(childNamed(item, "value"), "boolean"))) or
+        save_dom.parseBool(nodeText(childNamed(item, "value")))
+  let areas = parseBoolArray(save.areasCompleteNode)
+  for index in 0 ..< min(areas.len, CommunityAreaCount):
+    save.state.communityCenter.areasComplete[index] = areas[index]
+  save.state.communityCenter.warehouse =
+    save_dom.parseBool(nodeText(save.warehouseNode))
+  save.state.communityCenter.stars = parseIntOr(save.starsNode, 0)
 
 proc loadFarm(save: SaveDocument) =
   save.loadFarmObjects()
@@ -743,6 +818,12 @@ proc loadSaveXml*(xml: string): SaveDocument =
       entry.title = nodeText(childNamed(node, "questTitle"))
       if entry.title.len == 0:
         entry.title = nodeText(childNamed(node, "_questTitle"))
+      # Per-type progress counters (ItemHarvestQuest.Number,
+      # SlayMonsterQuest.numberKilled, ItemDeliveryQuest.number,
+      # FishingQuest.numberFished). Kept typed so the quest engine can advance
+      # and persist them without touching any other Quest field.
+      entry.number = parseIntOr(childNamed(node, "number"), 0)
+      entry.numberKilled = parseIntOr(childNamed(node, "numberKilled"), 0)
       result.state.farmer.questLog.add entry
       result.questNodes[entry.id] = node
 
@@ -803,6 +884,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
     result.loadFarm()
   result.loadFurniture()
   result.loadBuildings()
+  result.loadCommunityCenter()
   result.loadFriendships()
   result.loadCraftingRecipes()
   result.initialState = result.state
@@ -816,6 +898,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
   result.initialState.farmer.questLog =
     cloneQuests(result.state.farmer.questLog)
+  result.initialState.communityCenter =
+    cloneCommunityCenter(result.state.communityCenter)
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -1239,6 +1323,10 @@ proc syncQuests(save: SaveDocument) =
       discard setChildText(node, "daysLeft", $entry.daysLeft)
     if entry.moneyReward != before.moneyReward:
       discard setChildText(node, "moneyReward", $entry.moneyReward)
+    if entry.number != before.number:
+      discard setChildText(node, "number", $entry.number)
+    if entry.numberKilled != before.numberKilled:
+      discard setChildText(node, "numberKilled", $entry.numberKilled)
   # Removed entries: drop exactly the retained node.
   for id, node in save.questNodes:
     if save.state.farmer.questLog.findQuest(id) >= 0:
@@ -1401,6 +1489,116 @@ proc syncMineChanges(save: SaveDocument) =
     item.add value
     node.add item
 
+proc setElementText(node: XmlNode, value: string) =
+  ## Sets the text of the element itself (unlike setChildText, which looks for
+  ## a child element). Used for scalar net fields like <warehouse>.
+  if node.isNil:
+    return
+  for child in node:
+    if child.kind == xnText:
+      child.text = value
+      return
+  node.add newText(value)
+
+proc writeBoolArray(node: XmlNode, values: seq[bool]) =
+  ## Rewrites the boolean payload under `node`, keeping an existing
+  ## <ArrayOfBoolean> wrapper (only its children change).
+  if node.isNil:
+    return
+  var target = node
+  for child in node:
+    if child.kind == xnElement and child.tag.startsWith("ArrayOf"):
+      target = child
+      break
+  clearChildren(target)
+  for value in values:
+    target.add newItemText("boolean", $value)
+
+proc syncBundleDictionary(node: XmlNode, values: Table[int, seq[bool]],
+                          before: Table[int, seq[bool]]) =
+  ## Updates existing <item> entries in document order and appends entries the
+  ## state gained (a bundle deposited into for the first time). Entries whose
+  ## value did not change keep their bytes.
+  if node.isNil:
+    return
+  var nodes = initTable[int, XmlNode]()
+  for item in node:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let index = parseIntOr(childNamed(childNamed(item, "key"), "int"), -1)
+    if index >= 0:
+      nodes[index] = item
+  var indices: seq[int]
+  for index in values.keys:
+    indices.add index
+  indices.sort()
+  for index in indices:
+    let item = nodes.getOrDefault(index)
+    if not item.isNil:
+      if before.getOrDefault(index) == values[index]:
+        continue
+      writeBoolArray(childNamed(item, "value"), values[index])
+      continue
+    let entry = newElement("item")
+    let key = newElement("key")
+    key.add newIntText("int", index)
+    entry.add key
+    let value = newElement("value")
+    let array = newElement("ArrayOfBoolean")
+    for slot in values[index]:
+      array.add newItemText("boolean", $slot)
+    value.add array
+    entry.add value
+    node.add entry
+
+proc syncBundleRewards(node: XmlNode, values: Table[int, bool],
+                       before: Table[int, bool]) =
+  if node.isNil:
+    return
+  var nodes = initTable[int, XmlNode]()
+  for item in node:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let index = parseIntOr(childNamed(childNamed(item, "key"), "int"), -1)
+    if index >= 0:
+      nodes[index] = item
+  var indices: seq[int]
+  for index in values.keys:
+    indices.add index
+  indices.sort()
+  for index in indices:
+    let item = nodes.getOrDefault(index)
+    if not item.isNil:
+      if before.getOrDefault(index) == values[index]:
+        continue
+      discard setChildText(childNamed(item, "value"), "boolean", $values[index])
+      continue
+    let entry = newElement("item")
+    let key = newElement("key")
+    key.add newIntText("int", index)
+    entry.add key
+    let value = newElement("value")
+    value.add newItemText("boolean", $values[index])
+    entry.add value
+    node.add entry
+
+proc syncCommunityCenter(save: SaveDocument) =
+  ## Writes back only the typed CC fields, and only when they differ from the
+  ## loaded baseline. A save without the CommunityCenter location is never
+  ## extended: the port does not fabricate a whole GameLocation node.
+  if save.ccNode.isNil:
+    return
+  let state = save.state.communityCenter
+  let before = save.initialState.communityCenter
+  syncBundleDictionary(save.bundlesNode, state.bundles, before.bundles)
+  syncBundleRewards(save.bundleRewardsNode, state.bundleRewards,
+                    before.bundleRewards)
+  if not save.areasCompleteNode.isNil and
+     state.areasComplete != before.areasComplete:
+    writeBoolArray(save.areasCompleteNode, @(state.areasComplete))
+  setElementText(save.warehouseNode, $state.warehouse)
+  setElementText(save.starsNode, $state.stars)
+
 proc syncState(save: SaveDocument) =
   save.syncAnimals()
   save.ensureTerrainNodes()
@@ -1550,6 +1748,8 @@ proc syncState(save: SaveDocument) =
                       save.state.farmer.mail.mailbox)
   if save.state.farmer.questLog != save.initialState.farmer.questLog:
     save.syncQuests()
+  if save.state.communityCenter != save.initialState.communityCenter:
+    save.syncCommunityCenter()
   if save.state.farmer.fishingExperience !=
        save.initialState.farmer.fishingExperience or
      save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
