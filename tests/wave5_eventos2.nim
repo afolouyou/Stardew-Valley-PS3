@@ -36,7 +36,9 @@ proc ctx(): EventContext =
     tileY: 20)
 
 proc row(key: string): EventScriptRow =
-  parseEventKey(key)
+  result = parseEventKey(key)
+  # a syntactically valid 3-entry header so IsValidLocationEvent passes
+  result.script = "none/-100 -100/farmer 0 0 2/"
 
 suite "wave5 Data/Events parsing":
   test "event id is entry 0 and preconditions start at entry 1":
@@ -160,6 +162,23 @@ suite "wave5 precondition evaluation":
     let found = firstMatchingEvent(data, "Town", ctx())
     check found.isSome
     check found.get.eventId == "102"
+
+  test "script-only keys and malformed scripts never auto-trigger":
+    # GameLocation.IsValidLocationEvent (GameLocation.cs:15550-15565):
+    # non-numeric keys without preconditions like 'itsagift'/'didntHear' are
+    # only reachable through an explicit event command, not checkForEvents.
+    var data = EventsData(byLocation: initTable[string, seq[EventScriptRow]](),
+                          order: @["Town"])
+    var badHeader = row("103")
+    badHeader.script = "none/short"
+    data.byLocation["Town"] = @[
+      row("didntHear"),
+      row("itsagift"),
+      badHeader,
+      row("104/t 900 1700")]
+    let found = firstMatchingEvent(data, "Town", ctx())
+    check found.isSome
+    check found.get.eventId == "104"
 
 suite "wave5 event VM full cycle":
   const script =

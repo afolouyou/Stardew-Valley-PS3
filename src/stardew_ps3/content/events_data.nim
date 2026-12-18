@@ -378,14 +378,51 @@ proc preconditionsMet*(row: EventScriptRow, ctx: EventContext,
       return false
   true
 
+proc splitScriptCommands(raw: string): seq[string] =
+  ## Event.ParseCommands: slash-separated, quote aware.
+  result = @[]
+  var current = ""
+  var quoted = false
+  for ch in raw:
+    if ch == '"':
+      quoted = not quoted
+      current.add ch
+    elif ch == '/' and not quoted:
+      result.add current
+      current = ""
+    else:
+      current.add ch
+  result.add current
+
+proc isValidLocationEvent*(row: EventScriptRow): bool =
+  ## GameLocation.IsValidLocationEvent (GameLocation.cs:15550-15565): a row
+  ## only auto-triggers from checkForEvents when its key contains '/' or is an
+  ## integer id, its script has at least the 3 header entries, and the second
+  ## entry is "follow", a digit or '-'. Data/Events carries script-only keys
+  ## like "itsagift" and "didntHear" without preconditions; without this gate
+  ## the first such row (innocuous key, no preconditions) starts an empty
+  ## event the moment a location loads.
+  if '/' notin row.preconditionText:
+    try:
+      discard parseInt(row.eventId.strip)
+    except ValueError:
+      return false
+  let parts = splitScriptCommands(row.script)
+  if parts.len < 3:
+    return false
+  let text = parts[1].strip
+  text == "follow" or
+    (text.len > 0 and (text[0] in {'0'..'9'} or text[0] == '-'))
+
 proc firstMatchingEvent*(events: EventsData, location: string,
                          ctx: EventContext,
                          randomRolls: openArray[float] = []):
     Option[EventScriptRow] =
   ## GameLocation.checkForEvents scans the location's table in order and
-  ## starts the first row whose preconditions pass (GameLocation.cs:15651+).
+  ## starts the first row whose preconditions pass (GameLocation.cs:15651+),
+  ## gated by IsValidLocationEvent (:15550-15565).
   for row in events.rowsForLocation(location):
-    if preconditionsMet(row, ctx, randomRolls):
+    if isValidLocationEvent(row) and preconditionsMet(row, ctx, randomRolls):
       return some(row)
   none(EventScriptRow)
 
