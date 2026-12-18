@@ -1,0 +1,885 @@
+## Pure event-command virtual machine.
+##
+## Vanilla events are a slash-separated command list executed one command at a
+## time by Event.Update -> UpdateBeforeNextCommand -> CheckForNextCommand
+## (Event.cs:4990-5325). Most commands either advance CurrentCommand at once,
+## start an asynchronous animation/movement and advance when it finishes, or
+## block on a dialogue question. This module reproduces that state machine
+## without touching Game1, the viewport or any renderer: every side effect the
+## host cares about is emitted as an EventEffect it can drain.
+##
+## Faithful anchors:
+## - header fields and CurrentCommand starting at 3: Event.InitializeEvent
+##   (Event.cs:5026-5115);
+## - move/warp actor semantics: DefaultCommands.Move/Warp (Event.cs:54-130,
+##   566-620);
+## - update loop and continueAfterMove: Event.UpdateBeforeNextCommand
+##   (Event.cs:5118-5298);
+## - fade commands: GlobalFade/GlobalFadeToClear/Fade (Event.cs:1905-1946,
+##   2519-2540);
+## - viewport: DefaultCommands.Viewport (Event.cs:3508-3611);
+## - playerControl: setUpPlayerControlSequence (Event.cs:11464-11630);
+## - festival timer/score: Event.festivalUpdate (Event.cs:11100-11216);
+## - festival exit: Event.exitEvent (Event.cs:4744-4867).
+##
+## Pure simulation module: imports only std and ./event_script.
+
+import std/[options, strutils]
+
+import ./event_script
+
+type
+  ActorKind* = enum
+    akFarmer
+    akNpc
+    akProp
+
+  EventActor* = object
+    ## One actor the script can address. Positions are kept in pixels like
+    ## Character.position, with tile as the floor division by 64.
+    name*: string
+    kind*: ActorKind
+    px*, py*: float32
+    facing*: int
+    speed*: int
+    visible*: bool
+    hasTarget*: bool
+    targetX*, targetY*: int
+    frame*: int
+    animated*: bool
+
+  EventEffectKind* = enum
+    efNone
+    efChangeMap           ## changeToTemporaryMap: host swaps the map.
+    efWarp                ## warp: an actor was placed on a tile.
+    efMusic               ## playMusic: text is the track id.
+    efStopMusic
+    efSound               ## playSound: text is the cue id.
+    efFade                ## fade level changed (0 clear .. 1 black).
+    efGlobalFade
+    efGlobalFadeToClear
+    efGlobalFadeViewport
+    efViewport            ## viewport: x/y tile, clamp/unfreeze flags.
+    efDialogue            ## message/speak: text is the line to show.
+    efQuestion            ## question/quickQuestion: text + choices.
+    efTemporarySprite
+    efRemoveTemporarySprites
+    efPlayerControl
+    efEnd
+    efFestivalSequenceEnd ## egg hunt / ice fishing timer expired.
+    efSetRunning
+
+  EventEffect* = object
+    kind*: EventEffectKind
+    text*: string
+    choices*: seq[string]
+    x*, y*, facing*: int
+    durationMs*: int
+    fadeSpeed*: float32
+    flipped*: bool
+    layerDepth*: float32
+    clampViewport*: bool
+    unfreezeViewport*: bool
+    fadeViewport*: bool
+
+  EventPhase* = enum
+    epRunning
+    epWaitingMove
+    epWaitingFade
+    epWaitingPause
+    epWaitingSpeak
+    epWaitingDialogue
+    epWaitingQuestion
+    epPlayerControl
+    epAwaitingEnd
+    epDone
+
+  EventVm* = object
+    commands*: seq[EventCommand]
+    commandIndex*: int
+    phase*: EventPhase
+    actors*: seq[EventActor]
+    ## Actors painted by the map's Set-Up layer, consumed by loadActors
+    ## (Event.LoadActors, Event.cs:3264-3306).
+    actorLayer*: seq[EventActor]
+    continueAfterMove*: bool
+    waitMs*: int
+    speakWaitMs*: int
+    pendingDialogue*: Option[EventEffect]
+    fadeLevel*: float32
+    fadeTarget*: float32
+    fadeSpeed*: float32
+    ## `viewport move` speed in pixels per 16 ms tick and its remaining time
+    ## (Event.cs:3510-3521: viewportTarget = Vector3(dx, dy, duration)).
+    viewportSpeedX*, viewportSpeedY*: int
+    viewportDurationMs*: int
+    viewportX*, viewportY*: int
+    viewportFollowsPlayer*: bool
+    viewportClamp*: bool
+    viewportFrozen*: bool
+    playerControl*: bool
+    playerControlSequence*: string
+    dialogueUp*: bool
+    questionUp*: bool
+    mapName*: string
+    music*: string
+    isFestival*: bool
+    festivalId*: string
+    festivalTimerMs*: int
+    festivalScore*: int
+    timeOfDayAfterFade*: int
+    exitLocation*: string
+    exitTileX*, exitTileY*: int
+    exitFreezeMs*: int
+    skipped*: bool
+    errors*: seq[string]
+    effects*: seq[EventEffect]
+
+const
+  PixelsPerTile* = 64
+  DefaultFadeSpeed* = 0.007'f32
+  FarmHouseEntryX* = 64
+  FarmHouseEntryY* = 15
+  FestivalExitFreezeMs* = 1500
+  EggHuntDurationMs* = 52000
+  IceFishingDurationMs* = 120000
+
+# --- actor helpers -----------------------------------------------------------
+
+proc findActor*(vm: EventVm, name: string): int =
+  for i, actor in vm.actors:
+    if actor.name == name:
+      return i
+  -1
+
+proc ensureActor(vm: var EventVm, name: string, kind = akNpc): int =
+  result = vm.findActor(name)
+  if result >= 0:
+    return
+  vm.actors.add EventActor(name: name, kind: kind, facing: 2,
+                           speed: 2, visible: true)
+  result = vm.actors.high
+
+proc tileOf(pixels: float32): int =
+  int(pixels) div PixelsPerTile
+
+proc setActorTile(actor: var EventActor, tx, ty: int) =
+  actor.px = float32(tx * PixelsPerTile)
+  actor.py = float32(ty * PixelsPerTile)
+  actor.hasTarget = false
+
+proc actorTileX*(actor: EventActor): int = tileOf(actor.px)
+proc actorTileY*(actor: EventActor): int = tileOf(actor.py)
+
+proc isFarmerActorId(name: string): bool =
+  ## Event.IsFarmerActorId matches the "farmer" group plus "otherFarmers"
+  ## (Event.cs:11990-12030). Multiplayer farmer numbers are accepted too.
+  name == "farmer" or name == "otherFarmers" or
+    (name.startsWith("farmer") and name.len > 6 and
+     name[6 .. ^1].allCharsInSet({'0' .. '9'}))
+
+# --- effects -----------------------------------------------------------------
+
+proc pushEffect(vm: var EventVm, effect: EventEffect) =
+  vm.effects.add effect
+
+proc drainEffects*(vm: var EventVm): seq[EventEffect] =
+  ## Take the effects accumulated so far and clear the buffer.
+  result = vm.effects
+  vm.effects = @[]
+
+# --- parsing helpers ---------------------------------------------------------
+
+proc parseIntOr(text: string, fallback: int): int =
+  try:
+    parseInt(text)
+  except ValueError:
+    fallback
+
+proc parseFloatOr(text: string, fallback: float): float =
+  try:
+    parseFloat(text)
+  except ValueError:
+    fallback
+
+proc remainderAfter(args: seq[string], start: int): string =
+  if start >= args.len:
+    return ""
+  args[start .. ^1].join(" ")
+
+# --- construction ------------------------------------------------------------
+
+proc actorsFromFestivalActors*(actors: seq[FestivalActor]): seq[EventActor] =
+  ## Bridge the map's Set-Up entries into VM actors. The vanilla actor name is
+  ## resolved from Data/Characters by the host; index-based names keep the VM
+  ## independent of that table.
+  result = @[]
+  for actor in actors:
+    result.add EventActor(name: "actor" & $actor.actorIndex,
+                          kind: akNpc,
+                          px: float32(actor.tileX * PixelsPerTile),
+                          py: float32(actor.tileY * PixelsPerTile),
+                          facing: actor.direction, speed: 2, visible: true)
+
+proc applyCharacterHeader*(vm: var EventVm, description: string)
+
+proc initEventVm*(rawScript: string,
+                  farmerTileX = 0, farmerTileY = 0, farmerFacing = 2,
+                  isFestival = false, festivalId = "",
+                  actorLayer: seq[EventActor] = @[]): EventVm =
+  ## Parse a whole event script and place the player group. CurrentCommand
+  ## starts at 3 because entries 0..2 are music/camera/character positions
+  ## (Event.cs:5028-5115).
+  result = EventVm(
+    phase: epRunning,
+    commandIndex: 3,
+    fadeLevel: 0.0'f32,
+    fadeTarget: 0.0'f32,
+    fadeSpeed: DefaultFadeSpeed,
+    isFestival: isFestival,
+    festivalId: festivalId,
+    actorLayer: actorLayer,
+    viewportFrozen: true)
+  let parts = splitQuoteAware(rawScript)
+  result.commands = @[]
+  for part in parts:
+    result.commands.add parseEventCommand(part)
+  result.actors.add EventActor(name: "farmer", kind: akFarmer, speed: 2,
+                               visible: true, facing: farmerFacing)
+  setActorTile(result.actors[0], farmerTileX, farmerTileY)
+  # setUpCharacters parses the third header entry (Event.cs:5832-5890).
+  if parts.len >= 3:
+    result.applyCharacterHeader(parts[2])
+
+proc applyCharacterHeader*(vm: var EventVm, description: string) =
+  ## setUpCharacters (Event.cs:5832-5890): groups of
+  ## "actorName tileX tileY direction". x == -1 keeps an existing map actor in
+  ## place; special names (spouse/cat/dog/pet/golem/Junimo/otherFarmers) are
+  ## actors of their own. This VM has no NPC database, so names stay symbolic.
+  let tokens = splitArgs(description)
+  var i = 0
+  while i + 3 < tokens.len:
+    let name = tokens[i]
+    let tx = parseIntOr(tokens[i + 1], 0)
+    let ty = parseIntOr(tokens[i + 2], 0)
+    let facing = parseIntOr(tokens[i + 3], 2)
+    i += 4
+    if name == "farmer":
+      let index = vm.findActor("farmer")
+      if index >= 0 and tx != -1:
+        setActorTile(vm.actors[index], tx, ty)
+        vm.actors[index].facing = facing
+    elif tx == -1:
+      continue
+    elif name == "otherFarmers":
+      # One actor per connected farmer; the port is single-player, so the
+      # local farmer is the only one and no extra actor is created.
+      continue
+    else:
+      let index = vm.ensureActor(name, akNpc)
+      setActorTile(vm.actors[index], tx, ty)
+      vm.actors[index].facing = facing
+
+# --- movement ----------------------------------------------------------------
+
+proc stepActors(vm: var EventVm, dtMs: int): bool =
+  ## Move every actor toward its target tile. Returns true when all arrived.
+  ## Character.MovePosition advances speed pixels per 16 ms tick, so the
+  ## budget is speed * dt / 16 (Event.cs:5200-5275).
+  var anyTarget = false
+  for i in 0 ..< vm.actors.len:
+    if not vm.actors[i].hasTarget:
+      continue
+    anyTarget = true
+    var actor = vm.actors[i]
+    let targetPx = float32(actor.targetX * PixelsPerTile)
+    let targetPy = float32(actor.targetY * PixelsPerTile)
+    var budget = float32(actor.speed * dtMs) / 16.0'f32
+    if actor.px < targetPx:
+      let step = min(budget, targetPx - actor.px)
+      actor.px += step
+      budget -= step
+    elif actor.px > targetPx:
+      let step = min(budget, actor.px - targetPx)
+      actor.px -= step
+      budget -= step
+    if actor.py < targetPy:
+      let step = min(budget, targetPy - actor.py)
+      actor.py += step
+      budget -= step
+    elif actor.py > targetPy:
+      let step = min(budget, actor.py - targetPy)
+      actor.py -= step
+      budget -= step
+    if actor.px == targetPx and actor.py == targetPy:
+      actor.hasTarget = false
+    vm.actors[i] = actor
+  if not anyTarget:
+    return true
+  for actor in vm.actors:
+    if actor.hasTarget:
+      return false
+  true
+
+proc moveActorTo*(vm: var EventVm, name: string, tx, ty, facing: int): bool =
+  let index = vm.findActor(name)
+  if index < 0:
+    return false
+  vm.actors[index].targetX = tx
+  vm.actors[index].targetY = ty
+  vm.actors[index].facing = facing
+  vm.actors[index].hasTarget = true
+  true
+
+# --- fade --------------------------------------------------------------------
+
+proc advanceFade(vm: var EventVm, dtMs: int): bool =
+  ## Fade speed is per 16 ms frame (Game1.globalFade increments by the same
+  ## value each tick). Returns true once the target is reached.
+  let step = vm.fadeSpeed * float32(dtMs) / 16.0'f32
+  if vm.fadeLevel < vm.fadeTarget:
+    vm.fadeLevel = min(vm.fadeTarget, vm.fadeLevel + step)
+  elif vm.fadeLevel > vm.fadeTarget:
+    vm.fadeLevel = max(vm.fadeTarget, vm.fadeLevel - step)
+  vm.fadeLevel == vm.fadeTarget
+
+# --- command execution -------------------------------------------------------
+
+proc executeCommand(vm: var EventVm, command: EventCommand): bool =
+  ## Run one command. Returns true when the VM should immediately try the next
+  ## command, false when it must wait for a later tick or host input.
+  case command.kind
+  of ecMove:
+    let args = command.args
+    var continueFlag = none(bool)
+    let rem = (args.len - 1) mod 4
+    if rem == 1:
+      continueFlag = some(args[^1].toLowerAscii == "true")
+    elif rem > 1:
+      vm.errors.add "move: invalid argument count"
+      inc vm.commandIndex
+      return true
+    var started = false
+    var i = 1
+    while i + 3 < args.len:
+      let index = vm.findActor(args[i])
+      if index < 0:
+        vm.errors.add "move: no actor named '" & args[i] & "'"
+        return false       # vanilla stalls on a missing required NPC
+      if vm.moveActorTo(args[i],
+                        vm.actors[index].actorTileX + parseIntOr(args[i + 1], 0),
+                        vm.actors[index].actorTileY + parseIntOr(args[i + 2], 0),
+                        parseIntOr(args[i + 3], 2)):
+        started = true
+      i += 4
+    if continueFlag.isSome:
+      if continueFlag.get:
+        vm.continueAfterMove = true
+        inc vm.commandIndex
+        return true
+      vm.continueAfterMove = false
+      if args.len == 2 and not started:
+        inc vm.commandIndex
+        return true
+    if started:
+      vm.phase = epWaitingMove
+      return false
+    return false
+
+  of ecWarp:
+    let args = command.args
+    if args.len < 4:
+      inc vm.commandIndex
+      return true
+    let name = args[1]
+    let tx = parseIntOr(args[2], 0)
+    let ty = parseIntOr(args[3], 0)
+    var index = vm.findActor(name)
+    if index < 0 and isFarmerActorId(name):
+      index = vm.findActor("farmer")
+    if index >= 0:
+      setActorTile(vm.actors[index], tx, ty)
+      vm.pushEffect EventEffect(kind: efWarp, text: name, x: tx, y: ty)
+    else:
+      vm.errors.add "warp: no actor named '" & name & "'"
+    inc vm.commandIndex
+    return true
+
+  of ecWarpFarmers:
+    ## Zero or more [x y dir] triplets, an offset direction, then the default
+    ## triplet (Event.cs:622-680). Single-player: place the farmer group.
+    let args = command.args
+    if args.len < 5:
+      inc vm.commandIndex
+      return true
+    let farmerIndex = vm.findActor("farmer")
+    if farmerIndex >= 0:
+      let tx = parseIntOr(args[^3], 0)
+      let ty = parseIntOr(args[^2], 0)
+      let facing = parseIntOr(args[^1], 2)
+      setActorTile(vm.actors[farmerIndex], tx, ty)
+      vm.actors[farmerIndex].facing = facing
+      vm.pushEffect EventEffect(kind: efWarp, text: "farmer", x: tx, y: ty,
+                                facing: facing)
+    inc vm.commandIndex
+    return true
+
+  of ecFaceDirection:
+    let args = command.args
+    if args.len < 3:
+      inc vm.commandIndex
+      return true
+    let name = args[1]
+    let facing = parseIntOr(args[2], 2)
+    var index = vm.findActor(name)
+    if index < 0 and name.contains("spouse"):
+      index = vm.findActor("spouse")
+    if index >= 0:
+      vm.actors[index].facing = facing
+      vm.actors[index].hasTarget = false
+    let continueImmediate = args.len > 3 and args[3].toLowerAscii == "true"
+    if continueImmediate:
+      inc vm.commandIndex
+      return true
+    vm.waitMs = 500
+    vm.phase = epWaitingPause
+    return false
+
+  of ecSpeed:
+    let args = command.args
+    if args.len < 3:
+      inc vm.commandIndex
+      return true
+    let index = vm.findActor(args[1])
+    if index >= 0:
+      vm.actors[index].speed = parseIntOr(args[2], 2)
+    inc vm.commandIndex
+    return true
+
+  of ecPause, ecPrecisePause:
+    let ms = if command.args.len > 1: parseIntOr(command.args[1], 0) else: 0
+    if ms <= 0:
+      inc vm.commandIndex
+      return true
+    vm.waitMs = ms
+    vm.phase = epWaitingPause
+    return false
+
+  of ecViewport:
+    let args = command.args
+    if args.len > 1 and args[1] == "move":
+      if args.len >= 5:
+        vm.viewportSpeedX = parseIntOr(args[2], 0)
+        vm.viewportSpeedY = parseIntOr(args[3], 0)
+        vm.viewportDurationMs = parseIntOr(args[4], 0)
+      inc vm.commandIndex
+      return true
+    if args.len < 2:
+      inc vm.commandIndex
+      return true
+    var tx = 0
+    var ty = 0
+    var cursor = 1
+    if parseIntOr(args[1], -99999) == -99999:
+      let target = args[1]
+      cursor = 2
+      if target == "player":
+        vm.viewportFollowsPlayer = true
+        let farmer = vm.actors[vm.findActor("farmer")]
+        tx = farmer.actorTileX
+        ty = farmer.actorTileY
+      else:
+        let index = vm.findActor(target)
+        if index >= 0:
+          tx = vm.actors[index].actorTileX
+          ty = vm.actors[index].actorTileY
+    else:
+      tx = parseIntOr(args[1], 0)
+      ty = parseIntOr(args[2], 0)
+      cursor = 3
+    vm.viewportX = tx
+    vm.viewportY = ty
+    var clamp = false
+    var fade = false
+    var unfreeze = false
+    for i in cursor ..< args.len:
+      case args[i]
+      of "clamp": clamp = true
+      of "unfreeze": unfreeze = true
+      else:
+        if args[i].toLowerAscii == "true":
+          fade = true
+    vm.viewportClamp = clamp
+    vm.viewportFrozen = not unfreeze
+    vm.pushEffect EventEffect(kind: efViewport, x: tx, y: ty,
+                              clampViewport: clamp, unfreezeViewport: unfreeze,
+                              fadeViewport: fade)
+    inc vm.commandIndex
+    return true
+
+  of ecGlobalFade, ecGlobalFadeToClear, ecGlobalFadeViewport:
+    let speed = if command.args.len > 1:
+                  parseFloatOr(command.args[1], float(DefaultFadeSpeed))
+                else: float(DefaultFadeSpeed)
+    let continueDuring = command.args.len > 2 and
+      command.args[2].toLowerAscii == "true"
+    vm.fadeSpeed = float32(speed)
+    vm.fadeTarget = if command.kind == ecGlobalFadeToClear: 0.0'f32 else: 1.0'f32
+    let effectKind = case command.kind
+      of ecGlobalFade: efGlobalFade
+      of ecGlobalFadeViewport: efGlobalFadeViewport
+      else: efGlobalFadeToClear
+    vm.pushEffect EventEffect(kind: effectKind, fadeSpeed: float32(speed))
+    if continueDuring:
+      inc vm.commandIndex
+      return true
+    vm.phase = epWaitingFade
+    return false
+
+  of ecFade:
+    let arg = if command.args.len > 1: command.args[1] else: ""
+    if arg == "unfade":
+      vm.fadeLevel = 0.0'f32
+      vm.fadeTarget = 0.0'f32
+      inc vm.commandIndex
+      return true
+    vm.fadeTarget = 1.0'f32
+    vm.pushEffect EventEffect(kind: efFade)
+    if vm.fadeLevel >= 0.97'f32:
+      inc vm.commandIndex
+      return true
+    vm.phase = epWaitingFade
+    return false
+
+  of ecMessage:
+    let text = remainderAfter(command.args, 1)
+    vm.pushEffect EventEffect(kind: efDialogue, text: text)
+    vm.dialogueUp = true
+    vm.phase = epWaitingDialogue
+    return false
+
+  of ecSpeak, ecSplitSpeak:
+    let text = remainderAfter(command.args, 2)
+    vm.speakWaitMs = 500      # Event.DefaultCommands.Speak, Event.cs:2275
+    vm.pendingDialogue = some(EventEffect(kind: efDialogue, text: text))
+    vm.phase = epWaitingSpeak
+    return false
+
+  of ecQuestion, ecQuickQuestion:
+    var question = ""
+    var choices: seq[string] = @[]
+    if command.kind == ecQuestion and command.args.len >= 3:
+      # args[2] is only the first '#" piece after whitespace splitting: use the
+      # raw command text after the dialogue key instead (Event.cs:2950-2968).
+      let rawStart = command.raw.find(' ')
+      if rawStart >= 0:
+        let rest = command.raw[rawStart + 1 .. ^1].strip
+        let keyEnd = rest.find(' ')
+        let payload = if keyEnd >= 0: rest[keyEnd + 1 .. ^1] else: ""
+        let pieces = payload.split('#')
+        question = pieces[0]
+        for i in 1 ..< pieces.len:
+          choices.add pieces[i]
+    else:
+      # quickQuestion: question#answer#...#answer(break)logic...
+      let rawStart = command.raw.find(' ')
+      let payload = if rawStart >= 0: command.raw[rawStart + 1 .. ^1] else: ""
+      let first = payload.split("(break)")[0]
+      let pieces = first.split('#')
+      question = pieces[0]
+      for i in 1 ..< pieces.len:
+        choices.add pieces[i]
+    vm.pushEffect EventEffect(kind: efQuestion, text: question,
+                              choices: choices)
+    vm.questionUp = true
+    vm.phase = epWaitingQuestion
+    return false
+
+  of ecChangeToTemporaryMap:
+    if command.args.len > 1:
+      vm.mapName = command.args[1]
+      vm.pushEffect EventEffect(kind: efChangeMap, text: command.args[1])
+    inc vm.commandIndex
+    return true
+
+  of ecLoadActors:
+    vm.actors = @[]
+    for actor in vm.actorLayer:
+      vm.actors.add actor
+    let farmer = vm.findActor("farmer")
+    if farmer < 0:
+      # The farmer is not placed by the Set-Up layer, but keeping the group
+      # alive matches setUpCharacters having created it earlier.
+      vm.actors.add EventActor(name: "farmer", kind: akFarmer, speed: 2,
+                               visible: true, facing: 2)
+    inc vm.commandIndex
+    return true
+
+  of ecPlayMusic:
+    vm.music = remainderAfter(command.args, 1)
+    vm.pushEffect EventEffect(kind: efMusic, text: vm.music)
+    inc vm.commandIndex
+    return true
+
+  of ecStopMusic:
+    vm.pushEffect EventEffect(kind: efStopMusic)
+    inc vm.commandIndex
+    return true
+
+  of ecPlaySound:
+    vm.pushEffect EventEffect(kind: efSound,
+                              text: if command.args.len > 1: command.args[1] else: "")
+    inc vm.commandIndex
+    return true
+
+  of ecTemporarySprite:
+    ## temporarySprite <x> <y> <sheet> <row> <length> [interval] [flipped]
+    ## [layerDepth] (Event.cs:1264-1275).
+    let args = command.args
+    if args.len < 6:
+      inc vm.commandIndex
+      return true
+    vm.pushEffect EventEffect(
+      kind: efTemporarySprite,
+      x: parseIntOr(args[1], 0), y: parseIntOr(args[2], 0),
+      text: args[4],
+      durationMs: parseIntOr(args[5], 0) *
+        parseIntOr(if args.len > 6: args[6] else: "300", 300),
+      flipped: args.len > 7 and args[7].toLowerAscii == "true",
+      layerDepth: if args.len > 8: float32(parseFloatOr(args[8], -1.0))
+                  else: -1.0'f32)
+    inc vm.commandIndex
+    return true
+
+  of ecRemoveTemporarySprites:
+    vm.pushEffect EventEffect(kind: efRemoveTemporarySprites)
+    inc vm.commandIndex
+    return true
+
+  of ecPlayerControl:
+    let sequenceId = if command.args.len > 1: command.args[1] else: ""
+    vm.playerControlSequence = sequenceId
+    vm.playerControl = true
+    vm.pushEffect EventEffect(kind: efPlayerControl, text: sequenceId)
+    if sequenceId == "eggHunt":
+      vm.festivalTimerMs = EggHuntDurationMs
+      vm.festivalScore = 0
+      inc vm.commandIndex           # setUpPlayerControlSequence, Event.cs:11614
+      return true
+    elif sequenceId == "iceFishing":
+      vm.festivalTimerMs = IceFishingDurationMs
+      vm.festivalScore = 0
+      return false                  # timer runs, player is fishing
+    vm.phase = epPlayerControl
+    return false
+
+  of ecHalt:
+    for i in 0 ..< vm.actors.len:
+      vm.actors[i].hasTarget = false
+    inc vm.commandIndex
+    return true
+
+  of ecSetRunning:
+    vm.pushEffect EventEffect(kind: efSetRunning,
+                              text: if command.args.len > 1: command.args[1]
+                                    else: "true")
+    inc vm.commandIndex
+    return true
+
+  of ecShowFrame:
+    if command.args.len >= 3:
+      let index = vm.findActor(command.args[1])
+      if index >= 0:
+        vm.actors[index].frame = parseIntOr(command.args[2], 0)
+    inc vm.commandIndex
+    return true
+
+  of ecAnimate:
+    if command.args.len >= 2:
+      let index = vm.findActor(command.args[1])
+      if index >= 0:
+        vm.actors[index].animated = true
+    inc vm.commandIndex
+    return true
+
+  of ecStopAnimation:
+    for i in 0 ..< vm.actors.len:
+      vm.actors[i].animated = false
+    inc vm.commandIndex
+    return true
+
+  of ecEnd:
+    let args = remainderAfter(command.args, 1)
+    vm.pushEffect EventEffect(kind: efEnd, text: args)
+    vm.phase = epAwaitingEnd
+    if vm.isFestival:
+      ## Event.exitEvent (Event.cs:4775-4781): festivals end at 22:00, except
+      ## the Moonlight Jellies and Spirit's Eve which end at 24:00, then warp
+      ## the player to the farmhouse entry on the Farm.
+      vm.timeOfDayAfterFade = 2200
+      if vm.festivalId == "summer28" or vm.festivalId == "fall27":
+        vm.timeOfDayAfterFade = 2400
+      vm.exitLocation = "Farm"
+      vm.exitTileX = FarmHouseEntryX
+      vm.exitTileY = FarmHouseEntryY
+      vm.exitFreezeMs = FestivalExitFreezeMs
+    return false
+
+  of ecOther, ecChangeLocation, ecIgnoreCollisions, ecAddItem, ecMail,
+     ecFriendship, ecAddObject, ecRemoveObject, ecAddProp, ecAddBigProp,
+     ecGlow, ecStopGlowing, ecShake, ecAmbientLight, ecBgColor, ecFork,
+     ecSwitchEvent:
+    ## Out-of-scope commands still advance like a successful vanilla command;
+    ## unknown names go through LogCommandErrorAndSkip (Event.cs:4240-4248).
+    inc vm.commandIndex
+    return true
+
+# --- main loop ---------------------------------------------------------------
+
+proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
+  ## One fixed-step update. Returns only the effects produced in this call.
+  vm.effects = @[]
+  if vm.phase == epDone:
+    return @[]
+
+  # viewport move is applied every tick before command dispatch
+  # (Event.cs:5136-5200).
+  if vm.viewportDurationMs > 0:
+    vm.viewportX += vm.viewportSpeedX * dtMs div 16
+    vm.viewportY += vm.viewportSpeedY * dtMs div 16
+    vm.viewportDurationMs -= dtMs
+    if vm.viewportDurationMs < 0:
+      vm.viewportDurationMs = 0
+
+  # festivalUpdate runs before the next command while the festival is active
+  # (Event.cs:5148-5153, 11100-11216).
+  if vm.isFestival and vm.festivalTimerMs > 0:
+    vm.festivalTimerMs -= dtMs
+    if vm.festivalScore > 9999:
+      vm.festivalScore = 9999
+    if vm.festivalTimerMs <= 0:
+      vm.festivalTimerMs = 0
+      let sequenceId = vm.playerControlSequence
+      vm.playerControl = false
+      vm.playerControlSequence = ""
+      if sequenceId == "eggHunt" or sequenceId == "iceFishing":
+        vm.pushEffect EventEffect(
+          kind: efFestivalSequenceEnd,
+          text: (if sequenceId == "eggHunt": "afterEggHunt" else: "afterIceFishing"))
+        ## The vanilla code replaces eventCommands with the after* script and
+        ## resets currentCommand; advancing here leaves the playerControl
+        ## command behind so it cannot restart the timer.
+        inc vm.commandIndex
+
+  var guard = 0
+  while guard < 10000:
+    inc guard
+    case vm.phase
+    of epWaitingMove:
+      if vm.stepActors(dtMs):
+        if vm.continueAfterMove:
+          vm.continueAfterMove = false
+        else:
+          inc vm.commandIndex
+        vm.phase = epRunning
+      else:
+        break
+    of epWaitingFade:
+      if vm.advanceFade(dtMs):
+        inc vm.commandIndex
+        vm.phase = epRunning
+      else:
+        break
+    of epWaitingPause:
+      vm.waitMs -= dtMs
+      if vm.waitMs <= 0:
+        inc vm.commandIndex
+        vm.phase = epRunning
+      else:
+        break
+    of epWaitingSpeak:
+      vm.speakWaitMs -= dtMs
+      if vm.speakWaitMs <= 0:
+        if vm.pendingDialogue.isSome:
+          vm.pushEffect(vm.pendingDialogue.get)
+          vm.pendingDialogue = none(EventEffect)
+        vm.dialogueUp = true
+        vm.phase = epWaitingDialogue
+      break
+    of epWaitingDialogue, epWaitingQuestion, epPlayerControl, epAwaitingEnd,
+       epDone:
+      break
+    of epRunning:
+      if vm.commandIndex >= vm.commands.len:
+        ## A festival minigame keeps the event alive after its script runs
+        ## out: festivalUpdate swaps in afterEggHunt/afterIceFishing when the
+        ## timer expires (Event.cs:11100-11216).
+        if vm.isFestival and vm.festivalTimerMs > 0:
+          break
+        vm.phase = epDone
+        break
+      let command = vm.commands[vm.commandIndex]
+      if command.args.len > 0 and command.args[0].startsWith("--"):
+        inc vm.commandIndex       # comment command (Event.cs:5308-5312)
+        continue
+      if not vm.executeCommand(command):
+        break
+  result = vm.effects
+  vm.effects = @[]
+
+proc closeDialogue*(vm: var EventVm) =
+  ## The host closes the dialogue box; Game1 advances the event command at
+  ## that point (Game1.cs:11271-11278).
+  if vm.phase == epWaitingDialogue:
+    vm.dialogueUp = false
+    inc vm.commandIndex
+    vm.phase = epRunning
+
+proc answerQuestion*(vm: var EventVm, choice: int) =
+  ## A question answer closes the dialogue and advances the command.
+  if vm.phase == epWaitingQuestion:
+    vm.questionUp = false
+    inc vm.commandIndex
+    vm.phase = epRunning
+
+proc endPlayerControl*(vm: var EventVm, advance = true) =
+  ## EndPlayerControlSequence (Event.cs:11451-11458).
+  if vm.phase == epPlayerControl or vm.playerControl:
+    vm.playerControl = false
+    vm.playerControlSequence = ""
+    if advance:
+      inc vm.commandIndex
+    vm.phase = epRunning
+
+proc finishEvent*(vm: var EventVm) =
+  ## The host performed the exit warp and fade; the event is over.
+  vm.phase = epDone
+  vm.playerControl = false
+  vm.dialogueUp = false
+  vm.questionUp = false
+
+proc isDone*(vm: EventVm): bool = vm.phase == epDone
+proc isBlocking*(vm: EventVm): bool =
+  ## True while the event still owns input (running or waiting on the player).
+  vm.phase notin {epDone, epAwaitingEnd}
+
+# --- festival helpers --------------------------------------------------------
+
+proc festivalTimeAfterFade*(festivalId: string): int =
+  ## Event.exitEvent (Event.cs:4775-4781): 24:00 for Moonlight Jellies and
+  ## Spirit's Eve, 22:00 otherwise.
+  if festivalId == "summer28" or festivalId == "fall27":
+    2400
+  else:
+    2200
+
+proc festivalExitTile*(): tuple[x, y: int] =
+  ## Event.exitEvent warps to Farm.GetMainFarmHouseEntry
+  ## (Farm.cs:1527-1543; the port's Farm map is 80x65 and the entry is the
+  ## porch tile 64,15).
+  (FarmHouseEntryX, FarmHouseEntryY)
+
+proc addFestivalScore*(vm: var EventVm, amount: int) =
+  ## Game1.player.festivalScore is clamped to 9999 in festivalUpdate
+  ## (Event.cs:11213).
+  vm.festivalScore = min(9999, vm.festivalScore + amount)

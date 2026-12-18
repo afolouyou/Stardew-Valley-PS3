@@ -1206,7 +1206,8 @@ proc startFestival(s: Session): bool =
   let originY = int(s.world.state.farmer.positionY)
   var state = initFestivalEvent(script, locationName(gLocation),
                                 originX, originY,
-                                int(s.world.state.farmer.facing), layer)
+                                int(s.world.state.farmer.facing), layer,
+                                festivalId = fest.id)
   s.festivalActors.setLen(0)
   if layer.isSome:
     for actor in parseActorLayer(layer.get):
@@ -1221,18 +1222,33 @@ proc startFestival(s: Session): bool =
   true
 
 proc endFestival(s: Session) =
-  ## "Yes" on the exit confirmation: endBehaviors warps back (Event.cs:4475+).
-  ## The MVP restores the recorded origin instead of replaying the vanilla
-  ## exit-warp table, which is the behaviour the task specifies.
+  ## "Yes" on the exit confirmation: endBehaviors + exitEvent. Vanilla jumps
+  ## the clock to timeOfDayAfterFade (2200, or 2400 for summer28/fall27) and
+  ## warps the player to the Farm farmhouse entry (Event.cs:4775-4781,
+  ## Farm.cs:1527-1543). The origin is only a fallback for a script that never
+  ## reached an `end` command.
   let state = s.world.festival
-  var target = locationTown
-  let found = locationFromName(state.originLocation)
-  if found.isSome:
-    target = found.get
-  useLocation(s.world, target, state.originX, state.originY)
-  s.world.state.farmer.positionX = float32(state.originX)
-  s.world.state.farmer.positionY = float32(state.originY)
-  s.world.state.farmer.facing = state.originFacing
+  var target = locationFarm
+  var tileX = 64
+  var tileY = 15
+  if state.exitLocation.len > 0:
+    let found = locationFromName(state.exitLocation)
+    if found.isSome:
+      target = found.get
+    tileX = state.exitTileX
+    tileY = state.exitTileY
+  else:
+    let found = locationFromName(state.originLocation)
+    if found.isSome:
+      target = found.get
+    tileX = state.originX div 64
+    tileY = state.originY div 64
+  if state.timeOfDayAfterFade > 0:
+    gClock.timeOfDay = state.timeOfDayAfterFade
+  useLocation(s.world, target, tileX * 64, tileY * 64)
+  s.world.state.farmer.positionX = float32(tileX * 64)
+  s.world.state.farmer.positionY = float32(tileY * 64)
+  s.world.state.farmer.facing = 2
   s.festivalLatch = s.festivalLatchKey
   s.festivalActors.setLen(0)
   s.festivalPromptOpen = false
