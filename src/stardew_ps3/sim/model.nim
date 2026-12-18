@@ -1,6 +1,6 @@
 ## Aggregate persistent state for the Farm MVP.
 
-import std/[sets, tables]
+import std/[options, sets, tables]
 import ./[animals, calendar, crops, items, machines, mines, progression, rng,
           shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
@@ -118,6 +118,20 @@ type
     giftsToday*: int      # <GiftsToday>
     talkedToToday*: bool  # <TalkedToToday>, set on first dialogue each day
     status*: FriendshipStatus
+    ## Remaining scalar Friendship fields (Friendship.cs:9-30). The WorldDate
+    ## fields (LastGiftDate, WeddingDate, NextBirthingDate) stay in the DOM
+    ## untouched: they are composite <WorldDate> nodes, and a half-typed copy
+    ## would risk the byte-for-byte round-trip. These three are plain scalars
+    ## and round-trip through save_xml's selective sync.
+    proposalRejected*: bool    # <ProposalRejected>
+    proposer*: int64           # <Proposer>, farmer UniqueMultiplayerID
+    roommateMarriage*: bool    # <RoommateMarriage>
+    ## WorldDate fields (Friendship.cs:16-20). None means the XML node was
+    ## absent or xsi:nil. The save layer edits an existing node in place and
+    ## never fabricates one; see save_xml.syncFriendships.
+    lastGiftDate*: Option[GameDate]     # <LastGiftDate>
+    weddingDate*: Option[GameDate]      # <WeddingDate>
+    nextBirthingDate*: Option[GameDate] # <NextBirthingDate>
 
   GameSave* = object
     date*: GameDate
@@ -324,13 +338,14 @@ proc beginNextDay*(state: var GameSave) =
     elif points < 2500:
       # flag resolves false in the port (see seam above): the !flag arm only.
       points = max(0, points - 2)           # Farmer.cs:4129-4133
-    state.friendships[name] = FriendshipState(
-      points: points,
-      giftsThisWeek: friendship.giftsThisWeek,
-      giftsToday: 0,
-      talkedToToday: false,
-      status: friendship.status
-    )
+    # Copy the entry and only rewrite the fields the daily reset owns, so the
+    # typed marriage scalars (proposalRejected/proposer/roommateMarriage) and
+    # any future field survive the reset instead of being zeroed.
+    var updated = friendship
+    updated.points = points
+    updated.giftsToday = 0
+    updated.talkedToToday = false
+    state.friendships[name] = updated
 
 proc advanceToNextDay*(state: var GameSave) =
   ## Direct host/tool day advance for callers without a FarmWorld: seed the

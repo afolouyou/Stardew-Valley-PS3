@@ -159,6 +159,17 @@ proc npcIndexByName*(handle: NpcHandle, name: string): int =
       return i
   -1
 
+proc npcDatable*(handle: NpcHandle, index: int): bool =
+  ## CharacterData.datable, the input of Utility.GetMaximumHeartsForCharacter
+  ## (Utility.cs:2405): a datable NPC caps at 8 hearts until dating/marriage.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return false
+  let found = runtime.npcAt(index)
+  if found.isNone:
+    return false
+  found.get.data.datable
+
 proc npcBirthday*(handle: NpcHandle, index: int):
     tuple[season: string, day: int] =
   ## Data/Characters birthday ("fall", 13) of the villager at `index`.

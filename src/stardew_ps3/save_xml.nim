@@ -398,6 +398,19 @@ proc friendshipStatusFromText(value: string): FriendshipStatus =
   of "divorced": friendDivorced
   else: friendFriendly
 
+proc parseInt64Or(node: XmlNode, default: int64): int64 =
+  ## int64 sibling of parseIntOr for Friendship.Proposer (a NetLong holding
+  ## the farmer's UniqueMultiplayerID, Friendship.cs:24).
+  if node.isNil:
+    return default
+  let raw = nodeText(node).strip
+  if raw.len == 0:
+    return default
+  try:
+    int64(parseBiggestInt(raw))
+  except ValueError:
+    default
+
 proc friendshipStatusToText(status: FriendshipStatus): string =
   ## Inverse of friendshipStatusFromText. Matches the exact casing vanilla's
   ## XmlSerializer emits for the FriendshipStatus enum (PascalCase).
@@ -437,6 +450,41 @@ proc loadCraftingRecipes(save: SaveDocument) =
     save.state.farmer.knownRecipes.incl(recipeName)
     save.craftingRecipesValues[recipeName] =
       parseIntOr(childNamed(valueNode, "int"), 0)
+
+proc seasonFromKey(key: string): Season =
+  ## WorldDate.SeasonKey is lower-case ("spring"...); unknown values fall back
+  ## to Spring so a damaged date never crashes the load.
+  case key.strip.toLowerAscii
+  of "summer": Summer
+  of "fall": Fall
+  of "winter": Winter
+  else: Spring
+
+proc seasonKey(season: Season): string =
+  case season
+  of Spring: "spring"
+  of Summer: "summer"
+  of Fall: "fall"
+  of Winter: "winter"
+
+proc loadWorldDate(node: XmlNode): Option[GameDate] =
+  ## Friendship's WorldDate fields serialize as
+  ## <WeddingDate><Year>1</Year><Season>spring</Season><DayOfMonth>1</DayOfMonth>
+  ## </WeddingDate> (WorldDate.cs:26-80). A nil node
+  ## (<WeddingDate xsi:nil="true" />) is none.
+  if node.isNil:
+    return none(GameDate)
+  let year = parseIntOr(childNamed(node, "Year"), 1)
+  let day = parseIntOr(childNamed(node, "DayOfMonth"), 1)
+  let season = seasonFromKey(nodeText(childNamed(node, "Season")))
+  some(GameDate(day: max(1, min(day, 28)), season: season, year: max(1, year)))
+
+proc storeWorldDate(node: XmlNode, date: GameDate) =
+  ## Edit an existing WorldDate node in place, one child at a time, so any
+  ## unknown child or attribute survives.
+  discard setChildText(node, "Year", $date.year)
+  discard setChildText(node, "Season", seasonKey(date.season))
+  discard setChildText(node, "DayOfMonth", $date.day)
 
 proc loadFriendships(save: SaveDocument) =
   ## Reads <friendshipData> from the player node into state.friendships.
@@ -478,7 +526,16 @@ proc loadFriendships(save: SaveDocument) =
       giftsThisWeek: parseIntOr(childNamed(friendship, "GiftsThisWeek"), 0),
       giftsToday: parseIntOr(childNamed(friendship, "GiftsToday"), 0),
       talkedToToday: save_dom.parseBool(nodeText(childNamed(friendship, "TalkedToToday"))),
-      status: friendshipStatusFromText(nodeText(childNamed(friendship, "Status")))
+      status: friendshipStatusFromText(nodeText(childNamed(friendship, "Status"))),
+      # Scalar marriage fields (Friendship.cs:9-30). The WorldDate fields stay
+      # untyped in the DOM on purpose: they are composite nodes whose byte
+      # round-trip must not depend on this parser.
+      proposalRejected: save_dom.parseBool(nodeText(childNamed(friendship, "ProposalRejected"))),
+      proposer: parseInt64Or(childNamed(friendship, "Proposer"), 0),
+      roommateMarriage: save_dom.parseBool(nodeText(childNamed(friendship, "RoommateMarriage"))),
+      lastGiftDate: loadWorldDate(childNamed(friendship, "LastGiftDate")),
+      weddingDate: loadWorldDate(childNamed(friendship, "WeddingDate")),
+      nextBirthingDate: loadWorldDate(childNamed(friendship, "NextBirthingDate"))
     )
     save.friendshipNodes[npcName] = friendship
 
@@ -1005,6 +1062,31 @@ proc syncFriendships(save: SaveDocument) =
                            if state.talkedToToday: "true" else: "false")
     if state.status != save.initialState.friendships.getOrDefault(name).status:
       discard setChildText(node, "Status", friendshipStatusToText(state.status))
+    let before = save.initialState.friendships.getOrDefault(name)
+    if state.proposalRejected != before.proposalRejected:
+      discard setChildText(node, "ProposalRejected",
+                           if state.proposalRejected: "true" else: "false")
+    if state.proposer != before.proposer:
+      discard setChildText(node, "Proposer", $state.proposer)
+    if state.roommateMarriage != before.roommateMarriage:
+      discard setChildText(node, "RoommateMarriage",
+                           if state.roommateMarriage: "true" else: "false")
+    # WorldDate fields are edited only when they already exist in the DOM and
+    # the new value is present: clearing a date would mean deleting a node, and
+    # the byte-preserving contract prefers leaving an unknown node untouched.
+    if state.lastGiftDate != before.lastGiftDate and state.lastGiftDate.isSome:
+      let dateNode = childNamed(node, "LastGiftDate")
+      if not dateNode.isNil:
+        storeWorldDate(dateNode, state.lastGiftDate.get)
+    if state.weddingDate != before.weddingDate and state.weddingDate.isSome:
+      let dateNode = childNamed(node, "WeddingDate")
+      if not dateNode.isNil:
+        storeWorldDate(dateNode, state.weddingDate.get)
+    if state.nextBirthingDate != before.nextBirthingDate and
+       state.nextBirthingDate.isSome:
+      let dateNode = childNamed(node, "NextBirthingDate")
+      if not dateNode.isNil:
+        storeWorldDate(dateNode, state.nextBirthingDate.get)
 
 proc syncCraftingRecipes(save: SaveDocument) =
   ## Wave 4: append recipes learned since load to <craftingRecipes>. Existing

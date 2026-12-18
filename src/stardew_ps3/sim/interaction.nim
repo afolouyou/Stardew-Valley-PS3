@@ -280,7 +280,8 @@ proc isGiftableItem*(item: ItemStack): bool =
   item.itemType == "Object" or item.itemType == "BigCraftable"
 
 proc giftToNpc*(world: FarmWorld, npcName: string,
-                birthday = false, spouse = false): GiftResult =
+                birthday = false, spouse = false,
+                datable = false): GiftResult =
   ## Offers the item in the selected slot to `npcName`: applies the gift
   ## through sim/gifting, consumes the item when accepted and returns the
   ## reaction line. Mirrors NPC.tryToReceiveActiveObject's gift branch
@@ -298,9 +299,16 @@ proc giftToNpc*(world: FarmWorld, npcName: string,
   result.attempted = true
   result.itemName = world.state.farmer.inventory.slots[slot].get.name
   var friendship = world.state.friendships.getOrDefault(npcName)
+  # The spouse flag is the married friendship status (only the spouse carries
+  # Married in friendshipData), and Book_Friendship is a player stat
+  # (Farmer.cs:5565-5582). Both feed changeFriendship inside giveGift.
+  let isSpouse = spouse or friendship.status == friendMarried
+  let bookFriendship =
+    world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0
   result.outcome = giveGift(friendship, world.state.farmer.inventory, slot,
                             world.content.giftTastes, npcName,
-                            birthday = birthday, spouse = spouse)
+                            birthday = birthday, spouse = isSpouse,
+                            datable = datable, bookFriendship = bookFriendship)
   if result.outcome.accepted:
     # Written only on acceptance: vanilla creates the entry after the limit
     # check passes (NPC.cs:2391-2394).

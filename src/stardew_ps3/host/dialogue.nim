@@ -12,7 +12,7 @@
 
 import std/[math, options, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
-import ../sim/[calendar, dialogue, festival, gifting, interaction, npc_facade, types, world]
+import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, npc_facade, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
@@ -127,7 +127,9 @@ proc giveGiftToNpc*(index: int): bool =
   let isBirthday = birthday.day > 0 and
     birthday.season == seasonName(world.state.date.season).toLowerAscii and
     birthday.day == world.state.date.day
-  let result = interaction.giftToNpc(world, internalName, birthday = isBirthday)
+  let result = interaction.giftToNpc(world, internalName, birthday = isBirthday,
+                                    datable = npcDatable(dialogueEnv.npcHandle,
+                                                         index))
   if not result.attempted or result.reaction.len == 0:
     return false
   emitSfx(sfxSelect)
@@ -156,7 +158,14 @@ proc talkToNpc*(index: int) =
   # we assign it back once, covering both the lazy-create path (Game1.cs:7349-7351)
   # and the point-grant update.
   let old = world.state.friendships.getOrDefault(internalName)
-  let updated = conversationFriendship(old)
+  # Farmer.changeFriendship inputs (Farmer.cs:5565-5595): the datable flag
+  # lowers the ceiling to 8 hearts, a Married entry is the spouse (x0.66),
+  # and Book_Friendship is a player stat (x1.1).
+  let datable = npcDatable(dialogueEnv.npcHandle, index)
+  let spouse = marriage.isMarried(old.status)
+  let bookFriendship =
+    world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0
+  let updated = conversationFriendship(old, datable, spouse, bookFriendship)
   world.state.friendships[internalName] = updated
   # Build the display context before choosing the source row: festival rows
   # bypass resolveLine, but still need the same gender/token/code pass
