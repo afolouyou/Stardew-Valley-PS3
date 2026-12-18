@@ -428,3 +428,22 @@ proc firstMatchingEvent*(events: EventsData, location: string,
 
 proc markEventSeen*(ctx: var EventContext, eventId: string) =
   ctx.eventsSeen.incl eventId
+
+proc rowById*(events: EventsData, location, eventId: string):
+    Option[EventScriptRow] =
+  ## Look up one Data/Events row by its id inside a location. Used by
+  ## fork/switchEvent, which name another event key of the current location
+  ## (Event.DefaultCommands.Fork, Event.cs:1843-1855).
+  for row in events.rowsForLocation(location):
+    if row.eventId == eventId:
+      return some(row)
+  none(EventScriptRow)
+
+proc anyRowById*(events: EventsData, eventId: string): Option[EventScriptRow] =
+  ## Fallback lookup across every location, for scripts that fork into an
+  ## event registered elsewhere.
+  for location in events.order:
+    for row in events.rowsForLocation(location):
+      if row.eventId == eventId:
+        return some(row)
+  none(EventScriptRow)

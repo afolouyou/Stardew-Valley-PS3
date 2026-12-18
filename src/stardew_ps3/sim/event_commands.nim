@@ -47,6 +47,13 @@ type
     targetX*, targetY*: int
     frame*: int
     animated*: bool
+    sprite*: string            ## changeSprite / addTemporaryActor sprite id.
+    portrait*: string          ## changePortrait portrait id.
+    displayName*: string       ## changeName override.
+    shadowHidden*: bool        ## hideShadow.
+    height*: float32           ## animateHeight offset in pixels.
+    drawOffsetX*, drawOffsetY*: int
+    sourceRectW*, sourceRectH*: int
 
   EventEffectKind* = enum
     efNone
@@ -81,6 +88,75 @@ type
     efWarpOut            ## end warpOut: host returns the farmer home.
     efPositionOffset     ## positionOffset: text actor, x/y pixel delta.
     efSkip               ## skip/skippable marker reached.
+    efStopSound          ## stopSound: text is the cue id.
+    efTextAboveHead      ## textAboveHead: text actor, choices[0] the line.
+    efItemAboveHead      ## itemAboveHead: text item id, durationMs quality.
+    efAction             ## action: text is the raw action string.
+    efAddObject          ## addObject: text item id, x/y tile.
+    efRemoveObject       ## removeObject: x/y tile.
+    efAddProp            ## addProp/addBigProp/addFloorProp: text sprite.
+    efRemoveTile         ## removeTile: x/y tile.
+    efChangeMapTile      ## changeMapTile: text layer, x/y, durationMs index.
+    efGlow, efStopGlowing
+    efShake              ## shake: durationMs.
+    efAmbientLight       ## ambientLight: text is the colour name.
+    efBgColor            ## bgColor: text is the colour name.
+    efScreenFlash
+    efJump               ## jump: text actor.
+    efMailReceived       ## addMailReceived: text id, flipped = remove.
+    efHostMail           ## hostMail: text id.
+    efMailToday          ## mailToday: text id.
+    efWorldState         ## addWorldState: text id.
+    efEventSeen          ## eventSeen: text id.
+    efQuestionAnswered   ## questionAnswered: text id.
+    efGainSkill          ## gainSkill: text skill, durationMs amount.
+    efAddCookingRecipe   ## addCookingRecipe: text recipe id.
+    efAddCraftingRecipe  ## addCraftingRecipe: text recipe id.
+    efScriptRequest      ## fork/switchEvent: text key, flipped = switch.
+    efChangeLocation     ## changeLocation: text location name.
+    efSpecialOrder       ## add/removeSpecialOrder: text id, flipped = remove.
+    efAwardFestivalPrize ## awardFestivalPrize: text prize id.
+    efCutscene           ## cutscene: text raw argument.
+    efCave               ## cave: text raw argument.
+    efUpdateMinigame     ## updateMinigame: text minigame key.
+    efStartJittering
+    efStopJittering
+    efAddLantern         ## addLantern: text id.
+    efRustyKey
+    efSwimming
+    efStopSwimming
+    efTutorialMenu
+    efAnimalNaming
+    efCatQuestion
+    efElliottBookTalk
+    efRequestMovieEnd
+    efRestoreStashedItem
+    efAttachCharacterToTempSprite
+    efWaitForTempSprite
+    efSpecificTemporarySprite
+    efTossConcession
+    efPlayPetSound
+    efMineDeath
+    efHospitalDeath
+    efShowItemsLost
+    efBeginSimultaneous
+    efEndSimultaneous
+    efResetVariable      ## resetVariable: text name.
+    efBroadcastEvent     ## broadcastEvent: text id.
+    efAddConversationTopic ## addConversationTopic: text topic.
+    efDump               ## dump: text payload (debug only).
+    efChangeName         ## changeName: text actor, choices[0] new name.
+    efChangeSprite       ## changeSprite: text actor, choices[0] sprite.
+    efChangePortrait     ## changePortrait: text actor, choices[0] portrait.
+    efExtendSourceRect   ## extendSourceRect: text actor, x/y width/height.
+    efDrawOffset         ## drawOffset: text actor, x/y pixel offset.
+    efHideShadow         ## hideShadow: text actor, flipped = hide.
+    efAnimateHeight      ## animateHeight: text actor, durationMs target.
+    efFarmerEat          ## farmerEat: text item id.
+    efStopRunning
+    efEyes               ## eyes: text actor, durationMs eye id.
+    efShowKissFrame      ## showKissFrame: text actor.
+    efPlayFramesAhead    ## playFramesAhead: text actor, durationMs frames.
 
   EventEffect* = object
     kind*: EventEffectKind
@@ -103,6 +179,9 @@ type
     epWaitingSpeak
     epWaitingDialogue
     epWaitingQuestion
+    epWaitingScript
+    epWaitingLocation
+    epWaitingStationary
     epPlayerControl
     epAwaitingEnd
     epDone
@@ -127,6 +206,11 @@ type
     viewportSpeedX*, viewportSpeedY*: int
     viewportDurationMs*: int
     viewportX*, viewportY*: int
+    ## Viewport rectangle in pixels, computed by the vanilla centring/clamping
+    ## rule when the host supplied the map and screen sizes (Event.cs:3550-3580).
+    viewportPixelX*, viewportPixelY*: int
+    viewportWidth*, viewportHeight*: int
+    mapPixelWidth*, mapPixelHeight*: int
     viewportFollowsPlayer*: bool
     viewportClamp*: bool
     viewportFrozen*: bool
@@ -134,6 +218,8 @@ type
     playerControlSequence*: string
     dialogueUp*: bool
     questionUp*: bool
+    simultaneous*: bool
+    rotateLocation: bool
     mapName*: string
     music*: string
     isFestival*: bool
@@ -145,6 +231,15 @@ type
     exitTileX*, exitTileY*: int
     exitFreezeMs*: int
     skipped*: bool
+    mailReceived*: seq[string]
+    worldStates*: seq[string]
+    conversationTopics*: seq[string]
+    ## Advanced move controller (Event.setUpAdvancedMove, Event.cs:13300):
+    ## the actor walks absolute waypoints in order, optionally looping.
+    advancedActor*: string
+    advancedWaypoints*: seq[tuple[x, y: int]]
+    advancedIndex*: int
+    advancedLoop*: bool
     errors*: seq[string]
     effects*: seq[EventEffect]
 
@@ -222,6 +317,97 @@ proc remainderAfter(args: seq[string], start: int): string =
   if start >= args.len:
     return ""
   args[start .. ^1].join(" ")
+
+proc actorIndex(vm: EventVm, name: string): int =
+  ## Actor lookup with the vanilla aliases: a "spouse..." name reaches the
+  ## spouse actor and any farmer actor id reaches the local farmer
+  ## (Event.getActorByName / IsFarmerActorId, Event.cs:11990-12030).
+  result = vm.findActor(name)
+  if result < 0 and name.contains("spouse"):
+    result = vm.findActor("spouse")
+  if result < 0 and isFarmerActorId(name):
+    result = vm.findActor("farmer")
+
+proc boolArg(args: seq[string], index: int, fallback: bool): bool =
+  if index >= args.len:
+    return fallback
+  case args[index].toLowerAscii
+  of "true", "1", "yes": true
+  of "false", "0", "no": false
+  else: fallback
+
+proc clampInt(value, low, high: int): int =
+  if high < low:
+    return low
+  max(low, min(high, value))
+
+proc updateViewportPixels(vm: var EventVm, tileX, tileY: int, doClamp: bool) =
+  ## Event.DefaultCommands.Viewport's centring and clamping on the real
+  ## viewport rectangle (Event.cs:3552-3595): centre on the tile, centre the
+  ## whole map when the viewport is wider than it, otherwise clamp to the map
+  ## edges. The port has no Game1.viewport here, so the computed pixel origin
+  ## is stored for the host.
+  if vm.viewportWidth <= 0 or vm.viewportHeight <= 0:
+    return
+  var px = tileX * PixelsPerTile + 32 - vm.viewportWidth div 2
+  var py = tileY * PixelsPerTile + 32 - vm.viewportHeight div 2
+  if px > 0 and vm.viewportWidth > vm.mapPixelWidth:
+    px = (vm.mapPixelWidth - vm.viewportWidth) div 2
+  if py > 0 and vm.viewportHeight > vm.mapPixelHeight:
+    py = (vm.mapPixelHeight - vm.viewportHeight) div 2
+  if doClamp:
+    if vm.mapPixelWidth >= vm.viewportWidth:
+      if px + vm.viewportWidth > vm.mapPixelWidth:
+        px = vm.mapPixelWidth - vm.viewportWidth
+      if px < 0:
+        px = 0
+    else:
+      px = vm.mapPixelWidth div 2 - vm.viewportWidth div 2
+    if vm.mapPixelHeight >= vm.viewportHeight:
+      if py + vm.viewportHeight > vm.mapPixelHeight:
+        py = vm.mapPixelHeight - vm.viewportHeight
+    else:
+      py = vm.mapPixelHeight div 2 - vm.viewportHeight div 2
+    if py < 0:
+      py = 0
+  vm.viewportPixelX = px
+  vm.viewportPixelY = py
+
+proc setViewportBounds*(vm: var EventVm, mapPixelWidth, mapPixelHeight,
+                        viewportWidth, viewportHeight: int) =
+  ## Give the VM the current map and screen size so `viewport` can compute the
+  ## faithful pixel origin. Purely informational: without bounds the command
+  ## still records its tile target.
+  vm.mapPixelWidth = mapPixelWidth
+  vm.mapPixelHeight = mapPixelHeight
+  vm.viewportWidth = viewportWidth
+  vm.viewportHeight = viewportHeight
+
+proc fadeAlpha*(vm: EventVm): int =
+  ## 0 (clear) .. 255 (black), the value the host draws as a full-screen blend.
+  clampInt(int(vm.fadeLevel * 255.0'f32 + 0.5'f32), 0, 255)
+
+proc moveActorTo*(vm: var EventVm, name: string, tx, ty, facing: int): bool
+
+proc startNextAdvancedMove(vm: var EventVm): bool =
+  ## Launch the queued NPCController waypoint, if any. Returns true when a
+  ## move was started (so the caller keeps waiting).
+  if vm.advancedActor.len == 0 or vm.advancedWaypoints.len == 0:
+    return false
+  if vm.advancedIndex >= vm.advancedWaypoints.len:
+    if not vm.advancedLoop:
+      vm.advancedActor = ""
+      return false
+    vm.advancedIndex = 0
+  let index = vm.findActor(vm.advancedActor)
+  if index < 0:
+    vm.advancedActor = ""
+    return false
+  let waypoint = vm.advancedWaypoints[vm.advancedIndex]
+  inc vm.advancedIndex
+  discard vm.moveActorTo(vm.advancedActor, waypoint.x, waypoint.y,
+                         vm.actors[index].facing)
+  true
 
 # --- construction ------------------------------------------------------------
 
@@ -554,6 +740,7 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
           fade = true
     vm.viewportClamp = clamp
     vm.viewportFrozen = not unfreeze
+    updateViewportPixels(vm, tx, ty, clamp)
     vm.pushEffect EventEffect(kind: efViewport, x: tx, y: ty,
                               clampViewport: clamp, unfreezeViewport: unfreeze,
                               fadeViewport: fade)
@@ -803,13 +990,6 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     inc vm.commandIndex
     return true
 
-  of ecMail, ecAddMail:
-    vm.pushEffect EventEffect(
-      kind: efMail,
-      text: (if command.args.len > 1: command.args[1] else: ""))
-    inc vm.commandIndex
-    return true
-
   of ecAddQuest, ecRemoveQuest:
     vm.pushEffect EventEffect(
       kind: efQuest,
@@ -868,19 +1048,492 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     inc vm.commandIndex
     return true
 
-  of ecSkip, ecSkippable:
-    ## Skip markers: a real skip would jump to the next marker. Advancing keeps
-    ## the script linear and is safe because nothing here waits for input.
+  of ecSkip:
+    ## A real skip would jump to the next marker. Advancing keeps the script
+    ## linear and is safe because nothing here waits for input.
     vm.pushEffect EventEffect(kind: efSkip, text: command.args[0])
     inc vm.commandIndex
     return true
 
-  of ecOther, ecChangeLocation, ecIgnoreCollisions,
-     ecAddObject, ecRemoveObject, ecAddProp, ecAddBigProp,
-     ecGlow, ecStopGlowing, ecShake, ecAmbientLight, ecBgColor, ecFork,
-     ecSwitchEvent:
-    ## Out-of-scope commands still advance like a successful vanilla command;
-    ## unknown names go through LogCommandErrorAndSkip (Event.cs:4240-4248).
+  of ecSkippable:
+    vm.skipped = false
+    inc vm.commandIndex
+    return true
+
+  of ecUnskippable:
+    vm.skipped = true
+    inc vm.commandIndex
+    return true
+
+  of ecFork, ecSwitchEvent:
+    ## Fork/SwitchEvent replace the whole command list with another script
+    ## (Event.cs:1796-1904). The VM cannot read Data/Events or festival data,
+    ## so it asks the host for the script and waits: the host calls
+    ## supplyScript (found) or declineScriptRequest (missing/invalid).
+    let key = if command.args.len > 1: command.args[1] else: ""
+    let newKey = if command.args.len > 2 and command.kind == ecFork:
+                   command.args[2] else: key
+    let required = if command.args.len > 2 and command.kind == ecFork: key else: ""
+    vm.pushEffect EventEffect(kind: efScriptRequest, text: newKey,
+                              flipped: command.kind == ecSwitchEvent,
+                              choices: (if required.len > 0: @[required] else: @[]))
+    vm.phase = epWaitingScript
+    return false
+
+  of ecChangeLocation:
+    ## DefaultCommands.ChangeLocation (Event.cs:998-1011): swap the location,
+    ## then advance from the callback. The host performs the swap and confirms.
+    if command.args.len < 2:
+      inc vm.commandIndex
+      return true
+    vm.pushEffect EventEffect(kind: efChangeLocation, text: command.args[1])
+    vm.phase = epWaitingLocation
+    return false
+
+  of ecAddMailReceived:
+    ## DefaultCommands.AddMailReceived (Event.cs:2494-2504): toggles a mail
+    ## flag; the optional bool defaults to true.
+    if command.args.len > 1:
+      let add = boolArg(command.args, 2, true)
+      if add:
+        vm.mailReceived.add command.args[1]
+      vm.pushEffect EventEffect(kind: efMailReceived, text: command.args[1],
+                                flipped: not add)
+    inc vm.commandIndex
+    return true
+
+  of ecMail, ecAddMail, ecHostMail, ecMailToday:
+    ## Mail/AddMail (Data/Events mail flag), HostMail (host farmer only) and
+    ## MailToday (delivered today) all end up as one host-side mail effect.
+    let id = if command.args.len > 1: command.args[1] else: ""
+    let kind =
+      case command.kind
+      of ecHostMail: efHostMail
+      of ecMailToday: efMailToday
+      else: efMail
+    vm.pushEffect EventEffect(kind: kind, text: id)
+    inc vm.commandIndex
+    return true
+
+  of ecStopSound:
+    vm.pushEffect EventEffect(kind: efStopSound,
+                              text: (if command.args.len > 1: command.args[1] else: ""),
+                              flipped: boolArg(command.args, 2, true))
+    inc vm.commandIndex
+    return true
+
+  of ecAction:
+    vm.pushEffect EventEffect(kind: efAction, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecTextAboveHead:
+    vm.pushEffect EventEffect(
+      kind: efTextAboveHead,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      choices: @[remainderAfter(command.args, 2)])
+    inc vm.commandIndex
+    return true
+
+  of ecItemAboveHead:
+    vm.pushEffect EventEffect(
+      kind: efItemAboveHead,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: argInt(command.args, 2, 0))
+    inc vm.commandIndex
+    return true
+
+  of ecAddCookingRecipe:
+    vm.pushEffect EventEffect(kind: efAddCookingRecipe,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecAddCraftingRecipe:
+    vm.pushEffect EventEffect(kind: efAddCraftingRecipe,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecJump:
+    ## Jump plays a hop and waits for it (Event.cs:3089-3121). The VM has no
+    ## sprite animation, so it emits the effect and waits a short beat.
+    vm.pushEffect EventEffect(kind: efJump,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    vm.waitMs = 500
+    vm.phase = epWaitingPause
+    return false
+
+  of ecScreenFlash:
+    vm.pushEffect EventEffect(kind: efScreenFlash)
+    inc vm.commandIndex
+    return true
+
+  of ecShake:
+    vm.pushEffect EventEffect(kind: efShake,
+                              durationMs: argInt(command.args, 1, 500))
+    inc vm.commandIndex
+    return true
+
+  of ecAmbientLight:
+    vm.pushEffect EventEffect(kind: efAmbientLight,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecBgColor:
+    vm.pushEffect EventEffect(kind: efBgColor,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecGlow, ecStopGlowing:
+    vm.pushEffect EventEffect(
+      kind: (if command.kind == ecGlow: efGlow else: efStopGlowing),
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: argInt(command.args,
+                         (if command.kind == ecGlow: 2 else: 1), 0))
+    inc vm.commandIndex
+    return true
+
+  of ecAddObject, ecRemoveObject:
+    vm.pushEffect EventEffect(
+      kind: (if command.kind == ecAddObject: efAddObject else: efRemoveObject),
+      x: argInt(command.args, 1, 0), y: argInt(command.args, 2, 0),
+      text: (if command.kind == ecAddObject and command.args.len > 3:
+               command.args[3] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecAddProp, ecAddBigProp, ecAddFloorProp:
+    vm.pushEffect EventEffect(
+      kind: efAddProp,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      x: argInt(command.args, 2, 0), y: argInt(command.args, 3, 0),
+      flipped: command.kind == ecAddFloorProp)
+    inc vm.commandIndex
+    return true
+
+  of ecRemoveTile:
+    vm.pushEffect EventEffect(kind: efRemoveTile,
+                              x: argInt(command.args, 1, 0),
+                              y: argInt(command.args, 2, 0))
+    inc vm.commandIndex
+    return true
+
+  of ecChangeMapTile:
+    vm.pushEffect EventEffect(
+      kind: efChangeMapTile,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      x: argInt(command.args, 2, 0), y: argInt(command.args, 3, 0),
+      durationMs: argInt(command.args, 4, -1))
+    inc vm.commandIndex
+    return true
+
+  of ecChangeSprite, ecChangePortrait, ecChangeName:
+    let name = if command.args.len > 1: command.args[1] else: ""
+    let value = if command.args.len > 2: command.args[2] else: ""
+    let index = actorIndex(vm, name)
+    if index >= 0:
+      case command.kind
+      of ecChangeSprite: vm.actors[index].sprite = value
+      of ecChangePortrait: vm.actors[index].portrait = value
+      else: vm.actors[index].displayName = value
+    vm.pushEffect EventEffect(
+      kind: (case command.kind
+             of ecChangeSprite: efChangeSprite
+             of ecChangePortrait: efChangePortrait
+             else: efChangeName),
+      text: name, choices: @[value])
+    inc vm.commandIndex
+    return true
+
+  of ecAddTemporaryActor:
+    ## addTemporaryActor <name> <sprite> <x> <y> <w> <h> [facing] [breather]
+    ## (Event.cs:2828-2883): a prop actor the script can then move.
+    if command.args.len >= 7:
+      let name = command.args[1]
+      let index = vm.ensureActor(name, akProp)
+      setActorTile(vm.actors[index], argInt(command.args, 3, 0),
+                   argInt(command.args, 4, 0))
+      vm.actors[index].sprite = command.args[2]
+      vm.actors[index].sourceRectW = argInt(command.args, 5, 16)
+      vm.actors[index].sourceRectH = argInt(command.args, 6, 32)
+      vm.actors[index].facing = argInt(command.args, 7, 2)
+      vm.pushEffect EventEffect(kind: efAddProp, text: name,
+                                x: vm.actors[index].actorTileX,
+                                y: vm.actors[index].actorTileY)
+    inc vm.commandIndex
+    return true
+
+  of ecExtendSourceRect:
+    let index = actorIndex(vm, if command.args.len > 1: command.args[1] else: "")
+    if index >= 0:
+      vm.actors[index].sourceRectW = argInt(command.args, 2, 0)
+      vm.actors[index].sourceRectH = argInt(command.args, 3, 0)
+      vm.pushEffect EventEffect(kind: efExtendSourceRect, text: vm.actors[index].name,
+                                x: vm.actors[index].sourceRectW,
+                                y: vm.actors[index].sourceRectH)
+    inc vm.commandIndex
+    return true
+
+  of ecDrawOffset:
+    let index = actorIndex(vm, if command.args.len > 1: command.args[1] else: "")
+    if index >= 0:
+      vm.actors[index].drawOffsetX = argInt(command.args, 2, 0)
+      vm.actors[index].drawOffsetY = argInt(command.args, 3, 0)
+      vm.pushEffect EventEffect(kind: efDrawOffset, text: vm.actors[index].name,
+                                x: vm.actors[index].drawOffsetX,
+                                y: vm.actors[index].drawOffsetY)
+    inc vm.commandIndex
+    return true
+
+  of ecHideShadow:
+    let index = actorIndex(vm, if command.args.len > 1: command.args[1] else: "")
+    if index >= 0:
+      vm.actors[index].shadowHidden = boolArg(command.args, 2, true)
+      vm.pushEffect EventEffect(kind: efHideShadow, text: vm.actors[index].name,
+                                flipped: vm.actors[index].shadowHidden)
+    inc vm.commandIndex
+    return true
+
+  of ecAnimateHeight:
+    let index = actorIndex(vm, if command.args.len > 1: command.args[1] else: "")
+    if index >= 0:
+      vm.actors[index].height = float32(argInt(command.args, 2, 0))
+      vm.pushEffect EventEffect(kind: efAnimateHeight, text: vm.actors[index].name,
+                                durationMs: int(vm.actors[index].height))
+    inc vm.commandIndex
+    return true
+
+  of ecFarmerEat:
+    vm.pushEffect EventEffect(kind: efFarmerEat,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecStopRunning:
+    vm.pushEffect EventEffect(kind: efStopRunning)
+    inc vm.commandIndex
+    return true
+
+  of ecEyes:
+    vm.pushEffect EventEffect(
+      kind: efEyes,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: argInt(command.args, 2, 0))
+    inc vm.commandIndex
+    return true
+
+  of ecShowKissFrame:
+    vm.pushEffect EventEffect(kind: efShowKissFrame,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecPlayFramesAhead:
+    vm.pushEffect EventEffect(kind: efPlayFramesAhead,
+                              text: (if command.args.len > 1: command.args[1] else: ""),
+                              durationMs: argInt(command.args, 2, 0))
+    inc vm.commandIndex
+    return true
+
+  of ecWaitForAllStationary:
+    for actor in vm.actors:
+      if actor.hasTarget:
+        vm.phase = epWaitingStationary
+        return false
+    inc vm.commandIndex
+    return true
+
+  of ecProceedPosition:
+    ## Snap every walking actor to its target tile immediately.
+    for i in 0 ..< vm.actors.len:
+      if vm.actors[i].hasTarget:
+        setActorTile(vm.actors[i], vm.actors[i].targetX, vm.actors[i].targetY)
+    inc vm.commandIndex
+    return true
+
+  of ecAdvancedMove:
+    ## advancedMove <actor> <loop> <x y> [<x y> ...] (Event.cs:13300-13335):
+    ## absolute waypoints walked in order, optionally looping.
+    if command.args.len >= 5:
+      vm.advancedActor = command.args[1]
+      vm.advancedLoop = boolArg(command.args, 2, false)
+      vm.advancedWaypoints = @[]
+      vm.advancedIndex = 0
+      var i = 3
+      while i + 1 < command.args.len:
+        vm.advancedWaypoints.add (x: parseIntOr(command.args[i], 0),
+                                  y: parseIntOr(command.args[i + 1], 0))
+        i += 2
+      if vm.startNextAdvancedMove():
+        vm.phase = epWaitingMove
+        return false
+    inc vm.commandIndex
+    return true
+
+  of ecStopAdvancedMoves:
+    vm.advancedActor = ""
+    vm.advancedWaypoints = @[]
+    for i in 0 ..< vm.actors.len:
+      vm.actors[i].hasTarget = false
+    inc vm.commandIndex
+    return true
+
+  of ecBeginSimultaneousCommand:
+    vm.simultaneous = true
+    vm.pushEffect EventEffect(kind: efBeginSimultaneous)
+    inc vm.commandIndex
+    return true
+
+  of ecEndSimultaneousCommand:
+    vm.simultaneous = false
+    vm.pushEffect EventEffect(kind: efEndSimultaneous)
+    inc vm.commandIndex
+    return true
+
+  of ecResetVariable:
+    vm.pushEffect EventEffect(kind: efResetVariable,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecAddWorldState:
+    if command.args.len > 1:
+      vm.worldStates.add command.args[1]
+      vm.pushEffect EventEffect(kind: efWorldState, text: command.args[1])
+    inc vm.commandIndex
+    return true
+
+  of ecEventSeen:
+    vm.pushEffect EventEffect(kind: efEventSeen,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecQuestionAnswered:
+    vm.pushEffect EventEffect(kind: efQuestionAnswered,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecGainSkill:
+    vm.pushEffect EventEffect(kind: efGainSkill,
+                              text: (if command.args.len > 1: command.args[1] else: ""),
+                              durationMs: argInt(command.args, 2, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecDump:
+    vm.pushEffect EventEffect(kind: efDump, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecBroadcastEvent:
+    vm.pushEffect EventEffect(kind: efBroadcastEvent,
+                              text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecAddConversationTopic:
+    if command.args.len > 1:
+      vm.conversationTopics.add command.args[1]
+      vm.pushEffect EventEffect(kind: efAddConversationTopic, text: command.args[1])
+    inc vm.commandIndex
+    return true
+
+  of ecAddSpecialOrder, ecRemoveSpecialOrder:
+    vm.pushEffect EventEffect(
+      kind: efSpecialOrder,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      flipped: command.kind == ecRemoveSpecialOrder)
+    inc vm.commandIndex
+    return true
+
+  of ecAwardFestivalPrize:
+    vm.pushEffect EventEffect(kind: efAwardFestivalPrize, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecCutscene:
+    vm.pushEffect EventEffect(kind: efCutscene, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecCave:
+    vm.pushEffect EventEffect(kind: efCave, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecUpdateMinigame:
+    vm.pushEffect EventEffect(kind: efUpdateMinigame, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecStartJittering:
+    vm.pushEffect EventEffect(kind: efStartJittering)
+    inc vm.commandIndex
+    return true
+
+  of ecStopJittering:
+    vm.pushEffect EventEffect(kind: efStopJittering)
+    inc vm.commandIndex
+    return true
+
+  of ecAddLantern:
+    vm.pushEffect EventEffect(kind: efAddLantern, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecRustyKey:
+    vm.pushEffect EventEffect(kind: efRustyKey)
+    inc vm.commandIndex
+    return true
+
+  of ecSwimming, ecStopSwimming:
+    vm.pushEffect EventEffect(kind: (if command.kind == ecSwimming:
+                                       efSwimming else: efStopSwimming))
+    inc vm.commandIndex
+    return true
+
+  of ecTutorialMenu, ecAnimalNaming, ecCatQuestion, ecElliottBookTalk,
+     ecRequestMovieEnd, ecRestoreStashedItem, ecAttachCharacterToTempSprite,
+     ecWaitForTempSprite, ecSpecificTemporarySprite, ecTossConcession,
+     ecPlayPetSound, ecMineDeath, ecHospitalDeath, ecShowItemsLost:
+    let kind =
+      case command.kind
+      of ecTutorialMenu: efTutorialMenu
+      of ecAnimalNaming: efAnimalNaming
+      of ecCatQuestion: efCatQuestion
+      of ecElliottBookTalk: efElliottBookTalk
+      of ecRequestMovieEnd: efRequestMovieEnd
+      of ecRestoreStashedItem: efRestoreStashedItem
+      of ecAttachCharacterToTempSprite: efAttachCharacterToTempSprite
+      of ecWaitForTempSprite: efWaitForTempSprite
+      of ecSpecificTemporarySprite: efSpecificTemporarySprite
+      of ecTossConcession: efTossConcession
+      of ecPlayPetSound: efPlayPetSound
+      of ecMineDeath: efMineDeath
+      of ecHospitalDeath: efHospitalDeath
+      else: efShowItemsLost
+    vm.pushEffect EventEffect(kind: kind, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecSetSkipActions, ecLocationSpecificCommand, ecIgnoreCollisions:
+    ## Bookkeeping / location hooks with no host consumer yet. Advancing keeps
+    ## the script linear; the raw text stays in the effect log for debugging.
+    vm.pushEffect EventEffect(kind: efDump, text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
+  of ecOther:
+    ## Unknown names go through LogCommandErrorAndSkip (Event.cs:4240-4248).
+    inc vm.commandIndex
+    return true
+
+  else:
     inc vm.commandIndex
     return true
 
@@ -927,13 +1580,27 @@ proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
     case vm.phase
     of epWaitingMove:
       if vm.stepActors(dtMs):
-        if vm.continueAfterMove:
+        if vm.startNextAdvancedMove():
+          vm.phase = epWaitingMove
+          break
+        elif vm.continueAfterMove:
           vm.continueAfterMove = false
         else:
           inc vm.commandIndex
         vm.phase = epRunning
       else:
         break
+    of epWaitingStationary:
+      var moving = false
+      for actor in vm.actors:
+        if actor.hasTarget:
+          moving = true
+          break
+      if moving:
+        discard vm.stepActors(dtMs)
+        break
+      inc vm.commandIndex
+      vm.phase = epRunning
     of epWaitingFade:
       if vm.advanceFade(dtMs):
         inc vm.commandIndex
@@ -956,6 +1623,8 @@ proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
         vm.dialogueUp = true
         vm.phase = epWaitingDialogue
       break
+    of epWaitingScript, epWaitingLocation:
+      break
     of epWaitingDialogue, epWaitingQuestion, epPlayerControl, epAwaitingEnd,
        epDone:
       break
@@ -973,6 +1642,16 @@ proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
         inc vm.commandIndex       # comment command (Event.cs:5308-5312)
         continue
       if not vm.executeCommand(command):
+        ## Inside beginSimultaneousCommand/endSimultaneousCommand vanilla runs
+        ## every command in one tick (Event.cs:199-214). Movement and pauses
+        ## started there do not block the next command.
+        if vm.simultaneous and vm.phase in {epWaitingMove, epWaitingPause,
+                                            epWaitingFade}:
+          if vm.phase == epWaitingMove:
+            vm.continueAfterMove = true
+          inc vm.commandIndex
+          vm.phase = epRunning
+          continue
         break
   result = vm.effects
   vm.effects = @[]
@@ -991,6 +1670,35 @@ proc answerQuestion*(vm: var EventVm, choice: int) =
     vm.questionUp = false
     inc vm.commandIndex
     vm.phase = epRunning
+
+proc supplyScript*(vm: var EventVm, rawScript: string) =
+  ## Host answer to a fork/switchEvent request: ReplaceAllCommands parses the
+  ## new script and restarts at index 0 (Event.cs:5336-5341). Header entries
+  ## re-run as harmless unknown commands, exactly like vanilla.
+  let parts = splitQuoteAware(rawScript)
+  vm.commands = @[]
+  for part in parts:
+    vm.commands.add parseEventCommand(part)
+  vm.commandIndex = 0
+  vm.phase = epRunning
+
+proc declineScriptRequest*(vm: var EventVm, error = "") =
+  ## The host could not resolve the requested script: log and skip the command
+  ## (LogCommandErrorAndSkip, Event.cs:4240-4248).
+  if error.len > 0:
+    vm.errors.add error
+  inc vm.commandIndex
+  vm.phase = epRunning
+
+proc confirmLocationChange*(vm: var EventVm) =
+  ## The host finished the location swap; ChangeLocation's callback advances
+  ## the command (Event.cs:1004-1009).
+  if vm.phase == epWaitingLocation:
+    inc vm.commandIndex
+    vm.phase = epRunning
+
+proc requestScriptPending*(vm: EventVm): bool =
+  vm.phase == epWaitingScript
 
 proc endPlayerControl*(vm: var EventVm, advance = true) =
   ## EndPlayerControlSequence (Event.cs:11451-11458).
