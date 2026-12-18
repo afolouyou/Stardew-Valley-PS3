@@ -272,6 +272,13 @@ proc giftReaction*(taste: GiftTaste): string =
   of gtStardropTea: "Stardrop tea! I feel warmer already."
   of gtNeutral: "A gift? Thank you."
 
+proc isGiftableItem*(item: ItemStack): bool =
+  ## Vanilla hands `who.ActiveObject` to the NPC and that is null for a Tool,
+  ## so only Objects are gifted (NPC.cs:2383-2402, :2781-2786). The port keeps
+  ## the XML xsi:type in itemType; big craftables are Objects in vanilla
+  ## (Object with bigCraftable = true), just a separate id space here.
+  item.itemType == "Object" or item.itemType == "BigCraftable"
+
 proc giftToNpc*(world: FarmWorld, npcName: string,
                 birthday = false, spouse = false): GiftResult =
   ## Offers the item in the selected slot to `npcName`: applies the gift
@@ -283,6 +290,10 @@ proc giftToNpc*(world: FarmWorld, npcName: string,
   let slot = world.state.farmer.currentToolIndex
   if slot < 0 or slot >= world.state.farmer.inventory.slots.len or
      world.state.farmer.inventory.slots[slot].isNone:
+    return
+  # A tool is not a gift: never consume it, never touch friendship. Not
+  # attempted, so the host falls back to the conversation.
+  if not isGiftableItem(world.state.farmer.inventory.slots[slot].get):
     return
   result.attempted = true
   result.itemName = world.state.farmer.inventory.slots[slot].get.name

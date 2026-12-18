@@ -5752,6 +5752,21 @@ suite "gift integration":
     check world.state.farmer.inventory.slots[0].get.stack == 1
     check world.state.friendships["Abigail"].points == 0
 
+  test "a tool is never gifted: nothing is consumed and talk wins":
+    let world = giftWorld()
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Axe", "0", stack = 1))
+    let refused = giftToNpc(world, "Abigail")
+    check not refused.attempted
+    check world.state.farmer.inventory.slots[0].isSome
+    check world.state.friendships.len == 0
+    # The same slot with an Object still gifts.
+    world.state.farmer.inventory.slots[0] =
+      some(initItemStack("Object", "66", stack = 1))
+    let accepted = giftToNpc(world, "Abigail")
+    check accepted.attempted
+    check accepted.outcome.accepted
+
   test "an empty selected slot attempts nothing":
     let world = giftWorld()
     let r = giftToNpc(world, "Abigail")
