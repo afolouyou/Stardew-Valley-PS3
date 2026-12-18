@@ -83,6 +83,29 @@ proc buildingOccupies*(buildings: seq[BuildingState],
       return true
   false
 
+proc isChestTileBlocked*(chests: seq[ChestState], locationName: string,
+                         tileX, tileY: int): bool =
+  ## A placed Chest is an Object, so its tile is solid
+  ## (GameLocation.cs:2514-2919). Chests carry the location they were saved
+  ## in, so FarmHouse chests never block the Farm at the same coordinates.
+  for chest in chests:
+    if chest.location == locationName and chest.tileX == tileX and
+       chest.tileY == tileY:
+      return true
+  false
+
+proc isFurnitureTileBlocked*(furniture: seq[FurnitureState],
+                             tileX, tileY: int): bool =
+  ## Furniture blocks the tiles under its bounding box
+  ## (Furniture.getBoundingBox, Furniture.cs:760-840).
+  for item in furniture:
+    let px = tileX * TileSize + TileSize div 2
+    let py = tileY * TileSize + TileSize div 2
+    if px >= item.boxX and px < item.boxX + item.boxW and
+       py >= item.boxY and py < item.boxY + item.boxH:
+      return true
+  false
+
 proc isTilePassable*(map: GameMap, tileX, tileY: int): bool =
   if not map.isTileOnMap(tileX, tileY):
     return false

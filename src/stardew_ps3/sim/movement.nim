@@ -50,6 +50,13 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   if world.map.name == "Farm" and
      world.state.machineIndexAt(tx, ty) >= 0:
     return false
+  # Placed chests and FarmHouse furniture are Objects too: solid on their own
+  # tiles (GameLocation.cs:2514-2919).
+  if isChestTileBlocked(world.state.chests, world.map.name, tx, ty):
+    return false
+  if world.map.name == "FarmHouse" and
+     isFurnitureTileBlocked(world.state.furniture, tx, ty):
+    return false
   # Terrain features on the Farm: grown trees and bushes block, grass does
   # not (Tree.isPassable, Tree.cs:737-745; Bush.getBoundingBox, Bush.cs:302-320).
   if world.map.name == "Farm" and world.state.farm.blocksMovement(tx, ty):

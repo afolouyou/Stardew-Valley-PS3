@@ -1,13 +1,15 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[options, sets, tables]
-import ./[animals, buffs, calendar, community_center, crops, equipment, items,
-          machines, mines, progression, rng, shipping]
+import ./[animals, buffs, calendar, community_center, containers, crops,
+          equipment, items, machines, mines, progression, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
 # MachineState/MachineKind are part of GameSave's public surface.
 export machines
+# ChestState/ChestSpecial are part of GameSave's public surface.
+export containers
 # MailState is part of FarmerState's public surface.
 export progression
 
@@ -111,6 +113,14 @@ type
     sourceX*, sourceY*, sourceW*, sourceH*: int
     boxX*, boxY*, boxW*, boxH*: int
     flipped*: bool
+    ## Furniture settlement fields (Furniture.cs:62-81). rotations is the
+    ## number of distinct orientations the item supports, currentRotation the
+    ## active one; furnitureType drives seat/table/bed semantics and is kept
+    ## so the host can decide what can be sat on.
+    furnitureType*: int
+    rotations*: int
+    currentRotation*: int
+    isTable*: bool
 
   BuildingState* = object
     buildingType*: string
@@ -200,6 +210,16 @@ type
     ## by the UI, then cleared via clearShippingSummary. Never serialized.
     shippingSummary*: ShippingSummary
     furniture*: seq[FurnitureState]
+    ## Placed Chests. Typed view of <Object xsi:type="Chest"> entries in each
+    ## location's <objects> dictionary; the save layer keeps the Chest node so
+    ## sync rewrites only <items> and a move edits only the tile key.
+    chests*: seq[ChestState]
+    ## DecoratableLocation applied patterns, keyed by area id ("0", "1",
+    ## "Bedroom", ...): FarmHouse.appliedWallpaper / appliedFloor
+    ## (DecoratableLocation.cs:25-47). The DOM nodes are retained by the save
+    ## layer so unknown pattern ids round-trip verbatim.
+    appliedWallpaper*: Table[string, string]
+    appliedFloor*: Table[string, string]
     buildings*: seq[BuildingState]
     ## NPC friendships keyed by internal character name ("Lewis", "Pierre").
     ## Populated from <friendshipData> at load; empty map when the node is
