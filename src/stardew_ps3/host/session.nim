@@ -31,9 +31,10 @@ import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
 import ../sim/[calendar, collision, crafting, event_script, festival, items,
                machines, model, movement, music_director, npc_facade,
                progression, rng, shop, sound, weather, world]
-import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
-              shop_helpers, shop_page, shop_session, sleep_prompt, title,
-              ux_hints, ux_machine]
+import ../ui/[game_menu, intro, machine_adapter, machine_ui, menu_data,
+              pages_options, shipping_summary, shop_helpers, shop_page,
+              shop_session, sleep_prompt, title, ui_scale, ux_hints,
+              ux_machine]
 
 const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
@@ -121,6 +122,9 @@ type
     craftCursor*: int
     craftScroll*: int
     gameMenu*: GameMenuState
+    ## Real save snapshot feeding the GameMenu pages, rebuilt while the menu
+    ## is open (ui/menu_data).
+    menuData*: MenuData
     ## Nim->C hand-off for the Exit tab's Quit row.
     exitRequested*: bool
     ## ConcernedApe splash: owns the screen until the timeline ends or the
@@ -262,6 +266,9 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       noticeTicks: s.gameMenu.noticeTicks,
       inventory: inv,
       held: s.gameMenu.held,
+      pages: s.gameMenu.pages,
+      options: s.gameMenu.options,
+      data: s.menuData,
       objects: menu_view.MenuIconTex(slot: ObjectsSlot, width: objects.width,
                                      height: objects.height),
       # Tab icons plus the InventoryPage info column (InventoryPage.cs:864-872).
@@ -586,6 +593,53 @@ proc closeTitleToWorld*(s: Session) =
   s.refreshMusic()
   gFade = 255
   gFadeDirection = -1
+
+proc refreshMenuData*(s: Session) =
+  ## Rebuilds the page snapshot once, when the menu opens. The pages only read
+  ## it while open and nothing in the menu mutates skills/friendships/animals,
+  ## so rebuilding every tick would just churn the heap.
+  if s.world.isNil:
+    return
+  s.menuData = buildMenuData(s.world.state, s.content, s.world.map,
+    seasonName(s.world.state.date.season) & " " &
+    $s.world.state.date.day & ", Year " & $s.world.state.date.year)
+
+proc applyMenuOptions*(s: Session) =
+  ## Pushes the GameMenu Options page into the engine. The page is pure state;
+  ## this is the only place that touches bones_audio or ui_scale.
+  let o = s.gameMenu.options
+  audioSetMasterVolume(float(o.masterVolume) / 100.0)
+  audioSetMusicVolume(float(o.musicVolume) / 100.0)
+  audioSetSfxVolume(float(o.sfxVolume) / 100.0)
+  s.musicBaseVolume = float(o.musicVolume) / 100.0
+  s.musicAppliedLevel = -1
+  case o.uiScaleMode
+  of 1: setUiScale(1, 1)
+  of 2: setUiScale(3, 2)
+  else: setUiScaleForScreenHeight(s.screenHeight)
+  s.autoRun = o.autoRun
+
+proc returnToTitle*(s: Session): bool =
+  ## ExitPage "Exit to Title": hand the pad back to the title screen. Refuses
+  ## (and keeps the menu open) while a held stack cannot fit back in the bag,
+  ## the same rule as closing the menu.
+  if not s.gameMenu.returnHeld(s.world.state.farmer.inventory):
+    s.gameMenu.notice = MachineInventoryFullMessage
+    s.gameMenu.noticeTicks = MachineNoticeTicks
+    return false
+  s.gameMenu.open = false
+  s.title = initTitle()
+  s.title.openTitle()
+  s.titleActive = true
+  s.titlePending = tpendNone
+  s.titleFade = 0
+  s.titleShownButtons = 0
+  s.titleMusicSwapped = false
+  s.titleBound = s.bindTitleAtlases()
+  s.titleAmbient()
+  gFade = 255
+  gFadeDirection = -1
+  true
 
 # --- shop and crafting handlers ---------------------------------------------
 
@@ -1413,7 +1467,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       confirm: use, secondary: secondary,
       back: menu or openCraft,
       prevTab: prevSlot, nextTab: nextSlot)
-    case s.gameMenu.handle(s.world.state.farmer.inventory, menuInput)
+    case s.gameMenu.handle(s.world.state.farmer.inventory, menuInput,
+                           s.menuData)
     of gmaClose:
       s.playSfx(sfxCancel)
     of gmaCloseBlocked:
@@ -1423,8 +1478,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       s.gameMenu.notice = MachineInventoryFullMessage
       s.gameMenu.noticeTicks = MachineNoticeTicks
       s.playSfx(sfxCancel)
+    of gmaOptionChanged:
+      s.applyMenuOptions()
+      s.playSfx(sfxToolSwap)
     of gmaRequestExit:
       s.exitRequested = true
+    of gmaRequestTitle:
+      if not s.returnToTitle():
+        s.playSfx(sfxCancel)
     of gmaChanged:
       s.playSfx(sfxToolSwap)
     of gmaNone:
@@ -1518,6 +1579,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       s.openCraftMenu()
     else:
       s.gameMenu.openMenu(gmInventory)
+      s.refreshMenuData()
     s.playSfx(sfxSelect)
     return
 

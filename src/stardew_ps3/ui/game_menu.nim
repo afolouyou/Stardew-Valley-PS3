@@ -7,10 +7,18 @@
 ## Vanilla tab indices (GameMenu.cs:12-52): inventory 0, skills 1, social 2,
 ## map 3, crafting 4, animals 5, powers 6, collections 7, options 8, exit 9.
 ## L1/R1 clamp at the ends (GameMenu.cs:250-264); they do not wrap.
+##
+## Every page keeps its own cursor/scroll state in `MenuPages`. Pages read
+## `MenuData`, a pure snapshot the host builds from real save state
+## (ui/menu_data.nim), so this module stays free of the world and the renderer.
 
 import std/options
-import ./[inventory, layout, nav]
+import ./[inventory, layout, nav, pages_animals, pages_collections,
+         pages_common, pages_map, pages_options, pages_powers, pages_skills,
+         pages_social]
 import ../sim/items
+
+export pages_common
 
 type
   GameMenuTab* = enum
@@ -25,19 +33,24 @@ type
     gmOptions
     gmExit
 
-  GameMenuInput* = object
-    ## Edge-triggered actions for one host tick. The host derives these from
-    ## the pad press edges, never from held state.
-    up*, down*, left*, right*: bool
-    confirm*, secondary*, back*: bool
-    prevTab*, nextTab*: bool
-
   GameMenuAction* = enum
     gmaNone
     gmaChanged       ## cursor, tab or held stack changed (host may play a cue)
+    gmaOptionChanged ## an Options widget changed; host applies MenuOptions
     gmaClose         ## menu closed normally
     gmaCloseBlocked  ## close pressed with a held stack that has no room
     gmaRequestExit   ## the Exit tab's Quit row was confirmed
+    gmaRequestTitle  ## the Exit tab's Title row was confirmed
+
+  MenuPages* = object
+    ## Per-tab cursor and scroll state. Recreated when the menu opens, like
+    ## vanilla's GameMenu pages.
+    skills*: SkillsPageState
+    social*: SocialPageState
+    map*: MapPageState
+    animals*: AnimalsPageState
+    powers*: PowersPageState
+    collections*: CollectionsPageState
 
   GameMenuState* = object
     open*: bool
@@ -48,11 +61,15 @@ type
     ## Runtime only: never saved. The host sets the text and tick count.
     notice*: string
     noticeTicks*: int
+    pages*: MenuPages
+    options*: MenuOptions
 
 const
   GridColumns* = layout.InventoryColumns
   GridRows* = layout.InventoryRows
   GridCapacity* = GridColumns * GridRows
+  ExitRowCount* = 2
+  CraftingVisibleRows* = 10
 
 proc tabCount*(): int =
   ord(high(GameMenuTab)) + 1
@@ -69,6 +86,13 @@ proc openMenu*(state: var GameMenuState, tab = gmInventory) =
   state.cursor = 0
   state.notice = ""
   state.noticeTicks = 0
+  state.pages = MenuPages()
+  state.options = initMenuOptions()
+  if tab == gmExit:
+    # Before this lane the Exit tab quit on the first Cross, and desktop is
+    # still the last row; keep that default so an accidental Cross never
+    # leaves the world. Up selects "Exit to Title".
+    state.cursor = ExitRowCount - 1
 
 proc slotLimit*(inv: Inventory): int =
   min(inv.slots.len, GridCapacity)
@@ -97,10 +121,23 @@ proc closeMenu*(state: var GameMenuState, inv: var Inventory): bool =
   state.open = false
   true
 
+proc handleExitPage(state: var GameMenuState, input: GameMenuInput): GameMenuAction =
+  ## ExitPage: two rows (title, desktop). Vanilla asks nothing; the port keeps
+  ## both rows because it now has a title screen to return to.
+  if input.up or input.down:
+    let before = state.cursor
+    state.cursor = max(0, min(state.cursor + (if input.down: 1 else: -1),
+                             ExitRowCount - 1))
+    return if state.cursor != before: gmaChanged else: gmaNone
+  if input.confirm:
+    return if state.cursor == 0: gmaRequestTitle else: gmaRequestExit
+  gmaNone
+
 proc handle*(state: var GameMenuState, inv: var Inventory,
-             input: GameMenuInput): GameMenuAction =
+             input: GameMenuInput,
+             data: MenuData = MenuData()): GameMenuAction =
   ## One tick of menu input. Caller passes press edges only; the same helper
-  ## covers every tab so the tab strip and the Exit page stay consistent.
+  ## covers every tab so the tab strip and the pages stay consistent.
   if not state.open:
     return gmaNone
 
@@ -117,30 +154,17 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
     ## say why instead of swallowing the press.
     return gmaCloseBlocked
 
-  if input.prevTab:
-    let target = state.tab.shiftTab(-1)
+  if input.prevTab or input.nextTab:
+    let target = state.tab.shiftTab(if input.nextTab: 1 else: -1)
     if target != state.tab:
       state.tab = target
-      state.cursor = 0
-      return gmaChanged
-    return gmaNone
-
-  if input.nextTab:
-    let target = state.tab.shiftTab(1)
-    if target != state.tab:
-      state.tab = target
-      state.cursor = 0
+      state.cursor = if target == gmExit: ExitRowCount - 1 else: 0
       return gmaChanged
     return gmaNone
 
   case state.tab
   of gmExit:
-    ## Catadora B's 1.6.15 reference: ExitPage has no confirmation. The port
-    ## keeps only "Quit game" (Desktop) while it has no title screen; Cross on
-    ## the Exit tab therefore quits immediately.
-    if input.confirm:
-      return gmaRequestExit
-    return gmaNone
+    return state.handleExitPage(input)
   of gmInventory:
     if input.up or input.down or input.left or input.right:
       let dCol = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
@@ -156,7 +180,28 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
       discard inventory.secondaryClick(inv, state.held, state.cursor)
       return gmaChanged
     return gmaNone
-  else:
-    ## Tabs without a page yet still accept the tab strip; face buttons do
-    ## nothing so the host never acts on an unfinished page.
-    return gmaNone
+  of gmSkills:
+    if state.pages.skills.handleSkills(input, data): gmaChanged else: gmaNone
+  of gmSocial:
+    if state.pages.social.handleSocial(input, data): gmaChanged else: gmaNone
+  of gmMap:
+    if state.pages.map.handleMap(input, data): gmaChanged else: gmaNone
+  of gmAnimals:
+    if state.pages.animals.handleAnimals(input, data): gmaChanged else: gmaNone
+  of gmPowers:
+    if state.pages.powers.handlePowers(input, data): gmaChanged else: gmaNone
+  of gmCollections:
+    if state.pages.collections.handleCollections(input, data):
+      gmaChanged
+    else:
+      gmaNone
+  of gmOptions:
+    if state.options.handleOptions(input): gmaOptionChanged else: gmaNone
+  of gmCrafting:
+    ## Read-only list of learned recipes; the world overlay does the crafting.
+    if input.up or input.down:
+      let count = max(1, data.collections.crafting.len)
+      state.cursor = max(0, min(state.cursor + (if input.down: 1 else: -1),
+                               count - 1))
+      return gmaChanged
+    gmaNone
