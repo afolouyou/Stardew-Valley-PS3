@@ -250,8 +250,6 @@ type
     eventVm*: EventVm
     eventActive*: bool
     eventIsFestival*: bool
-    ## Festival/xN data with every structural field, for fork/switchEvent.
-    festivalDataset*: FestivalDataset
     ## A local event swapped maps (changeToTemporaryMap/changeLocation); the
     ## origin is restored when the event finishes.
     eventOriginLocation*: LocationKind
@@ -2021,7 +2019,7 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
     of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
        efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
-       efWarpOut, efSkip, efChangeMap, efFestivalSequenceEnd, efFestivalSequenceEnd, efNone, efStopSound,
+       efWarpOut, efSkip, efNone, efStopSound,
        efTextAboveHead, efItemAboveHead, efAction, efAddObject, efRemoveObject,
        efAddProp, efRemoveTile, efChangeMapTile, efGlow, efStopGlowing, efShake,
        efAmbientLight, efBgColor, efScreenFlash, efJump, efWorldState,
