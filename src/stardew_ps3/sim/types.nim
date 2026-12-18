@@ -5,7 +5,7 @@
 
 import std/options
 import ../content/[data, map]
-import ./[calendar, collision, crops, fishing, items, model, rng]
+import ./[calendar, collision, crops, event_script, fishing, items, model, rng]
 # FarmWorld carries FishingState, so hosts that import sim/world also see the
 # fishing vocabulary (phases, FishEntry) without a second import.
 export fishing
@@ -62,6 +62,11 @@ type
     fishing*: FishingState
     fishingLocation*: string
     timeOfDay*: int
+    ## Festival-day event (runtime only, never saved). fpInactive outside a
+    ## festival; the host starts it on entering the festival location inside
+    ## the time window and clock.shouldTimePass freezes time while it runs
+    ## (Game1.isFestival -> shouldTimePass false, Game1.cs:9277-9282).
+    festival*: FestivalEventState
 
   PlayerInput* = object
     up*: bool

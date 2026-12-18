@@ -131,6 +131,34 @@ proc npcInternalName*(handle: NpcHandle, index: int): string =
   let found = runtime.npcAt(index)
   if found.isNone: "" else: npcdoc.internalNameFor(found.get.data)
 
+proc npcFestivalActorName*(handle: NpcHandle, actorIndex: int): string =
+  ## Data/Characters name for a FestivalVanillaActorIndex, or "" when no
+  ## character claims it. Scans the runtime's full parsed roster (not only the
+  ## spawned Town entities) because festival actors include characters whose
+  ## home location is elsewhere (Wizard, Sandy, Leo, ...). The Set-Up layer
+  ## stores tileIndex = actorIndex * 4 + direction (Event.cs:3282-3306).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return ""
+  for character in runtime.characters:
+    if character.festivalActorIndex == actorIndex:
+      return character.name
+  ""
+
+proc npcIndexByName*(handle: NpcHandle, name: string): int =
+  ## Position in the live registry of the entity with this Data/Characters
+  ## name, or -1. Festival actors are drawn and talked to through this index
+  ## while their positions come from the Set-Up layer, so the schedule state
+  ## of the NPC is never mutated.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return -1
+  for i in 0 ..< runtime.npcCount:
+    let found = runtime.npcAt(i)
+    if found.isSome and found.get.data.name == name:
+      return i
+  -1
+
 proc npcBirthday*(handle: NpcHandle, index: int):
     tuple[season: string, day: int] =
   ## Data/Characters birthday ("fall", 13) of the villager at `index`.

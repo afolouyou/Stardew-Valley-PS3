@@ -10,7 +10,8 @@
 ## import this file.
 
 import std/[options, tables]
-import ../sim/[calendar, fatigue, festival, npc_facade, rng, types, weather, world]
+import ../sim/[calendar, event_script, fatigue, festival, npc_facade, rng,
+               types, weather, world]
 import ../ui/[shipping_summary, sleep_prompt]
 import ./locations
 
@@ -83,7 +84,13 @@ proc shouldTimePass*(): bool =
   ## conversation, shop, crafting page, bed prompt and shipping report all
   ## pause time and NPCs. The host-specific modals (shop, crafting, GameMenu,
   ## machine confirmation) are reported by clockHooks.otherModalsOpen.
-  not gSleepConfirmOpen and gDialogueNpcIndex < 0 and
+  # An active festival event freezes time exactly like any other event:
+  # Game1.isFestival() is the first check in shouldTimePass
+  # (Game1.cs:9277-9282), before the menu and event branches.
+  let festivalRunning = not clockEnv.world.isNil and
+    clockEnv.world.festival.festivalActive
+  not festivalRunning and
+    not gSleepConfirmOpen and gDialogueNpcIndex < 0 and
     not gShippingOpen.open and not otherModalsOpen()
 
 proc saveNowHook() =

@@ -106,7 +106,8 @@ proc seasonalImageName(image, season: string): string =
 proc loadFarmView*(assetDirectory: string, map: GameMap,
                    indoor = false, farmer = FarmerState(),
                    mapSlotStart = 2, loadFarmTextures = true,
-                   season = "", npcAtlas = ""): FarmView =
+                   season = "", npcAtlas = "",
+                   npcSlotOverride = -1): FarmView =
   result.playerSlot = PlayerSlot
   result.cropSlot = if loadFarmTextures: CropSlot else: -1
   result.dirtSlot = if loadFarmTextures: DirtSlot else: -1
@@ -120,7 +121,17 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # so the atlas binds there and nowhere else. Missing file leaves width 0;
   # addSprite already skips zero-width slots, so absent art emits zero quads.
   result.npcSlot =
-    if not loadFarmTextures and not indoor: NpcSlot else: -1
+    if npcSlotOverride >= 0: npcSlotOverride
+    elif not loadFarmTextures and not indoor: NpcSlot
+    else: -1
+  ## A map with more sheets than the regular layout can overlap the object
+  ## icon slot (Town-Christmas has eight sheets at 1..8, i.e. slot 8). Binding
+  ## springobjects over a map sheet would draw garbage tiles, so the object
+  ## atlas is skipped when the map claims its slot; menus that need item icons
+  ## do not open during the festival MVP.
+  let mapClaimsObjectsSlot =
+    ObjectsSlot >= mapSlotStart and
+      ObjectsSlot < mapSlotStart + map.tileSheets.len
   result.mapSlots = newSeq[int](map.tileSheets.len)
   for i in 0 ..< result.mapSlots.len:
     result.mapSlots[i] = -1
@@ -156,8 +167,9 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # 384x624 grid of 16x16 tiles, 24 columns wide; drawHotbar indexes it by
   # parentSheetIndex. Bound on every location so Town/SeedShop menus can reuse
   # it later; failure is non-fatal and falls back to colored squares.
-  discard result.bank.bindTexture(ObjectsSlot,
-      textureDirectory & "Maps_springobjects.rgba")
+  if not mapClaimsObjectsSlot:
+    discard result.bank.bindTexture(ObjectsSlot,
+        textureDirectory & "Maps_springobjects.rgba")
 
   # Fase 0 UI: the Cursors atlas backs the vanilla clock/money HUD. Bound on
   # every location (not just the farm) so the clock persists across warps.
@@ -683,7 +695,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      showFurniture = true,
                      npcs: openArray[NpcDrawInfo] = [],
                      machines: openArray[MachineDrawInfo] = [],
-                     farmerWalkFrame = 1) =
+                     farmerWalkFrame = 1,
+                     showHud = true) =
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
@@ -700,4 +713,5 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                           farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
-  view.drawHotbar(world.state, viewportWidth, viewportHeight)
+  if showHud:
+    view.drawHotbar(world.state, viewportWidth, viewportHeight)
