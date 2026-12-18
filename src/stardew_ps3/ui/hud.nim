@@ -41,6 +41,11 @@ const
   TextColor* = 0xFF221122'u32       ## Color(34, 17, 34), A=255
   TextShadowColor* = 0xFFCE9C5F'u32 ## Color(206, 156, 95), A=255
 
+  ## Top-right pin of the clock box (DayTimeMoneyBox.cs:543-545:
+  ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`), in 720p UI space.
+  ClockRightInset* = 300
+  ClockTopInset* = 8
+
   ## Day-name table `_shortDayDisplayName` indexed by `dayOfMonth % 7`
   ## (Game1.cs:740, :10416-10423; filled from StringsFromCSFiles keys
   ## Game1.cs.3042..3048). Spring 1 = Monday => index 1, so index 0 is Sunday.
@@ -51,7 +56,14 @@ proc clockOrigin*(screenWidth: int): tuple[x, y: int] =
   ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`). The 300 and 8 are UI-space
   ## offsets, so they go through the scale point while the screen edge stays an
   ## exact anchor.
-  (screenWidth - uiPx(300), uiPx(8))
+  (screenWidth - uiPx(ClockRightInset), uiPx(ClockTopInset))
+
+proc clockOriginUi*(screenWidth: int): tuple[x, y: int] =
+  ## The same pin in 720p UI space. Text goes through textCmds/rhiTextFont,
+  ## which map their origin through ui_scale themselves; handing them an
+  ## already-mapped (device) origin snapped it twice, so at 1080p the clock
+  ## date/time landed past the right edge and were never drawn.
+  (uiScreenWidth(screenWidth) - ClockRightInset, ClockTopInset)
 
 proc shortDayName*(day: int): string =
   ## shortDayDisplayNameFromDayOfSeason (Game1.cs:10416-10423).
