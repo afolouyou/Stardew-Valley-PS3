@@ -25,8 +25,47 @@ type
     ecGlobalFadeToClear
     ecPlayerControl
     ecGlobalFade
+    ecGlobalFadeViewport
     ecEnd
     ecPlayMusic
+    ecStopMusic
+    ecPlaySound
+    ecMove
+    ecWarp
+    ecWarpFarmers
+    ecSpeed
+    ecFaceDirection
+    ecPause
+    ecPrecisePause
+    ecFade
+    ecSpeak
+    ecSplitSpeak
+    ecMessage
+    ecQuestion
+    ecQuickQuestion
+    ecTemporarySprite
+    ecRemoveTemporarySprites
+    ecShowFrame
+    ecAnimate
+    ecStopAnimation
+    ecChangeLocation
+    ecHalt
+    ecIgnoreCollisions
+    ecSetRunning
+    ecAddItem
+    ecMail
+    ecFriendship
+    ecAddObject
+    ecRemoveObject
+    ecAddProp
+    ecAddBigProp
+    ecGlow
+    ecStopGlowing
+    ecShake
+    ecAmbientLight
+    ecBgColor
+    ecFork
+    ecSwitchEvent
     ecOther
 
   EventCommand* = object
@@ -79,6 +118,14 @@ type
     ## Where the player was before the festival, restored by the exit.
     originLocation*: string
     originX*, originY*, originFacing*: int
+    ## Faithful exit (Event.exitEvent, Event.cs:4775-4781): the clock jumps to
+    ## timeOfDayAfterFade (2200, or 2400 for summer28/fall27) and the player
+    ## warps to the Farm farmhouse entry.
+    festivalId*: string
+    timeOfDayAfterFade*: int
+    exitLocation*: string
+    exitTileX*, exitTileY*: int
+    exitFreezeMs*: int
     commandIndex*: int        ## Next command to run; commands.len when done.
 
 const
@@ -145,8 +192,47 @@ proc commandKind(name: string): EventCommandKind =
   of "globalfadetoclear": ecGlobalFadeToClear
   of "playercontrol": ecPlayerControl
   of "globalfade": ecGlobalFade
+  of "globalfadeviewport": ecGlobalFadeViewport
   of "end": ecEnd
   of "playmusic": ecPlayMusic
+  of "stopmusic": ecStopMusic
+  of "playsound": ecPlaySound
+  of "move": ecMove
+  of "warp": ecWarp
+  of "warpfarmers": ecWarpFarmers
+  of "speed": ecSpeed
+  of "facedirection": ecFaceDirection
+  of "pause": ecPause
+  of "precisepause": ecPrecisePause
+  of "fade": ecFade
+  of "speak": ecSpeak
+  of "splitspeak": ecSplitSpeak
+  of "message": ecMessage
+  of "question": ecQuestion
+  of "quickquestion": ecQuickQuestion
+  of "temporarysprite": ecTemporarySprite
+  of "removetemporarysprites": ecRemoveTemporarySprites
+  of "showframe": ecShowFrame
+  of "animate": ecAnimate
+  of "stopanimation": ecStopAnimation
+  of "changelocation": ecChangeLocation
+  of "halt": ecHalt
+  of "ignorecollisions": ecIgnoreCollisions
+  of "setrunning": ecSetRunning
+  of "additem": ecAddItem
+  of "mail": ecMail
+  of "friendship": ecFriendship
+  of "addobject": ecAddObject
+  of "removeobject": ecRemoveObject
+  of "addprop": ecAddProp
+  of "addbigprop": ecAddBigProp
+  of "glow": ecGlow
+  of "stopglowing": ecStopGlowing
+  of "shake": ecShake
+  of "ambientlight": ecAmbientLight
+  of "bgcolor": ecBgColor
+  of "fork": ecFork
+  of "switchevent": ecSwitchEvent
   else: ecOther
 
 proc parseEventCommand*(raw: string): EventCommand =
@@ -249,15 +335,28 @@ proc applyFestivalCommand*(state: var FestivalEventState, command: EventCommand,
   of ecPlayMusic:
     if command.args.len > 1:
       state.music = command.args[1 .. ^1].join(" ")
-  of ecGlobalFade, ecEnd:
+  of ecGlobalFade:
     state.phase = fpDone
-  of ecOther:
+  of ecEnd:
+    state.phase = fpDone
+    ## Event.exitEvent (Event.cs:4775-4781): festivals fade out at 22:00
+    ## (24:00 for summer28/fall27) and warp to the Farm farmhouse entry
+    ## (Farm.GetMainFarmHouseEntry, Farm.cs:1527-1543).
+    state.timeOfDayAfterFade =
+      if state.festivalId == "summer28" or state.festivalId == "fall27": 2400
+      else: 2200
+    state.exitLocation = "Farm"
+    state.exitTileX = 64
+    state.exitTileY = 15
+    state.exitFreezeMs = 1500
+  else:
     discard
 
 proc initFestivalEvent*(script: FestivalScript,
                         originLocation: string,
                         originX, originY, originFacing: int,
-                        actorLayer: Option[MapLayer]): FestivalEventState =
+                        actorLayer: Option[MapLayer],
+                        festivalId = ""): FestivalEventState =
   ## Build the running state from a parsed set-up script. The header supplies
   ## music, camera and the farmer's tile/facing; commands run in order until
   ## playerControl hands control back (Event.cs:5112-5115).
@@ -269,6 +368,7 @@ proc initFestivalEvent*(script: FestivalScript,
     originX: originX,
     originY: originY,
     originFacing: originFacing,
+    festivalId: festivalId,
     farmerFacing: 2)
   let farmer = parseCharactersHeader(script.characters)
   if farmer.isSome:
