@@ -21,7 +21,7 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, map, monster_data, quests_data, warps]
+import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, craft_view, cooking_view,
@@ -30,7 +30,8 @@ import ../render/[buff_view, carpenter_view, craft_view, cooking_view,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, collision, community_center,
-               cooking, crafting, event_script, festival, food, items, mines,
+               cooking, crafting, event_commands, event_script, festival,
+               food, items, mines,
                mine_loot, machines, model, movement, music_director,
                npc_facade, progression, quests, rng, shop, sound, weather,
                world]
@@ -210,6 +211,26 @@ type
     ## exit does not immediately re-open it. Cleared implicitly when the date's
     ## key changes (festivalKey).
     festivalLatch*: string
+    ## Full event VM (sim/event_commands). It drives both the festival set-up
+    ## and heart/local events; world.festival stays the host-facing summary the
+    ## renderer reads (map mode, exit warp), while the script itself runs here.
+    eventVm*: EventVm
+    eventActive*: bool
+    eventIsFestival*: bool
+    ## Current event dialogue line and question, drawn by drawEventDialogue.
+    eventLine*: string
+    eventChoices*: seq[string]
+    eventChoice*: int
+    ## Track the running script asked for; driveMusic yields to it.
+    eventMusic*: string
+    ## Data/Events rows and the event ids already played this session.
+    eventsData*: EventsData
+    eventsSeen*: HashSet[string]
+    eventsLoaded*: bool
+    ## Last location/time the trigger scan ran for, so idle ticks do not rescan
+    ## the table every frame.
+    eventScanLocation*: string
+    eventScanTime*: int
 
 proc newSession*(): Session =
   ## Same initial values the globals had at module init.
@@ -460,6 +481,45 @@ proc drawFestivalConfirm*(s: Session, commands: ptr RhiCmd,
                     "Cross confirm   Circle cancel",
                     cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
+proc drawEventDialogue*(s: Session, commands: ptr RhiCmd,
+                        count, maxCommands: cint): cint =
+  ## Event speak/message/question window. Vanilla opens a DialogueBox for the
+  ## event text (Event.cs:2275-2297); this is the same bottom panel, with an
+  ## answer list when the command is a question (Event.cs:2950-2987).
+  result = count
+  let visibleChoices = min(s.eventChoices.len, 5)
+  let panelW = cint(min(s.screenWidth - 80, 1000))
+  let panelH = cint(if visibleChoices > 0: 150 + 30 * visibleChoices else: 150)
+  let px = cint((s.screenWidth - int(panelW)) div 2)
+  let py = cint(s.screenHeight - int(panelH) - 36)
+  result = cint(uiBlend(commands, int(result), int(maxCommands), px, py, panelW,
+                        panelH, 0xE8182030'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands), px, py, panelW,
+                       cint(4), 0xFFC8A060'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands), px,
+                       py + panelH - cint(4), panelW, cint(4), 0xFFC8A060'u32))
+  discard beginText(fontSprite)
+  let size = cint(vanillaScale(fontSprite, 2))
+  let small = cint(vanillaScale(fontSmall, 1))
+  let firstPage = s.eventLine.split('#')[0]
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(22), py + cint(18), firstPage, size,
+                    0xFFFFFFFF'u32)
+  var y = py + cint(58)
+  for i in 0 ..< visibleChoices:
+    let color = if i == s.eventChoice: 0xFFFFD060'u32 else: 0xFFE8E0D0'u32
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(42), y, s.eventChoices[i], size, color)
+    if i == s.eventChoice:
+      result = textCmds(commands, result, maxCommands, fontSprite,
+                        px + cint(22), y, ">", size, color)
+    y += cint(30)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(22), py + panelH - cint(30),
+                    (if visibleChoices > 0: "Cross answer   D-pad choose"
+                     else: "Cross continue"),
+                    small, 0xFFB0A898'u32)
+
 proc drawShippingSummary*(s: Session, commands: ptr RhiCmd, count,
                          maxCommands: cint): cint =
   ## Host adapter: pick the current page and hand its rows to the view. The
@@ -659,6 +719,13 @@ proc driveMusic*(s: Session) =
   ## cue on a track switch, the volume on each fade step. The L2/select volume
   ## chord keeps working because an idle director adopts the backend volume.
   if s.world.isNil:
+    return
+  # An event's playMusic command owns the track until the event ends
+  # (Event.cs:1140-1180).
+  if s.eventActive and s.eventMusic.len > 0:
+    if s.musicPlaying != s.eventMusic:
+      audioMusic(s.eventMusic)
+      s.musicPlaying = s.eventMusic
     return
   let frame = updateMusicDirector(s.musicDirector, s.musicInput())
   if frame.track != s.musicPlaying:
@@ -1491,6 +1558,183 @@ proc festivalToday(s: Session): Option[FestivalInfo] =
 proc festivalLatchKey(s: Session): string =
   festivalKey(s.world.state.date)
 
+# --- event VM hosting -------------------------------------------------------
+
+proc eventActorLayer(s: Session): seq[EventActor] =
+  ## Bridge the resolved Set-Up roster into VM actors. FestivalNamedActor.name
+  ## is the Data/Characters internal name, which is exactly the name event
+  ## scripts use in move/faceDirection/speak commands.
+  for named in s.festivalActors:
+    if named.name.len == 0:
+      continue
+    result.add EventActor(name: named.name, kind: akNpc,
+                          px: float32(named.actor.tileX * PixelsPerTile),
+                          py: float32(named.actor.tileY * PixelsPerTile),
+                          facing: named.actor.direction, speed: 2,
+                          visible: true)
+
+proc scriptHeaderFarmer(script: string): tuple[tileX, tileY, facing: int] =
+  ## setUpCharacters' farmer group (Event.cs:5832-5890).
+  let header = parseFestivalScript(script)
+  let farmer = parseCharactersHeader(header.characters)
+  if farmer.isSome:
+    (farmer.get.tileX, farmer.get.tileY, farmer.get.facing)
+  else:
+    (0, 0, 2)
+
+proc scriptMapName(script: string): string =
+  for command in parseFestivalScript(script).commands:
+    if command.kind == ecChangeToTemporaryMap and command.args.len > 1:
+      return command.args[1]
+
+proc eventDayOfWeek(s: Session): string =
+  ## Spring 1 year 1 is Monday; the cycle is 7 days over 112-day years.
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+  let d = s.world.state.date
+  let total = (d.year - 1) * 112 + ord(d.season) * 28 + (d.day - 1)
+  names[((total mod 7) + 7) mod 7]
+
+proc buildEventContext(s: Session): EventContext =
+  ## Fill the pure evaluator from the live world. Sets are copied because the
+  ## evaluator must not mutate gameplay state.
+  result.locationName = locationName(gLocation)
+  result.season = seasonName(s.world.state.date.season)
+  result.day = s.world.state.date.day
+  result.year = s.world.state.date.year
+  result.daysPlayed = (s.world.state.date.year - 1) * 112 +
+    ord(s.world.state.date.season) * 28 + s.world.state.date.day - 1
+  result.timeOfDay = gClock.timeOfDay
+  result.dayOfWeek = s.eventDayOfWeek()
+  result.isRaining = s.world.state.isRaining
+  result.weather = if s.world.state.isRaining: "Rain" else: "Sun"
+  result.isFestivalDay = s.festivalToday().isSome
+  result.money = s.world.state.farmer.money
+  result.female = s.world.state.farmer.female
+  # No farmhouse upgrade model in the port yet: the L precondition fails
+  # closed, exactly like an unanswerable vanilla precondition.
+  result.farmhouseUpgradeLevel = 0
+  for name, state in s.world.state.friendships:
+    result.friendship[name] = state.points
+  for mail in s.world.state.farmer.mail.received:
+    result.mailReceived.incl mail
+  for mail in s.world.state.farmer.mail.forTomorrow:
+    result.mailForTomorrow.incl mail
+  for eventId in s.eventsSeen:
+    result.eventsSeen.incl eventId
+  for slot in s.world.state.farmer.inventory.slots:
+    if slot.isSome:
+      let item = slot.get
+      result.items[item.itemId] = result.items.getOrDefault(item.itemId) + item.stack
+  var free = 0
+  for slot in s.world.state.farmer.inventory.slots:
+    if slot.isNone:
+      inc free
+  result.freeInventorySlots = free
+  result.tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
+  result.tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
+
+proc syncFestivalActorsFromVm(s: Session) =
+  ## The renderer still draws festivalActors, so mirror the VM's moved actors
+  ## back into the roster after every step.
+  if not s.eventIsFestival:
+    return
+  for i in 0 ..< s.festivalActors.len:
+    let index = s.eventVm.findActor(s.festivalActors[i].name)
+    if index < 0:
+      continue
+    let actor = s.eventVm.actors[index]
+    s.festivalActors[i].actor.tileX = actorTileX(actor)
+    s.festivalActors[i].actor.tileY = actorTileY(actor)
+    s.festivalActors[i].actor.direction = actor.facing
+
+proc eventDialogueUp(s: Session): bool =
+  s.eventLine.len > 0
+
+proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
+  ## Host side of the pure VM: map effects onto world, inventory, audio and the
+  ## event dialogue overlay. Anything the port cannot present is dropped with
+  ## the command already advanced, so a real script keeps running.
+  for effect in effects:
+    case effect.kind
+    of efMusic:
+      s.eventMusic = effect.text
+      audioMusic(effect.text)
+      s.musicPlaying = effect.text
+    of efStopMusic:
+      s.eventMusic = ""
+    of efWarp:
+      if effect.text == "farmer":
+        s.world.state.farmer.positionX = float32(effect.x * PixelsPerTile)
+        s.world.state.farmer.positionY = float32(effect.y * PixelsPerTile)
+        if effect.facing >= 0:
+          s.world.state.farmer.facing = effect.facing
+    of efDialogue:
+      s.eventLine = effect.text
+    of efQuestion:
+      s.eventLine = effect.text
+      s.eventChoices = effect.choices
+      s.eventChoice = 0
+    of efPlayerControl:
+      if s.eventIsFestival:
+        s.world.festival.playerControl = true
+        s.world.festival.phase = fpRunning
+    of efEnd:
+      if s.eventIsFestival:
+        s.world.festival.phase = fpDone
+        s.world.festival.timeOfDayAfterFade = s.eventVm.timeOfDayAfterFade
+        if s.world.festival.timeOfDayAfterFade == 0:
+          s.world.festival.timeOfDayAfterFade =
+            festivalTimeAfterFade(s.world.festival.festivalId)
+        s.world.festival.exitLocation = s.eventVm.exitLocation
+        s.world.festival.exitTileX = s.eventVm.exitTileX
+        s.world.festival.exitTileY = s.eventVm.exitTileY
+        s.world.festival.exitFreezeMs = s.eventVm.exitFreezeMs
+    of efAddItem:
+      discard add(s.world.state.farmer.inventory,
+                  ItemStack(itemType: "Object", itemId: effect.text,
+                            stack: max(1, effect.durationMs)))
+    of efRemoveItem:
+      var left = max(1, effect.durationMs)
+      var inv = s.world.state.farmer.inventory
+      for i in 0 ..< inv.slots.len:
+        if left <= 0:
+          break
+        if inv.slots[i].isSome and inv.slots[i].get.itemId == effect.text:
+          var item = inv.slots[i].get
+          let take = min(left, item.stack)
+          item.stack -= take
+          left -= take
+          inv.slots[i] = if item.stack <= 0: none(ItemStack) else: some(item)
+      s.world.state.farmer.inventory = inv
+    of efMoney:
+      s.world.state.farmer.money += int64(effect.durationMs)
+    of efFriendship:
+      var state = s.world.state.friendships.getOrDefault(effect.text)
+      state.points += effect.durationMs
+      s.world.state.friendships[effect.text] = state
+    of efMail:
+      if effect.text.len > 0 and effect.text notin s.world.state.farmer.mail.received:
+        s.world.state.farmer.mail.received.add effect.text
+    of efQuest:
+      s.setStatus((if effect.flipped: "Quest removed: " else: "Quest: ") &
+                  effect.text)
+    of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
+       efSound, efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
+       efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
+       efWarpOut, efSkip, efFestivalSequenceEnd, efChangeMap, efNone:
+      discard
+  s.syncFestivalActorsFromVm()
+
+proc stepEventVm(s: Session, dtMs = 16): bool =
+  ## Step the event VM once and apply its effects. True while an event owns
+  ## the pad (the VM is not done and has not handed control back).
+  if not s.eventActive:
+    return false
+  let effects = s.eventVm.stepEvent(dtMs)
+  s.applyEventEffects(effects)
+  s.eventActive = s.eventVm.phase notin {epDone} 
+  s.eventActive
+
 proc startFestival(s: Session): bool =
   ## Entering the festival location inside the window starts the event, like
   ## GameLocation.checkForEvents calling Event.tryToLoadFestival
@@ -1511,10 +1755,7 @@ proc startFestival(s: Session): bool =
   if not festivalOpenAt(fest, gClock.timeOfDay):
     return false
   let script = parseFestivalScript(fest.setUp)
-  var mapName = ""
-  for command in script.commands:
-    if command.kind == ecChangeToTemporaryMap and command.args.len > 1:
-      mapName = command.args[1]
+  let mapName = scriptMapName(fest.setUp)
   if mapName.len == 0:
     return false
   var map: GameMap
@@ -1530,19 +1771,36 @@ proc startFestival(s: Session): bool =
   let layer = actorLayer(map, "Set-Up")
   let originX = int(s.world.state.farmer.positionX)
   let originY = int(s.world.state.farmer.positionY)
-  var state = initFestivalEvent(script, locationName(gLocation),
-                                originX, originY,
-                                int(s.world.state.farmer.facing), layer,
-                                festivalId = fest.id)
+  let originFacing = int(s.world.state.farmer.facing)
   s.festivalActors.setLen(0)
   if layer.isSome:
     for actor in parseActorLayer(layer.get):
       s.festivalActors.add FestivalNamedActor(
         actor: actor,
         name: npcFestivalActorName(s.npcHandle, actor.actorIndex))
-  useFestivalMap(s.world, map, state.farmerTileX * 64, state.farmerTileY * 64)
-  s.world.state.farmer.facing = state.farmerFacing
-  s.world.festival = state
+  let farmer = scriptHeaderFarmer(fest.setUp)
+  useFestivalMap(s.world, map, farmer.tileX * 64, farmer.tileY * 64)
+  s.world.state.farmer.facing = farmer.facing
+  # The legacy FestivalEventState stays the renderer-facing summary, but the
+  # commands now run in the real VM (sim/event_commands) instead of the
+  # hardcoded MVP applyFestivalCommand path.
+  s.world.festival = FestivalEventState(
+    phase: fpRunning, music: script.music, camera: script.camera,
+    mapName: mapName, farmerTileX: farmer.tileX, farmerTileY: farmer.tileY,
+    farmerFacing: farmer.facing, originLocation: locationName(gLocation),
+    originX: originX, originY: originY, originFacing: originFacing,
+    festivalId: fest.id)
+  s.eventVm = initEventVm(fest.setUp, farmer.tileX, farmer.tileY,
+                          farmer.facing, isFestival = true,
+                          festivalId = fest.id,
+                          actorLayer = s.eventActorLayer())
+  s.eventActive = true
+  s.eventIsFestival = true
+  s.eventMusic = ""
+  s.eventLine = ""
+  s.eventChoices = @[]
+  discard s.stepEventVm(0)
+  s.world.festival.playerControl = s.eventVm.playerControl
   s.playSfx(sfxSelect)
   s.setStatus("Festival: " & fest.displayName)
   true
@@ -1555,22 +1813,29 @@ proc endFestival(s: Session) =
   ## reached an `end` command.
   let state = s.world.festival
   var target = locationFarm
-  var tileX = 64
-  var tileY = 15
+  let entry = festivalExitTile()
+  var tileX = entry.x
+  var tileY = entry.y
+  var exitTime = state.timeOfDayAfterFade
   if state.exitLocation.len > 0:
     let found = locationFromName(state.exitLocation)
     if found.isSome:
       target = found.get
     tileX = state.exitTileX
     tileY = state.exitTileY
+  elif state.festivalId.len > 0:
+    # Exiting early through the border prompt still runs exitEvent
+    # (Event.cs:4775-4781): same time jump and farmhouse warp.
+    if exitTime <= 0:
+      exitTime = festivalTimeAfterFade(state.festivalId)
   else:
     let found = locationFromName(state.originLocation)
     if found.isSome:
       target = found.get
     tileX = state.originX div 64
     tileY = state.originY div 64
-  if state.timeOfDayAfterFade > 0:
-    gClock.timeOfDay = state.timeOfDayAfterFade
+  if exitTime > 0:
+    gClock.timeOfDay = exitTime
   useLocation(s.world, target, tileX * 64, tileY * 64)
   s.world.state.farmer.positionX = float32(tileX * 64)
   s.world.state.farmer.positionY = float32(tileY * 64)
@@ -1579,6 +1844,11 @@ proc endFestival(s: Session) =
   s.festivalActors.setLen(0)
   s.festivalPromptOpen = false
   s.world.festival = FestivalEventState(phase: fpInactive)
+  s.eventActive = false
+  s.eventIsFestival = false
+  s.eventMusic = ""
+  s.eventLine = ""
+  s.eventChoices = @[]
   s.playSfx(sfxBigSelect)
   s.setStatus("Left the festival")
 
@@ -1609,6 +1879,40 @@ proc tickFestival(s: Session, up, down, left, right, use, useHeld,
       s.playSfx(sfxCancel)
     return true
 
+  # Event dialogue/question owns the pad while the VM waits on it
+  # (Event.cs:2275-2297, 2950-2987).
+  if s.eventLine.len > 0:
+    if s.eventChoices.len > 0:
+      let navUp = up or left
+      let navDown = down or right
+      if navUp and not s.festivalPromptUpPrev:
+        s.eventChoice = max(0, s.eventChoice - 1)
+        s.playSfx(sfxSelect)
+      elif navDown and not s.festivalPromptDownPrev:
+        s.eventChoice = min(s.eventChoices.len - 1, s.eventChoice + 1)
+        s.playSfx(sfxSelect)
+      s.festivalPromptUpPrev = navUp
+      s.festivalPromptDownPrev = navDown
+      if use:
+        s.eventVm.answerQuestion(s.eventChoice)
+        s.eventLine = ""
+        s.eventChoices = @[]
+    elif use:
+      s.eventVm.closeDialogue()
+      s.eventLine = ""
+    return true
+
+  # One fixed step of the real script. It keeps running while the player has
+  # control (the VM simply idles in its playerControl phase).
+  discard s.stepEventVm(16)
+  if s.eventVm.phase in {epAwaitingEnd, epDone}:
+    s.endFestival()
+    return true
+  if s.eventLine.len > 0:
+    return true
+  if not s.eventVm.playerControl:
+    return true
+
   if use:
     let target = frontTile(int(s.world.state.farmer.positionX),
                            int(s.world.state.farmer.positionY),
@@ -1636,6 +1940,90 @@ proc tickFestival(s: Session, up, down, left, right, use, useHeld,
       s.festivalPromptUpPrev = up
       s.festivalPromptDownPrev = down
       s.playSfx(sfxSelect)
+  true
+
+# --- heart / local events ----------------------------------------------------
+
+proc startLocalEvent(s: Session): bool =
+  ## GameLocation.checkForEvents scans Data/Events/<location> and starts the
+  ## first row whose preconditions pass (GameLocation.cs:16480-16504,
+  ## 15651-15665). Runs only while the world is idle.
+  if not s.eventsLoaded or s.eventActive or s.world.festival.phase != fpInactive:
+    return false
+  if s.gameMenu.open or s.shop.open or s.carpentry.open or s.animalShop.open or
+     s.animalQuery.open or s.craftOpen or s.cookPage.open or
+     s.world.fishing.phase notin {fpIdle, fpDone}:
+    return false
+  if gMineFloorActive:  # generated mine floors have no scripted events
+    return false
+  let loc = locationName(gLocation)
+  if s.eventScanLocation == loc and s.eventScanTime == gClock.timeOfDay:
+    return false
+  s.eventScanLocation = loc
+  s.eventScanTime = gClock.timeOfDay
+  let found = firstMatchingEvent(s.eventsData, loc, s.buildEventContext())
+  if found.isNone:
+    return false
+  let row = found.get
+  # Map swaps, location changes and actor-layer loading need the festival
+  # machinery (or NPC schedules). Skip those scripts rather than run half an
+  # event; they stay eligible for a later wave.
+  for command in parseFestivalScript(row.script).commands:
+    if command.kind in {ecChangeToTemporaryMap, ecChangeLocation, ecLoadActors}:
+      return false
+  let tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
+  let tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
+  s.eventVm = initEventVm(row.script, tileX, tileY,
+                          int(s.world.state.farmer.facing))
+  s.eventActive = true
+  s.eventIsFestival = false
+  s.eventMusic = ""
+  s.eventLine = ""
+  s.eventChoices = @[]
+  s.eventsSeen.incl row.eventId
+  s.setStatus("Event: " & row.eventId)
+  true
+
+proc finishLocalEvent(s: Session) =
+  s.eventActive = false
+  s.eventMusic = ""
+  s.eventLine = ""
+  s.eventChoices = @[]
+  s.eventScanLocation = ""
+  s.eventScanTime = -1
+
+proc tickLocalEvent(s: Session, up, down, left, right, use, useHeld: bool): bool =
+  ## Same dialogue overlay rules as tickFestival, minus the festival map.
+  if not s.eventActive or s.eventIsFestival:
+    return false
+  if s.eventLine.len > 0:
+    if s.eventChoices.len > 0:
+      let navUp = up or left
+      let navDown = down or right
+      if navUp and not s.festivalPromptUpPrev:
+        s.eventChoice = max(0, s.eventChoice - 1)
+      elif navDown and not s.festivalPromptDownPrev:
+        s.eventChoice = min(s.eventChoices.len - 1, s.eventChoice + 1)
+      s.festivalPromptUpPrev = navUp
+      s.festivalPromptDownPrev = navDown
+      if use:
+        s.eventVm.answerQuestion(s.eventChoice)
+        s.eventLine = ""
+        s.eventChoices = @[]
+    elif use:
+      s.eventVm.closeDialogue()
+      s.eventLine = ""
+    return true
+  discard s.stepEventVm(16)
+  if s.eventVm.phase in {epAwaitingEnd, epDone}:
+    s.finishLocalEvent()
+    return true
+  if s.eventLine.len > 0:
+    return true
+  if s.eventVm.playerControl:
+    discard s.world.step(PlayerInput(up: up, down: down, left: left,
+                                     right: right, running: s.autoRun,
+                                     useHeld: useHeld))
   true
 
 proc progressQuests(s: Session, event: QuestEvent) =
@@ -2427,6 +2815,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     discard s.tickFestival(up, down, left, right, use, useHeld, openCraft, menu)
     return
 
+  # Heart/local events from Data/Events. They run on the normal map and yield
+  # to every menu, so the check sits before the menu branches only when idle.
+  if not s.eventActive:
+    discard s.startLocalEvent()
+  if s.eventActive and not s.eventIsFestival:
+    discard s.tickLocalEvent(up, down, left, right, use, useHeld)
+    return
+
   if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
     # The carpenter/animal overlay owns the pad while it is open.
     discard s.tickCarpenterMenus(upPressed, downPressed, leftPressed,
@@ -3002,6 +3398,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawSleepConfirm(commands, cint(count), maxCommands))
   if s.festivalPromptOpen:
     count = int(s.drawFestivalConfirm(commands, cint(count), maxCommands))
+  if s.eventLine.len > 0:
+    count = int(s.drawEventDialogue(commands, cint(count), maxCommands))
   if gShippingOpen.open:
     count = int(s.drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands,
@@ -3139,8 +3537,11 @@ proc initSession*(s: Session): bool =
     # which is why pre-dump installs still get correct early-game skies.
     s.festivals = loadFestivals(s.assetRoot & "/data/festivals.json")
     s.passiveFestivals = loadPassiveFestivals(s.assetRoot & "/data/passive_festivals.json")
+    s.eventsData = loadEventsData(s.assetRoot & "/data/events.json")
+    s.eventsLoaded = true
     platformLog(("festivals loaded: " & $s.festivals.len & " dates, " &
-            $s.passiveFestivals.len & " passives").cstring)
+            $s.passiveFestivals.len & " passives, " &
+            $s.eventsData.order.len & " event locations").cstring)
     gClock = newGameClock()
 
     let debugStart = readTextFile(s.installRoot & "/debug_start.txt").strip
