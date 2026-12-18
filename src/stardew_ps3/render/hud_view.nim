@@ -243,25 +243,31 @@ proc emitMachinePrompt(commands: ptr RhiCmd, count,
   result = count
   if state.machinePrompt.len == 0:
     return
+  # Layout entirely in the 720p UI space: textCmds maps it once with uiPx.
+  # Mixing the real screen size into x/y put the box at screen coordinates and
+  # the text at uiPx(screen coordinates) - at 1080p the text left the box and
+  # the bottom of the screen.
+  let uiW = uiScreenWidth(state.screenWidth)
+  let uiH = uiScreenHeight(state.screenHeight)
   var scale = vanillaScale(fontSprite, 2)
   var width = textWidth(fontSprite, state.machinePrompt, scale)
-  if width > state.screenWidth - uiPx(48):
+  if width > uiW - 48:
     scale = vanillaScale(fontSprite, 1)
     width = textWidth(fontSprite, state.machinePrompt, scale)
-  let x = (state.screenWidth - width) div 2
-  let y = max(uiPx(MachinePromptMinY),
-              state.screenHeight - uiPx(MachinePromptBottomOffset))
+  let x = (uiW - width) div 2
+  let y = max(MachinePromptMinY, uiH - MachinePromptBottomOffset)
   let color =
     if state.machineNoticeTicks > 0: 0xFFFF8080'u32
     else: 0xFFFFFFC0'u32
   result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint(x - uiPx(MachinePromptPadX)),
-                   cint(y - uiPx(MachinePromptPadY)),
-                   cint(width + 2 * uiPx(MachinePromptPadX)),
-                   cint(lineHeight(fontSprite, scale) + uiPx(MachinePromptPadY)),
+                   cint(uiPx(x - MachinePromptPadX)),
+                   cint(uiPx(y - MachinePromptPadY)),
+                   cint(uiPx(width + 2 * MachinePromptPadX)),
+                   cint(uiPx(lineHeight(fontSprite, scale) +
+                              MachinePromptPadY)),
                    0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
-                    cint(x + uiPx(1)), cint(y + uiPx(1)), state.machinePrompt,
+                    cint(x + 1), cint(y + 1), state.machinePrompt,
                     cint(scale), 0xC0000000'u32)
   result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(x), cint(y), state.machinePrompt, cint(scale), color)
@@ -360,18 +366,20 @@ proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
     else: ""
   if notice.len == 0:
     return
-  # cint casts are load-bearing here too: the selective std/tables import no
-  # longer guarantees implicit int->cint coercion at these call sites.
+  # Same single-space rule as the machine prompt: lay the notice out in the
+  # 720p UI space and map it once. Deriving the origin from the real screen
+  # while the glyphs were mapped again by textCmds left the box empty at 1080p.
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
   let size = vanillaScale(fontSprite, 2)
-  let width = cint(textWidth(fontSprite, notice, size))
+  let width = textWidth(fontSprite, notice, size)
   let lineH = lineHeight(fontSprite, size)
+  let boxY = uiH - NoticeBottomOffset
   result = cint(uiBlend(commands,int(result),int(maxCommands),
-                   cint((screenWidth - int(width)) div 2 - uiPx(NoticePadX)),
-                   cint(screenHeight - uiPx(NoticeBottomOffset)),
-                   width + cint(2 * uiPx(NoticePadX)),
-                   cint(lineH + 2 * uiPx(NoticePadY)), 0xB0202010'u32))
+                   cint(uiPx((uiW - width) div 2 - NoticePadX)),
+                   cint(uiPx(boxY)),
+                   cint(uiPx(width + 2 * NoticePadX)),
+                   cint(uiPx(lineH + 2 * NoticePadY)), 0xB0202010'u32))
   result = textCmds(commands, result, maxCommands, fontSprite,
-                    cint((screenWidth - int(width)) div 2),
-                    cint(screenHeight - uiPx(NoticeBottomOffset) +
-                         uiPx(NoticePadY)),
+                    cint((uiW - width) div 2), cint(boxY + NoticePadY),
                     notice, cint(size), 0xFFFFFFC0'u32)

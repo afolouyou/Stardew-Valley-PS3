@@ -16,7 +16,7 @@ from stardew_ps3/render/menu_box import MenuBoxAtlas
 from stardew_ps3/render/menu_draw import ShopPageView, ShopTex, drawShopPage
 from stardew_ps3/render/menu_layout import shopLayout
 import stardew_ps3/sim/items
-import stardew_ps3/ui/[game_menu, hud]
+import stardew_ps3/ui/[game_menu, hud, ui_scale]
 
 const
   ScreenW = 1280
@@ -247,6 +247,27 @@ suite "rhi golden: hud clock and stamina":
     check cmds[37].color == 0xFF00CD00'u32
     check (cmds[37].x, cmds[37].y, cmds[37].w, cmds[37].h) ==
       (1236'i32, 528'i32, 24'i32, 4'i32)
+
+  test "at 1080 the notice text stays inside its box":
+    # Regression: the box was laid out with the real screen size while the
+    # glyphs were mapped again by textCmds, so at 150% the text left the box
+    # and the bottom of the screen (the box looked empty on device).
+    setUiScaleForScreenHeight(1080)
+    defer: setUiScaleForScreenHeight(720)
+    var buffer = newSceneBuffer()
+    let count = int(drawNotice(addr buffer[0], 0, cint(buffer.len),
+                               "Saved", "", 1920, 1080))
+    let cmds = recordScene(buffer, count)
+    let box = cmds[0]
+    check rhiKind(box.kind) == RhiKindBlendRect
+    var glyphs = 0
+    for c in cmds:
+      if rhiKind(c.kind) == RhiKindTexturedQuadAlpha and
+         rhiCmdSlot(c.kind) == FontSlot:
+        inc glyphs
+        check c.x >= box.x and c.x + c.w <= box.x + box.w
+        check c.y >= box.y and c.y + c.h <= box.y + box.h
+    check glyphs == "Saved".len
 
   test "the clock text dims while time is paused":
     var running = HudClockCache()
