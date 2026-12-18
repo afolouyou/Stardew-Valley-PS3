@@ -20,7 +20,7 @@
 ## JSON shape mirrors the vanilla fields the port needs; extend it when the
 ## pipeline grows.
 
-import std/[json, options, strutils, tables]
+import std/[json, options, sets, strutils, tables]
 import ../sim/calendar
 
 type
@@ -67,6 +67,21 @@ type
     defaultLocation*: string
     defaultX*, defaultY*: int
     defaultFacing*: int
+    ## ``GOTO no_schedule`` sets NPC.followSchedule = false and returns no
+    ## parsed path (NPC.cs:5487-5500), so the entity must stop instead of
+    ## falling back to an earlier entry.
+    noSchedule*: bool
+
+  ScheduleContext* = object
+    ## Inputs parseMasterScheduleImpl reads from the world (NPC.cs:5471-5628).
+    ## Defaults keep the pre-context behavior for fixtures without them.
+    seasonKey*: string            ## Game1.currentSeason ("spring"...).
+    mailReceived*: HashSet[string] ## Game1.MasterPlayer.mailReceived.
+    friendshipHearts*: Table[string, int] ## per NPC heart level for NOT.
+    married*: bool                ## NPC.isMarried() for the bed target.
+    characterName*: string        ## NPC name, for the <name>_sleep behavior.
+    defaultMap*: string           ## NPC.defaultMap.
+    defaultX*, defaultY*: int      ## NPC.defaultPosition / 64.
 
 const SupportedScheduleKeys* = [
   "default", "spring", "summer", "fall", "winter",
@@ -215,11 +230,64 @@ proc resolveRedirect*(commands: seq[string]): Option[RedirectTarget] =
       return some(RedirectTarget(key: target))
   none(RedirectTarget)
 
+proc bedEntry(command: string, ctx: ScheduleContext,
+              scriptTable: Table[string, string]): Option[ScheduleEntry] =
+  ## `bed` target of parseMasterScheduleImpl (NPC.cs:5510-5586): a married NPC
+  ## goes to the BusStop bed tile (9,23,facing 3); anyone else inherits the last
+  ## command of "default" (or "spring"), then the NPC's defaultMap/Position.
+  let parts = command.splitWhitespace
+  if parts.len < 2 or parts[1] != "bed":
+    return none(ScheduleEntry)
+  var timeToken = parts[0]
+  var instant = false
+  if timeToken.len > 0 and timeToken[0] == 'a':
+    instant = true
+    timeToken = timeToken.substr(1)
+  let timeValue = parseIntSafe(timeToken, -1)
+  if timeValue < 0:
+    return none(ScheduleEntry)
+  var entry = ScheduleEntry(time: timeValue, facing: 2, instant: instant,
+                            behavior: "sleep")
+  if ctx.married:
+    entry.locationName = "BusStop"
+    entry.tileX = 9
+    entry.tileY = 23
+    entry.facing = 3
+    return some(entry)
+  var source = ""
+  if scriptTable.hasKey("default"):
+    source = scriptTable["default"]
+  elif scriptTable.hasKey("spring"):
+    source = scriptTable["spring"]
+  if source.len > 0:
+    let lastCommands = splitScheduleCommands(source)
+    if lastCommands.len > 0:
+      let tail = lastCommands[^1].splitWhitespace
+      if tail.len >= 4:
+        entry.locationName = tail[1]
+        entry.tileX = parseIntSafe(tail[2], 0)
+        entry.tileY = parseIntSafe(tail[3], 0)
+        if tail.len >= 5:
+          let facing = parseIntSafe(tail[4], -1)
+          if facing in 0..3:
+            entry.facing = facing
+        return some(entry)
+  if ctx.defaultMap.len > 0:
+    entry.locationName = ctx.defaultMap
+    entry.tileX = ctx.defaultX
+    entry.tileY = ctx.defaultY
+    return some(entry)
+  none(ScheduleEntry)
+
 proc parseScheduleScript*(scriptKey: string,
                           rawScript: string,
-                          allScripts: Table[string, string]): ParsedSchedule =
+                          allScripts: Table[string, string],
+                          ctx = ScheduleContext()): ParsedSchedule =
   ## Parse one schedule script, following GOTO redirects up to a small depth to
   ## avoid infinite loops (vanilla tracks visited keys; we cap iterations).
+  ## The control commands of parseMasterScheduleImpl (NPC.cs:5471-5628) are
+  ## interpreted here: GOTO (season fallback to spring, no_schedule), NOT
+  ## friendship, MAIL, and the `bed` target.
   var currentKey = scriptKey
   var remaining = 8
   var visited = initTable[string, bool]()
@@ -232,12 +300,68 @@ proc parseScheduleScript*(scriptKey: string,
     let commands = splitScheduleCommands(raw)
     if commands.len == 0:
       break
-    let redirect = resolveRedirect(commands)
-    if redirect.isSome:
-      currentKey = redirect.get.key
+    var index = 0
+    # First command: GOTO (NPC.cs:5473-5507).
+    if commands[0].contains("GOTO"):
+      let target = commands[0].splitWhitespace
+      var key = if target.len >= 2: target[1] else: "spring"
+      if key.toLowerAscii == "season":
+        key = ctx.seasonKey
+        if not allScripts.hasKey(key):
+          key = "spring"
+      if allScripts.hasKey(key):
+        currentKey = key
+        continue
+      currentKey = "spring"
+      if not allScripts.hasKey(currentKey):
+        break
       continue
-    # Normal path: collect entries from every non-control command.
-    for cmd in commands:
+    # NOT friendship (NPC.cs:5509-5533): a met threshold sends the NPC to
+    # its spring schedule; otherwise the NOT command is skipped by num++.
+    if commands[0].contains("NOT"):
+      let parts = commands[0].splitWhitespace
+      if parts.len >= 2 and parts[1].toLowerAscii == "friendship":
+        var met = false
+        var k = 2
+        while k + 1 < parts.len:
+          let hearts = parseIntSafe(parts[k + 1], -1)
+          if hearts >= 0 and ctx.friendshipHearts.getOrDefault(parts[k], 0) >= hearts:
+            met = true
+            break
+          inc k, 2
+        if met:
+          currentKey = "spring"
+          continue
+        index = 1
+    elif commands[0].contains("MAIL"):
+      # MAIL (NPC.cs:5534-5541): skip the MAIL command, or MAIL + the next
+      # command when the flag is already set (the usual MAIL/GOTO pair).
+      let parts = commands[0].splitWhitespace
+      if parts.len >= 2:
+        index = if parts[1] in ctx.mailReceived: 2 else: 1
+    # GOTO at the (possibly shifted) position (NPC.cs:5542-5562).
+    if index < commands.len and commands[index].contains("GOTO"):
+      let parts = commands[index].splitWhitespace
+      if parts.len >= 2:
+        var key = parts[1]
+        if key.toLowerAscii == "no_schedule":
+          result.noSchedule = true
+          return
+        if key.toLowerAscii == "season":
+          key = ctx.seasonKey
+        if not allScripts.hasKey(key):
+          key = "spring"
+        currentKey = key
+        if allScripts.hasKey(currentKey):
+          continue
+        break
+    # Normal path: collect entries from every command at/after index.
+    for j in index ..< commands.len:
+      let cmd = commands[j]
+      let bed = bedEntry(cmd, ctx, allScripts)
+      if bed.isSome:
+        result.entries.add bed.get
+        continue
       let parsed = parseOneEntry(cmd)
       if parsed.isSome:
         result.entries.add parsed.get
@@ -364,4 +488,12 @@ proc parseScheduleForSeason*(character: CharacterData,
     else:
       return
   let raw = character.scheduleRaw[startKey]
-  parseScheduleScript(startKey, raw, character.scheduleRaw)
+  # World-dependent schedule controls default to a fresh save: no mail, no
+  # friendship, unmarried. Callers that know better (a loaded save) can call
+  # parseScheduleScript directly with a populated ScheduleContext.
+  var ctx = ScheduleContext(seasonKey: seasonKey,
+                            characterName: character.name,
+                            defaultMap: character.homeLocation,
+                            defaultX: character.defaultTileX,
+                            defaultY: character.defaultTileY)
+  parseScheduleScript(startKey, raw, character.scheduleRaw, ctx)

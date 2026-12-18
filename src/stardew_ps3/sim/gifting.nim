@@ -18,6 +18,7 @@
 import std/options
 
 import ./gift_data
+import ./marriage
 import ./model
 import ./items
 
@@ -49,10 +50,10 @@ type
     consumed*: bool       ## one unit was removed from the inventory
 
 const
-  ## changeFriendship clamps to (maxHearts + 1) * 250 - 1 for ordinary
-  ## villagers (Farmer.cs:5589). Private to avoid clashing with
-  ## dialogue.MaxFriendshipPoints, which is the same 2749.
-  FriendshipCap = 2749
+  ## changeFriendship clamps to (maxHearts + 1) * 250 - 1 (Farmer.cs:5583);
+  ## the per-character ceiling now comes from marriage.maxFriendshipPoints
+  ## (Utility.cs:2399-2422), this stays as the ordinary-villager default.
+  FriendshipCap = VillagerFriendshipCap
 
   ## receiveGift point table (NPC.cs:4948-4974).
   GiftLovePoints* = 80
@@ -172,11 +173,18 @@ proc canReceiveGift*(friendship: FriendshipState, birthday = false,
 proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
                   npcName: string, item: ItemStack, quality = -1,
                   birthday = false, stardropTea = false,
-                  spouse = false): GiftOutcome =
-  ## Applies one gift to a friendship entry: taste, limits, points clamped to
-  ## [0, FriendshipCap] and the daily/weekly counters. The item is not touched
-  ## here (see giveGift); `stardropTea` gifts do not count against the limits
-  ## (NPC.cs:4926-4931 with updateGiftLimitInfo = false).
+                  spouse = false, datable = false,
+                  bookFriendship = false): GiftOutcome =
+  ## Applies one gift to a friendship entry: taste, limits, points and the
+  ## daily/weekly counters. The item is not touched here (see giveGift);
+  ## `stardropTea` gifts do not count against the limits (NPC.cs:4926-4931
+  ## with updateGiftLimitInfo = false).
+  ##
+  ## The point grant goes through Farmer.changeFriendship semantics
+  ## (Farmer.cs:5565-5595): Book_Friendship x1.1, spouse x0.66, and the clamp
+  ## to Utility.GetMaximumHeartsForCharacter(n) - 8/10/14 hearts
+  ## (Utility.cs:2399-2422). `spouse` here is the same flag the gift table
+  ## already halves; both vanilla multipliers really do stack.
   result.taste = tasteFor(table, npcName, item, stardropTea)
   result.refusal = canReceiveGift(friendship, birthday, stardropTea, spouse)
   if result.refusal != grNone:
@@ -184,10 +192,11 @@ proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
     return
   result.accepted = true
   let effectiveQuality = if quality >= 0: quality else: item.quality
-  result.points = giftPoints(result.taste, effectiveQuality, birthday, spouse)
-  friendship.points =
-    max(0, min(friendship.points + result.points, FriendshipCap))
-  result.newPoints = friendship.points
+  let raw = giftPoints(result.taste, effectiveQuality, birthday, spouse)
+  let scaled = changeFriendshipAmount(raw, spouse, bookFriendship)
+  result.points = scaled
+  result.newPoints = applyFriendshipChange(friendship, raw, datable, spouse,
+                                           bookFriendship)
   if not stardropTea:
     inc friendship.giftsToday
     inc friendship.giftsThisWeek
@@ -206,7 +215,8 @@ proc consumeOne*(inventory: var Inventory, slot: int): bool =
 proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
                slot: int, table: GiftTable, npcName: string,
                quality = -1, birthday = false, stardropTea = false,
-               spouse = false): GiftOutcome =
+               spouse = false, datable = false,
+               bookFriendship = false): GiftOutcome =
   ## The whole action for one inventory slot: a gift that the NPC accepts is
   ## consumed by one unit; a refused one leaves the inventory untouched.
   ## `quality` < 0 uses the item's own quality field.
@@ -214,6 +224,6 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
     return
   let item = inventory.slots[slot].get
   result = receiveGift(friendship, table, npcName, item, quality,
-                       birthday, stardropTea, spouse)
+                       birthday, stardropTea, spouse, datable, bookFriendship)
   if result.accepted:
     result.consumed = consumeOne(inventory, slot)

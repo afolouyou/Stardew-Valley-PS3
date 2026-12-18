@@ -39,6 +39,11 @@ type
     activeRoute*: seq[Point]   ## Tiles still to walk this segment.
     finished*: bool            ## True after the last schedule entry resolves;
                                ## caller may keep ticking but nothing moves.
+    lastEntryTime*: int        ## Departure time of the last consumed entry.
+                               ## Vanilla's `val` starts at 610 and becomes the
+                               ## adjusted time of each entry, which the 'a'
+                               ## adjustment clamps against
+                               ## (NPC.cs:5695-5724).
 
 const
   DefaultFacing* = 2           ## Down, matching vanilla's faceDirection(2)
@@ -107,6 +112,7 @@ proc newNpcEntity*(character: CharacterData,
     result.entryIndex = 0
   result.activeRoute = @[]
   result.finished = false
+  result.lastEntryTime = 610   # NPC.cs:5494 `int val = 610;`
 
 proc currentTarget(npc: NpcEntity): Option[ScheduleEntry] =
   ## The schedule entry whose target the NPC is currently heading toward, if
@@ -127,9 +133,27 @@ proc pullNextEntry(npc: NpcEntity,
     npc.finished = true
     return
   let entry = entryOpt.get
-  if entry.time > currentTime:
+  # 'a' entries depart EARLIER by the walking time of their route, rounded to
+  # ten minutes and clamped to the previous entry's time (NPC.cs:5703-5724):
+  #   num9 = round((routePixels / 2) / (7000 / 1000 * 60)) * 10
+  # The port has the A* route at this point, so it uses the real path length;
+  # cross-map entries keep the raw time because the route spans maps the port
+  # teleports over.
+  var effectiveTime = entry.time
+  if entry.instant and entry.locationName == npc.locationName:
+    let probe = findPath(mapIsPassable,
+                         Point(x: npc.standingTileX, y: npc.standingTileY),
+                         Point(x: entry.tileX, y: entry.tileY),
+                         tileBonus)
+    let routePixels = max(probe.len - 1, 0) * 64
+    const RealMsPerTenMinutes = 7000   # Game1.realMilliSecondsPerGameTenMinutes
+    let tenMinuteSteps =
+      int(round(float(routePixels div 2) / float(RealMsPerTenMinutes div 1000 * 60))) * 10
+    effectiveTime = max(npc.lastEntryTime, entry.time - tenMinuteSteps)
+  if effectiveTime > currentTime:
     # Not yet scheduled to depart; idle here.
     return
+  npc.lastEntryTime = effectiveTime
   if entry.instant or entry.locationName != npc.locationName:
     # Instantaneous ('a'-prefixed) or cross-map: teleport directly.
     npc.locationName = entry.locationName
@@ -225,5 +249,116 @@ proc updateNpc*(npc: NpcEntity,
   ## vanilla.
   if npc.finished:
     return
+  if npc.schedule.noSchedule:
+    # GOTO no_schedule sets followSchedule = false and returns no path
+    # (NPC.cs:5487-5500): the NPC stays put for the rest of the day.
+    npc.finished = true
+    return
   if npc.activeRoute.len == 0:
     npc.pullNextEntry(mapIsPassable, currentTime, tileBonus)
+
+# --- NPCController (event puppet) -------------------------------------------
+#
+# Vanilla NPCController (NPCController.cs:1-199) walks a character along a
+# list of per-tile delta waypoints, with a pause on diagonal steps. It is what
+# event scripts use to move actors; the port had only the A* schedule walker
+# above. This is the pure movement core: collision against other puppets and
+# the end-behavior callback stay with the (absent) event engine.
+
+type
+  NpcWaypointController* = ref object
+    npc*: NpcEntity
+    path*: seq[Point]        ## Per-step deltas in tiles (Vector2 in vanilla).
+    pathIndex*: int
+    loop*: bool
+    pauseTime*: int          ## Milliseconds left of a diagonal pause; -1 idle.
+    targetX*, targetY*: float32
+    moving*: bool
+    finished*: bool
+    destroyAtNextTurn*: bool
+
+proc currentPathX(c: NpcWaypointController): int =
+  if c.pathIndex >= c.path.len: 0 else: c.path[c.pathIndex].x
+
+proc currentPathY(c: NpcWaypointController): int =
+  if c.pathIndex >= c.path.len: 0 else: c.path[c.pathIndex].y
+
+proc setMoving(c: NpcWaypointController, newTarget: bool): bool =
+  ## NPCController.setMoving (NPCController.cs:73-111). A diagonal step sets a
+  ## pause equal to the Y delta and faces `X mod 4` instead of moving.
+  if c.npc == nil or c.pathIndex >= c.path.len:
+    return false
+  let px = c.currentPathX
+  let py = c.currentPathY
+  var direction = 2
+  if px > 0: direction = 1
+  elif px < 0: direction = 3
+  elif py < 0: direction = 0
+  elif py > 0: direction = 2
+  c.npc.facing = direction
+  c.moving = false
+  if px != 0 and py != 0:
+    c.pauseTime = py
+    c.npc.facing = px mod 4
+    return true
+  if newTarget:
+    c.targetX = c.npc.positionX + float32(px * 64)
+    c.targetY = c.npc.positionY + float32(py * 64)
+  c.moving = true
+  true
+
+proc newNpcWaypointController*(npc: NpcEntity, path: seq[Point],
+                               loop = false): NpcWaypointController =
+  new(result)
+  result.npc = npc
+  result.path = path
+  result.loop = loop
+  result.pauseTime = -1
+  discard result.setMoving(true)
+
+proc destroyAtNextCrossroad*(c: NpcWaypointController) =
+  c.destroyAtNextTurn = true
+
+proc update*(c: NpcWaypointController, elapsedMs: int): bool =
+  ## One controller tick. Returns true when the puppet is done (path ended or
+  ## destroyAtNextTurn fired), mirroring NPCController.update's bool result
+  ## (NPCController.cs:113-199). Movement is WalkSpeedPx per call because the
+  ## caller runs this on the fixed 60 Hz step, exactly one Character.MovePosition.
+  if c.npc == nil or c.finished:
+    return true
+  if c.pauseTime < 0:
+    let dx = c.targetX - c.npc.positionX
+    let dy = c.targetY - c.npc.positionY
+    if abs(dx) >= WalkSpeedPx:
+      c.npc.positionX += (if dx > 0: WalkSpeedPx else: -WalkSpeedPx)
+    elif abs(dy) >= WalkSpeedPx:
+      c.npc.positionY += (if dy > 0: WalkSpeedPx else: -WalkSpeedPx)
+    let remaining = abs(c.targetX - c.npc.positionX) +
+                    abs(c.targetY - c.npc.positionY)
+    if remaining <= WalkSpeedPx:
+      inc c.pathIndex
+      if c.destroyAtNextTurn:
+        c.finished = true
+        return true
+      if not c.setMoving(true):
+        if c.loop:
+          c.pathIndex = 0
+          discard c.setMoving(true)
+        else:
+          c.finished = true
+          return true
+  else:
+    c.pauseTime -= elapsedMs
+    if c.pauseTime < 0:
+      inc c.pathIndex
+      if c.destroyAtNextTurn:
+        c.finished = true
+        return true
+      if not c.setMoving(true):
+        if c.loop:
+          c.pathIndex = 0
+          discard c.setMoving(true)
+        else:
+          c.finished = true
+          return true
+  false

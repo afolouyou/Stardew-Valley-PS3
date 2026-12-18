@@ -37,7 +37,8 @@
 ## engines and stay in the text until those systems land; splitPages omits
 ## pages that begin with one so raw command text never reaches the box.
 
-import std/[options, strutils, tables]
+import std/[options, sets, strutils, tables]
+import ./marriage
 import ./model
 import ./rng
 
@@ -68,24 +69,40 @@ type
                              ## loadCurrentDialogue (NPC.cs:3868). The caller
                              ## rolls NextBool with the same day-seeded RNG so
                              ## the override stays deterministic across reloads.
+    ## --- %token inputs from ReplacePlayerEnteredStrings (Dialogue.cs:1137-
+    ## 1166) and checkForSpecialCharacters (Dialogue.cs:1097-1135). Empty
+    ## strings leave the token in place instead of inventing content: the
+    ## corresponding subsystem (marriage, children, pets) is not in the port.
+    favoriteThing*: string   ## %favorite, Farmer.favoriteThing.
+    spouseName*: string      ## %spouse, Farmer.spouse display name.
+    kid1*, kid2*: string     ## %kid1/%kid2, child display names.
+    petName*: string         ## %pet, Farmer.getPetDisplayName().
+    samBandName*: string     ## %band, Game1.samBandName (save root).
+    elliottBookName*: string ## %book, Game1.elliottBookName (save root).
 
 const
   NeutralKey* = "$neutral"
-  MorningThreshold = 1200
-  AfternoonThreshold = 1700
   ## grantConversationFriendship (NPC.cs:2923) awards 20 points on the first
   ## conversation of the day; changeFriendship clamps the total to
-  ## (maxHearts + 1) * 250 - 1 = 2749 for ordinary villagers (Farmer.cs:5589).
+  ## (maxHearts + 1) * 250 - 1 (Farmer.cs:5583). The ordinary-villager value
+  ## stays exported for older callers; per-character ceilings come from
+  ## marriage.maxFriendshipPoints (Utility.cs:2399-2422).
   FirstTalkPoints* = 20
-  MaxFriendshipPoints* = 2749
+  MaxFriendshipPoints* = VillagerFriendshipCap
 
-proc timeBucket(timeOfDay: int): string =
-  ## Mirrors Game1.getTimeOfDayName's three-way split used by %time
-  ## substitution (Utility.cs getTimeOfDayName region). Values match the
-  ## literal strings vanilla injects into dialogue text.
-  if timeOfDay < MorningThreshold: "morning"
-  elif timeOfDay < AfternoonThreshold: "afternoon"
-  else: "evening"
+proc formatTimeOfDay*(timeOfDay: int): string =
+  ## Game1.getTimeOfDayString (Game1.cs:15924-15980), English branch:
+  ## 12-hour clock, minutes zero-padded only when time % 100 == 0 is false,
+  ## and "am" before 12:00 or after 24:00, "pm" otherwise. The port has no
+  ## localized am/pm strings (DayTimeMoneyBox.cs.10370/10371), so English is
+  ## the only language and the literals are inlined.
+  let hour24 = timeOfDay div 100
+  var hour12 = hour24 mod 12
+  if hour12 == 0:
+    hour12 = 12
+  let minutes = timeOfDay mod 100
+  let suffix = if timeOfDay < 1200 or timeOfDay >= 2400: "am" else: "pm"
+  $hour12 & ":" & (if minutes < 10: "0" & $minutes else: $minutes) & " " & suffix
 
 proc shortDayName(dayOfMonth: int): string =
   ## Utility/Game1.shortDayNameFromDayOfSeason indexes by day % 7 with 0 => Sun
@@ -125,35 +142,74 @@ proc stripDisplayCodes*(text: string): string =
       inc i
   result = cleaned.strip
 
-proc applyGenderBlock(raw: string, female: bool): string =
-  ## Dialogue.cs:48-51 marks a gendered block as ${male^female}$. Split on ^
-  ## or the alternate separator '¦' (Dialogue.cs:70-72) and return the half
-  ## matching the farmer's gender. A malformed block falls through unchanged
-  ## so debugging a bad asset dump does not crash the sim.
-  let start = raw.find("${")
-  if start < 0:
-    return raw
-  let endIdx = raw.find("}$", start)
-  if endIdx < 0:
-    return raw
-  let inner = raw[start + 2 ..< endIdx]
-  var sep = inner.find('^')
-  if sep < 0:
-    sep = inner.find("\u00A6")  # '¦' U+00A6 as a string literal; Nim forbids \u in char literals
-  if sep < 0:
-    return raw
-  let chosen = if female: inner[sep + 1 ..^ 1] else: inner[0 ..< sep]
-  raw[0 ..< start] & chosen & raw[endIdx + 2 ..^ 1]
-
-proc substituteTokens(raw, playerName, farmName, timeBucketStr: string): string =
-  ## Apply the subset of %tokens vanilla supports today (@, %farm, %time).
-  ## Unknown tokens pass through verbatim so they remain visible during
-  ## development instead of silently disappearing.
+proc applyGenderBlocks(raw: string, female: bool): string =
+  ## Dialogue.applyGenderSwitchBlocks (Dialogue.cs:1199-1226) walks EVERY
+  ## ${male^female}$ block, not just the first, restarting after the chosen
+  ## text so a replacement can never be re-scanned. Split on '¦' when present
+  ## (alternate token), otherwise on '^'. A malformed block ends the pass with
+  ## the text unchanged so a bad asset dump does not crash the sim.
   result = raw
-  result = result.replace("%@", playerName)
-  result = result.replace("@", playerName)
-  result = result.replace("%farm", farmName)
-  result = result.replace("%time", timeBucketStr)
+  var startIndex = 0
+  while true:
+    let start = result.find("${", startIndex)
+    if start < 0:
+      return
+    let endIdx = result.find("}$", start)
+    if endIdx < 0:
+      return
+    let inner = result[start + 2 ..< endIdx]
+    var sep = inner.find("\u00A6")  # '¦' as a string literal; Nim forbids \u in char literals
+    if sep < 0:
+      sep = inner.find('^')
+    if sep < 0:
+      startIndex = endIdx + 2
+      continue
+    let chosen = if female: inner[sep + 1 ..^ 1] else: inner[0 ..< sep]
+    result = result[0 ..< start] & chosen & result[endIdx + 2 ..^ 1]
+    startIndex = start + chosen.len
+
+proc applyBareGenderToken(raw: string, female: bool): string =
+  ## The residual bare '¦' split of applyGenderSwitch(..., altTokenOnly:
+  ## true) (Dialogue.cs:1174-1182): dialogue calls it with altTokenOnly, so a
+  ## bare '^' is left alone but a bare '¦' still selects male/female text.
+  let sep = raw.find("\u00A6")
+  if sep < 0:
+    return raw
+  if female: raw[sep + 1 .. ^1] else: raw[0 ..< sep]
+
+proc substituteTokens(raw: string, ctx: DialogueContext): string =
+  ## ReplacePlayerEnteredStrings + the deterministic half of
+  ## checkForSpecialCharacters (Dialogue.cs:1097-1166). Tokens whose
+  ## subsystem is absent stay verbatim rather than rendering invented text;
+  ## the random name/word tables (%adj/%noun/%place/%name) are deferred
+  ## because they draw from Game1.random, not the day-seeded stream.
+  result = raw
+  result = result.replace("@", ctx.playerName)
+  result = result.replace("%firstnameletter",
+                          ctx.playerName[0 ..< max(0, ctx.playerName.len div 2)])
+  if ctx.spouseName.len > 0:
+    result = result.replace("%spouse", ctx.spouseName)
+  result = result.replace("%farm", ctx.farmName)
+  result = result.replace("%favorite", ctx.favoriteThing)
+  if ctx.kid1.len > 0:
+    result = result.replace("%kid1", ctx.kid1)
+  if ctx.kid2.len > 0:
+    result = result.replace("%kid2", ctx.kid2)
+  if ctx.petName.len > 0:
+    result = result.replace("%pet", ctx.petName)
+  if ctx.samBandName.len > 0:
+    result = result.replace("%band", ctx.samBandName)
+  if ctx.elliottBookName.len > 0:
+    result = result.replace("%book", ctx.elliottBookName)
+  result = result.replace("%year", $ctx.year)
+  if ctx.season.len > 0:
+    let seasonDisplay =
+      if ctx.season.len > 1: ctx.season[0].toUpperAscii & ctx.season[1 .. ^1]
+      else: $ctx.season[0].toUpperAscii
+    result = result.replace("%season", seasonDisplay)
+  result = result.replace("%time", formatTimeOfDay(ctx.timeOfDay))
+  # %fork is an event flag, not text (Dialogue.cs:1127-1134).
+  result = result.replace("%fork", "")
 
 proc pickCandidate(candidates: seq[string], daysPlayed: uint32): string =
   ## Vanilla splits multi-line values on "||" inside parseDialogueString and
@@ -173,9 +229,9 @@ proc decorateLine*(raw: string, ctx: DialogueContext): string =
   ## (Dialogue.cs:1197-1210), then expand %/@ tokens, then strip the control
   ## codes last so $neutral inside a candidate survives selection. Shared by
   ## the daily resolver and the festival rows so both render alike.
-  let gendered = applyGenderBlock(raw, ctx.female)
-  let substituted = substituteTokens(gendered, ctx.playerName, ctx.farmName,
-                                     timeBucket(ctx.timeOfDay))
+  let gendered = applyBareGenderToken(applyGenderBlocks(raw, ctx.female),
+                                     ctx.female)
+  let substituted = substituteTokens(gendered, ctx)
   stripDisplayCodes(substituted)
 
 proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
@@ -311,10 +367,14 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   if found.isNone:
     found = tryKey(ctx.locationName & "_" & shortDayName(dayOfMonth))
   if found.isNone:
-    var tier = 2
-    while found.isNone and ctx.hearts >= tier:
-      found = tryKey(ctx.locationName & "_" & $tier)
-      inc tier
+    # NPC.cs:3939-3947 descends 10, 8, 6, 4, 2 (the same even tiers as the
+    # day ladder), it does not climb. A location_<tier> row therefore only
+    # answers at or above its heart threshold.
+    var tier = 10
+    while found.isNone and tier >= 2:
+      if ctx.hearts >= tier:
+        found = tryKey(ctx.locationName & "_" & $tier)
+      dec tier, 2
   if found.isNone:
     found = tryKey(ctx.locationName)
   if found.isNone:
@@ -343,13 +403,248 @@ proc splitPages*(text: string): seq[string] =
     if trimmed.len >= 2 and trimmed[0] != '$':
       result.add trimmed
 
-proc conversationFriendship*(current: FriendshipState): FriendshipState =
+proc conversationFriendship*(current: FriendshipState, datable = false,
+                             spouse = false,
+                             bookFriendship = false): FriendshipState =
   ## grantConversationFriendship (NPC.cs:2923-2937): award FirstTalkPoints and
-  ## set TalkedToToday on the first conversation of the day, clamped to
-  ## MaxFriendshipPoints (Farmer.cs:5589). A later conversation the same day
-  ## returns the state unchanged, so the greeting repeats without extra points.
+  ## set TalkedToToday on the first conversation of the day. The grant goes
+  ## through Farmer.changeFriendship (Farmer.cs:5565-5595), so the
+  ## Book_Friendship and spouse multipliers apply and the total clamps to
+  ## Utility.GetMaximumHeartsForCharacter (Utility.cs:2399-2422). A later
+  ## conversation the same day returns the state unchanged.
   if current.talkedToToday:
     return current
   result = current
-  result.points = min(current.points + FirstTalkPoints, MaxFriendshipPoints)
+  # A Married entry is the spouse even when the caller does not pass the flag.
+  discard applyFriendshipChange(result, FirstTalkPoints, datable,
+                                spouse or isMarried(current.status),
+                                bookFriendship)
   result.talkedToToday = true
+
+# --- dialogue command interpreter -------------------------------------------
+#
+# Dialogue.parseDialogueString (Dialogue.cs:609-913) is a small interpreter
+# over the '#'-separated page array: some commands splice other pages in,
+# some branch on world state, some collect responses. splitPages above stays
+# as the display-only filter for callers that cannot ask the player anything;
+# interpretDialogue is the stateful version for the DialogueBox flow.
+
+type
+  DialogueResponse* = object
+    ## One selectable answer. $r supplies key/hotkey/text and the next page;
+    ## $y supplies "quickResponseN", hotkey -1, the shown text and the reply
+    ## line as nextPage (Dialogue.cs:694-721, :1024-1053).
+    key*: string
+    hotkey*: int
+    text*: string
+    nextPage*: string
+
+  DialogueCommandContext* = object
+    ## World state the command interpreter may read.
+    answers*: HashSet[string]  ## Farmer.DialogueQuestionsAnswered ($q/$p).
+    mailReceived*: HashSet[string] ## Farmer.mailReceived ($1).
+    jojaMartAccessible*: bool  ## $d joja (Game1.isLocationAccessible).
+    communityCenterAccessible*: bool ## $d cc/communitycenter.
+    hasCcVaultMail*: bool      ## $d bus (mailReceived contains ccVault).
+    year*: int                 ## $d kent (Game1.year >= 2).
+
+  DialogueScript* = object
+    pages*: seq[string]        ## Text pages, still carrying commands' raw text
+                               ## decoration (callers run decorateLine).
+    responses*: seq[DialogueResponse]
+    quickResponses*: seq[string] ## $y reply lines, parallel to responses.
+    interactive*: bool        ## $q/$r/$y set isLastDialogueInteractive.
+    timedTopics*: seq[tuple[topic: string, days: int]] ## $t side effects.
+    eventId*: string          ## $v target; "" when none. The event engine is
+                               ## not in the port, so the script stops there.
+    fork*: bool               ## %fork was present.
+
+proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
+                        speakerLines: Table[string, string],
+                        rng: var CompatRandom): DialogueScript =
+  ## Walk one raw dialogue string exactly like Dialogue.parseDialogueString
+  ## (Dialogue.cs:609-913). `speakerLines` backs $q's jump into
+  ## speaker.Dialogue[key]; `rng` backs $c's Game1.random.NextBool(chance).
+  ## Commands whose engine is absent ($action, $query) are dropped, never
+  ## shown as text; $v records the event id and stops because the port has no
+  ## event engine to hand it to.
+  if raw.len == 0:
+    return
+  var master = raw
+  let candidates = master.split("||")
+  if candidates.len > 1:
+    master = pickCandidate(candidates, 0)  # DaysPlayed is not needed for text
+  var pages = master.split('#')
+  var i = 0
+  while i < pages.len:
+    var text = pages[i]
+    if text.len < 2:
+      inc i
+      continue
+    if text[0] != '$':
+      result.pages.add text
+      inc i
+      continue
+    let head = text.splitWhitespace(maxsplit = 1)
+    let cmd = head[0]
+    # ArgUtility.SplitBySpace(text, 2): the argument string is everything
+    # after the command token, internal spaces preserved.
+    let args = if text.len > cmd.len: text[cmd.len .. ^1].strip else: ""
+    case cmd
+    of "$b":
+      if result.pages.len > 0:
+        result.pages[^1].add "{"
+    of "$e":
+      discard
+    of "$k":
+      # Drop every page after this one (Dialogue.cs:966-979).
+      pages.setLen(i)
+    of "$q":
+      # $q <answerKey/answerKey> <dialogueKey|null> (Dialogue.cs:700-731).
+      if result.pages.len > 0:
+        result.pages[^1].add "{"
+      let qargs = args.splitWhitespace
+      if qargs.len >= 2:
+        let answerKeys = qargs[0].split('/')
+        var answered = false
+        for key in answerKeys:
+          if key in ctx.answers:
+            answered = true
+            break
+        if answered and answerKeys[0] != "-1":
+          if qargs[1] != "null" and speakerLines.hasKey(qargs[1]):
+            let tail = speakerLines[qargs[1]].split('#')
+            var spliced = newSeq[string](i)
+            for n in 0 ..< i:
+              spliced[n] = pages[n]
+            spliced.add tail
+            pages = spliced
+            dec i
+        else:
+          result.interactive = true
+    of "$r":
+      # $r <key> <hotkey> <response text>; the NEXT page is the reply text
+      # (Dialogue.cs:733-744).
+      let rargs = args.splitWhitespace
+      if rargs.len >= 3:
+        var response = DialogueResponse(key: rargs[0], hotkey: 0,
+                                        text: rargs[2])
+        try: response.hotkey = parseInt(rargs[1])
+        except ValueError: response.hotkey = -1
+        if i + 1 < pages.len:
+          response.nextPage = pages[i + 1]
+        result.responses.add response
+        result.interactive = true
+        inc i
+    of "$y":
+      # $y 'line_option1_reply1_option2_reply2' (Dialogue.cs:1024-1053).
+      let quote = text.find('\'')
+      if quote >= 0 and text.len > quote + 1:
+        let body = text[quote + 1 .. ^1].strip(chars = {'\''})
+        let parts = body.split('_')
+        if parts.len > 0:
+          result.pages.add parts[0]
+        var n = 1
+        while n + 1 < parts.len:
+          var reply = parts[n + 1]
+          if reply.contains("*"):
+            reply = reply.replace("**", "<<<<asterisk>>>>")
+                         .replace("*", "#$b#")
+                         .replace("<<<<asterisk>>>>", "*")
+          result.responses.add DialogueResponse(
+            key: "quickResponse" & $n, hotkey: -1, text: parts[n],
+            nextPage: reply)
+          result.quickResponses.add reply
+          inc n, 2
+        result.interactive = true
+    of "$p":
+      # $p <answeredKey...>; the next page holds alternatives split by '|'
+      # (Dialogue.cs:1055-1078).
+      if i + 1 < pages.len:
+        let alternatives = pages[i + 1].split('|')
+        var answered = false
+        for key in args.splitWhitespace:
+          if key in ctx.answers:
+            answered = true
+            break
+        if answered:
+          pages = alternatives[0].split('#')
+          i = -1
+        else:
+          pages[i + 1] = alternatives[^1]
+    of "$d":
+      # $d <joja|cc|bus|kent>; the rest of the ORIGINAL string is split into a
+      # true/false branch by '|' (or '#' when no '|' exists)
+      # (Dialogue.cs:924-954).
+      let dargs = args.splitWhitespace
+      var flag = false
+      if dargs.len > 0:
+        case dargs[0].toLowerAscii
+        of "joja": flag = ctx.jojaMartAccessible
+        of "cc", "communitycenter": flag = ctx.communityCenterAccessible
+        of "bus": flag = ctx.hasCcVaultMail
+        of "kent": flag = ctx.year >= 2
+        else: discard
+      let hash = master.find('#')
+      if hash >= 0:
+        let remainder = master[hash + 1 .. ^1]
+        let separator = if remainder.contains('|'): '|' else: '#'
+        let branches = remainder.split(separator)
+        if branches.len > 1:
+          pages = (if flag: branches[0] else: branches[1]).split('#')
+          dec i
+    of "$c":
+      # $c <chance>: on a miss skip the next page, on a hit show it and skip
+      # the two after it (Dialogue.cs:956-976).
+      let cargs = args.splitWhitespace
+      if cargs.len > 0:
+        var chance = 0.5
+        try: chance = parseFloat(cargs[0])
+        except ValueError: chance = 0.5
+        if not rng.nextBool(chance):
+          inc i
+        else:
+          if i + 1 < pages.len:
+            result.pages.add pages[i + 1]
+          inc i, 3
+    of "$1":
+      # $1 <mailFlag>: three-page branch on mailReceived (Dialogue.cs:672-692).
+      let flag = args.splitWhitespace
+      if flag.len > 0:
+        if flag[0] in ctx.mailReceived:
+          inc i, 3
+          if i < pages.len:
+            result.pages.add pages[i]
+        else:
+          if i + 1 < pages.len:
+            result.pages.add flag[0] & "}" & pages[i + 1]
+          i = 99999
+    of "$t":
+      # $t <topicId> [days]: queue an activeDialogueEvent (Dialogue.cs:895-923).
+      let targs = args.splitWhitespace
+      if targs.len > 0:
+        var days = 4
+        if targs.len > 1:
+          try: days = parseInt(targs[1])
+          except ValueError: days = 4
+        result.timedTopics.add((topic: targs[0], days: days))
+    of "$v":
+      # $v <eventId> [checkPreconditions] [checkSeen]: the event engine is not
+      # in the port, so record the id and stop like exitCurrentDialogue
+      # (Dialogue.cs:939-960).
+      let vargs = args.splitWhitespace
+      if vargs.len > 0:
+        result.eventId = vargs[0]
+      break
+    of "$action", "$query":
+      # TriggerActionManager / GameStateQuery engines are not in the port.
+      # $query also rewrites the page tail; without the query resolver the
+      # honest behavior is to drop the command page and keep parsing.
+      discard
+    else:
+      # Unknown command: vanilla marks it non-command and displays it. Keep
+      # the historical port behavior of never leaking raw "$..." pages.
+      discard
+    inc i
+  if "%fork" in raw:
+    result.fork = true
