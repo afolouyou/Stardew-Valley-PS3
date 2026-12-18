@@ -629,9 +629,9 @@ proc loadMail*(path: string): Table[string, string] =
   ## Data/Mail is Dictionary<string,string> (DataLoader.cs:336-339), emitted
   ## by assetdump as a JSON object. Optional like every other dump table.
   result = initTable[string, string]()
-  let stream = open(path, fmRead)
-  if stream.isNil:
+  if not fileExists(path):
     return
+  let stream = open(path, fmRead)
   defer: stream.close()
   let root = parseJson(stream.readAll())
   if root.kind != JObject:
