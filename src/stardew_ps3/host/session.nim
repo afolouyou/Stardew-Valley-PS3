@@ -21,8 +21,10 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, map, monster_data, quests_data, warps]
-import ../content/[achievements_data, special_orders_data, tv_data]
+import ../content/[actions, achievements_data, animal_data, building_data,
+                   cc_data, cooking_data, data, events_data, festival_data,
+                   map, monster_data, quests_data, special_orders_data, tv_data,
+                   warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
@@ -32,7 +34,8 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   shop_view, slots, texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, cooking, crafting, event_commands,
-               event_script, farmer_stats, festival, food, items, mines, mine_loot, machines,
+               event_script, farmer_stats, festival, festival_days, food,
+               items, mines, mine_loot, machines,
                model, movement, music_director, npc_facade, progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
@@ -90,6 +93,18 @@ type
     locationContexts*: Table[string, LocationContext]
     festivals*: seq[FestivalInfo]
     passiveFestivals*: Table[string, PassiveFestivalInfo]
+    ## Structural Data/Festivals rows (set-up/mainEvent/secretSanta plus their
+    ## _yN variants). festivalPlan is today's resolved day.
+    festivalDataset*: FestivalDataset
+    festivalPlan*: FestivalDayPlan
+    ## True once the mainEvent script replaced the Set-Up script for today.
+    festivalMainEventStarted*: bool
+    ## Items thrown into the Luau pot and placed on the Fair grange display.
+    ## Both menus live on the festival temporary maps; the rules that consume
+    ## them are sim/festival_days.
+    festivalSoup*: seq[SoupIngredient]
+    festivalGrange*: array[9, GrangeEntry]
+    festivalGrangeCount*: int
     error*: string
     ## Init failure stage for hardware diagnosis: 1 = save unreadable,
     ## 2 = asset/view error, 3 = exception, 4 = Defect.
@@ -1673,6 +1688,9 @@ proc festivalToday(s: Session): Option[FestivalInfo] =
 proc festivalLatchKey(s: Session): string =
   festivalKey(s.world.state.date)
 
+proc startFestivalSequence(s: Session, key: string): bool
+  ## Forward declaration: applyEventEffects runs before the definition.
+
 # --- event VM hosting -------------------------------------------------------
 
 proc eventActorLayer(s: Session): seq[EventActor] =
@@ -1833,10 +1851,21 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
     of efQuest:
       s.setStatus((if effect.flipped: "Quest removed: " else: "Quest: ") &
                   effect.text)
+    of efFestivalSequenceEnd:
+      # Event.festivalUpdate swaps the minigame script for afterEggHunt /
+      # afterIceFishing when the timer expires (Event.cs:11100-11216). Keep
+      # the score visible even when the row has no after script.
+      s.setStatus("Festival score: " & $s.eventVm.festivalScore)
+      if not s.startFestivalSequence(effect.text):
+        # No after script in this year's row: hand control back so the
+        # festival stays open until the player leaves through the border,
+        # instead of ending the whole day when the timer expires.
+        s.eventVm.phase = epPlayerControl
+        s.eventVm.playerControl = true
     of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
        efSound, efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
-       efWarpOut, efSkip, efFestivalSequenceEnd, efChangeMap, efNone:
+       efWarpOut, efSkip, efChangeMap, efNone:
       discard
   s.syncFestivalActorsFromVm()
 
@@ -1869,20 +1898,47 @@ proc startFestival(s: Session): bool =
     return false
   if not festivalOpenAt(fest, gClock.timeOfDay):
     return false
-  let script = parseFestivalScript(fest.setUp)
-  let mapName = scriptMapName(fest.setUp)
-  if mapName.len == 0:
+  # Structural Data/Festivals row: the Set-Up and mainEvent scripts cycle
+  # through their _yN variants (Event.TryGetFestivalDataForYear,
+  # Event.cs:4417-4443), so year 2+ can differ from the bare key.
+  let year = s.world.state.date.year
+  var row = FestivalDataRow(id: fest.id,
+                            structural: initTable[string, string](),
+                            dialogueRows: initTable[string, string]())
+  if s.festivalDataset.rows.hasKey(fest.id):
+    row = s.festivalDataset.rows[fest.id]
+  var setUpScript = fest.setUp
+  if row.setUpForYear(year).isSome:
+    setUpScript = row.setUpForYear(year).get
+  if setUpScript.len == 0:
     return false
+  var mainEventScript = ""
+  if row.mainEventForYear(year).isSome:
+    mainEventScript = row.mainEventForYear(year).get
+  let script = parseFestivalScript(setUpScript)
+  var mapName = scriptMapName(setUpScript)
+  if row.temporaryMapForYear(year).isSome:
+    mapName = row.temporaryMapForYear(year).get
+  # A festival's temporary map is a separate ARQF asset (Town-EggFestival,
+  # Beach-Luau, ...). Only Town-Christmas is staged in this checkout, so when
+  # the map is missing the festival runs on the location's own map instead
+  # (documented fallback: Town/Forest/Beach already exist as playable maps).
   var map: GameMap
-  if s.festivalMapLoaded and s.festivalMap.name == mapName:
-    map = s.festivalMap
-  else:
-    let path = s.assetRoot & "/maps/" & mapName & ".json"
-    if not fileExists(path):
-      return false
-    map = loadMap(path)
-    s.festivalMap = map
-    s.festivalMapLoaded = true
+  var usedFestivalMap = false
+  if mapName.len > 0:
+    if s.festivalMapLoaded and s.festivalMap.name == mapName:
+      map = s.festivalMap
+      usedFestivalMap = true
+    else:
+      let path = s.assetRoot & "/maps/" & mapName & ".json"
+      if fileExists(path):
+        map = loadMap(path)
+        s.festivalMap = map
+        s.festivalMapLoaded = true
+        usedFestivalMap = true
+  if not usedFestivalMap:
+    map = s.world.map
+    mapName = map.name
   let layer = actorLayer(map, "Set-Up")
   let originX = int(s.world.state.farmer.positionX)
   let originY = int(s.world.state.farmer.positionY)
@@ -1893,19 +1949,33 @@ proc startFestival(s: Session): bool =
       s.festivalActors.add FestivalNamedActor(
         actor: actor,
         name: npcFestivalActorName(s.npcHandle, actor.actorIndex))
-  let farmer = scriptHeaderFarmer(fest.setUp)
-  useFestivalMap(s.world, map, farmer.tileX * 64, farmer.tileY * 64)
+  let farmer = scriptHeaderFarmer(setUpScript)
+  let spawnX = max(0, min(map.width - 1, farmer.tileX))
+  let spawnY = max(0, min(map.height - 1, farmer.tileY))
+  if usedFestivalMap:
+    useFestivalMap(s.world, map, spawnX * 64, spawnY * 64)
+  else:
+    # Same map, new festival spot: no texture rebind and no location swap.
+    s.world.state.farmer.positionX = float32(spawnX * 64)
+    s.world.state.farmer.positionY = float32(spawnY * 64)
   s.world.state.farmer.facing = farmer.facing
   # The legacy FestivalEventState stays the renderer-facing summary, but the
   # commands now run in the real VM (sim/event_commands) instead of the
   # hardcoded MVP applyFestivalCommand path.
   s.world.festival = FestivalEventState(
     phase: fpRunning, music: script.music, camera: script.camera,
-    mapName: mapName, farmerTileX: farmer.tileX, farmerTileY: farmer.tileY,
+    mapName: mapName, farmerTileX: spawnX, farmerTileY: spawnY,
     farmerFacing: farmer.facing, originLocation: locationName(gLocation),
     originX: originX, originY: originY, originFacing: originFacing,
     festivalId: fest.id)
-  s.eventVm = initEventVm(fest.setUp, farmer.tileX, farmer.tileY,
+  s.festivalPlan = planFor(fest.id, fest.displayName, fest.locationName,
+                           fest.startTime, fest.endTime, setUpScript,
+                           mainEventScript, year)
+  s.festivalMainEventStarted = false
+  s.festivalSoup.setLen(0)
+  s.festivalGrange = default(array[9, GrangeEntry])
+  s.festivalGrangeCount = 0
+  s.eventVm = initEventVm(setUpScript, spawnX, spawnY,
                           farmer.facing, isFestival = true,
                           festivalId = fest.id,
                           actorLayer = s.eventActorLayer())
@@ -1966,6 +2036,165 @@ proc endFestival(s: Session) =
   s.eventChoices = @[]
   s.playSfx(sfxBigSelect)
   s.setStatus("Left the festival")
+
+proc ensureScriptActors(s: Session, vm: var EventVm, script: string) =
+  ## When the festival temporary map is not staged there is no Set-Up layer,
+  ## so a mainEvent that moves an actor would stall on a missing name
+  ## (Event.executeCommand's move is synchronous in this VM). Create the
+  ## addressed actors at the farmer's tile so the script keeps running; they
+  ## are VM-only and never drawn.
+  let spawnX = int(s.world.state.farmer.positionX) div PixelsPerTile
+  let spawnY = int(s.world.state.farmer.positionY) div PixelsPerTile
+  const actorVerbs = ["move", "moveto", "warp", "facedirection", "speed",
+                      "animate", "showframe", "positionoffset", "emote",
+                      "jump"]
+  for part in script.split('/'):
+    let tokens = part.splitWhitespace()
+    if tokens.len < 2 or tokens[0].toLowerAscii notin actorVerbs:
+      continue
+    var names: seq[string] = @[]
+    if tokens[0].toLowerAscii == "move":
+      var i = 1
+      while i < tokens.len:
+        names.add tokens[i]
+        i += 4
+    else:
+      names.add tokens[1]
+    for name in names:
+      if name.len == 0 or name == "farmer" or name == "otherFarmers":
+        continue
+      if name.allCharsInSet({'0' .. '9', '-'}):
+        continue
+      if vm.findActor(name) < 0:
+        vm.actors.add EventActor(name: name, kind: akNpc,
+                                 px: float32(spawnX * PixelsPerTile),
+                                 py: float32(spawnY * PixelsPerTile),
+                                 facing: 2, speed: 2, visible: true)
+
+proc startFestivalSequence(s: Session, key: string): bool =
+  ## Load a follow-up festival script (afterEggHunt/afterIceFishing) for this
+  ## year. False when the row has no such variant, leaving the current VM to
+  ## continue with the commands that follow the minigame.
+  if not s.festivalDataset.rows.hasKey(s.festivalPlan.id):
+    return false
+  let year = s.world.state.date.year
+  let script = s.festivalDataset.rows[s.festivalPlan.id].scriptForYear(key, year)
+  if script.isNone or script.get.len == 0:
+    return false
+  let farmer = s.world.state.farmer
+  let tx = int(farmer.positionX) div PixelsPerTile
+  let ty = int(farmer.positionY) div PixelsPerTile
+  s.eventVm = initEventVm(script.get, tx, ty, int(farmer.facing),
+                          isFestival = true, festivalId = s.festivalPlan.id,
+                          actorLayer = s.eventActorLayer())
+  s.ensureScriptActors(s.eventVm, script.get)
+  s.eventActive = true
+  discard s.stepEventVm(0)
+  true
+
+proc startFestivalMainEvent(s: Session): bool =
+  ## Event.tryToLoadFestival's mainEvent: the ceremony script that runs after
+  ## the player talks to the festival host in the Set-Up phase. Replaces the
+  ## Set-Up VM, exactly like eventCommands being swapped for the main event.
+  if s.festivalMainEventStarted:
+    return false
+  if not s.festivalPlan.hasMainEvent:
+    return false
+  if not s.festivalDataset.rows.hasKey(s.festivalPlan.id):
+    return false
+  let year = s.world.state.date.year
+  let script = s.festivalDataset.rows[s.festivalPlan.id].mainEventForYear(year)
+  if script.isNone or script.get.len == 0:
+    return false
+  let farmer = s.world.state.farmer
+  let tx = int(farmer.positionX) div PixelsPerTile
+  let ty = int(farmer.positionY) div PixelsPerTile
+  s.syncFestivalActorsFromVm()
+  s.eventVm = initEventVm(script.get, tx, ty, int(farmer.facing),
+                          isFestival = true, festivalId = s.festivalPlan.id,
+                          actorLayer = s.eventActorLayer())
+  s.ensureScriptActors(s.eventVm, script.get)
+  s.festivalMainEventStarted = true
+  s.eventActive = true
+  s.eventLine = ""
+  s.eventChoices = @[]
+  discard s.stepEventVm(0)
+  true
+
+proc consumeSelectedItem(s: Session): Option[ItemStack] =
+  ## Take one unit from the selected hotbar slot, leaving the rest of the
+  ## stack in place (Event.addItemToLuauSoup, Event.cs:13365-13378).
+  let index = s.world.selectedSlot
+  var inventory = s.world.state.farmer.inventory
+  if index < 0 or index >= inventory.slots.len or inventory.slots[index].isNone:
+    return none(ItemStack)
+  result = inventory.slots[index]
+  var item = result.get
+  dec item.stack
+  inventory.slots[index] = if item.stack <= 0: none(ItemStack) else: some(item)
+  s.world.state.farmer.inventory = inventory
+
+proc isMayorShorts(item: ItemStack): bool =
+  ## Event.IsItemMayorShorts (Event.cs:13328-13336): (O)789 or (O)71.
+  item.itemId == "789" or item.itemId == "71"
+
+proc festivalIngredient(s: Session, item: ItemStack): SoupIngredient =
+  let data = s.content.objects.getOrDefault(item.itemId)
+  SoupIngredient(
+    quality: item.quality,
+    price: (if item.price > 0: item.price else: data.price),
+    edibility: data.edibility,
+    mayorShorts: isMayorShorts(item))
+
+proc festivalGrangeEntry(s: Session, item: ItemStack): GrangeEntry =
+  let data = s.content.objects.getOrDefault(item.itemId)
+  GrangeEntry(present: true, quality: item.quality,
+              sellPrice: (if item.price > 0: item.price else: data.price),
+              category: data.category,
+              mayorShorts: isMayorShorts(item))
+
+proc tryFestivalTileAction(s: Session, tx, ty: int): bool =
+  ## Festival-map actions that the generic Action parser does not know.
+  ## Their names come from the temporary maps (Luau pot, Fair grange slots,
+  ## egg props); on the location fallback map they never match. Returns false
+  ## so an ordinary tile keeps its normal behaviour.
+  let raw = s.world.map.effectiveTileProperty("Buildings", tx, ty, "Action")
+  if raw.len == 0:
+    return false
+  let verb = raw.splitWhitespace()[0].toLowerAscii
+  case verb
+  of "luausoup", "soup":
+    # Mayor's shorts are put back in the inventory instead of consumed
+    # (Event.cs:13358-13368).
+    let peek = s.world.selectedItem()
+    if peek.isSome and isMayorShorts(peek.get):
+      s.festivalSoup.add s.festivalIngredient(peek.get)
+    else:
+      let item = s.consumeSelectedItem()
+      if item.isNone:
+        return true
+      s.festivalSoup.add s.festivalIngredient(item.get)
+    let verdict = soupVerdict(s.festivalSoup)
+    s.setStatus("Luau soup: reaction " & $verdict.tier)
+    true
+  of "grangedisplay", "grange":
+    if s.festivalGrangeCount >= s.festivalGrange.len:
+      return true
+    let item = s.consumeSelectedItem()
+    if item.isNone:
+      return true
+    s.festivalGrange[s.festivalGrangeCount] = s.festivalGrangeEntry(item.get)
+    inc s.festivalGrangeCount
+    s.setStatus("Grange display: " & $s.festivalGrangeCount & "/9")
+    true
+  of "egg", "festivalegg":
+    # Event.checkAction's egg-prop collision (Event.cs:12684-12693) adds one
+    # point per egg. The prop itself is not modelled, so the tile stays.
+    s.eventVm.addFestivalScore(1)
+    s.setStatus("Eggs found: " & $s.eventVm.festivalScore)
+    true
+  else:
+    false
 
 proc tickFestival(s: Session, up, down, left, right, use, useHeld,
                   openCraft, menu: bool): bool =
@@ -2032,13 +2261,27 @@ proc tickFestival(s: Session, up, down, left, right, use, useHeld,
     let target = frontTile(int(s.world.state.farmer.positionX),
                            int(s.world.state.farmer.positionY),
                            movement.facing(s.world))
+    if s.tryFestivalTileAction(target.x, target.y):
+      return true
+    var talkedToHost = false
     for named in s.festivalActors:
       if named.actor.tileX == target.x and named.actor.tileY == target.y and
          named.name.len > 0:
-        let npcIndex = npcIndexByName(s.npcHandle, named.name)
-        if npcIndex >= 0:
-          talkToNpc(npcIndex)
+        if not s.festivalMainEventStarted and
+           s.festivalPlan.host.len > 0 and named.name == s.festivalPlan.host:
+          talkedToHost = true
+          discard s.startFestivalMainEvent()
+        else:
+          let npcIndex = npcIndexByName(s.npcHandle, named.name)
+          if npcIndex >= 0:
+            talkToNpc(npcIndex)
         return true
+    # No Set-Up actor layer (festival temporary map not staged, so the
+    # location map has no Set-Up tiles): Cross starts the ceremony directly so
+    # the real mainEvent script is still reachable. Documented fallback.
+    if not talkedToHost and s.festivalActors.len == 0 and
+       not s.festivalMainEventStarted:
+      discard s.startFestivalMainEvent()
     return true
 
   discard s.world.step(PlayerInput(up: up, down: down, left: left, right: right,
@@ -3905,6 +4148,7 @@ proc initSession*(s: Session): bool =
     # empty tables disable both gates without changing any other behavior,
     # which is why pre-dump installs still get correct early-game skies.
     s.festivals = loadFestivals(s.assetRoot & "/data/festivals.json")
+    s.festivalDataset = loadFestivalData(s.assetRoot & "/data/festivals.json")
     s.passiveFestivals = loadPassiveFestivals(s.assetRoot & "/data/passive_festivals.json")
     s.eventsData = loadEventsData(s.assetRoot & "/data/events.json")
     s.eventsLoaded = true

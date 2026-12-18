@@ -26,6 +26,7 @@ import ./wave6_casa
 import ./wave6_equip
 import ./wave6_hud
 import ./wave6_progressao3
+import ./wave6_festivais
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
