@@ -7,6 +7,7 @@ import stardew_ps3/sim/[animals, bed, calendar, collision, combat, crafting, cro
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
+import ./wave6_minas
 import ./wave5_eventos2
 import ./wave4_eventos
 import ./wave4_memoria
@@ -9325,9 +9326,13 @@ suite "mine lobby location":
       check locations.handleMineAction(world, 23, 9)
       check locations.gMineState.mineLevel == 1
       check locations.gMineState.lowestLevelReached == 1
-      check locations.handleMineAction(world, 67, 9)
+      # The shaft now owns its real level map, so lobby coordinates no longer
+      # resolve; descending again goes through enterMineLevel.
+      check world.map.width == locations.gMineFloor.width
+      locations.enterMineLevel(world, 2)
       check locations.gMineState.mineLevel == 2
       check locations.gMineState.lowestLevelReached == 2
+      locations.enterMineLevel(world, 0)
 
       # A plain tile is not handled.
       check not locations.handleMineAction(world, 18, 13)

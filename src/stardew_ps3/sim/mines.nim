@@ -76,6 +76,8 @@ type
     deepestMineLevel*: int        ## Farmer.deepestMineLevel (Farmer.cs:1230-1240)
     timesReachedMineBottom*: int   ## Farmer.timesReachedMineBottom (Farmer.cs:1507-1512)
     chestConsumedLevels*: Table[int, bool] ## Farmer.chestConsumedMineLevels (Farmer.cs:893-894)
+    elevatorOpen*: bool           ## MineElevatorMenu is up (runtime only)
+    elevatorCursor*: int          ## highlighted row in elevatorFloors
 
   MineAction* = enum
     maNone
@@ -238,6 +240,48 @@ proc elevatorUnlocked*(state: MineState, target: int): bool =
   ## A floor is selectable when it is in the menu list. Floor 0 always exists;
   ## in a shaft it warps back to the lobby (MineElevatorMenu.cs:80-96).
   target in elevatorFloors(state.lowestLevelReached)
+
+proc openElevatorMenu*(state: var MineState) =
+  ## Tile 112 opens MineElevatorMenu (MineShaft.cs:3066-3071). The cursor
+  ## starts on the shaft's current floor when it is listed, otherwise on 0.
+  state.elevatorOpen = true
+  state.elevatorCursor = 0
+  let floors = elevatorFloors(state.lowestLevelReached)
+  for i, floor in floors:
+    if floor == state.mineLevel:
+      state.elevatorCursor = i
+      break
+
+proc closeElevatorMenu*(state: var MineState) =
+  state.elevatorOpen = false
+
+proc moveElevatorCursor*(state: var MineState, delta: int) =
+  ## D-pad navigation; MineElevatorMenu lays floors out in a grid
+  ## (MineElevatorMenu.cs:124-138), one linear row order here.
+  if not state.elevatorOpen:
+    return
+  let floors = elevatorFloors(state.lowestLevelReached)
+  if floors.len == 0:
+    state.elevatorCursor = 0
+    return
+  state.elevatorCursor = clamp(state.elevatorCursor + delta, 0, floors.len - 1)
+
+proc selectedElevatorFloor*(state: MineState): Option[int] =
+  ## The highlighted floor, when the menu is open and the row still exists.
+  if not state.elevatorOpen:
+    return none(int)
+  let floors = elevatorFloors(state.lowestLevelReached)
+  if state.elevatorCursor < 0 or state.elevatorCursor >= floors.len:
+    return none(int)
+  some(floors[state.elevatorCursor])
+
+proc chooseElevatorFloor*(state: var MineState): Option[int] =
+  ## Cross on a row (MineElevatorMenu.cs:80-96): closes the menu and returns
+  ## the floor to enter. Rows only ever come from elevatorFloors, so the
+  ## lowestLevelReached gate is already applied.
+  result = state.selectedElevatorFloor()
+  if result.isSome:
+    state.elevatorOpen = false
 
 # ---------------------------------------------------------------------------
 # Ladder / shaft / fall
@@ -434,8 +478,11 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
             let kind = monsterKindTracked(rng, level, distance,
                                           result.area, ghostAdded,
                                           diggable = isDiggable)
-            result.monsters.add MonsterSpawn(kind: kind, tileX: j, tileY: k,
-                                             level: level)
+            # MineShaft caps a level at 30 monsters (:68). The kind draw above
+            # still runs so the RNG stream does not depend on the cap.
+            if result.monsters.len < 30:
+              result.monsters.add MonsterSpawn(kind: kind, tileX: j, tileY: k,
+                                               level: level)
           if monsterRoll > monsterChance:
             let itemRoll = rng.nextDouble()                  # :1593
             if itemRoll > itemChance:
@@ -487,6 +534,14 @@ type
     ladderKind*: LadderKind
     monsters*: seq[MonsterSpawn]
     containers*: seq[MineContainer]
+    ## Special Buildings tiles carried by the real level map. The lobby
+    ## stand-in map also has ladder/exit tiles, so these are filled for both.
+    mapLadder*: Option[MineTile]        ## 173 (down)
+    mapShaft*: Option[MineTile]         ## 174 (shaft prompt)
+    exitTile*: Option[MineTile]         ## 115 (leave)
+    elevatorTile*: Option[MineTile]     ## 112 (elevator)
+    coalCartTile*: Option[MineTile]     ## 194
+    challengeStatueTile*: Option[MineTile] ## 284
 
   MineBreakResult* = object
     ## Outcome of breaking one breakable stone or mine container.

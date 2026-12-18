@@ -7,11 +7,20 @@
 ## preview comparable.
 ##
 ## Presentation-only: sim/mines owns the rules; this file never mutates state.
+##
+## Real Maps/Mines layouts carry three layers (Back, Buildings, Front) and one
+## tilesheet. drawTileLayer culls to the viewport, so even the largest dumped
+## layout (90x65, 10348 non-empty tiles) emits roughly a thousand map quads per
+## frame instead of the whole map; objects, containers and the 30-monster cap
+## add the rest. Texture slots used on a floor: 0/1 (farmer, map sheet),
+## 7 (monsters), 8 (objects), 9 (cursors), 11 (font).
 
 import std/[options, strutils, tables]
+import bones_rhi
 import ../content/[map, monster_data]
 import ../sim/[mines, model, monster, monster_sprite]
-import ./[scene, slots]
+import ../ui/ui_scale
+import ./[font, scene, slots]
 
 proc mineCamera(map: GameMap, farmer: FarmerState,
                 viewportWidth, viewportHeight: int): tuple[x, y: int] =
@@ -164,3 +173,51 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                 48, 64, 0x80FFCC00'u32)
 
   view.drawTileLayer(map, "Front")
+
+proc drawMineElevator*(commands: ptr RhiCmd, count, maxCommands: cint,
+                       state: MineState, screenWidth, screenHeight: int): cint =
+  ## MineElevatorMenu (StardewValley.Menus/MineElevatorMenu.cs): a small panel
+  ## listing floor 0 and every unlocked 5-level floor, with the highlighted row
+  ## inverted. Five columns like the vanilla grid, one linear cursor order.
+  let floors = elevatorFloors(state.lowestLevelReached)
+  const columns = 5
+  let rows = max(1, (floors.len + columns - 1) div columns)
+  let panelW = uiPx(420)
+  let panelH = uiPx(96 + rows * 44)
+  let px = (screenWidth - panelW) div 2
+  let py = (screenHeight - panelH) div 2
+  result = count
+  result = cint(uiBlend(commands, int(result), int(maxCommands), int32(px),
+                        int32(py), int32(panelW), int32(panelH),
+                        0xE0201810'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands), int32(px),
+                       int32(py), int32(panelW), int32(uiPx(4)),
+                       0xFFC8A060'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands), int32(px),
+                       int32(py + panelH - uiPx(4)), int32(panelW),
+                       int32(uiPx(4)), 0xFFC8A060'u32))
+  discard beginText(fontSprite)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    cint(px + uiPx(24)), cint(py + uiPx(16)), "Mine Elevator",
+                    cint(vanillaScale(fontSprite, 2)), 0xFFFFE0A0'u32)
+  let cellW = uiPx(72)
+  let cellH = uiPx(34)
+  for i, floor in floors:
+    let col = i mod columns
+    let row = i div columns
+    let x = px + uiPx(24) + col * cellW
+    let y = py + uiPx(64) + row * uiPx(44)
+    if i == state.elevatorCursor:
+      result = cint(uiFill(commands, int(result), int(maxCommands),
+                           int32(x - uiPx(6)), int32(y - uiPx(4)),
+                           int32(cellW - uiPx(8)), int32(cellH),
+                           0xFFC8A060'u32))
+    let label = if floor == 0: "Lobby" else: $floor
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(x), cint(y), label, cint(vanillaScale(fontSmall, 2)),
+                      if i == state.elevatorCursor: 0xFF201810'u32
+                      else: 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    cint(px + uiPx(24)), cint(py + panelH - uiPx(34)),
+                    "Up/Down choose   Cross ride   Circle close",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)

@@ -2985,6 +2985,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  if gMineState.elevatorOpen:
+    # MineElevatorMenu owns the pad: D-pad moves the floor cursor, Cross
+    # rides, Circle/Start closes (MineElevatorMenu.cs:80-96).
+    discard tickMineElevator(s.world, upPressed, downPressed, use,
+                             menu or openCraft)
+    advanceClockAndTickNpcs()
+    return
+
   if gSleepConfirmOpen:
     # The bed prompt owns the pad. D-pad toggles Yes/No, Cross confirms, and
     # Circle or the debug Triangle cancels. Returning without an internal
@@ -3403,7 +3411,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     # here (the floor has no NPCs); useLocation restores the NPC atlas when
     # the player leaves the shaft.
     s.ensureMineMonsterAtlas()
-    gView.buildMineScene(gMaps[gLocation], gMineFloor, s.world.state.farmer,
+    gView.buildMineScene(gMineMap, gMineFloor, s.world.state.farmer,
                          gMineMonsters, s.monsterAtlas,
                          s.screenWidth, s.screenHeight,
                          projectiles = gMineProjectiles)
@@ -3502,6 +3510,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(drawBuffHud(commands, cint(count), maxCommands,
       buffHudEntries(s.world.state.farmer.buffs),
       s.screenWidth, s.screenHeight))
+  if gMineState.elevatorOpen:
+    count = int(drawMineElevator(commands, cint(count), maxCommands,
+                                 gMineState, s.screenWidth, s.screenHeight))
   if s.world.fishing.phase == fpMinigame:
     let liveView = FishingViewState(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
