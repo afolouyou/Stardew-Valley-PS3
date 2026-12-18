@@ -39,6 +39,10 @@ type
     ## Wave 5 outdoor maps. Beach keeps its own place so the beach ambience
     ## guards (isBeach) can be fed separately; all three are outdoor.
     placeBeach, placeWoods, placeRailroad, placeTunnel
+    ## Ginger Island outdoors (Island_S). Same outdoor ambience rules; no
+    ## island-specific track is extracted yet, so it uses the season's day
+    ## ambience like any other outdoor map.
+    placeIsland
 
   MusicInput* = object
     ## One frame's worth of world state the director reacts to.
@@ -106,7 +110,7 @@ const
 proc isOutdoor*(place: MusicPlace): bool =
   ## Maps on the outdoor side of GameLocation.IsOutdoors for the port's maps.
   place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods,
-            placeMountain, placeBeach, placeWoods, placeRailroad}
+            placeMountain, placeBeach, placeWoods, placeRailroad, placeIsland}
 
 proc startingToGetDarkTime*(season: Season): int =
   ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513).
