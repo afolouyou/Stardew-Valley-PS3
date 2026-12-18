@@ -5,8 +5,8 @@
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
-import ./sim/[animals, calendar, community_center, crops, items, mines, model,
-                 resources, terrain_features]
+import ./sim/[animals, calendar, community_center, crops, equipment, items,
+                 mines, model, resources, terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -122,7 +122,8 @@ proc allocUid(save: SaveDocument): int =
   inc save.nextUid
   save.nextUid
 
-proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
+proc parseItemNode(save: SaveDocument, node: XmlNode,
+                   register = true): Option[ItemStack] =
   if node.isNil or node.kind != xnElement:
     return none(ItemStack)
   if not node.attrs.isNil and node.attrs.hasKey("xsi:nil") and
@@ -157,8 +158,25 @@ proc parseItemNode(save: SaveDocument, node: XmlNode): Option[ItemStack] =
   item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)
   item.isBottomless = save_dom.parseBool(nodeText(childNamed(node, "isBottomless")))
   item.preserve = nodeText(childNamed(node, "preserve")).strip
-  save.itemNodes[item.uid] = node
+  item.defenseBonus = parseIntOr(childNamed(node, "defenseBonus"), 0)
+  item.immunityBonus = parseIntOr(childNamed(node, "immunityBonus"), 0)
+  if register:
+    save.itemNodes[item.uid] = node
   some(item)
+
+proc parseEquipped(save: SaveDocument, player: XmlNode, tag,
+                   itemType: string): Option[ItemStack] =
+  ## One equipped item node (hat/boots/shirtItem/pantsItem/leftRing/rightRing/
+  ## trinket). The node stays in the DOM untouched; itemType is filled from
+  ## the slot because some vanilla nodes omit xsi:type on the wrapper.
+  let node = childNamed(player, tag)
+  if node.isNil:
+    return none(ItemStack)
+  result = save.parseItemNode(node, register = false)
+  if result.isSome:
+    var item = result.get
+    item.itemType = itemType
+    result = some(item)
 
 
 proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
@@ -1035,6 +1053,22 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.shirtColor = 0xFFFFFF'u32
   result.state.farmer.female =
     nodeText(childNamed(result.playerNode, "Gender")).toLowerAscii == "female"
+  # Equipped gear: typed views of the item nodes. Nothing is written back, so
+  # the original XML (including unknown hat/boot/ring fields) stays intact.
+  result.state.farmer.equipment.hat =
+    parseEquipped(result, result.playerNode, "hat", "Hat")
+  result.state.farmer.equipment.shirt =
+    parseEquipped(result, result.playerNode, "shirtItem", "Shirt")
+  result.state.farmer.equipment.pants =
+    parseEquipped(result, result.playerNode, "pantsItem", "Pants")
+  result.state.farmer.equipment.boots =
+    parseEquipped(result, result.playerNode, "boots", "Boots")
+  result.state.farmer.equipment.leftRing =
+    parseEquipped(result, result.playerNode, "leftRing", "Object")
+  result.state.farmer.equipment.rightRing =
+    parseEquipped(result, result.playerNode, "rightRing", "Object")
+  result.state.farmer.equipment.trinket =
+    parseEquipped(result, result.playerNode, "trinket", "Trinket")
 
   let saveDay = parseIntOr(childNamed(result.playerNode, "dayOfMonthForSaveGame"),
                            parseIntOr(childNamed(result.root, "dayOfMonth"), 1))
