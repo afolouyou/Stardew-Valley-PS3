@@ -1,0 +1,55 @@
+{
+  "texture": "Monsters_atlas",
+  "width": 512,
+  "height": 280,
+  "sprites": {
+    "Characters/Monsters/Bat": {
+      "x": 320,
+      "y": 0,
+      "w": 64,
+      "h": 112
+    },
+    "Characters/Monsters/Bug": {
+      "x": 448,
+      "y": 0,
+      "w": 64,
+      "h": 80
+    },
+    "Characters/Monsters/Duggy": {
+      "x": 384,
+      "y": 0,
+      "w": 64,
+      "h": 95
+    },
+    "Characters/Monsters/Fly": {
+      "x": 128,
+      "y": 0,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Green Slime": {
+      "x": 0,
+      "y": 0,
+      "w": 64,
+      "h": 280
+    },
+    "Characters/Monsters/Grub": {
+      "x": 192,
+      "y": 0,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Rock Crab": {
+      "x": 256,
+      "y": 0,
+      "w": 64,
+      "h": 144
+    },
+    "Characters/Monsters/Stone Golem": {
+      "x": 64,
+      "y": 0,
+      "w": 64,
+      "h": 168
+    }
+  }
+}
