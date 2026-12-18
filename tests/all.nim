@@ -8158,6 +8158,56 @@ suite "mines":
     for obj in lava.objects:
       check obj.itemId notin ["290"]
 
+  test "floor state wraps one generated level deterministically":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    let a = createMineFloor(2, 20, 20, clear, 1'u32, 12345'u64)
+    let b = createMineFloor(2, 20, 20, clear, 1'u32, 12345'u64)
+    check a.level == 2
+    check a.area == 0
+    check a.layout == mineLayoutForLevel(2)
+    check a.width == 20 and a.height == 20
+    check a.objects == b.objects
+    check a.stonesLeft == b.stonesLeft
+    check a.ladder == b.ladder
+
+  test "breaking a stone removes it and decrements the counter":
+    var clear = newSeq[bool](20 * 20)
+    for i in 0 ..< clear.len:
+      clear[i] = true
+    var floor = createMineFloor(2, 20, 20, clear, 1'u32, 12345'u64)
+    var stone: MineObject
+    var found = false
+    for obj in floor.objects:
+      if obj.kind == moStone:
+        stone = obj
+        found = true
+        break
+    check found
+    let before = floor.stonesLeft
+    let objectsBefore = floor.objects.len
+    let broke = floor.breakStoneAt(stone.x, stone.y, 1'u32, 12345'u64)
+    check broke.broke
+    check broke.itemId == stone.itemId
+    check floor.stonesLeft == before - 1
+    check floor.objects.len == objectsBefore - 1
+    # A second hit on the same tile does nothing.
+    check not floor.breakStoneAt(stone.x, stone.y, 1'u32, 12345'u64).broke
+
+  test "floor progression: descend, exit, elevator":
+    var state = initMineState()
+    state.reachMineLevel(5)
+    state.mineLevel = 5
+    check descendMine(state) == 6
+    check state.lowestLevelReached == 6
+    exitMine(state)
+    check state.mineLevel == 0
+    # Elevator only reaches unlocked floors (MineElevatorMenu.cs:80-96).
+    check state.useElevator(5)
+    check state.mineLevel == 5
+    check not state.useElevator(10)
+
 suite "mine lobby location":
   test "Mine is registered and accepted by debug_start":
     let def = locationDef(locationMine)
@@ -8224,3 +8274,37 @@ suite "mine lobby location":
       check toMountain.get.targetName == "Mountain"
       check not locations.tryMapWarp(world,
         PlayerInput(up: false, down: true, left: false, right: false))
+
+suite "mine save persistence":
+  const mineSaveFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><player><name>Miner</name><deepestMineLevel>25</deepestMineLevel><timesReachedMineBottom>0</timesReachedMineBottom><unknownPlayerField keep="yes">x</unknownPlayerField></player><mine_lowestLevelReached>25</mine_lowestLevelReached><mine_lowestLevelReachedForOrder>-1</mine_lowestLevelReachedForOrder><mine_permanentMineChanges><item><key><int>5</int></key><value><MineInfo><platformContainersLeft>2</platformContainersLeft><chestsLeft>1</chestsLeft><coalCartsLeft>1</coalCartsLeft><elevator>1</elevator></MineInfo></value></item></mine_permanentMineChanges><unknownSaveField attr="keep"><child /></unknownSaveField></SaveGame>"""
+
+  test "mine progress loads and an untouched save round-trips byte-for-byte":
+    let save = loadSaveXml(mineSaveFixture)
+    check save.state.mineLowestLevelReached == 25
+    check save.state.mineLowestLevelReachedForOrder == -1
+    check save.state.deepestMineLevel == 25
+    check save.state.timesReachedMineBottom == 0
+    check save.state.minePermanentChanges.len == 1
+    check save.state.minePermanentChanges[5].elevator == 1
+    check save.toXml() == mineSaveFixture
+
+  test "mutating mine progress updates only the typed nodes":
+    let save = loadSaveXml(mineSaveFixture)
+    save.state.mineLowestLevelReached = 30
+    save.state.deepestMineLevel = 30
+    save.state.minePermanentChanges[5] = MineInfo(
+      platformContainersLeft: 0, chestsLeft: 1, coalCartsLeft: 1, elevator: 1)
+    save.state.minePermanentChanges[10] = MineInfo(
+      platformContainersLeft: 4, chestsLeft: 1, coalCartsLeft: 0, elevator: 1)
+    let written = save.toXml()
+    check "<mine_lowestLevelReached>30</mine_lowestLevelReached>" in written
+    check "<deepestMineLevel>30</deepestMineLevel>" in written
+    check "<int>10</int>" in written
+    check "<platformContainersLeft>4</platformContainersLeft>" in written
+    check "<unknownPlayerField keep=\"yes\">x</unknownPlayerField>" in written
+    check "<unknownSaveField attr=\"keep\">" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.mineLowestLevelReached == 30
+    check reloaded.state.minePermanentChanges.len == 2
+    check reloaded.state.minePermanentChanges[10].coalCartsLeft == 0
