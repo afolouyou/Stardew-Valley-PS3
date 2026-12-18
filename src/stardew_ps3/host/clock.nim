@@ -10,8 +10,8 @@
 ## import this file.
 
 import std/[options, tables]
-import ../sim/[calendar, event_script, fatigue, festival, npc_facade, rng,
-               types, weather, world]
+import ../sim/[calendar, climate_visual, event_script, fatigue, festival,
+               lighting, npc_facade, rng, types, weather, world]
 import ../ui/[shipping_summary, sleep_prompt]
 import ./locations
 
@@ -105,6 +105,34 @@ proc statusHook(message: string) =
   if not clockHooks.setStatus.isNil:
     clockHooks.setStatus(message)
 
+proc syncGreenRainFlag*(consumedForecast: string) =
+  ## Repairs the persisted sky flags after a day advance from the forecast
+  ## that was consumed for the new day (captured BEFORE world.sleep/passOut,
+  ## which overwrite weatherForTomorrow with the next roll).
+  ## Game1.ApplyWeatherForNewDay sets
+  ## IsRaining/IsSnowing/IsLightning/IsDebrisWeather/IsGreenRain from the
+  ## resolved LocationWeather (Game1.cs:8872-8880), but the port's
+  ## sim/model.applyWeatherForNewDay only maps Rain/Storm to isRaining, so
+  ## GreenRain, Snow, Wind and lightning never reach the save. The host owns
+  ## the flags (they are typed save fields) and repairs them here.
+  ## Residual gap: Farm.DayUpdate already ran with the stale flags, so the
+  ## first morning of a new sky does not water/convert exactly like vanilla.
+  let world = clockEnv.world
+  if world.isNil:
+    return
+  let season = world.state.date.season
+  var forecast = consumedForecast
+  if isGreenRainDay(world.state.date.day, season, world.state.date.year,
+                    clockEnv.uniqueId):
+    # getWeatherModificationsForDate forces GreenRain from the date
+    # (Game1.cs:8801-8804); keep it even when the string was already rolled.
+    forecast = "GreenRain"
+  let flags = skyFlagsFor(forecast, season)
+  world.state.isRaining = flags.raining
+  world.state.isSnowing = flags.snowing
+  world.state.isLightning = flags.lightning
+  world.state.isDebrisWeather = flags.debris
+
 proc handlePassOut*() =
   ## One collapse hand-off. The sim owns the day pass, fee and bed-edge spot;
   ## the host owns the location switch and the view/clock/save follow-up. Only
@@ -114,6 +142,9 @@ proc handlePassOut*() =
   let fellLocation = locationName(gLocation)
   let fellInFarmHouse = gLocation == locationFarmHouse
   let previousSeason = world.state.date.season
+  # The forecast consumed for the new day is the current weatherForTomorrow;
+  # capture it before the day pass overwrites it with the next roll.
+  let consumedForecast = world.state.weatherForTomorrow
   # Pass the collapse clock so the sim can run CalculateMinutesUntilMorning
   # (2600 -> 400) through the overnight machine pass before the day update.
   if not world.passOut(fellLocation, gClock.timeOfDay):
@@ -130,6 +161,7 @@ proc handlePassOut*() =
     world.state.farmer.positionY = float32(wakeY)
     world.state.farmer.facing = wakeFacing
   gClock.resetForNewDay()
+  syncGreenRainFlag(consumedForecast)
   saveNowHook()
   # Same seasonal rebind treatment as performSleep. When the collapse came
   # from another map, useLocation already loaded FarmHouse's new-season view.
@@ -194,10 +226,48 @@ proc makeWeatherContext*(): WeatherContext =
     daysPlayed: uint32(clockEnv.world.state.daysPlayed),
     stepsTaken: clockEnv.world.state.farmer.stepsTaken,
     uniqueIdForThisGame: clockEnv.uniqueId,
-    # Green rain belongs to its own event system (Wave 3+); disabled today so
-    # IS_GREEN_RAIN_DAY never fires, matching a world where the calendar
-    # feature has not unlocked yet.
-    greenRainEnabled: false)
+    # Green rain has no unlock gate in vanilla: Utility.isGreenRainDay exists
+    # from year 1 (Utility.cs:4928-4941) and getWeatherModificationsForDate
+    # forces it whenever the date matches (Game1.cs:8801-8804). The old
+    # `false` here suppressed IS_GREEN_RAIN_DAY entirely (AUDIT og01).
+    greenRainEnabled: true)
+
+proc outdoorsHere*(): bool =
+  ## Whether the current location draws the outdoor sky. locationDef().interior
+  ## is the port's IsOutdoors flag (content/locations_data).
+  not locationDef(gLocation).interior
+
+proc currentSky*(): SkyKind =
+  ## Today's sky for lighting, particles and the HUD icon, derived from the
+  ## persisted Game1 flags. Green rain wins because the date forces it; winter
+  ## rain is snow (vanilla converts precipitation in winter); lightning
+  ## implies rain.
+  if clockEnv.world.isNil:
+    return skyClear
+  let date = clockEnv.world.state.date
+  let green = isGreenRainDay(date.day, date.season, date.year,
+                             clockEnv.uniqueId)
+  let snow = clockEnv.world.state.isSnowing or
+    (date.season == Winter and clockEnv.world.state.isRaining)
+  skyKindFor(green, snow, clockEnv.world.state.isLightning,
+             clockEnv.world.state.isRaining,
+             clockEnv.world.state.isDebrisWeather)
+
+proc currentLight*(): LightRgb =
+  ## Game1.outdoorLight + Game1.ambientLight composited for the current
+  ## location and clock. The formulas live in sim/lighting; this only feeds
+  ## them the live clock and location values.
+  if clockEnv.world.isNil:
+    return LightWhite
+  let outdoors = outdoorsHere()
+  let raining = clockEnv.world.state.isRaining
+  let season = clockEnv.world.state.date.season
+  let ambient = ambientLight(outdoors, false, raining, gClock.timeOfDay,
+                             gClock.accumulatedMs, season)
+  let outdoor = outdoorLight(gClock.timeOfDay, gClock.accumulatedMs,
+                             RealMsPerTenGameMinutes, season, raining,
+                             ambient)
+  compositedLight(outdoor, ambient, outdoors, raining)
 
 proc installWeatherReroll*() =
   ## Wire the world's weatherReroll hook to sim/weather's pure evaluator once
@@ -215,8 +285,19 @@ proc installWeatherReroll*() =
     # "Festival", an active passive festival forces "Sun", and only then does
     # the declarative condition ladder run. Empty tables disable both gates,
     # which is why pre-dump installs still get correct early-game skies.
-    rollForecastRng(clockEnv.locationContexts, "Default", makeWeatherContext(),
-                    rng, clockEnv.festivals, clockEnv.passiveFestivals)
+    let ctx = makeWeatherContext()
+    let rolled = rollForecastRng(clockEnv.locationContexts, "Default", ctx,
+                                rng, clockEnv.festivals,
+                                clockEnv.passiveFestivals)
+    # getWeatherModificationsForDate's deterministic anchors (Sun on the first
+    # days, Rain on day 3, green rain, summer storms, festival). The pre-hook
+    # path applies them inside sim/model.rollWeatherForecast; the stochastic
+    # roll replaces that result, so re-apply them here to avoid losing the
+    # tutorial-day guarantees (AUDIT og01).
+    weatherOverridesForDate(ctx.date, int(ctx.daysPlayed),
+                            ctx.uniqueIdForThisGame, rolled,
+                            clockEnv.festivals.festivalOn(ctx.date).isSome)
+
 
 const ShippingRowsPerPage = 10
 
@@ -236,10 +317,13 @@ proc performSleep*() =
   ## save, and rebind seasonal art when the season rolled over.
   let world = clockEnv.world
   let previousSeason = world.state.date.season
+  # Capture today's consumed forecast before the day pass overwrites it.
+  let consumedForecast = world.state.weatherForTomorrow
   # The sleep time is the moment the player went to bed; the sim turns it into
   # CalculateMinutesUntilMorning for the overnight machine pass.
   if world.sleep(gClock.timeOfDay):
     gClock.resetForNewDay()
+    syncGreenRainFlag(consumedForecast)
     saveNowHook()
     statusHook("Slept - " & seasonTitle(world.state.date))
     # B2: sleeping across a season boundary must recompose the texture bank

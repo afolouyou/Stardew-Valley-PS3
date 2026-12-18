@@ -24,17 +24,16 @@ import ../save_xml
 import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[buff_view, carpenter_view, craft_view, cooking_view,
-                  dialogue_view, fishing_view, font, hud_view, intro_view,
-                  letter_view as letter_render, mine_view,
+import ../render/[buff_view, carpenter_view, climate_view, craft_view,
+                  cooking_view, dialogue_view, fishing_view, font, hud_view,
+                  intro_view, letter_view as letter_render, mine_view,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
-import ../sim/[animals, buffs, calendar, carpenter, collision, community_center,
-               cooking, crafting, event_commands, event_script, festival,
-               food, items, mines,
-               mine_loot, machines, model, movement, music_director,
-               npc_facade, progression, quests, rng, shop, sound, weather,
-               world]
+import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
+               community_center, cooking, crafting, event_commands,
+               event_script, festival, food, items, mines, mine_loot, machines,
+               model, movement, music_director, npc_facade, progression,
+               quests, rng, shop, sound, weather, world]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, letter_view as letter_ui,
               machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
@@ -193,6 +192,11 @@ type
     machinePrompt*: string
     ## Vanilla clock HUD cache (DayTimeMoneyBox).
     hudCache*: HudClockCache
+    ## Climate presentation state: weather particles, lightning flash and
+    ## snow drift, plus the quads built from it every frame (reused so the
+    ## draw path allocates nothing).
+    climate*: ClimateState
+    climateQuads*: seq[SceneQuad]
     ## Last successfully uploaded dimensions per texture slot.
     uploadedW*: array[15, int]
     uploadedH*: array[15, int]
@@ -3417,6 +3421,49 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       break
     emitSceneQuad(commands, count, quad)
     inc count
+  # Wave 5 climate pass: the day/night light wash and weather particles go
+  # over the world and under the HUD, matching vanilla's DrawLightmapOnScreen
+  # (Game1.cs:14217-14233) then drawWeather (:14310-14394).
+  block climatePass:
+    let outdoors = outdoorsHere()
+    let previousSky = s.climate.sky
+    let sky = currentSky()
+    var camDX = 0
+    var camDY = 0
+    if s.climate.initialized:
+      camDX = gView.cameraX - s.climate.lastCameraX
+      camDY = gView.cameraY - s.climate.lastCameraY
+    s.climate.updateClimate(sky, s.world.state.date.season,
+                            s.screenWidth, s.screenHeight,
+                            1000 div max(1, s.presentationHz), camDX, camDY)
+    s.climate.lastCameraX = gView.cameraX
+    s.climate.lastCameraY = gView.cameraY
+    if s.climate.lastStrikeTime != gClock.timeOfDay:
+      # Utility.performLightningUpdate runs once per ten-minute step
+      # (Game1.cs:5897); the roll is visual-only here.
+      s.climate.lastStrikeTime = gClock.timeOfDay
+      if sky == skyStorm and outdoors:
+        discard strikeLightning(s.climate,
+                                s.world.state.uniqueIdForThisGame,
+                                s.world.state.daysPlayed, gClock.timeOfDay,
+                                s.world.state.dailyLuck)
+    case climateSoundEvent(previousSky, sky, outdoors)
+    of csRainStart:
+      # sfxRainSound is the staged rain-ambience cue hook; on installs whose
+      # audio manifest lacks rainsound files the backend simply stays silent.
+      s.playSfx(sfxRainSound)
+    else:
+      discard
+    buildClimateQuads(s.climate, s.climateQuads, s.screenWidth,
+                      s.screenHeight, currentLight(), outdoors,
+                      s.world.state.isRaining, gMineFloorActive,
+                      CursorsSlot, gView.bank[CursorsSlot].width,
+                      gView.bank[CursorsSlot].height)
+    for quad in s.climateQuads:
+      if count >= int(maxCommands):
+        break
+      emitSceneQuad(commands, count, quad)
+      inc count
   # Audio percentages are only sampled while the volume overlay is visible,
   # matching the old drawHud, which read them inside its volume branch.
   var masterPercent = 0

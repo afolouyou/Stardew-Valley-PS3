@@ -101,6 +101,17 @@ const
     ## the chosen day is rolled for TOMORROW's date with seed components
     ## (year*777, uniqueIDForThisGame).
 
+proc isGreenRainDay*(day: int, season: Season, year: int,
+                     uniqueId: uint64): bool =
+  ## Utility.isGreenRainDay(day, season) (Utility.cs:4928-4941): Summer only,
+  ## and the day must be one of GreenRainDays chosen by
+  ## CreateRandom(year * 777, uniqueIDForThisGame). There is no year gate in
+  ## vanilla: the deterministic day exists from year 1 on.
+  if season != Summer:
+    return false
+  var local = createRandom(float64(year * 777), float64(uniqueId))
+  choose(local, GreenRainDays) == day
+
 proc seasonFromString*(value: string): Option[Season] =
   ## ArgUtility.TryGetEnum<Season> accepts the enum member names case-
   ## insensitively (Spring/Summer/Fall/Winter). Returns none for anything
@@ -299,11 +310,8 @@ proc evalOneTerm(args: seq[string], ctx: WeatherContext,
       return false
     var tomorrow = ctx.date
     tomorrow.advanceDay()
-    if tomorrow.season != Summer:
-      return false
-    var local = createRandom(float64(tomorrow.year * 777),
-                             float64(ctx.uniqueIdForThisGame))
-    choose(local, GreenRainDays) == tomorrow.day
+    isGreenRainDay(tomorrow.day, tomorrow.season, tomorrow.year,
+                   ctx.uniqueIdForThisGame)
   else:
     false
 
@@ -390,6 +398,51 @@ proc rollForecast*(contexts: Table[string, LocationContext],
   var dailyRng = createDailyRandom(ctx.uniqueIdForThisGame, ctx.daysPlayed,
                                    ctx.stepsTaken, ctx.date.day)
   rollForecastRng(contexts, contextId, ctx, dailyRng, festivals, passives)
+
+proc weatherOverridesForDate*(date: GameDate, daysPlayed: int,
+                              uniqueId: uint64, default: string,
+                              isFestivalDay = false): string =
+  ## Game1.getWeatherModificationsForDate's deterministic anchors
+  ## (Game1.cs:8789-8813), in vanilla's order (later rules win). It runs on the
+  ## already-advanced Date in _newDayAfterFade, so `num` is 0 and the checks
+  ## read stats.DaysPlayed directly. The port's stochastic roll forecasts the
+  ## next day from today's date (same as the pre-hook sim/model roll), so the
+  ## anchors are applied to that result to keep both paths identical.
+  result = default
+  if date.day == 1 or daysPlayed <= 4:
+    result = "Sun"
+  if daysPlayed == 3:
+    result = "Rain"
+  if isGreenRainDay(date.day, date.season, date.year, uniqueId):
+    result = "GreenRain"
+  if date.season == Summer and date.day mod 13 == 0:
+    result = "Storm"
+  if isFestivalDay:
+    result = "Festival"
+
+proc skyFlagsFor*(forecast: string, season: Season):
+    tuple[raining, snowing, lightning, debris: bool] =
+  ## Game1.ApplyWeatherForNewDay's mapping from the resolved LocationWeather
+  ## to the four Game1 flags (Game1.cs:8872-8880). `forecast` is the label
+  ## consumed for TODAY (yesterday's roll). Winter keeps raining true and also
+  ## raises snowing, which is why updateWeatherIcon checks snow first
+  ## (Game1.cs:9068-9080).
+  case forecast
+  of "Rain":
+    result.raining = true
+  of "Storm":
+    result.raining = true
+    result.lightning = true
+  of "Snow":
+    result.snowing = true
+  of "Wind":
+    result.debris = true
+  of "GreenRain":
+    result.raining = true
+  else:
+    discard
+  if season == Winter and result.raining:
+    result.snowing = true
 
 proc loadLocationContexts*(path: string): Table[string, LocationContext] =
   ## location_contexts.json is optional at runtime: an install without it
