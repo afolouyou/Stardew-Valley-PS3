@@ -2,9 +2,10 @@
 ## by tools/assetdump from the user's own installation; no game data is stored
 ## in the repository.
 
-import std/[json, options, strutils, tables]
+import std/[json, options, os, strutils, tables]
 import ../sim/calendar
 import ../sim/gift_data
+import ./building_data
 
 type
   CropData* = object
@@ -116,6 +117,9 @@ type
     bigCraftables*: Table[string, BigCraftableData]
     shops*: Table[string, ShopDef]
     craftingRecipes*: Table[string, CraftingRecipeData]
+    ## Data/Buildings blueprints keyed by their asset id ("Coop", "Silo").
+    ## Empty when the install predates the dump.
+    buildings*: Table[string, BuildingData]
     ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
@@ -633,6 +637,8 @@ proc loadContent*(dataDirectory: string): ContentData =
   result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
                                                result.craftingRecipeOrder)
   result.giftTastes = loadGiftTastes(dataDirectory & "/gift_tastes.json")
+  if fileExists(dataDirectory & "/buildings.json"):
+    result.buildings = loadBuildingData(dataDirectory & "/buildings.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):
