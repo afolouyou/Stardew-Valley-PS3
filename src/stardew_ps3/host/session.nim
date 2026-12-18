@@ -31,7 +31,7 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   shop_view, slots, texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, cooking, crafting, event_commands,
-               event_script, festival, food, items, mines, mine_loot, machines,
+               event_script, farmer_stats, festival, food, items, mines, mine_loot, machines,
                model, movement, music_director, npc_facade, progression,
                quests, rng, shop, sound, weather, world]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, letter_view as letter_ui,
@@ -3495,7 +3495,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     season: ord(s.world.state.date.season),
     money: s.world.state.farmer.money,
     stamina: s.world.state.farmer.stamina,
-    maxStamina: s.world.state.farmer.maxStamina,
+    # Farmer.MaxStamina includes the active buff/equipment bonus (Farmer.cs:1842);
+    # the bar must use the same cap the food code clamps to.
+    maxStamina: s.world.state.farmer.effectiveMaxStamina(),
     health: s.world.state.farmer.health,
     maxHealth: s.world.state.farmer.maxHealth,
     inMine: gMineFloorActive,

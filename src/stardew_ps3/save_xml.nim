@@ -176,7 +176,9 @@ proc parseEquipped(save: SaveDocument, player: XmlNode, tag,
   let node = childNamed(player, tag)
   if node.isNil:
     return none(ItemStack)
-  result = save.parseItemNode(node, register = false)
+  # Register the node: if the item is later unequipped it moves into the bag
+  # and syncInventory must reuse this exact node (unknown fields included).
+  result = save.parseItemNode(node, register = true)
   if result.isSome:
     var item = result.get
     item.itemType = itemType
@@ -1249,7 +1251,66 @@ proc syncInventory(save: SaveDocument) =
       else:
         node = save.itemNodes[item.uid]
         syncItemNode(node, item)
+      # A node may have lived in an equipment slot (syncEquipment renames the
+      # tag); the inventory array always wants the generic Item element.
+      node.tag = "Item"
       save.itemsNode.add node
+
+proc detachItemNode(save: SaveDocument, node: XmlNode) =
+  ## Removes `node` from the containers syncInventory/syncShippingBin/
+  ## syncFridge rebuild, so moving it into an equipment slot never leaves the
+  ## same node referenced twice in the DOM.
+  for parent in [save.itemsNode, save.shippingBinNode, save.fridgeItemsNode]:
+    if parent.isNil:
+      continue
+    for i in 0 ..< parent.len:
+      if parent[i] == node:
+        parent.delete(i)
+        return
+
+proc setPlayerItemNode(save: SaveDocument, tag: string,
+                       item: Option[ItemStack]) =
+  ## Writes one equipped-item element (<hat>, <boots>, ...). Existing children
+  ## keep their position; a missing element is appended like XmlSerializer's
+  ## declaration order.
+  var existing = -1
+  for i in 0 ..< save.playerNode.len:
+    let child = save.playerNode[i]
+    if child.kind == xnElement and child.tag == tag:
+      existing = i
+      break
+  var node: XmlNode
+  if item.isNone:
+    node = newNilItemNode()
+    node.tag = tag
+  else:
+    let equipped = item.get
+    if save.itemNodes.hasKey(equipped.uid):
+      node = save.itemNodes[equipped.uid]
+      save.detachItemNode(node)
+      syncItemNode(node, equipped)
+    else:
+      node = createItemNode(equipped)
+      save.itemNodes[equipped.uid] = node
+    node.tag = tag
+  if existing >= 0:
+    save.playerNode.delete(existing)
+    save.playerNode.insert(node, existing)
+  else:
+    save.playerNode.add node
+
+proc syncEquipment(save: SaveDocument) =
+  ## Rewrites only the slots whose typed value changed; untouched equipment
+  ## keeps its original XML byte-for-byte. Vanilla serializes the seven net
+  ## references as elements, a null one as xsi:nil (Farmer.cs:hat/boots/...).
+  let before = save.initialState.farmer.equipment
+  let after = save.state.farmer.equipment
+  for slot in EquipmentSlot:
+    let oldItem = before.equipped(slot)
+    let newItem = after.equipped(slot)
+    if oldItem == newItem:
+      continue
+    save.setPlayerItemNode(slot.slotTag(), newItem)
 
 proc syncShippingBin(save: SaveDocument) =
   if save.shippingBinNode.isNil:
@@ -1266,6 +1327,7 @@ proc syncShippingBin(save: SaveDocument) =
     else:
       node = save.itemNodes[item.uid]
       syncItemNode(node, item)
+    node.tag = "Item"
     save.shippingBinNode.add node
 
 proc syncCrop(save: SaveDocument, dirt: HoeDirtState) =
@@ -1472,6 +1534,7 @@ proc syncFridge(save: SaveDocument) =
     else:
       node = save.itemNodes[item.uid]
       syncItemNode(node, item)
+    node.tag = "Item"
     save.fridgeItemsNode.add node
 
 proc firstValueElement(item: XmlNode): XmlNode =
@@ -2359,6 +2422,10 @@ proc syncState(save: SaveDocument) =
       if not obsolete.isNil and nodeText(obsolete).strip.len > 0:
         discard setChildText(statsNode, "stepsTaken",
                              $save.state.farmer.stepsTaken)
+  # Equipment first: it may move a node out of the inventory list, and
+  # syncInventory then rebuilds that list without it.
+  if save.state.farmer.equipment != save.initialState.farmer.equipment:
+    save.syncEquipment()
   if save.state.farmer.inventory != save.initialState.farmer.inventory:
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:

@@ -10,7 +10,7 @@
 ##     debuff is active (Farmer.cs:9124-9141).
 
 import std/[math, strutils]
-import ./[buffs, equipment, items, model]
+import ./[buffs, equipment, farmer_stats, items, model]
 
 type
   EatStatus* = enum
@@ -114,8 +114,7 @@ proc eatFood*(item: ItemStack, farmer: var FarmerState,
     if farmer.buffs.applyBuff(buff):
       result.buffIds.add buffId
 
-  let effectiveMaxStamina = max(0, farmer.maxStamina +
-    farmer.buffs.maxStaminaBonus(farmer.equipment.equipmentEffects().attributes))
+  let effectiveMaxStamina = farmer.effectiveMaxStamina()
 
   if id == "434":
     # Stardrop: permanent +34 max stamina and a full refill, applied by

@@ -191,6 +191,79 @@ proc equipmentEffects*(state: EquipmentState): EquipmentEffects =
   result.ringEffects = {}
   result.addEquipmentEffects(state)
 
+proc slotTag*(slot: EquipmentSlot): string =
+  ## The save element name of each equipment slot (Farmer.cs net fields):
+  ## <hat>, <shirtItem>, <pantsItem>, <boots>, <leftRing>, <rightRing>,
+  ## <trinket>.
+  case slot
+  of slotHat: "hat"
+  of slotShirt: "shirtItem"
+  of slotPants: "pantsItem"
+  of slotBoots: "boots"
+  of slotLeftRing: "leftRing"
+  of slotRightRing: "rightRing"
+  of slotTrinket: "trinket"
+
+proc equipped*(state: EquipmentState, slot: EquipmentSlot): Option[ItemStack] =
+  case slot
+  of slotHat: state.hat
+  of slotShirt: state.shirt
+  of slotPants: state.pants
+  of slotBoots: state.boots
+  of slotLeftRing: state.leftRing
+  of slotRightRing: state.rightRing
+  of slotTrinket: state.trinket
+
+proc setEquipped*(state: var EquipmentState, slot: EquipmentSlot,
+                  item: Option[ItemStack]) =
+  case slot
+  of slotHat: state.hat = item
+  of slotShirt: state.shirt = item
+  of slotPants: state.pants = item
+  of slotBoots: state.boots = item
+  of slotLeftRing: state.leftRing = item
+  of slotRightRing: state.rightRing = item
+  of slotTrinket: state.trinket = item
+
+proc ringSlot*(state: EquipmentState): EquipmentSlot =
+  ## Rings fill the left hand first, then the right (InventoryPage.cs:455-463).
+  if state.leftRing.isNone: slotLeftRing else: slotRightRing
+
+proc equipmentSlotFor*(state: EquipmentState,
+                       item: ItemStack): Option[EquipmentSlot] =
+  ## Which vanilla equipment field accepts this item. Hats, boots, shirts,
+  ## pants and trinkets have one fixed slot; a ring is an Object with
+  ## Category -96 (Ring.cs) and picks a hand.
+  case item.itemType
+  of "Hat": some(slotHat)
+  of "Boots": some(slotBoots)
+  of "Shirt": some(slotShirt)
+  of "Pants": some(slotPants)
+  of "Trinket": some(slotTrinket)
+  of "Object":
+    if item.category == -96 or isRingId(item.itemId):
+      some(state.ringSlot())
+    else:
+      none(EquipmentSlot)
+  else:
+    none(EquipmentSlot)
+
+proc equipItem*(state: var EquipmentState,
+                item: ItemStack): Option[EquipmentSlot] =
+  ## Equips `item` and returns the slot it went into, or none when it is not
+  ## equippable. The caller is responsible for the displaced item.
+  let slot = state.equipmentSlotFor(item)
+  if slot.isNone:
+    return none(EquipmentSlot)
+  state.setEquipped(slot.get, some(item))
+  slot
+
+proc unequipItem*(state: var EquipmentState,
+                  slot: EquipmentSlot): Option[ItemStack] =
+  ## Takes the item out of one slot (None when it was already empty).
+  result = state.equipped(slot)
+  state.setEquipped(slot, none(ItemStack))
+
 proc sturdyRingEquipped*(state: EquipmentState): bool =
   ## Sturdy Ring (525) halves debuff durations (Buff.cs:218-221).
   reSturdy in state.equipmentEffects().ringEffects
