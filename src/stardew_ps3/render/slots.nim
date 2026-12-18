@@ -15,6 +15,7 @@
 ##   7     FurnitureSlot              scene, indoor only
 ##         BuildingSlot               scene, farm outdoor only
 ##         NpcSlot                    scene, non-farm outdoor only
+##         MonsterSlot                mine_view, generated mine floor only
 ##   8     ObjectsSlot                scene, springobjects item icons
 ##   9     CursorsSlot                scene, every location (HUD + menus)
 ##   10    CraftablesSlot             scene, farm textures only
@@ -39,6 +40,10 @@ const
   FurnitureSlot* = 7   ## TileSheets/furniture (indoor).
   BuildingSlot* = 7    ## Buildings/farm_atlas (farm outdoor).
   NpcSlot* = 7         ## Characters_NPCs_atlas (non-farm outdoor).
+  MonsterSlot* = 7     ## Monsters_atlas while a generated mine floor is live.
+                       ## Mutually exclusive with NpcSlot: the mine floor has no
+                       ## NPCs, and useLocation rebinds the bank on every map
+                       ## switch, so the NPC atlas is restored on exit.
   ObjectsSlot* = 8     ## Maps/springobjects item icons.
   CursorsSlot* = 9     ## LooseSprites/Cursors: HUD, menus and the 1.6 strip.
   CraftablesSlot* = 10 ## TileSheets/craftables.

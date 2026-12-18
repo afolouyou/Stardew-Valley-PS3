@@ -8,9 +8,9 @@
 ## staged Mine lobby map as stand-in geometry. The same proc works unchanged
 ## once content/map can load Maps/Mines/<n>.
 
-import std/[options]
+import std/[options, sets]
 import ./map
-import ../sim/mines
+import ../sim/[mines, rng]
 
 proc isMineFloorTile*(map: GameMap, x, y: int): bool =
   ## Port stand-in for isTileClearForMineObjects (MineShaft.cs:2675-2678):
@@ -45,10 +45,54 @@ proc createMineFloorForMap*(level: int, map: GameMap, daysPlayed: uint32,
                            spawnMonsters = spawnMonsters,
                            diggable = diggable, startX = startX, startY = startY)
   if result.ladder.isNone:
+    var foundLadder = false
     for y in 0 ..< map.height:
       for x in 0 ..< map.width:
         let tile = map.tileAt("Buildings", x, y)
         if tile.present and tile.index == 173:
           result.ladder = some((x: x, y: y))
           result.ladderKind = lkLadder
-          return
+          foundLadder = true
+          break
+      if foundLadder:
+        break
+  # Containers are map objects in vanilla (MineShaft platform barrels and the
+  # level-5/45/85 treasure rooms). The stand-in lobby map has none, so place a
+  # small deterministic set on clear tiles. A dedicated stream (seed offset
+  # 0.5) keeps generateMineLevel's RNG sequence untouched, so every existing
+  # mine golden still holds.
+  var occupied = initHashSet[int]()
+  for obj in result.objects:
+    occupied.incl(obj.y * map.width + obj.x)
+  if result.ladder.isSome:
+    let ladder = result.ladder.get
+    occupied.incl(ladder.y * map.width + ladder.x)
+  for spawn in result.monsters:
+    occupied.incl(spawn.tileY * map.width + spawn.tileX)
+  var containerRng = createDaySaveRandom(daysPlayed, uniqueIdForThisGame,
+                                         float64(level) + 0.5)
+  let barrelCount = 2 + level mod 3
+  for _ in 0 ..< barrelCount:
+    for _ in 0 ..< 32:
+      let x = int(containerRng.nextInt(int32(map.width)))
+      let y = int(containerRng.nextInt(int32(map.height)))
+      let index = y * map.width + x
+      if not clear[index] or occupied.contains(index):
+        continue
+      occupied.incl(index)
+      result.containers.add MineContainer(
+        x: x, y: y, kind: mcBarrel,
+        itemId: barrelIdForArea(result.area), health: 3)
+      break
+  if level mod 10 == 0:
+    # One basic treasure chest per tenth floor (MineShaft treasure rooms).
+    for _ in 0 ..< 32:
+      let x = int(containerRng.nextInt(int32(map.width)))
+      let y = int(containerRng.nextInt(int32(map.height)))
+      let index = y * map.width + x
+      if not clear[index] or occupied.contains(index):
+        continue
+      occupied.incl(index)
+      result.containers.add MineContainer(
+        x: x, y: y, kind: mcChest, itemId: "130", health: 1)
+      break

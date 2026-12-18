@@ -334,6 +334,17 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
                            cint(barX + uiPx(4)),
                            cint(barY + barH - fillH),
                            cint(barW - uiPx(8)), cint(fillH), color))
+    # Numeric readout left of the gauge so combat damage is legible without a
+    # monster HP bar (vanilla has none). The colour follows the same low-health
+    # threshold as the fill.
+    let hpText = $state.health & "/" & $state.maxHealth
+    let hpSize = vanillaScale(fontSmall, 1)
+    let hpWidth = textWidth(fontSmall, hpText, hpSize)
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(barX - hpWidth - uiPx(8)),
+                      cint(barY + barH div 2 - lineHeight(fontSmall, hpSize) div 2),
+                      hpText, cint(hpSize),
+                      (if fraction < 0.25: 0xFFFF6060'u32 else: 0xFFFFFFFF'u32))
 
   if state.volumeHudTicks > 0:
     let master = state.volumeMasterPercent
