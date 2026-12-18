@@ -35,6 +35,15 @@ type
     knownRecipes*: Table[string, bool]
     maxHeartsWithAnyDateableNpc*: int
     difficultyModifier*: float64
+    ## Achievements earned by the player (Farmer.achievements,
+    ## Farmer.cs:243). Empty until the save or a test supplies them.
+    achievements*: HashSet[int]
+    ## True when every base-game achievement is unlocked; only the
+    ## PLAYER_HAS_ALL_ACHIEVEMENTS key reads it.
+    hasAllAchievements*: bool
+    ## Farmer.stats counters keyed by their vanilla name ("Book_Roe",
+    ## "ticketPrizesClaimed", ...). Empty until populated from a save.
+    playerStats*: Table[string, int]
 
   StockEntry* = object
     ## One resolved row of a shop menu: the pair (ISalable,
@@ -85,7 +94,10 @@ func defaultConditionEnv*(date: GameDate): ShopConditionEnv =
     receivedMail: initTable[string, bool](),
     knownRecipes: initTable[string, bool](),
     maxHeartsWithAnyDateableNpc: 0,
-    difficultyModifier: 1.0
+    difficultyModifier: 1.0,
+    achievements: initHashSet[int](),
+    hasAllAchievements: false,
+    playerStats: initTable[string, int]()
   )
 
 # --- condition evaluation ---------------------------------------------------
@@ -153,10 +165,17 @@ proc evalClause(env: ShopConditionEnv, parts: seq[string],
   inc index
   case key
   of "SEASON":
-    let wanted = parseSeasonWord(if index < parts.len: parts[index] else: "")
-    if index < parts.len:
+    # AnyArgMatches (GameStateQuery.cs:315-329): every argument naming a
+    # season is tested and OR-ed; the first non-season token ends the clause.
+    var matched = false
+    while index < parts.len:
+      let wanted = parseSeasonWord(parts[index])
+      if wanted.isNone:
+        break
       inc index
-    wanted.isSome and wanted.get == env.date.season
+      if wanted.get == env.date.season:
+        matched = true
+    matched
   of "YEAR":
     takeIntImpl(-1) == env.date.year
   of "DAY_OF_MONTH":
@@ -203,6 +222,40 @@ proc evalClause(env: ShopConditionEnv, parts: seq[string],
     case comparison
     of "DECREASE_AT_MOST": have <= wanted
     else: have >= wanted
+  of "PLAYER_HAS_ACHIEVEMENT":
+    # Layout: PLAYER_HAS_ACHIEVEMENT <who> <achievement index>.
+    if index >= parts.len:
+      return false
+    inc index # target
+    env.achievements.contains(takeIntImpl(-1))
+  of "PLAYER_HAS_ALL_ACHIEVEMENTS":
+    if index < parts.len:
+      inc index # target
+    env.hasAllAchievements
+  of "PLAYER_STAT":
+    # Layout used by Data/Shops: PLAYER_STAT <who> <stat key> <value>, a
+    # "at least" comparison (GameStateQuery's omitted comparison defaults to
+    # >=). A comparison token is accepted when present.
+    if index + 2 > parts.len:
+      return false
+    inc index # target
+    let statKey = parts[index]
+    inc index
+    var comparison = ">="
+    if index < parts.len and parts[index].len > 0 and
+       not parts[index].startsWith("-") and
+       parts[index][0] notin {'0'..'9'}:
+      comparison = parts[index].toUpperAscii
+      inc index
+    let wanted = takeIntImpl(0)
+    let have = env.playerStats.getOrDefault(statKey, 0)
+    case comparison
+    of ">": have > wanted
+    of "<": have < wanted
+    of "<=", "DECREASE_AT_MOST": have <= wanted
+    of "==", "=": have == wanted
+    of "!=": have != wanted
+    else: have >= wanted
   else:
     false
 
@@ -235,7 +288,41 @@ proc checkConditions*(env: ShopConditionEnv, condition: string): bool =
         return false
   true
 
-# --- condition relaxation (Pierre's Missing Stock List) ----------------------
+# --- owner resolution -------------------------------------------------------
+
+const
+  ## ShopOwnerType (Utility.cs:4177-4222).
+  shopOwnerNamedNpc* = 0
+  shopOwnerAny* = 1
+  shopOwnerAnyOrNone* = 2
+  shopOwnerNone* = 3
+
+proc currentShopOwners*(shop: ShopDef,
+                        env: ShopConditionEnv): seq[ShopOwnerDef] =
+  ## ShopBuilder.GetCurrentOwners (ShopBuilder.cs:209-213): keep the owners
+  ## whose GameStateQuery condition passes, preserving data order.
+  for owner in shop.owners:
+    if checkConditions(env, owner.condition):
+      result.add owner
+
+proc selectShopOwner*(shop: ShopDef,
+                      env: ShopConditionEnv): Option[ShopOwnerDef] =
+  ## The owner Utility.TryOpenShopMenu would settle on for a location shop.
+  ## The port does not simulate which NPCs stand in the owner area, so it
+  ## ranks the condition-filtered list instead: an explicit AnyOrNone entry
+  ## (a counter with no person), then a named NPC (Pierre at SeedShop), then
+  ## Any (the stand is staffed), then None. This reproduces the vanilla picks
+  ## that matter here: IceCreamStand's OutOfSeason owner wins outside summer,
+  ## its Default Any owner wins in summer, and SeedShop skips the Closed row.
+  let owners = currentShopOwners(shop, env)
+  for wanted in [shopOwnerAnyOrNone, shopOwnerNamedNpc,
+                 shopOwnerAny, shopOwnerNone]:
+    for owner in owners:
+      if owner.ownerType == wanted:
+        return some(owner)
+  if owners.len > 0:
+    return some(owners[0])
+  none(ShopOwnerDef)
 
 proc stripSeasonClauses(condition: string): string =
   ## CheckItemCondition re-evaluates a failed condition with SeasonQueryKeys
@@ -251,7 +338,10 @@ proc stripSeasonClauses(condition: string): string =
       let key = parts[index].toUpperAscii.strip(true, false, {'!'})
       case key
       of "SEASON":
-        inc index, 2 # token + its season argument
+        inc index
+        while index < parts.len and
+              parseSeasonWord(parts[index]).isSome:
+          inc index
       of "LOCATION_SEASON":
         inc index, 3 # token + map name + season argument
       else:
@@ -300,12 +390,18 @@ proc makeObjectStack(content: ContentData, qualifiedId: string,
   ## whose stored price is its Data/Objects price, so later resale follows the
   ## usual sellToStorePrice rule regardless of what the shop charged.
   let obj = content.objectById(unqualified(qualifiedId))
-  if obj.isNone:
-    return none(ItemStack)
-  var item = initItemStack("Object", obj.get.itemId, 1,
-                           quality = max(0, quality))
-  item.applyObjectData(obj.get)   # new Object ctor data fill (Object.cs:886-900)
-  some item
+  if obj.isSome:
+    var item = initItemStack("Object", obj.get.itemId, 1,
+                             quality = max(0, quality))
+    item.applyObjectData(obj.get)   # new Object ctor data fill (Object.cs:886-900)
+    return some item
+  # Hats (HatMouse) are not Objects, so Data/Objects cannot describe them.
+  # The port has no hat catalogue yet; a generic Hat stack keeps the shop's
+  # explicitly-priced rows visible and purchasable instead of emptying it.
+  if qualifiedId.startsWith("(H)"):
+    return some initItemStack("Hat", unqualified(qualifiedId), 1,
+                              quality = max(0, quality))
+  none(ItemStack)
 
 proc getBasePrice(item: ItemStack, def: ShopItemDef, shop: ShopDef,
                   content: ContentData, outOfSeason: bool,

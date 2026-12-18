@@ -55,6 +55,15 @@ type
     ## purchases with isRecipe=true add entries here instead of inventory.
     ## Mirrors Farmer.craftingRecipes (Farmer.cs:608, NetStringDictionary).
     knownRecipes*: HashSet[string]
+    ## Farmer.achievements (Farmer.cs:243): achievement indices the player has
+    ## earned. Used by the shop owner/stock gates (PLAYER_HAS_ACHIEVEMENT).
+    achievements*: HashSet[int]
+    ## Derived convenience for PLAYER_HAS_ALL_ACHIEVEMENTS; false unless the
+    ## save or a test explicitly says otherwise.
+    hasAllAchievements*: bool
+    ## Farmer.stats counters by vanilla key ("Book_Roe", "ticketPrizesClaimed",
+    ## "daysPlayed", ...). Shops read these through PLAYER_STAT.
+    playerStats*: Table[string, int]
 
   FurnitureState* = object
     name*: string

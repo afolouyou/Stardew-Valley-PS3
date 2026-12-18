@@ -92,6 +92,12 @@ type
     # Additive fields: existing readers keep working, the welcome box reads
     # these.
     name*: string
+    ## ShopOwnerType as serialized by assetdump (Utility.cs:4177-4222):
+    ## 0 NamedNpc, 1 Any, 2 AnyOrNone, 3 None. Kept as the raw int so an
+    ## unknown future value degrades to the NamedNpc default.
+    ownerType*: int
+    ## Portrait asset name, empty for pseudo owners (Any/AnyOrNone/None).
+    portrait*: string
     dialogues*: seq[ShopDialogueDef]
 
   ShopDef* = object
@@ -322,6 +328,8 @@ proc parseShopOwner(node: JsonNode): ShopOwnerDef =
   result.closedMessage =
     jsonStringOrNull(node, shopKey(node, "ClosedMessage", "closed_message"))
   result.name = jsonString(node, shopKey(node, "Name", "name"))
+  result.ownerType = jsonInt(node, shopKey(node, "Type", "type"))
+  result.portrait = jsonString(node, shopKey(node, "Portrait", "portrait"))
   let dialoguesKey = shopKey(node, "Dialogues", "dialogues")
   if node.hasKey(dialoguesKey) and node[dialoguesKey].kind == JArray:
     for entry in node[dialoguesKey]:

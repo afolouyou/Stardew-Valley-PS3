@@ -37,43 +37,56 @@ type
     shopId*: string
     entries*: seq[StockEntry]
     page*: ShopPageState
-    ownerName*: string       ## first open owner's Name ("Pierre")
+    ownerName*: string       ## selected owner's Name ("Pierre")
+    ownerType*: int          ## ShopOwnerType of the selected owner
+    ownerPortrait*: string   ## portrait asset name, empty for pseudo owners
     welcome*: seq[string]    ## displayable Owners[].Dialogues lines
+    closedMessage*: string   ## resolved ClosedMessage when the shop stays shut
+
+proc shopEnv(world: FarmWorld): ShopConditionEnv =
+  ## The live condition context: date, known recipes, achievements and mail
+  ## the port tracks. Unsupported keys still evaluate false (conservative).
+  result = defaultConditionEnv(world.state.date)
+  for recipe in world.state.farmer.knownRecipes:
+    result.knownRecipes[recipe] = true
+  for achievement in world.state.farmer.achievements:
+    result.achievements.incl achievement
+  result.hasAllAchievements = world.state.farmer.hasAllAchievements
+  for key, value in world.state.farmer.playerStats:
+    result.playerStats[key] = value
 
 proc openShopSession*(session: var ShopSession, shopId: string,
-                      world: FarmWorld, content: ContentData): bool =
-  ## Resolve stock for the date and knowledge, then start at the top of the
-  ## list. False (and no visible menu) when the id is unknown or empty.
+                      world: FarmWorld, content: ContentData,
+                      envOverride: Option[ShopConditionEnv] = none(
+                        ShopConditionEnv)): bool =
+  ## Resolve the owner and stock for the date and knowledge, then start at the
+  ## top of the list. False (and no visible menu) when the id is unknown,
+  ## empty, closed by the owner's ClosedMessage, or has no stock.
+  session = ShopSession()
   if shopId.len == 0 or not content.shops.hasKey(shopId):
     return false
-  var env = defaultConditionEnv(world.state.date)
-  for recipe in world.state.farmer.knownRecipes:
-    env.knownRecipes[recipe] = true
-  session.entries = resolveShopStock(shopId, content, env)
-  if session.entries.len == 0:
-    return false
-  session.open = true
-  session.shopId = shopId
-  session.page = ShopPageState()
-  # Welcome header: the first owner that is not the "Closed" placeholder.
-  # Dialogue lines are kept only when they are plain text; the dump carries
-  # [LocalizedText ...] tokens for most of them and no Strings table is
-  # extracted, so a token would render as garbage (same rule as crafting).
-  session.ownerName = ""
-  session.welcome = @[]
-  for owner in content.shops[shopId].owners:
-    if owner.id.len == 0 or owner.id == "Closed":
-      continue
-    session.ownerName = if owner.name.len > 0: owner.name else: owner.id
+  var env = if envOverride.isSome: envOverride.get else: shopEnv(world)
+  let shop = content.shops[shopId]
+  let owner = selectShopOwner(shop, env)
+  if owner.isSome:
+    let picked = owner.get
+    session.ownerName = if picked.name.len > 0: picked.name else: picked.id
+    session.ownerType = picked.ownerType
+    session.ownerPortrait = picked.portrait
+    # Utility.TryOpenShopMenu shows ClosedMessage and does not open the menu
+    # (Utility.cs:4305-4318). Resolve it through the string table like any
+    # other localized token.
+    if picked.closedMessage.len > 0:
+      let message = resolveLocalizedText(picked.closedMessage, content.strings)
+      session.closedMessage =
+        if message.startsWith("[LocalizedText"): picked.closedMessage
+        else: message
+      return false
     # Vanilla takes the FIRST dialogue whose GameStateQuery condition passes
-    # and stops (ShopMenu.cs:760-777, SetUpShopOwner). Showing every day's line
-    # at once was wrong: Pierre has eight, one per weekday.
-    let env = defaultConditionEnv(world.state.date)
-    for line in owner.dialogues:
+    # and stops (ShopMenu.cs:760-777, SetUpShopOwner).
+    for line in picked.dialogues:
       if not checkConditions(env, line.condition):
         continue
-      # Resolve [LocalizedText ...] through the dumped string table when it
-      # exists; an unresolved token is skipped like before.
       let resolved = resolveLocalizedText(line.text, content.strings)
       if resolved.len > 0 and not resolved.startsWith("[LocalizedText"):
         session.welcome.add resolved
@@ -86,14 +99,16 @@ proc openShopSession*(session: var ShopSession, shopId: string,
         content.strings)
       if fallback.len > 0 and not fallback.startsWith("[LocalizedText"):
         session.welcome.add fallback
-    break
+  session.entries = resolveShopStock(shopId, shop, content, env)
+  if session.entries.len == 0:
+    return false
+  session.open = true
+  session.shopId = shopId
+  session.page = ShopPageState()
   true
 
 proc closeShopSession*(session: var ShopSession) =
-  session.open = false
-  session.shopId = ""
-  session.entries = @[]
-  session.page = ShopPageState()
+  session = ShopSession()
 
 proc shopContext*(session: ShopSession, world: FarmWorld,
                   modifier: ShopModifier): ShopContext =

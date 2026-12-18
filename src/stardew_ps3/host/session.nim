@@ -615,7 +615,12 @@ proc bindShopPortrait*(s: Session) =
   ## bound for as long as the shop is open and cleared when it closes (the
   ## title owns the same slot number and never draws with the shop).
   gView.bank[ShopPortraitSlot] = default(Texture)
-  let owner = s.shop.ownerName
+  # Pseudo owners (Any/AnyOrNone/None) have no portrait asset; loading
+  # Portraits_AnyOrNone.rgba was the old wrong-owner bug.
+  if s.shop.ownerType != shopOwnerNamedNpc:
+    return
+  let owner = if s.shop.ownerPortrait.len > 0: s.shop.ownerPortrait
+              else: s.shop.ownerName
   if owner.len == 0:
     return
   gView.bank[ShopPortraitSlot] =
@@ -630,6 +635,8 @@ proc openShopMenu*(s: Session, shopId: string) =
   if openShopSession(s.shop, shopId, s.world, s.content):
     s.bindShopPortrait()
     s.playSfx(sfxSelect)
+  elif s.shop.closedMessage.len > 0:
+    s.showActionNotice(s.shop.closedMessage)
   elif shopId.len == 0 or not s.content.shops.hasKey(shopId):
     s.showActionNotice("Unavailable: " & shopId)
   else:
@@ -914,6 +921,40 @@ proc tryMapAction*(s: Session, ): bool =
   let action = parseMapAction(value)
   case action.kind
   of mapActionNone:
+    # Location-specific shop tiles that are not Action properties.
+    if gLocation == locationForest:
+      let tile = s.world.map.tileAt("Buildings", target.x, target.y)
+      # Forest.checkAction (Forest.cs:671-681): Buildings tile index 1972 is
+      # the hat mouse, but only once the player has an achievement.
+      if tile.present and tile.index == 1972:
+        if s.world.state.farmer.achievements.len > 0:
+          s.openShopMenu("HatMouse")
+        else:
+          let message = resolveLocalizedText(
+            "[LocalizedText Strings\\Locations:Forest_HatMouseStore_Abandoned]",
+            s.content.strings)
+          s.showActionNotice(
+            if message.startsWith("[LocalizedText"):
+              "The hat mouse's shop is abandoned."
+            else:
+              message)
+        return true
+      # Forest.checkAction (Forest.cs:682-693): the traveling cart opens
+      # from the tile just right of the cart, before 8pm, on merchant days.
+      if travelingMerchantDay(s.world.state.date.day) and
+         gClock.timeOfDay < 2000:
+        var cartX = 23
+        var cartY = 10
+        let cart = s.world.map.splitMapProperty("TravelingCartPosition")
+        if cart.len >= 2:
+          try:
+            cartX = parseInt(cart[0])
+            cartY = parseInt(cart[1])
+          except ValueError:
+            discard
+        if target.x == cartX + 4 and target.y == cartY + 1:
+          s.openShopMenu("Traveler")
+          return true
     return false
   of mapActionWarp, mapActionLockedDoorWarp:
     if not action.isOpen(gClock.timeOfDay):
@@ -927,16 +968,30 @@ proc tryMapAction*(s: Session, ): bool =
     beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
     return true
   of mapActionOpenShop:
-    # Utility.TryOpenShopMenu picks the Data/Shops row by location context; the
-    # stock hint on the tile only distinguishes counters within one building.
-    # HandleBuyAction first requires the customer side of the counter
-    # (who.TilePoint.Y >= tileLocation.Y, GameLocation.cs:9905-9916): from
-    # behind it does nothing.
+    # Buy/OpenShop/location actions. HandleBuyAction first requires the
+    # customer side of the counter (who.TilePoint.Y >= tileLocation.Y,
+    # GameLocation.cs:9905-9916); OpenShop can add a facing gate and a time
+    # window (GameLocation.cs:9086-9134).
     let standing = tileForStanding(int(s.world.state.farmer.positionX),
                                    int(s.world.state.farmer.positionY))
     if not shopActionAllowed(standing.y, target.y):
       return false
-    s.openShopMenu(shopIdForLocation(ord(gLocation)))
+    if not shopDirectionAllowed(standing.x, standing.y, target.x, target.y,
+                                action.direction):
+      return false
+    if not action.isOpen(gClock.timeOfDay):
+      return false
+    if action.name == "Bookseller":
+      # GameLocation.cs:8751-8768: the bookseller only visits on two days of
+      # the season (Utility.cs:4893-4918). Off-day tiles do nothing.
+      let days = booksellerDaysThisSeason(s.world.state.date,
+                                          s.world.state.uniqueIdForThisGame)
+      if s.world.state.date.day notin days:
+        return false
+    let shopId = shopIdForAction(gLocation, action)
+    if shopId.len == 0:
+      return false
+    s.openShopMenu(shopId)
     return true
   of mapActionUnsupported:
     s.showActionNotice("Unavailable: " & action.name)
