@@ -720,8 +720,17 @@ proc applyMachineUxEvent*(s: Session, index: int, event: MachineUxEvent): string
     let held = s.world.selectedItem
     if held.isNone:
       return
+    var harvestToSeed = initTable[string, string]()
+    for seedId, crop in s.content.crops:
+      if crop.harvestItemId.len > 0 and
+         not harvestToSeed.hasKey(crop.harvestItemId):
+        harvestToSeed[crop.harvestItemId] = seedId
+    var context = MachineContext(rng: s.world.rng,
+                                 timeOfDay: gClock.timeOfDay,
+                                 harvestToSeed: harvestToSeed)
     let load = loadIntoMachine(s.world.state.machines[index], held.get,
-                               s.machineRules)
+                               s.machineRules, context)
+    s.world.rng = context.rng
     if load.status == machineUseSuccess:
       s.consumeSelectedItems(event.itemCount)
     else:

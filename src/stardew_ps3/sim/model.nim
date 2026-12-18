@@ -327,6 +327,11 @@ proc advanceMachineMinutes*(state: var GameSave, minutes: int) =
   ## skip uses the same call with the minutes until 6am (Game1.cs:7791, :7906).
   passTimeForObjects(state.machines, minutes)
 
+proc advanceMachineOvernight*(state: var GameSave, minutesUntilMorning: int) =
+  ## The overnight pass (Game1.cs:7901-7909): minutes until 6am, then the
+  ## whole-day outputs and OnlyCompleteOvernight machines finish.
+  passOvernightForObjects(state.machines, max(minutesUntilMorning, 0))
+
 proc machineIndexAt*(state: GameSave, tileX, tileY: int): int =
   ## Index of the machine on a tile, or -1. GameLocation.objects is keyed by
   ## the tile Vector2 and passTimeForObjects walks those pairs

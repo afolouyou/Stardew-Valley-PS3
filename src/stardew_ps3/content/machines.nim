@@ -14,17 +14,19 @@ import std/[json, os]
 import ../sim/machines
 
 proc loadMachineRuleSet*(path: string,
-                         kinds: set[MachineKind] = {machineFurnace,
-                                                    machineKeg}): MachineRuleSet =
-  ## Read the assetdump Data/Machines JSON and parse it. Missing file returns
-  ## an empty ruleset (an install without the dump has no machine recipes);
-  ## malformed JSON raises like the other content loaders. fileExists guards
-  ## first because syncio.open raises IOError on an absent path.
-  ## `kinds` defaults to the machines this slice implements; the Preserves Jar
-  ## stays out until the tag/preserve pipeline lands.
+                         kinds: openArray[string]): MachineRuleSet =
+  ## Read the assetdump Data/Machines JSON and parse the selected rows (all
+  ## rows when `kinds` is empty). Missing file returns an empty ruleset (an
+  ## install without the dump has no machine recipes); malformed JSON raises
+  ## like the other content loaders. fileExists guards first because
+  ## syncio.open raises IOError on an absent path.
   result = MachineRuleSet()
   if not fileExists(path):
     return
   let stream = open(path, fmRead)
   defer: stream.close()
   result = parseMachineRuleSet(parseJson(stream.readAll()), kinds)
+
+proc loadMachineRuleSet*(path: string): MachineRuleSet =
+  ## Every machine row in the dump.
+  loadMachineRuleSet(path, [])
