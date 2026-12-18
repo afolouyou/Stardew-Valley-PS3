@@ -15,7 +15,7 @@ proc handleMap*(state: var MapPageState, input: GameMenuInput,
                 data: MenuData): bool =
   if input.up or input.down:
     let before = state.nav.cursor
-    state.nav.moveCursor(data.mapExits.len, (if input.down: 1 else: -1), 10)
+    state.nav.moveCursor(data.mapExits.len, (if input.down: 1 else: -1), 7)
     return state.nav.cursor != before
   false
 

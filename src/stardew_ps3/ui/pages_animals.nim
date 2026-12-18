@@ -15,7 +15,7 @@ proc handleAnimals*(state: var AnimalsPageState, input: GameMenuInput,
                     data: MenuData): bool =
   if input.up or input.down:
     let before = state.nav.cursor
-    state.nav.moveCursor(data.animals.len, (if input.down: 1 else: -1), 8)
+    state.nav.moveCursor(data.animals.len, (if input.down: 1 else: -1), 9)
     return state.nav.cursor != before
   false
 

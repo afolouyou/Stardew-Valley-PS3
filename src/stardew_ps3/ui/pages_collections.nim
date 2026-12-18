@@ -31,7 +31,7 @@ proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
   if input.up or input.down:
     let before = state.nav.cursor
     state.nav.moveCursor(state.currentEntries(data).len,
-                         (if input.down: 1 else: -1), 9)
+                         (if input.down: 1 else: -1), 7)
     return state.nav.cursor != before
   false
 
