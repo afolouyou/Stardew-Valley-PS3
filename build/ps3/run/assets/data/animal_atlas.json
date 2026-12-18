@@ -1,0 +1,265 @@
+{
+  "texture": "Animals_atlas",
+  "width": 256,
+  "height": 3792,
+  "sprites": {
+    "Animals/BabyBlue Chicken": {
+      "x": 192,
+      "y": 3680,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/BabyBrown Chicken": {
+      "x": 64,
+      "y": 3680,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/BabyBrown Cow": {
+      "x": 128,
+      "y": 3008,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/BabyGoat": {
+      "x": 0,
+      "y": 3008,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/BabyGolden Chicken": {
+      "x": 64,
+      "y": 1984,
+      "w": 64,
+      "h": 224
+    },
+    "Animals/BabyOstrich": {
+      "x": 128,
+      "y": 2848,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/BabyPig": {
+      "x": 0,
+      "y": 2848,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/BabyRabbit": {
+      "x": 0,
+      "y": 3680,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/BabySheep": {
+      "x": 128,
+      "y": 2688,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/BabyVoid Chicken": {
+      "x": 192,
+      "y": 3568,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/BabyWhite Chicken": {
+      "x": 0,
+      "y": 1984,
+      "w": 64,
+      "h": 224
+    },
+    "Animals/BabyWhite Cow": {
+      "x": 0,
+      "y": 2688,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Blue Chicken": {
+      "x": 128,
+      "y": 3568,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/Brown Chicken": {
+      "x": 64,
+      "y": 3568,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/Brown Cow": {
+      "x": 128,
+      "y": 2368,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Dinosaur": {
+      "x": 128,
+      "y": 3456,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/Duck": {
+      "x": 128,
+      "y": 1984,
+      "w": 64,
+      "h": 224
+    },
+    "Animals/Error": {
+      "x": 192,
+      "y": 3456,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/Goat": {
+      "x": 128,
+      "y": 2208,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Golden Chicken": {
+      "x": 128,
+      "y": 3680,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/Ostrich": {
+      "x": 0,
+      "y": 3168,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Pig": {
+      "x": 0,
+      "y": 2208,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Rabbit": {
+      "x": 0,
+      "y": 3456,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/ShearedSheep": {
+      "x": 0,
+      "y": 2528,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Sheep": {
+      "x": 128,
+      "y": 2528,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/Void Chicken": {
+      "x": 64,
+      "y": 3456,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/White Chicken": {
+      "x": 0,
+      "y": 3568,
+      "w": 64,
+      "h": 112
+    },
+    "Animals/White Cow": {
+      "x": 0,
+      "y": 2368,
+      "w": 128,
+      "h": 160
+    },
+    "Animals/cat": {
+      "x": 0,
+      "y": 1728,
+      "w": 128,
+      "h": 256
+    },
+    "Animals/cat1": {
+      "x": 128,
+      "y": 1728,
+      "w": 128,
+      "h": 256
+    },
+    "Animals/cat2": {
+      "x": 128,
+      "y": 1440,
+      "w": 128,
+      "h": 256
+    },
+    "Animals/cat3": {
+      "x": 128,
+      "y": 864,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/cat4": {
+      "x": 128,
+      "y": 0,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/cat5": {
+      "x": 0,
+      "y": 288,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog": {
+      "x": 128,
+      "y": 288,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog1": {
+      "x": 0,
+      "y": 576,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog2": {
+      "x": 128,
+      "y": 576,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog3": {
+      "x": 0,
+      "y": 864,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog4": {
+      "x": 0,
+      "y": 1152,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/dog5": {
+      "x": 128,
+      "y": 1152,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/horse": {
+      "x": 0,
+      "y": 3328,
+      "w": 224,
+      "h": 128
+    },
+    "Animals/turtle": {
+      "x": 0,
+      "y": 0,
+      "w": 128,
+      "h": 288
+    },
+    "Animals/turtle1": {
+      "x": 0,
+      "y": 1440,
+      "w": 128,
+      "h": 288
+    }
+  }
+}
