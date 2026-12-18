@@ -90,3 +90,15 @@ proc forageAt*(forage: seq[ForageState], x, y: int): int =
     if f.tileX == x and f.tileY == y:
       return i
   -1
+
+proc seasonUpdate*(forage: var seq[ForageState], oldSeason,
+                   newSeason: Season): int =
+  ## GameLocation.seasonUpdate (GameLocation.cs:16324-16340): on a real
+  ## outdoor season change every spawned object is removed. The port types
+  ## spawned forage separately from the DOM objects, so this clears the typed
+  ## runtime list; the retained DOM nodes are dropped by syncFarmObjects.
+  ## Returns the number of removed entries.
+  if oldSeason == newSeason:
+    return 0
+  result = forage.len
+  forage.setLen(0)

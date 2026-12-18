@@ -91,6 +91,9 @@ proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
 proc bedFurniture*(world: FarmWorld): Option[FurnitureState] =
   interaction.bedFurniture(world)
 
+proc greenhouseUnlocked*(world: FarmWorld): bool =
+  interaction.greenhouseUnlocked(world)
+
 proc canSleep*(world: FarmWorld): bool =
   interaction.canSleep(world)
 

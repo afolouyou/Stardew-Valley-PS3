@@ -28,6 +28,12 @@ type
     replaceWithObjectOnFullGrown*: string
     regrowDays*: int
     needsWatering*: bool
+    ## CropData.IsPaddyCrop / HarvestMethod resolved from the seed id
+    ## (Data/Crops). A paddy crop planted within three tiles of water is
+    ## watered automatically and grows 25% faster (HoeDirt.cs:76, :879-921,
+    ## :624-643). HarvestMethod 1 is Scythe (Crop.cs:381-384, :604-647).
+    isPaddyCrop*: bool
+    harvestMethod*: int
     ## CropData.Seasons resolved from the seed id (Data/Crops, via
     ## hydrateCrops/plantCrop). Empty means "unknown/unhydrated" and the
     ## season-death path skips it so hand-built fixtures keep their crop.
@@ -42,6 +48,11 @@ type
     state*: int            ## 0 dry, 1 watered, 2 invisible
     fertilizer*: string
     crop*: Option[CropState]
+    ## HoeDirt.nearWaterForPaddy cache (HoeDirt.cs:156, :890-921): -1 unknown,
+    ## 0 no water nearby, 1 water within the 3-tile square. `paddyChecked`
+    ## distinguishes the object default (0) from a real "checked, no water".
+    nearWaterForPaddy*: int
+    paddyChecked*: bool
 
   MapObjectState* = object
     ## One litter object placed on the Farm (`GameLocation.objects` in
@@ -123,6 +134,34 @@ proc isWildSeedCrop*(crop: CropState): bool =
   ## the winter removal pass.
   crop.overrideTexturePath.len == 0 and crop.rowInSpriteSheet == 23
 
+proc hasPaddyCrop*(dirt: HoeDirtState): bool =
+  ## HoeDirt.hasPaddyCrop (HoeDirt.cs:879-886).
+  dirt.crop.isSome and dirt.crop.get.isPaddyCrop
+
+proc paddyWaterCheck*(dirt: var HoeDirtState,
+                      isWater: proc(x, y: int): bool,
+                      forceUpdate = false): bool =
+  ## HoeDirt.paddyWaterCheck (HoeDirt.cs:890-921): a paddy crop is watered
+  ## automatically when any tile in the 3-tile square around the dirt is a
+  ## water tile. The result is cached in nearWaterForPaddy. The IndoorPot
+  ## short-circuit is skipped because the port has no IndoorPot object type.
+  if not forceUpdate and dirt.paddyChecked:
+    return dirt.nearWaterForPaddy == 1
+  if not dirt.hasPaddyCrop:
+    dirt.nearWaterForPaddy = 0
+    dirt.paddyChecked = true
+    return false
+  const radius = 3
+  for i in -radius .. radius:
+    for j in -radius .. radius:
+      if isWater(dirt.tileX + i, dirt.tileY + j):
+        dirt.nearWaterForPaddy = 1
+        dirt.paddyChecked = true
+        return true
+  dirt.nearWaterForPaddy = 0
+  dirt.paddyChecked = true
+  false
+
 proc advanceDay*(crop: var CropState, watered: bool, season: Season,
                  outdoors = true, seedsIgnoreSeasons = false) =
   ## Crop.newDay(), minus giant crops, wild-seed drops and the harvestable
@@ -175,17 +214,24 @@ proc vanillaNextBool(rng: var CompatRandom, chance: float64): bool =
   rng.nextDouble() < chance
 
 proc dayUpdate*(dirt: var HoeDirtState, rng: var CompatRandom, season: Season,
-                outdoors = true, seedsIgnoreSeasons = false) =
+                outdoors = true, seedsIgnoreSeasons = false,
+                isWater: proc(x, y: int): bool = nil) =
   ## HoeDirt.dayUpdate for ordinary soil (HoeDirt.cs:923-950):
+  ##   0. paddy crops near water are watered automatically and then skip the
+  ##      water-retention roll entirely (HoeDirt.cs:924-933);
   ##   1. crop.newDay(state) — seasonal death, then growth if watered or the
   ##      crop does not need water;
   ##   2. winter cleanup: an outdoor, non-wild crop that is out of season is
   ##      destroyed (dirt stays);
   ##   3. water retention: one NextBool(fertilizer chance) draw, including for
   ##      dirt without a crop. Deluxe retaining soil (920) short-circuits and
-  ##      consumes no draw. Paddy water is deferred because CropData.IsPaddyCrop
-  ##      is not exposed by the port's content loader (documented in the lane
-  ##      report); a Greenhouse sets seedsIgnoreSeasons.
+  ##      consumes no draw. `isWater` is the map predicate; a nil predicate
+  ##      keeps the pre-paddy behavior for host fixtures.
+  var paddyActive = false
+  if not isWater.isNil and dirt.hasPaddyCrop:
+    paddyActive = dirt.paddyWaterCheck(isWater, forceUpdate = true)
+    if paddyActive and dirt.state == DirtDry:
+      dirt.state = DirtWatered
   if dirt.crop.isSome:
     var crop = dirt.crop.get
     crop.advanceDay(dirt.state == DirtWatered, season, outdoors,
@@ -199,24 +245,34 @@ proc dayUpdate*(dirt: var HoeDirtState, rng: var CompatRandom, season: Season,
       if not grown.isWildSeedCrop and grown.seasons.len > 0 and
          season notin grown.seasons:
         dirt.crop = none(CropState)
+  if paddyActive:
+    return
   if not vanillaNextBool(rng, fertilizerWaterRetentionChance(dirt.fertilizer)):
     dirt.state = DirtDry
 
 proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
-                outdoors = true, dayOfMonth = 0) =
+                outdoors = true, dayOfMonth = 0, daysPlayed = -1,
+                isWater: proc(x, y: int): bool = nil,
+                treeCanSpread: proc(x, y: int): bool = nil,
+                onTreeSpread: proc(x, y: int, treeType: string) = nil) =
   ## Farm.DayUpdate's terrain pass. Runs before the day's litter respawn and
   ## before the outdoor rain watering, matching Game1.cs's DayUpdate ordering.
   ## Trees/grass/bushes follow the HoeDirt loop (GameLocation.DayUpdate walks
-  ## every terrain feature, GameLocation.cs:5065-5140); tree seed spread is
-  ## left to the caller because it needs the map.
+  ## every terrain feature, GameLocation.cs:5065-5140). `isWater` enables the
+  ## paddy auto-water check; `treeCanSpread`/`onTreeSpread` enable Tree's seed
+  ## spread (Tree.cs:929-939) without this pure module needing the map.
   for dirt in farm.terrain.mitems:
-    dirt.dayUpdate(rng, season, outdoors, farm.seedsIgnoreSeasons)
+    dirt.dayUpdate(rng, season, outdoors, farm.seedsIgnoreSeasons, isWater)
   for tree in farm.trees.mitems:
-    tree.treeDayUpdate(rng, season, farm.seedsIgnoreSeasons)
+    tree.treeDayUpdate(rng, season, farm.seedsIgnoreSeasons,
+                       farmTrees = outdoors,
+                       canSpread = treeCanSpread,
+                       onSpread = onTreeSpread)
   for grass in farm.grasses.mitems:
     grass.grassDayUpdate(rng, season)
   for bush in farm.bushes.mitems:
-    bush.bushDayUpdate(season, dayOfMonth)
+    bush.bushDayUpdate(season, dayOfMonth, daysPlayed,
+                       sheltered = not outdoors)
 
 # --- fertilizer -----------------------------------------------------------
 
@@ -294,13 +350,18 @@ proc applySpeedIncreases*(dirt: var HoeDirtState, hasAgriculturist = false,
   dirt.crop = some(crop)
 
 proc applyFertilizer*(dirt: var HoeDirtState, fertilizerId: string,
-                      hasAgriculturist = false): FertilizerApplyStatus =
+                      hasAgriculturist = false,
+                      isWater: proc(x, y: int): bool = nil):
+                      FertilizerApplyStatus =
   ## HoeDirt.plant(itemId, who, isFertilizer: true) (HoeDirt.cs:536-551).
   result = dirt.checkApplyFertilizerRules(fertilizerId)
   if result != fasOkay:
     return
   dirt.fertilizer = fertilizerId
-  dirt.applySpeedIncreases(hasAgriculturist)
+  var paddy = false
+  if not isWater.isNil and dirt.hasPaddyCrop:
+    paddy = dirt.paddyWaterCheck(isWater)
+  dirt.applySpeedIncreases(hasAgriculturist, paddy)
 
 proc hydrateCrops*(farm: var FarmState, content: ContentData) =
   ## Save XML carries growth state but not CropData fields like regrow days.
@@ -317,6 +378,8 @@ proc hydrateCrops*(farm: var FarmState, content: ContentData) =
       crop.regrowDays = data.regrowDays
       crop.needsWatering = data.needsWatering
       crop.seasons = data.seasons
+      crop.isPaddyCrop = data.isPaddyCrop
+      crop.harvestMethod = data.harvestMethod
       if crop.harvestItemId.len == 0:
         crop.harvestItemId = data.harvestItemId
       if data.texture.len > 0 and data.texture != "TileSheets\\crops":
@@ -405,7 +468,8 @@ proc ensureDirt*(farm: var FarmState, x, y: int): int =
 proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
                 tileX, tileY, day: int, rng: var CompatRandom,
                 season = Spring, seedsIgnoreSeasons = false,
-                hasAgriculturist = false): bool =
+                hasAgriculturist = false,
+                isWater: proc(x, y: int): bool = nil): bool =
   ## Crop(string seedId, ...) for an ordinary crop, plus HoeDirt.plant's
   ## season gate (HoeDirt.cs:592-615): an out-of-season seed is refused unless
   ## the location ignores seasons (Greenhouse/sunroom, Crop.cs:355-365).
@@ -425,6 +489,8 @@ proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
     raisedSeeds: data.isRaised,
     regrowDays: data.regrowDays,
     needsWatering: data.needsWatering,
+    isPaddyCrop: data.isPaddyCrop,
+    harvestMethod: data.harvestMethod,
     seasons: data.seasons,
     flip: rng.nextBool()
   )
@@ -433,8 +499,12 @@ proc plantCrop*(dirt: var HoeDirtState, data: CropData, seedItemId: string,
   if data.texture.len > 0 and data.texture != "TileSheets\\crops":
     crop.overrideTexturePath = data.texture
   dirt.crop = some(crop)
-  # HoeDirt.plant ends with applySpeedIncreases(who) (HoeDirt.cs:601).
-  dirt.applySpeedIncreases(hasAgriculturist)
+  # HoeDirt.plant ends with applySpeedIncreases(who) (HoeDirt.cs:601); the
+  # paddy bonus needs the freshly planted crop, so the check runs here.
+  var paddy = false
+  if not isWater.isNil and dirt.hasPaddyCrop:
+    paddy = dirt.paddyWaterCheck(isWater)
+  dirt.applySpeedIncreases(hasAgriculturist, paddy)
   true
 
 proc fertilizerQualityBoostLevel*(fertilizer: string): int =
@@ -447,27 +517,37 @@ proc fertilizerQualityBoostLevel*(fertilizer: string): int =
   of "919", "(O)919": 3
   else: 0
 
+proc makeHarvestItem(content: ContentData, itemId: string, stack, quality: int):
+    ItemStack =
+  result = initItemStack("Object", itemId, stack, quality)
+  let objectData = content.objectById(itemId)
+  if objectData.isSome:
+    # new Object(itemId, ...) data resolution (Object.cs:886-900).
+    result.applyObjectData(objectData.get)
+
 proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
                   farmingLevel, daysPlayed: int,
-                  uniqueIdForThisGame: uint64): HarvestResult =
-  ## The ordinary-object branch of Crop.harvest (Crop.cs:484-700).
+                  uniqueIdForThisGame: uint64,
+                  scythe = false, luckLevel = 0, dailyLuck = 0.0): HarvestResult =
+  ## The ordinary-object branch of Crop.harvest (Crop.cs:484-748).
   ##
   ## The yield/quality RNG is per tile, not the world stream:
   ##   Utility.CreateRandom(xTile * 7.0, yTile * 11.0, stats.DaysPlayed,
   ##                        uniqueIDForThisGame)          (Crop.cs:561)
   ## so the same tile gives the same harvest all day and across a reload.
-  ## Luck doubling, scythe harvests and colored/program-colored crops are not
-  ## modeled yet; fertilizer quality boost and the profession-free quality
-  ## formula are.
+  ##
+  ## `scythe` (or a Scythe HarvestMethod) mirrors Crop.cs:604-647: the item is
+  ## dropped as debris instead of added straight to the inventory, and the
+  ## luck-doubling draw is skipped. The port has no debris layer, so the item
+  ## still goes through HarvestResult.items and the caller picks it up.
   if dirt.crop.isNone:
     return
   var crop = dirt.crop.get
   if not crop.canHarvest:
     return
 
-  let itemId = crop.harvestItemId
+  var itemId = crop.harvestItemId
   if itemId.len > 0:
-    let objectData = content.objectById(itemId)
     let hasData = content.crops.hasKey(crop.seedIndex)
     var data: CropData
     if hasData:
@@ -516,11 +596,33 @@ proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
         while harvestRng.nextDouble() < cap:
           inc stack
 
-    var item = initItemStack("Object", itemId, stack, quality)
-    if objectData.isSome:
-      # new Object(itemId, ...) data resolution (Object.cs:886-900).
-      item.applyObjectData(objectData.get)
-    result.items.add item
+    result.items.add makeHarvestItem(content, itemId, stack, quality)
+
+    let isScytheHarvest = scythe or crop.harvestMethod == 1
+    if isScytheHarvest:
+      # Scythe debris path (Crop.cs:605-620) never rolls the luck doubling.
+      discard
+    else:
+      # Luck doubling (Crop.cs:630-645): one draw on every grabbed harvest.
+      if harvestRng.nextDouble() <
+         float64(luckLevel) / 1500.0 + dailyLuck / 1200.0 + 0.0001:
+        inc result.items[^1].stack, result.items[^1].stack
+
+    # Sunflower seeds (Crop.cs:648-657): the harvest index flips 421 -> 431
+    # and the yield becomes Next(1,4).
+    if itemId == "421":
+      itemId = "431"
+      crop.harvestItemId = itemId
+      let flowerStack = harvestRng.nextInt(1, 4)
+      result.items[^1] = makeHarvestItem(content, itemId, flowerStack, quality)
+    elif itemId == "771":
+      # Mixed seeds sometimes drop from mixed-seed harvest (Crop.cs:659-681).
+      if harvestRng.nextDouble() < 0.1:
+        result.items.add makeHarvestItem(content, "770", 1, 0)
+    elif itemId == "262":
+      # Wheat sometimes drops hay (Crop.cs:682-703).
+      if harvestRng.nextDouble() < 0.4:
+        result.items.add makeHarvestItem(content, "178", 1, 0)
 
   if crop.regrowDays > 0:
     crop.fullyGrown = true

@@ -36,6 +36,16 @@ type
     speed*: int
     facing*: int
     farmingLevel*: int
+    ## Skill levels used by farming tool formulas (Farmer.cs experiencePoints
+    ## indices: 0 farming, 1 fishing, 2 foraging, 3 mining, 4 combat).
+    foragingLevel*: int
+    miningLevel*: int
+    luckLevel*: int
+    ## Farmer.professions (Farmer.cs:229, NetStringHashSet? actually
+    ## NetIntList): the 5/10-level profession ids. Kept as a set for the tool
+    ## bonuses the farming lane reads: 5 Agriculturist, 12 Forester,
+    ## 14 Lumberjack, 16 Botanist.
+    professions*: HashSet[int]
     currentToolIndex*: int
     homeLocation*: string
     lastSleepLocation*: string
@@ -230,6 +240,10 @@ type
     ## Community Center / Joja progress, mapped to the CommunityCenter
     ## location's saved net fields (CommunityCenter.cs:42-51, :103-107).
     communityCenter*: CommunityCenterState
+
+proc hasProfession*(farmer: FarmerState, id: int): bool =
+  ## Farmer.professions.Contains(id).
+  farmer.professions.contains(id)
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
