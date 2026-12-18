@@ -16,7 +16,7 @@
 ##
 ## Leaf module: imports only ./rng (no render, ui or platform).
 
-import std/[options, strutils]
+import std/[algorithm, options, strutils, tables]
 import ./[calendar, rng]
 
 const
@@ -40,18 +40,36 @@ type
     fbFloater = 4
 
   FishEntry* = object
-    ## The Data/Fish columns this delivery uses (BobberBar.cs:151-184 and
-    ## GameLocation.CheckGenericFishRequirements :14071-14160).
+    ## One Data/Fish row (the legacy `/`-joined string). Column indices are the
+    ## ones GameLocation.CheckGenericFishRequirements reads
+    ## (GameLocation.cs:14071-14200) and BobberBar parses (BobberBar.cs:151-184).
     itemId*: string
-    name*: string
-    difficulty*: int
-    behavior*: FishBehavior
-    minSize*: int
-    maxSize*: int
+    name*: string          ## column 0
+    difficulty*: int       ## column 1; for traps the column is the word "trap"
+    behavior*: FishBehavior ## column 2
+    minSize*: int          ## column 3
+    maxSize*: int          ## column 4
     timeSpans*: string     ## column 5, raw "start end ..." pairs (from-inclusive,
                            ## to-exclusive, GameLocation.cs:14107-14122)
+    seasons*: string       ## column 6, raw "spring summer ..." (the spawn rule's
+                           ## Season is what vanilla filters on; kept for UI)
     weather*: string       ## column 7: "both", "sunny" or "rainy" (:14124-14140)
+    baitPreferences*: string ## column 8, "id chance id chance ..." (favBait)
+    maxDepth*: int         ## column 9
+    chance*: float64       ## column 10, base spawn chance (:14160-14205)
+    depthMultiplier*: float64 ## column 11
     minLevel*: int         ## column 12, minimum fishing level (:14141-14146)
+    isTutorialFish*: bool  ## column 13
+    ## Crab pots: Data/Fish rows whose column 1 is "trap" reuse the other
+    ## columns (CrabPot.cs:389-441). Column 2 is the catch chance, column 3 the
+    ## bait preferences and column 4 the water types ("ocean"/"freshwater").
+    isTrap*: bool
+    crabPotChance*: float64
+    crabPotBaitPreferences*: string
+    crabPotFishTypes*: seq[string]
+
+  FishTable* = Table[string, FishEntry]
+    ## Data/Fish keyed by unqualified item id. Runtime data, never saved.
 
   FishSpot* = object
     ## One Data/Locations fish spawn reduced to the MVP filter
@@ -74,7 +92,8 @@ type
     fpDone
 
   BobberBar* = object
-    ## BobberBar.cs fields used by the minigame, without treasure/tackle.
+    ## BobberBar.cs fields used by the minigame, including treasure, tackle,
+    ## fish size/quality and challenge bait.
     barHeight*: float64      ## bobberBarHeight, BobberBar.cs:153-157, :232-235
     barPos*: float64         ## bobberBarPos, BobberBar.cs:126
     barSpeed*: float64       ## bobberBarSpeed, BobberBar.cs:128
@@ -91,12 +110,38 @@ type
     fishShake*: bool         ## fishShake != Vector2.Zero, BobberBar.cs:525-576
     hasCaughtFish*: bool     ## player.fishCaught non-empty, BobberBar.cs:558
     trainingRod*: bool       ## beginnersRod, BobberBar.cs:196-200, :563
+    bossFish*: bool          ## BobberBar.cs:96, :679 (fish sprite offset)
+    ## Equipped tackle qualified ids (BobberBar.bobbers, :100). Read-only.
+    bobbers*: seq[string]
+    ## distanceFromCatchPenaltyModifier, :42; Blessing of Waters sets 0.5.
+    distanceFromCatchPenaltyModifier*: float64
+    ## Treasure chest (BobberBar.cs:60-72, :147, :477-522).
+    treasure*: bool
+    treasureCaught*: bool
+    treasurePosition*: float64
+    treasureCatchLevel*: float64
+    treasureAppearTimer*: float64
+    treasureScale*: float64
+    treasureShakeX*, treasureShakeY*: int
+    goldenTreasure*: bool
+    ## Fish size/quality (BobberBar.cs:90-94, :181-200, :619-622).
+    fishSize*: int
+    fishQuality*: int
+    minFishSize*: int
+    maxFishSize*: int
+    fishSizeReductionTimer*: int
+    ## Challenge bait: 3 fish, a miss spends one and the last zeroes progress
+    ## (BobberBar.cs:36, :240-243, :544-551).
+    challengeBaitFishes*: int
     finished*: bool
     won*: bool
 
   FishingState* = object
     phase*: FishingPhase
     rng*: CompatRandom
+    ## Data/Fish rows the host loaded (content/fish_data). The built-in
+    ## fallback table keeps host tests and pre-dump installs playable.
+    fishTable*: FishTable
     ## Cast power ping-pong (FishingRod.cs:2024-2044).
     power*: float64
     powerDir*: float64
@@ -111,11 +156,28 @@ type
     bar*: BobberBar
     ## Bobber in the world (tile coordinates), -1 when it is not in the water.
     bobberX*, bobberY*: int
+    ## FishingRod.distanceToLand at the bobber, read by the minigame setup.
+    clearWaterDistance*: int
     ## The fish hooked for the current cast, kept for the catch effects.
     hookedFish*: FishEntry
     ## Milliseconds spent in fpDone before returning to idle (200 ms recast,
     ## FishingRod.cs:1744, :2304-2353).
     doneMs*: float64
+
+  MinigameContext* = object
+    ## Host-supplied state BobberBar/startMinigameEndFunction read besides the
+    ## fish data. Passed explicitly so the sim stays pure and so the legacy
+    ## 5-argument startMinigame keeps its exact RNG stream.
+    clearWaterDistance*: int   ## FishingRod.distanceToLand, :851-889
+    baitId*: string            ## qualified id, GetBait()?.QualifiedItemId
+    bobbers*: seq[string]      ## GetTackleQualifiedItemIDs, :942-989
+    luckLevel*: int
+    dailyLuck*: float64
+    pirate*: bool              ## profession 9: +baseChanceForTreasure
+    bossFish*: bool
+    festival*: bool
+    blessingOfWaters*: bool    ## BobberBar.cs:201-220
+    fishCaughtCount*: int      ## Farmer.fishCaught.Length
 
   BiteParams* = object
     ## Everything calculateTimeUntilFishingBite reads besides the RNG.
@@ -165,12 +227,26 @@ const
     FishSpot(location: "Town", itemId: "707", chance: 1.0, seasonMask: 8, minLevel: 0),
   ]
 
+proc defaultFishTable*(): FishTable =
+  ## The built-in Data/Fish subset (MvpFish). Used when the host has not
+  ## loaded data/fish.json yet and by the host tests.
+  result = initTable[string, FishEntry]()
+  for fish in MvpFish:
+    result[fish.itemId] = fish
+
 proc fishById*(itemId: string): Option[FishEntry] =
-  ## Looks the extracted Data/Fish table up by item id.
+  ## Looks the built-in Data/Fish subset up by item id.
   for fish in MvpFish:
     if fish.itemId == itemId:
       return some(fish)
   none(FishEntry)
+
+proc fishById*(table: FishTable, itemId: string): Option[FishEntry] =
+  ## Looks a loaded Data/Fish table up by unqualified item id.
+  if table.hasKey(itemId):
+    some(table[itemId])
+  else:
+    none(FishEntry)
 
 proc inTimeSpan*(fish: FishEntry, timeOfDay: int): bool =
   ## Data/Fish column 5 (GameLocation.cs:14107-14122): pairs of start/end,
@@ -207,8 +283,8 @@ proc meetsRequirements*(fish: FishEntry, timeOfDay: int, raining: bool,
     discard
   fishingLevel >= fish.minLevel
 
-proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
-                 timeOfDay: int, fishingLevel: int,
+proc chooseFish*(table: FishTable, rng: var CompatRandom, location: string,
+                 season: Season, timeOfDay: int, fishingLevel: int,
                  raining = false): Option[FishEntry] =
   ## GameLocation.getFish MVP (GameLocation.cs:13974-14051): walk the spawn
   ## rules in precedence order, keep the ones matching location/season/level,
@@ -220,6 +296,11 @@ proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
   ## The 13 Town chances are all 1.0 because that is the real value in
   ## Data/Locations; the 0.1/0.2 rows belong to junk/legendaries, which the
   ## MVP drops.
+  if table.len == 0:
+    # A host that has not loaded data/fish.json yet (and every default-
+    # constructed FarmWorld) keeps the built-in table.
+    return chooseFish(defaultFishTable(), rng, location, season, timeOfDay,
+                      fishingLevel, raining)
   for spot in MvpSpots:
     if spot.location != location:
       continue
@@ -229,12 +310,19 @@ proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
       continue
     if not rng.nextBool(spot.chance):
       continue
-    let fish = fishById(spot.itemId)
+    let fish = fishById(table, spot.itemId)
     if fish.isNone or not meetsRequirements(fish.get, timeOfDay, raining,
                                             fishingLevel):
       continue
     return fish
-  fishById("145")
+  fishById(table, "145")
+
+proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
+                 timeOfDay: int, fishingLevel: int,
+                 raining = false): Option[FishEntry] =
+  ## Built-in-table variant of the spawn selection above.
+  chooseFish(defaultFishTable(), rng, location, season, timeOfDay,
+             fishingLevel, raining)
 
 # --- fishing skill ---------------------------------------------------------
 
@@ -277,6 +365,47 @@ proc calculateTimeUntilFishingBite*(rng: var CompatRandom,
   if params.splashDivisor > 1:
     result = result / float64(params.splashDivisor)          # :437
 
+const BaseChanceForTreasure* = 0.15    ## FishingRod.cs:65
+
+proc bareItemId*(itemId: string): string =
+  ## "(O)685" -> "685"; already-bare ids are unchanged.
+  if itemId.startsWith("(O)"):
+    itemId[3 .. ^1]
+  else:
+    itemId
+
+proc isFavBait*(fish: FishEntry, baitId: string): bool =
+  ## Whether the equipped bait appears in Data/Fish column 8. That column is a
+  ## flat "id chance" list; vanilla only needs membership for the 1.2x size
+  ## bonus (FishingRod.favBait, :922-925).
+  let bait = bareItemId(baitId)
+  if bait.len == 0:
+    return false
+  let parts = fish.baitPreferences.splitWhitespace
+  var i = 0
+  while i < parts.len:
+    if parts[i] == bait:
+      return true
+    i += 2
+
+proc rollFishSizeFraction*(rng: var CompatRandom, clearWaterDistance,
+                           fishingLevel: int, favBait = false): float64 =
+  ## The `num` FishingRod.startMinigameEndFunction passes to the BobberBar as
+  ## the fish size fraction (FishingRod.cs:906-916), verbatim in float32:
+  ##   num = clearWaterDistance/5
+  ##   num *= Next(1 + level/2, max(6, 1 + level/2)) / 5
+  ##   if (favBait) num *= 1.2
+  ##   num *= 1 + Next(-10, 11)/100
+  ##   clamp 0..1
+  var num = 1.0'f32
+  num *= float32(max(0, clearWaterDistance)) / 5.0'f32
+  let num2 = 1 + fishingLevel div 2
+  num *= float32(rng.nextInt(int32(num2), int32(max(6, num2)))) / 5.0'f32
+  if favBait:
+    num *= 1.2'f32
+  num *= 1.0'f32 + float32(rng.nextInt(-10, 11)) / 100.0'f32
+  result = float64(max(0.0'f32, min(1.0'f32, num)))
+
 # --- BobberBar -------------------------------------------------------------
 
 proc safeNext(rng: var CompatRandom, lo, hi: int32): int32 =
@@ -285,36 +414,89 @@ proc safeNext(rng: var CompatRandom, lo, hi: int32): int32 =
     return hi
   rng.nextInt(lo, hi)
 
+proc countInList(bobbers: openArray[string], itemId: string): int =
+  ## Utility.getStringCountInList.
+  for item in bobbers:
+    if item == itemId:
+      inc result
+
 proc initBobberBar*(difficulty: float64, behavior: FishBehavior,
                     fishingLevel: int, hasCaughtFish: bool,
-                    trainingRod = false, deluxeBait = false): BobberBar =
-  ## BobberBar constructor (BobberBar.cs:145-245), MVP subset.
+                    trainingRod = false, deluxeBait = false,
+                    bobbers: seq[string] = @[],
+                    baitId = "",
+                    fishSizeFraction = 0.5,
+                    minFishSize = 1, maxFishSize = 10,
+                    blessingOfWaters = false,
+                    bossFish = false,
+                    treasure = false,
+                    treasureAppearTimer = 2000.0,
+                    goldenTreasure = false): BobberBar =
+  ## BobberBar constructor (BobberBar.cs:145-245). The defaults reproduce the
+  ## pre-tackle call sites; the host passes the real fish size fraction and
+  ## tackle list through MinigameContext.
   result = BobberBar(
     motionType: behavior,
     difficulty: difficulty,
     hasCaughtFish: hasCaughtFish,
     trainingRod: trainingRod,
+    bossFish: bossFish,
+    bobbers: bobbers,
+    distanceFromCatchPenaltyModifier: 1.0,   # :42
+    treasure: treasure,
+    goldenTreasure: goldenTreasure,
+    treasureAppearTimer: treasureAppearTimer,
     progress: 0.3,                # field initialiser, BobberBar.cs:130
     perfect: true)               # :185
   var height = 96 + fishingLevel * 8                    # :153
   if fishingLevel < 5 and trainingRod:
     height += 40 - fishingLevel * 8                     # :155-157
-  if deluxeBait:
-    height += 12                                       # :234-235
-  result.barHeight = float64(height)
+  # Fish size/quality from the size fraction (:181-200).
+  result.minFishSize = minFishSize
+  result.maxFishSize = maxFishSize
+  result.fishSize = int(float32(minFishSize) +
+    float32(maxFishSize - minFishSize) * float32(fishSizeFraction))
+  inc result.fishSize                                # :184
+  result.fishQuality =
+    if fishSizeFraction < 0.33: 0
+    elif fishSizeFraction < 0.66: 1
+    else: 2                                          # :186-187
+  result.fishSizeReductionTimer = 800                 # :188
+  for _ in 0 ..< countInList(bobbers, "(O)877"):      # wild bait, :189-195
+    inc result.fishQuality
+    if result.fishQuality > 2:
+      result.fishQuality = 4
+  if trainingRod:                                    # :196-200
+    result.fishQuality = 0
+    result.fishSize = minFishSize
+  if blessingOfWaters:                               # :201-220
+    if result.difficulty > 20:
+      if bossFish:
+        result.difficulty *= 0.75
+      else:
+        result.difficulty /= 2.0
+    result.distanceFromCatchPenaltyModifier = 0.5
   if not hasCaughtFish:                                # :222-230
     result.progress = 0.1
     if result.difficulty < 50:
       result.difficulty = 50
-  result.barPos = float64(BarTrackHeight - height)      # :237
+  # Cork bobber is added AFTER the first-catch check (:232-235).
+  result.barHeight = float64(height + countInList(bobbers, "(O)695") * 24)
+  if baitId == "(O)DeluxeBait" or baitId == "DeluxeBait":
+    result.barHeight += 12
+  if baitId == "(O)ChallengeBait" or baitId == "ChallengeBait":
+    result.challengeBaitFishes = 3                    # :240-243
+  else:
+    result.challengeBaitFishes = -1
+  result.barPos = float64(BarTrackHeight) - result.barHeight  # :237
   result.fishPos = float64(BarFishInit)                 # :238
   result.fishTarget =
     (100.0 - result.difficulty) / 100.0 * 548.0         # :239
 
 proc updateBobberBar*(bar: var BobberBar, rng: var CompatRandom,
-                      held: bool) =
-  ## One update of BobberBar.update (BobberBar.cs:316-633) without treasure,
-  ## tackle, bait or boss modifiers. RNG calls happen in vanilla order (and
+                      held: bool, elapsedMs = 1000.0 / 60.0) =
+  ## One update of BobberBar.update (BobberBar.cs:316-633), including treasure,
+  ## tackle and challenge bait. RNG calls happen in vanilla order (and
   ## unconditionally where C# evaluates them before a `&&`), so a seeded
   ## stream stays aligned.
   if bar.finished:
@@ -386,28 +568,97 @@ proc updateBobberBar*(bar: var BobberBar, rng: var CompatRandom,
      (bar.barPos == 0.0 or bar.barPos == float64(BarTrackHeight) - bar.barHeight):
     bar.barSpeed = 0.0                                      # :429-432
   if bar.inBar:
-    num5 *= 0.6                                            # :433-435
+    # Barbed hook (691): weaker held force and a pull toward the fish
+    # (BobberBar.cs:433-451).
+    num5 *= (if "(O)691" in bar.bobbers: 0.3 else: 0.6)
+    if "(O)691" in bar.bobbers:
+      let barbed = countInList(bar.bobbers, "(O)691")
+      for i in 0 ..< barbed:
+        if bar.fishPos + 16.0 < bar.barPos + bar.barHeight / 2.0:
+          bar.barSpeed -= (if i > 0: 0.05 else: 0.2)
+        else:
+          bar.barSpeed += (if i > 0: 0.05 else: 0.2)
+        if i > 0:
+          num5 *= 0.9
 
   bar.barSpeed += num5                                     # :456
   bar.barPos += bar.barSpeed                               # :457
   if bar.barPos + bar.barHeight > 568.0:                    # :458-465
     bar.barPos = 568.0 - bar.barHeight
-    bar.barSpeed = -bar.barSpeed * 2.0 / 3.0
+    bar.barSpeed = -bar.barSpeed * 2.0 / 3.0 *
+      (if "(O)692" in bar.bobbers:
+         float64(countInList(bar.bobbers, "(O)692")) * 0.1 else: 1.0)
   elif bar.barPos < 0.0:                                    # :467-473
     bar.barPos = 0.0
     bar.barSpeed = -bar.barSpeed * 2.0 / 3.0
 
-  # Progress: BobberBar.cs:525-576 (no treasure, no tackle).
+  # Treasure chest: BobberBar.cs:477-522.
+  var treasureOverlap = false
+  if bar.treasure:
+    let before = bar.treasureAppearTimer
+    bar.treasureAppearTimer -= elapsedMs
+    if bar.treasureAppearTimer <= 0.0:
+      if bar.treasureScale < 1.0 and not bar.treasureCaught:
+        if before > 0.0:
+          if bar.barPos > 274.0:
+            bar.treasurePosition =
+              float64(rng.nextInt(8, int32(bar.barPos) - 20))
+          else:
+            let num8 = min(528, int(bar.barPos) + int(bar.barHeight))
+            let num9 = 500
+            bar.treasurePosition =
+              if num8 > num9: float64(num9 - 1)
+              else: float64(rng.nextInt(int32(num8), int32(num9)))
+        bar.treasureScale = min(1.0, bar.treasureScale + 0.1)
+      treasureOverlap =
+        bar.treasurePosition + 12.0 <= bar.barPos - 32.0 + bar.barHeight and
+        bar.treasurePosition - 16.0 >= bar.barPos - 32.0
+      if treasureOverlap and not bar.treasureCaught:
+        bar.treasureCatchLevel += 0.0135
+        bar.treasureShakeX = rng.nextInt(-2, 3)
+        bar.treasureShakeY = rng.nextInt(-2, 3)
+        if bar.treasureCatchLevel >= 1.0:
+          bar.treasureCaught = true
+      elif bar.treasureCaught:
+        bar.treasureScale = max(0.0, bar.treasureScale - 0.1)
+      else:
+        bar.treasureShakeX = 0
+        bar.treasureShakeY = 0
+        bar.treasureCatchLevel = max(0.0, bar.treasureCatchLevel - 0.01)
+
+  # Progress: BobberBar.cs:525-576.
   if bar.inBar:
     bar.progress += 0.002                                  # :525
     let dx = rng.nextInt(-10, 11)                          # fishShake.X, :529
     let dy = rng.nextInt(-10, 11)                          # fishShake.Y, :530
     bar.fishShake = dx != 0 or dy != 0
-  else:
+  elif not treasureOverlap or bar.treasureCaught or
+       "(O)693" notin bar.bobbers:
+    # Treasure Hunter (693) suppresses the whole penalty block while the
+    # chest overlaps the bar (:532-535).
     if bar.fishShake:
       bar.perfect = false                                 # :542
+      if bar.challengeBaitFishes > 0:                      # :544-551
+        dec bar.challengeBaitFishes
+        if bar.challengeBaitFishes <= 0:
+          bar.progress = 0.0
+    bar.fishSizeReductionTimer -= int(elapsedMs)           # :553-561
+    if bar.fishSizeReductionTimer <= 0:
+      bar.fishSize = max(bar.minFishSize, bar.fishSize - 1)
+      bar.fishSizeReductionTimer = 800
     if bar.hasCaughtFish:                                # :558
-      bar.progress -= (if bar.trainingRod: 0.002 else: 0.003)  # :563-576
+      if "(O)694" in bar.bobbers:                          # trap bobber, :563-576
+        var penalty = 0.003
+        var step = 0.001
+        for _ in 0 ..< countInList(bar.bobbers, "(O)694"):
+          penalty -= step
+          step /= 2.0
+        penalty = max(0.001, penalty)
+        bar.progress -= penalty * bar.distanceFromCatchPenaltyModifier
+      else:
+        bar.progress -=
+          (if bar.trainingRod: 0.002 else: 0.003) *
+            bar.distanceFromCatchPenaltyModifier
     discard rng.nextInt(-10, 11)                           # barShake.X, :570
     discard rng.nextInt(-10, 11)                           # barShake.Y, :571
     bar.fishShake = false
@@ -423,7 +674,8 @@ proc updateBobberBar*(bar: var BobberBar, rng: var CompatRandom,
 
 proc initFishingState*(rng: CompatRandom): FishingState =
   result = FishingState(phase: fpIdle, rng: rng, powerDir: 1.0,
-                        biteTime: -1.0, nibbleTime: -1, firstCast: true)
+                        biteTime: -1.0, nibbleTime: -1, firstCast: true,
+                        fishTable: defaultFishTable())
 
 proc startCharging*(state: var FishingState) =
   ## Cross while idle starts the timing cast (FishingRod.cs:383, :2024).
@@ -481,30 +733,69 @@ proc updateWaiting*(state: var FishingState, elapsedMs: float64,
 
 proc startMinigame*(state: var FishingState, fish: FishEntry,
                     fishingLevel: int, trainingRod = false,
-                    hasCaughtFish = false) =
+                    hasCaughtFish = false,
+                    context = none(MinigameContext)) =
   ## Opens the BobberBar for a hooked fish (FishingRod.startMinigameEndFunction,
   ## :891-940). The held input is NOT an edge and is handled by
   ## updateMinigame; this only seeds the bar from the fish data.
-  state.bar = initBobberBar(float64(fish.difficulty), fish.behavior,
-                           fishingLevel, hasCaughtFish, trainingRod)
+  ##
+  ## With a MinigameContext the vanilla RNG order runs: fish-size fraction
+  ## (:906-916), treasure roll (:917-938) and the constructor's treasure timer
+  ## (BobberBar.cs:147). Without one, no extra RNG is consumed, preserving the
+  ## pre-context stream.
+  if context.isNone:
+    state.bar = initBobberBar(float64(fish.difficulty), fish.behavior,
+                             fishingLevel, hasCaughtFish, trainingRod)
+    state.phase = fpMinigame
+    return
+  let ctx = context.get
+  let favBait = isFavBait(fish, ctx.baitId)
+  let sizeFraction = rollFishSizeFraction(state.rng, ctx.clearWaterDistance,
+                                          fishingLevel, favBait)
+  var treasure = false
+  var goldenTreasure = false
+  if not ctx.festival and ctx.fishCaughtCount > 1:
+    let tackleTreasure =
+      float64(countInList(ctx.bobbers, "(O)693")) * BaseChanceForTreasure / 3.0
+    var chance = BaseChanceForTreasure + float64(ctx.luckLevel) * 0.005
+    if bareItemId(ctx.baitId) == "703":
+      chance += BaseChanceForTreasure
+    chance += tackleTreasure + ctx.dailyLuck / 2.0
+    if ctx.pirate:
+      chance += BaseChanceForTreasure
+    treasure = state.rng.nextDouble() < chance
+  # BobberBar constructor rolls Next(1000, 3000) unconditionally (:147).
+  let treasureTimer = float64(state.rng.nextInt(1000, 3000))
+  state.bar = initBobberBar(
+    float64(fish.difficulty), fish.behavior, fishingLevel,
+    hasCaughtFish = ctx.fishCaughtCount > 0, trainingRod = trainingRod,
+    deluxeBait = bareItemId(ctx.baitId) == "DeluxeBait",
+    bobbers = ctx.bobbers, baitId = ctx.baitId,
+    fishSizeFraction = sizeFraction,
+    minFishSize = fish.minSize, maxFishSize = fish.maxSize,
+    blessingOfWaters = ctx.blessingOfWaters, bossFish = ctx.bossFish,
+    treasure = treasure, treasureAppearTimer = treasureTimer,
+    goldenTreasure = goldenTreasure)
   state.phase = fpMinigame
 
 proc hookFish*(state: var FishingState, fish: FishEntry,
                fishingLevel: int, trainingRod = false,
-               hasCaughtFish = false): bool =
+               hasCaughtFish = false,
+               context = none(MinigameContext)): bool =
   ## Cross inside the nibble window hooks the fish; false outside it.
   if state.phase != fpNibble:
     return false
-  startMinigame(state, fish, fishingLevel, trainingRod, hasCaughtFish)
+  startMinigame(state, fish, fishingLevel, trainingRod, hasCaughtFish, context)
   true
 
-proc updateMinigame*(state: var FishingState, held: bool) =
+proc updateMinigame*(state: var FishingState, held: bool,
+                     elapsedMs = 1000.0 / 60.0) =
   ## One fixed 60 Hz update of BobberBar (BobberBar.cs:316-633). `held` is the
   ## button STATE (Cross/X/A held), matching BobberBar.cs:423 which reads
   ## `oldPadState.IsButtonDown`, never a press edge.
   if state.phase != fpMinigame:
     return
-  updateBobberBar(state.bar, state.rng, held)
+  updateBobberBar(state.bar, state.rng, held, elapsedMs)
   if state.bar.finished:
     state.phase = if state.bar.won: fpHeldFish else: fpDone
 
@@ -514,3 +805,78 @@ proc collectFish*(state: var FishingState): bool =
     return false
   state.phase = fpDone
   true
+
+# --- crab pots -------------------------------------------------------------
+
+type
+  CrabPotCatch* = object
+    ## What a crab pot produced overnight (CrabPot.DayUpdate, CrabPot.cs:351).
+    itemId*: string
+    amount*: int
+    quality*: int
+
+proc crabPotCatch*(rng: var CompatRandom, fish: openArray[FishEntry],
+                   waterTypes: openArray[string], baitId = "",
+                   specificBaitTarget = "", noJunk = false): CrabPotCatch =
+  ## CrabPot.DayUpdate (CrabPot.cs:351-449). `fish` is the Data/Fish rows in
+  ## the order vanilla iterates them, `waterTypes` is
+  ## GameLocation.GetCrabPotFishForTile ("ocean"/"freshwater"), `noJunk` is the
+  ## Mariner/Luremaster profession slot the code reads as profession 10.
+  var junkChance = if noJunk: 0.0 else: 0.2
+  result = CrabPotCatch(amount: 1, quality: 0)
+  let bait = bareItemId(baitId)
+  case bait
+  of "DeluxeBait":
+    result.quality = 1
+    junkChance /= 2.0
+  of "774":
+    junkChance /= 2.0
+    if rng.nextBool(0.25):
+      result.amount = 2
+  of "SpecificBait":
+    if specificBaitTarget.len > 0:
+      junkChance /= 2.0
+  else:
+    discard
+  var candidates: seq[string]
+  if not rng.nextBool(junkChance):
+    for entry in fish:
+      if not entry.isTrap:
+        continue
+      var matches = false
+      for typeName in entry.crabPotFishTypes:
+        for water in waterTypes:
+          if typeName == water:
+            matches = true
+            break
+        if matches:
+          break
+      if not matches:
+        continue
+      if noJunk:
+        candidates.add entry.itemId
+        continue
+      var chance = entry.crabPotChance
+      if specificBaitTarget.len > 0 and specificBaitTarget == entry.itemId:
+        chance *= (if chance < 0.1: 4.0 elif chance < 0.2: 3.0 else: 2.0)
+      if rng.nextDouble() < chance:
+        result.itemId = entry.itemId
+        return
+  if result.itemId.len == 0 and candidates.len > 0:
+    result.itemId = candidates[rng.nextInt(int32(candidates.len))]
+  if result.itemId.len == 0:
+    result.itemId = $rng.nextInt(168, 173)   # junk (CrabPot.cs:447)
+
+proc crabPotCatch*(rng: var CompatRandom, table: FishTable,
+                   waterTypes: openArray[string], baitId = "",
+                   specificBaitTarget = "", noJunk = false): CrabPotCatch =
+  ## FishTable overload. Iterates ids in sorted order so the RNG stream does
+  ## not depend on hash-table layout; the vanilla order is Data/Fish order.
+  var ids: seq[string]
+  for id in table.keys:
+    ids.add id
+  ids.sort()
+  var ordered: seq[FishEntry]
+  for id in ids:
+    ordered.add table[id]
+  crabPotCatch(rng, ordered, waterTypes, baitId, specificBaitTarget, noJunk)

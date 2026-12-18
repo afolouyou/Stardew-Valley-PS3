@@ -21,7 +21,7 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, map, monster_data, quests_data, warps]
+import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, events_data, fish_data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
@@ -3806,6 +3806,8 @@ proc initSession*(s: Session): bool =
         int32(h) * 11'i32 + int32(s.saveDocument.state.date.day) *
             int32(s.saveDocument.state.date.year + 1)
     s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
+    # Data/Fish: the full extracted table replaces the built-in MvpFish subset.
+    s.world.fishing.fishTable = loadFishData(s.assetRoot & "/data")
     # Building.dayUpdate runs on every new day: construction and upgrade
     # countdowns, skipping festival/green-rain nights (Building.cs:1580-1598).
     # The weather flags are not resolved yet at this seam, so the handler
