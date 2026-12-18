@@ -10,6 +10,7 @@ type
     mapActionWarp
     mapActionLockedDoorWarp
     mapActionOpenShop
+    mapActionMailbox
     mapActionUnsupported
 
   MapAction* = object
@@ -64,6 +65,10 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionOpenShop
     if parts.len > 1:
       result.targetName = parts[1]
+  of "Mailbox":
+    # Buildings.Action on the farm's mailbox (Buildings.json Default_Mailbox).
+    # GameLocation.mailbox opens the next queued letter (GameLocation.cs:10570).
+    result.kind = mapActionMailbox
   else:
     result.kind = mapActionUnsupported
 

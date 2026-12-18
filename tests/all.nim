@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
+import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, event_script, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, progression, resources, rng, shipping, shop, sound, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -791,6 +791,128 @@ suite "save weather and stats persistence":
     check save.state.farmer.stepsTaken == 1234
     save.state.farmer.stepsTaken = 1500
     check "<stepsTaken>1500</stepsTaken>" in save.toXml()
+
+suite "mail progression":
+  ## Farmer.mailReceived/mailForTomorrow/mailbox (Farmer.cs:253-259) and the
+  ## morning transfer / mailbox read rules (Game1.cs:8974-9005,
+  ## GameLocation.cs:10570-10614).
+  test "no-letter flags skip the mailbox on delivery":
+    var mail = MailState()
+    check mail.addMailForTomorrow("ccPantry", noLetter = true)
+    check mail.forTomorrow == @["ccPantry%&NL&%"]
+    check mail.hasOrWillReceiveMail("ccPantry")
+    let delivered = mail.receiveMailForTomorrow()
+    check delivered == @["ccPantry%&NL&%"]
+    check mail.received == @["ccPantry"]
+    check mail.mailbox.len == 0
+    check mail.forTomorrow.len == 0
+
+  test "letters queue in order and duplicates are ignored":
+    var mail = MailState()
+    check mail.addMailForTomorrow("spring_1")
+    check mail.addMailForTomorrow("  spring_2\n")
+    check not mail.addMailForTomorrow("spring_1")
+    check mail.receiveMailForTomorrow() == @["spring_1", "spring_2"]
+    check mail.mailbox == @["spring_1", "spring_2"]
+    # A flag already in the mailbox is not queued again.
+    check not mail.addMailForTomorrow("spring_1")
+
+  test "reading the mailbox consumes one letter and records the flag":
+    var mail = MailState(mailbox: @["spring_1", "passedOut1"])
+    let texts = {"spring_1": "Dear Lin, welcome."}.toTable
+    let first = mail.readMailbox(texts)
+    check first.consumed
+    check first.id == "spring_1"
+    check first.text == "Dear Lin, welcome."
+    check mail.received == @["spring_1"]
+    check mail.mailbox == @["passedOut1"]
+    # passedOut* letters are consumed but never recorded in mailReceived.
+    let second = mail.readMailbox(texts)
+    check second.consumed
+    check second.text.len == 0
+    check mail.received == @["spring_1"]
+    check mail.mailbox.len == 0
+    check not mail.readMailbox(texts).consumed
+
+suite "quest progression":
+  test "Data/Quests rows split into the shared quest fields":
+    let def = parseQuestDefinition(
+      "13", "Basic/A Quest/The description/An objective//14 15/-1/Reward text/true")
+    check def.id == "13"
+    check def.questType == "Basic"
+    check def.title == "A Quest"
+    check def.description == "The description"
+    check def.objective == "An objective"
+    check def.nextQuests == "14 15"
+    check def.moneyReward == -1
+    check def.rewardDescription == "Reward text"
+    check def.canBeCancelled
+
+  test "accept and complete touch only the addressed entry":
+    var quests = @[
+      QuestEntry(id: "7", daysLeft: 2),
+      QuestEntry(id: "8", dailyQuest: true, daysLeft: 1)
+    ]
+    check quests.acceptQuest("7")
+    check not quests.acceptQuest("7")
+    check quests.completeQuest("7")
+    check quests[0].accepted and quests[0].completed
+    check quests[1].accepted == false
+    # Timed pass: id 7 keeps one day, daily id 8 expires uncompleted.
+    check quests.advanceQuestDays() == @["8"]
+    check quests.len == 1
+    check quests[0].daysLeft == 1
+
+const questFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items><questLog><Quest xsi:type="Quest"><_currentObjective>Do it.</_currentObjective><accepted>false</accepted><completed>false</completed><dailyQuest>false</dailyQuest><id>7</id><moneyReward>100</moneyReward><questType>1</questType><daysLeft>2</daysLeft><questTitle>Test</questTitle><unknownQuestField attr="keep">preserved</unknownQuestField></Quest><Quest xsi:type="Quest"><_currentObjective>Daily.</_currentObjective><accepted>true</accepted><completed>false</completed><dailyQuest>true</dailyQuest><id>8</id><moneyReward>0</moneyReward><questType>1</questType><daysLeft>1</daysLeft><questTitle>Daily</questTitle></Quest></questLog></player></SaveGame>"""
+
+suite "quest save round-trip":
+  test "an untouched quest log round-trips byte-for-byte":
+    let save = loadSaveXml(questFixture)
+    check save.state.farmer.questLog.len == 2
+    check save.state.farmer.questLog[0].id == "7"
+    check save.state.farmer.questLog[1].dailyQuest
+    check save.toXml() == questFixture
+
+  test "accept and the timed pass sync only owned fields":
+    let save = loadSaveXml(questFixture)
+    check save.state.farmer.questLog.acceptQuest("7")
+    check save.state.farmer.questLog.advanceQuestDays() == @["8"]
+    let written = save.toXml()
+    check "<accepted>true</accepted>" in written
+    check "<daysLeft>1</daysLeft>" in written
+    check "<id>8</id>" notin written
+    check "<unknownQuestField attr=\"keep\">preserved</unknownQuestField>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.questLog.len == 1
+    check reloaded.state.farmer.questLog[0].accepted
+    check reloaded.state.farmer.questLog[0].daysLeft == 1
+
+const mailFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:nil="true" /><Item xsi:nil="true" /></items><mailReceived><string>welcome</string><string>ccBulletin</string></mailReceived><mailForTomorrow /><mailbox><string>spring_1</string></mailbox><unknownMailField attr="keep">preserved</unknownMailField></player></SaveGame>"""
+
+suite "mail save round-trip":
+  test "an untouched mail save round-trips byte-for-byte":
+    let save = loadSaveXml(mailFixture)
+    check save.state.farmer.mail.received == @["welcome", "ccBulletin"]
+    check save.state.farmer.mail.forTomorrow.len == 0
+    check save.state.farmer.mail.mailbox == @["spring_1"]
+    check save.toXml() == mailFixture
+
+  test "typed mail mutations rewrite only their containers":
+    let save = loadSaveXml(mailFixture)
+    discard save.state.farmer.mail.addMailForTomorrow("spring_2")
+    discard save.state.farmer.mail.readMailbox(
+      {"spring_1": "Welcome to the farm."}.toTable)
+    let written = save.toXml()
+    check "<mailReceived><string>welcome</string><string>ccBulletin</string><string>spring_1</string></mailReceived>" in written
+    check "<mailForTomorrow><string>spring_2</string></mailForTomorrow>" in written
+    check "<mailbox />" in written
+    check "<unknownMailField attr=\"keep\">preserved</unknownMailField>" in written
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.farmer.mail.received == @["welcome", "ccBulletin", "spring_1"]
+    check reloaded.state.farmer.mail.forTomorrow == @["spring_2"]
+    check reloaded.state.farmer.mail.mailbox.len == 0
 
 const farmFixture = """<?xml version="1.0" encoding="utf-8"?>
 <SaveGame xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><player><name>Lin</name><money>1000</money><maxItems>2</maxItems><dayOfMonthForSaveGame>5</dayOfMonthForSaveGame><seasonForSaveGame>1</seasonForSaveGame><yearForSaveGame>1</yearForSaveGame><lastSleepLocation>FarmHouse</lastSleepLocation><items><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>5</stack><price>35</price><customItemField note="keep">preserved</customItemField></Item><Item xsi:nil="true" /></items></player><locations><GameLocation xsi:type="Farm"><name>Farm</name><terrainFeatures><item><key><Vector2><X>10</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>1</state><fertilizer>0</fertilizer><Tile><X>10</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex><customCropField note="keep">preserved</customCropField></crop></TerrainFeature></value></item><item><key><Vector2><X>11</X><Y>12</Y></Vector2></key><value><TerrainFeature xsi:type="HoeDirt"><state>0</state><fertilizer>0</fertilizer><Tile><X>11</X><Y>12</Y></Tile><crop><phaseDays><int>1</int><int>2</int><int>99999</int></phaseDays><rowInSpriteSheet>0</rowInSpriteSheet><phaseToShow>-1</phaseToShow><currentPhase>0</currentPhase><indexOfHarvest>24</indexOfHarvest><dayOfCurrentPhase>0</dayOfCurrentPhase><flip>false</flip><fullGrown>false</fullGrown><raisedSeeds>false</raisedSeeds><programColored>false</programColored><dead>false</dead><forageCrop>false</forageCrop><seedIndex>472</seedIndex></crop></TerrainFeature></value></item></terrainFeatures></GameLocation></locations><shippingBin><Item xsi:type="Object"><isLostItem>false</isLostItem><category>-75</category><hasBeenInInventory>true</hasBeenInInventory><name>Parsnip</name><parentSheetIndex>24</parentSheetIndex><itemId>24</itemId><specialItem>false</specialItem><isRecipe>false</isRecipe><quality>0</quality><stack>2</stack><price>35</price></Item></shippingBin><dayOfMonth>5</dayOfMonth><currentSeason>summer</currentSeason><year>1</year><unknownSaveField attr="keep"><child /></unknownSaveField></SaveGame>"""
@@ -2248,6 +2370,11 @@ suite "map actions":
     check touchWarp.kind == mapActionWarp
     check touchWarp.targetName == "SeedShop"
     check touchWarp.targetX == 6 and touchWarp.targetY == 29
+
+  test "Mailbox is a recognized map action":
+    let mailbox = parseMapAction("Mailbox")
+    check mailbox.kind == mapActionMailbox
+    check mailbox.name == "Mailbox"
 
   test "invalid and unsupported actions never create a warp":
     check parseMapAction("").kind == mapActionNone

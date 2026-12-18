@@ -125,6 +125,9 @@ type
     ## so the menu wants the asset's own order instead of hash-table order.
     craftingRecipeOrder*: seq[string]
     strings*: Table[string, string]
+    ## Data/Mail letter bodies keyed by mail id (DataLoader.cs:336-339).
+    ## Optional at runtime: a missing mail.json simply has no letter text.
+    mail*: Table[string, string]
     giftTastes*: GiftTable
     ## Data/NPCGiftTastes: per-NPC lists plus Universal_*. Empty when the
     ## install has no gift_tastes.json (every gift is then neutral).
@@ -609,6 +612,21 @@ proc parseCraftingRecipe*(raw: string): CraftingRecipeData =
     if result.displayName == "null":
       result.displayName = ""
 
+proc loadMail*(path: string): Table[string, string] =
+  ## Data/Mail is Dictionary<string,string> (DataLoader.cs:336-339), emitted
+  ## by assetdump as a JSON object. Optional like every other dump table.
+  result = initTable[string, string]()
+  let stream = open(path, fmRead)
+  if stream.isNil:
+    return
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/Mail must be an object: " & path)
+  for key, node in root:
+    if node.kind == JString:
+      result[key] = node.getStr
+
 proc loadCraftingRecipes*(path: string,
                           order: var seq[string]): Table[string, CraftingRecipeData] =
   ## crafting_recipes.json is optional at runtime: an install without it has no
@@ -634,6 +652,7 @@ proc loadContent*(dataDirectory: string): ContentData =
   result.bigCraftables = loadBigCraftables(dataDirectory & "/big_craftables.json")
   result.shops = loadShops(dataDirectory & "/shops.json")
   result.strings = loadStrings(dataDirectory & "/strings.json")
+  result.mail = loadMail(dataDirectory & "/mail.json")
   result.craftingRecipes = loadCraftingRecipes(dataDirectory & "/crafting_recipes.json",
                                                result.craftingRecipeOrder)
   result.giftTastes = loadGiftTastes(dataDirectory & "/gift_tastes.json")
