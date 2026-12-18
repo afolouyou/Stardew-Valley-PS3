@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -8224,3 +8224,119 @@ suite "mine lobby location":
       check toMountain.get.targetName == "Mountain"
       check not locations.tryMapWarp(world,
         PlayerInput(up: false, down: true, left: false, right: false))
+
+suite "animals":
+
+  proc chickenData(): AnimalData =
+    ## Values shaped like Data/FarmAnimals for a chicken. The real rows come
+    ## from the assetdump (not emitted yet), so these are test inputs only.
+    AnimalData(daysToMature: 3, daysToProduce: 1, happinessDrain: 4,
+               friendshipForFasterProduce: 200, harvestType: htDropOvernight,
+               produceItemIds: @["176"], deluxeProduceItemIds: @["180"],
+               deluxeProduceMinimumFriendship: 100)
+
+  test "adult and baby follow age against DaysToMature":
+    # FarmAnimal.cs:1190-1205.
+    let data = chickenData()
+    var animal = AnimalState(age: 2)
+    check animal.isBaby(data)
+    check not animal.isAdult(data)
+    animal.age = 3
+    check animal.isAdult(data)
+    check not animal.isBaby(data)
+
+  test "growFully matures and resets the lay counter":
+    # FarmAnimal.cs:1258-1271.
+    let data = chickenData()
+    var rng = createRandom(1.0)
+    var animal = AnimalState(age: 2, daysSinceLastLay: 1)
+    animal.growFully(data, rng)
+    check animal.age == 3
+    check animal.daysSinceLastLay == 99
+    check animal.currentProduce in data.produceItemIds
+
+  test "hay feeds a hungry animal and grows it":
+    # FarmAnimal.cs:979-1005: eats one hay, fullness 255, then the growth roll
+    # always passes with FULL fullness.
+    let data = chickenData()
+    var rng = createRandom(3.0)
+    var coop = CoopState(hay: 2)
+    var animal = AnimalState(age: 1, fullness: 100, happiness: 100)
+    let r = animal.dayUpdate(data, coop, rng)
+    check r.ateHay
+    check coop.hay == 1
+    check r.grew
+    check animal.age == 2
+    check animal.fullness == 0     # reset at the end (:1112)
+
+  test "a neglected animal loses friendship and happiness":
+    # FarmAnimal.cs:971-975 then :1006-1010 (no hay, so it is hungry).
+    let data = chickenData()
+    var rng = createRandom(7.0)
+    var coop = CoopState()
+    var animal = AnimalState(friendship: 500, happiness: 200, fullness: 0)
+    discard animal.dayUpdate(data, coop, rng)
+    # 500 - (10 - 500/200) - 20 = 472; happiness 200 + 8 (rest) - 50 - 100 = 58.
+    check animal.friendship == 472
+    check animal.happiness == 58
+    check animal.moodMessage == 4   # hungry has priority
+
+  test "an adult in good shape lays an egg on the floor":
+    # FarmAnimal.cs:1016-1092: with happiness 255 and fullness 255 both
+    # chance rolls are certain.
+    let data = chickenData()
+    var rng = createRandom(11.0)
+    var coop = CoopState()
+    var animal = AnimalState(age: 5, friendship: 0, happiness: 255,
+                             fullness: 255, daysSinceLastLay: 5)
+    let r = animal.dayUpdate(data, coop, rng)
+    check r.laidProduce
+    check r.producedItemId == "176"
+    check coop.floor.len == 1
+    check coop.floor[0].itemId == "176"
+    check animal.daysSinceLastLay == 0
+
+  test "a baby never produces":
+    let data = chickenData()
+    var rng = createRandom(11.0)
+    var coop = CoopState()
+    var animal = AnimalState(age: 1, happiness: 255, fullness: 255,
+                             daysSinceLastLay: 5)
+    let r = animal.dayUpdate(data, coop, rng)
+    check not r.laidProduce
+    check coop.floor.len == 0
+
+  test "petting gives +15 friendship and happiness, the second pet opens info":
+    # FarmAnimal.cs:693-795.
+    var animal = AnimalState(friendship: 100, happiness: 100)
+    let first = animal.petAnimal(1000, happinessDrain = 4)
+    check first.petted
+    check first.friendshipGain == 15
+    check first.happinessGain == 34     # max(5, 30 + 4)
+    check animal.friendship == 115
+    check animal.happiness == 134
+    let second = animal.petAnimal(1000, happinessDrain = 4)
+    check not second.petted
+    check second.openedInfo
+
+  test "petting is refused after 19:00":
+    var animal = AnimalState(friendship: 100, happiness: 100)
+    let r = animal.petAnimal(1900, happinessDrain = 4)
+    check r.asleep
+    check not r.petted
+    check animal.friendship == 100
+
+  test "collecting clears the carried produce and removes a floor item":
+    var animal = AnimalState(currentProduce: "176", produceQuality: 2)
+    let got = animal.collectProduce()
+    check got.isSome
+    check got.get.itemId == "176"
+    check got.get.quality == 2
+    check animal.currentProduce.len == 0
+    check animal.collectProduce().isNone
+    var coop = CoopState(floor: @[FloorItem(itemId: "176", tileX: 2, tileY: 3),
+                                  FloorItem(itemId: "180", tileX: 4, tileY: 5)])
+    check coop.collectFloorItem(0).get.itemId == "176"
+    check coop.floor.len == 1
+    check coop.floor[0].itemId == "180"
+    check coop.collectFloorItem(3).isNone
