@@ -26,6 +26,8 @@ type
     season*: int
     money*: int
     stamina*, maxStamina*: int
+    health*, maxHealth*: int
+    inMine*: bool
     raining*: bool
     timePassing*: bool
     machinePrompt*: string
@@ -311,6 +313,27 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
       break
     table[int(result)] = cache.commands[i]
     inc result
+
+  if state.inMine and state.maxHealth > 0:
+    # Vanilla's health bar sits at the right edge above the hotbar and is shown
+    # in MineShaft (Game1.cs:14534-14556). The MVP draws the same geometry with
+    # flat fills instead of Cursors sub-sprites.
+    let barH = uiPx(168 + (state.maxHealth - 100))
+    let barW = uiPx(24)
+    let barX = state.screenWidth - uiPx(72)
+    let barY = state.screenHeight - uiPx(224 + 16 + max(0, state.maxHealth - 100))
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                         cint(barX), cint(barY), cint(barW), cint(barH),
+                         0x80202020'u32))
+    let fraction = min(1.0, max(0.0,
+      float(state.health) / float(state.maxHealth)))
+    let fillH = int(float(barH) * fraction)
+    let color = if fraction < 0.25: 0xFF6060D0'u32 else: 0xFF30C030'u32
+    if fillH > 0:
+      result = cint(uiBlend(commands, int(result), int(maxCommands),
+                           cint(barX + uiPx(4)),
+                           cint(barY + barH - fillH),
+                           cint(barW - uiPx(8)), cint(fillH), color))
 
   if state.volumeHudTicks > 0:
     let master = state.volumeMasterPercent

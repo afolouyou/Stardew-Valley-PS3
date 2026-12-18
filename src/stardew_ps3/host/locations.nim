@@ -11,12 +11,13 @@
 ## log/pump callbacks come from host/services so this file never imports the
 ## PS3 ABI. Sim modules never import this file.
 
-import std/[options, tables]
+import std/[options, strutils, tables]
 import ../content/[locations_data, map, mine_data, warps]
+from ../content/data import objectById
 # LocationKind and its table are part of this module's public surface.
 export locations_data
 import ../render/scene
-import ../sim/[calendar, collision, mines, model, resources, types, world]
+import ../sim/[calendar, collision, combat, items, mines, model, monster, monster_data, resources, rng, types, weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -88,6 +89,11 @@ var
   gMineState* = initMineState()
   gMineFloor*: MineFloor
   gMineFloorActive* = false
+  ## Live monsters for the current mine floor and the farmer's temporary
+  ## invulnerability timer (Farmer.cs:7357). Host state, never serialized.
+  gMineMonsters*: seq[MonsterState]
+  gMineMonsterRng*: CompatRandom
+  gPlayerInvulnerabilityMs* = 0
   locationHooks*: LocationHooks
 
 proc locationName*(location: LocationKind): string =
@@ -148,6 +154,7 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   # every other location) is level 0. enterMineLevel sets the floor again
   # without warping, so this only runs on real map switches.
   gMineFloorActive = false
+  gMineMonsters.setLen(0)
   gMineState.mineLevel = 0
   gLocation = location
   hostPump()
@@ -407,15 +414,31 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
   ## the per-level layout until Maps/Mines/<n> are dumped.
   let target = max(0, level)
   gMineState.mineLevel = target
+  gMineMonsters.setLen(0)
+  gPlayerInvulnerabilityMs = 0
   if target >= 1:
     gMineState.reachMineLevel(target)
     gMineFloor = createMineFloorForMap(target, gMaps[locationMine],
                                       uint32(world.state.daysPlayed),
                                       world.state.uniqueIdForThisGame,
-                                      0, world.state.dailyLuck)
+                                      0, world.state.dailyLuck,
+                                      spawnMonsters = true)
     gMineFloorActive = true
+    gMineMonsterRng = createDaySaveRandom(uint32(world.state.daysPlayed),
+                                         world.state.uniqueIdForThisGame,
+                                         float64(target))
+    for spawn in gMineFloor.monsters:
+      let dataName = monsterDataName(spawn.kind, target)
+      if not world.content.monsters.hasKey(dataName):
+        continue
+      var data = world.content.monsters[dataName]
+      data.applyMineBottomBonus(gMineMonsterRng,
+                                world.state.timesReachedMineBottom)
+      gMineMonsters.add initMonster(spawn.kind, data, target,
+                                    spawn.tileX, spawn.tileY, gMineMonsterRng)
     hostLog("mine: enter level " & $target & " (" & $gMineFloor.objects.len &
-            " objects, ladder " & $gMineFloor.ladder.isSome & ")")
+            " objects, " & $gMineMonsters.len & " monsters, ladder " &
+            $gMineFloor.ladder.isSome & ")")
     notifyStatus("Mine level " & $target)
   else:
     gMineFloorActive = false
@@ -436,6 +459,142 @@ proc breakMineStoneAt*(world: FarmWorld, x, y: int): MineBreakResult =
       notifyStatus("The stone cracked - a ladder appeared")
     else:
       notifyStatus("Broke a stone (" & $gMineFloor.stonesLeft & " left)")
+
+proc applyMineDeath*(world: FarmWorld) =
+  ## Event.MineDeath numbers (Event.cs:216-231) plus the post-event health reset
+  ## (Game1.cs:5417-5421). Items are dropped from the inventory via the pure
+  ## LoseItemsOnDeath rule.
+  let loss = mineDeathMoneyLoss(world.rng, int(world.state.farmer.money),
+                                world.state.farmer.combatLevel)
+  let lost = loseItemsOnDeath(world.state.farmer.inventory, world.rng,
+                              world.state.farmer.combatLevel,
+                              world.state.dailyLuck)
+  world.state.farmer.money = max(0, world.state.farmer.money - int64(loss))
+  world.state.farmer.stamina = min(world.state.farmer.stamina, 2)
+  world.state.farmer.health = 10
+  gPlayerInvulnerabilityMs = PlayerInvulnerabilityMs
+  world.notice = "You passed out in the mine: -" & $loss & "g" &
+    (if lost > 0: ", lost " & $lost & " item(s)" else: "")
+  notifyStatus(world.notice)
+
+proc gainCombatXp*(world: FarmWorld, xp: int) =
+  if xp <= 0:
+    return
+  world.state.farmer.combatXp += xp
+  let newLevel = combatLevelForXp(world.state.farmer.combatXp)
+  if newLevel > world.state.farmer.combatLevel:
+    let oldMax = world.state.farmer.maxHealth
+    world.state.farmer.combatLevel = newLevel
+    world.state.farmer.maxHealth = maxHealthForCombatLevel(newLevel)
+    world.state.farmer.health +=
+      max(0, world.state.farmer.maxHealth - oldMax)
+    notifyStatus("Combat level " & $newLevel)
+
+proc addMonsterDrops(world: FarmWorld, monster: MonsterState) =
+  for drop in monster.drops:
+    if world.rng.nextDouble() >= drop.chance:
+      continue
+    if drop.itemId.startsWith("-"):
+      try:
+        world.state.farmer.money += int64(-parseInt(drop.itemId))
+      except ValueError:
+        discard
+      continue
+    var item = initItemStack("Object", drop.itemId, 1)
+    let data = world.content.objectById(drop.itemId)
+    if data.isSome:
+      item.applyObjectData(data.get)
+    discard world.state.farmer.inventory.add(item)
+
+proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
+  ## Per-tick monster AI and farmer contact damage. Called by the session only
+  ## while a generated mine floor is active.
+  if not gMineFloorActive:
+    return
+  tickInvulnerability(gPlayerInvulnerabilityMs, dtMs)
+  let farmerX = int(world.state.farmer.positionX)
+  let farmerY = int(world.state.farmer.positionY)
+  var index = 0
+  while index < gMineMonsters.len:
+    var monster = gMineMonsters[index]
+    monster.updateMonster(dtMs, farmerX, farmerY, gMineMonsterRng)
+    if not monster.hidden and
+       monster.damageToFarmer > 0 and
+       monster.overlapsFarmer(farmerX, farmerY) and
+       gPlayerInvulnerabilityMs <= 0:
+      let raw = contactDamage(world.rng, monster.damageToFarmer)
+      let hit = farmerTakeDamage(world.rng, world.state.farmer.health, raw,
+                                 invulnerabilityMs = gPlayerInvulnerabilityMs)
+      if hit.damage > 0 and monster.kind == mkGreenSlime:
+        discard slimeAppliesDebuff(world.rng)  # buff 13 is out of MVP
+      if hit.died:
+        gMineMonsters.del(index)
+        applyMineDeath(world)
+        continue
+    gMineMonsters[index] = monster
+    inc index
+
+proc weaponFromSlot(world: FarmWorld, slot: int): Option[WeaponData] =
+  if slot < 0 or slot >= world.state.farmer.inventory.slots.len:
+    return none(WeaponData)
+  let entry = world.state.farmer.inventory.slots[slot]
+  if entry.isNone:
+    return none(WeaponData)
+  let item = entry.get
+  if item.itemType != "MeleeWeapon" and not item.itemId.startsWith("(W)"):
+    return none(WeaponData)
+  var id = item.itemId
+  if id.startsWith("(W)"):
+    id = id[3 .. ^1]
+  if world.content.weapons.hasKey(id):
+    some(world.content.weapons[id])
+  else:
+    none(WeaponData)
+
+proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
+  ## Action-button melee hit. The MVP uses the tile in front as the weapon
+  ## area: 64x64 for sword/club and 74x48 for a dagger (MeleeWeapon.cs:694-800).
+  ## Returns true when a weapon was swung, even if nothing was hit.
+  let weaponOpt = weaponFromSlot(world, world.selectedSlot)
+  if weaponOpt.isNone or not gMineFloorActive:
+    return false
+  let weapon = weaponOpt.get
+  var areaX = targetX * 64
+  var areaY = targetY * 64
+  var areaW = 64
+  var areaH = 64
+  if weapon.kind == wtDagger:
+    areaW = 74
+    areaH = 48
+    areaX -= 5
+    areaY += 8
+  let farmerX = int(world.state.farmer.positionX)
+  let farmerY = int(world.state.farmer.positionY)
+  let facing = world.state.farmer.facing
+  var index = 0
+  while index < gMineMonsters.len:
+    var monster = gMineMonsters[index]
+    let box = monster.monsterBox
+    let overlaps = box.x < areaX + areaW and box.x + box.w > areaX and
+      box.y < areaY + areaH and box.y + box.h > areaY
+    if overlaps and monster.health > 0 and not monster.isInvincible:
+      let center = monster.center
+      let hit = resolveWeaponHit(world.rng, weapon, monster.health,
+                                 monster.resilience, monster.missChance,
+                                 center.x, center.y, farmerX, farmerY, facing)
+      monster.positionX += hit.knockbackX
+      monster.positionY += hit.knockbackY
+      monster.setInvincible(invulnerabilityMs(weapon.kind))
+      if hit.appliedDamage > 0 and monster.stunMs < 50:
+        monster.stunMs = 0
+      if monster.health <= 0:
+        gainCombatXp(world, monster.experience)
+        addMonsterDrops(world, monster)
+        gMineMonsters.delete(index)
+        continue
+    gMineMonsters[index] = monster
+    inc index
+  true
 
 proc handleMineAction*(world: FarmWorld, x, y: int): bool =
   ## Resolves the Buildings tile in front of the farmer through the pure mine

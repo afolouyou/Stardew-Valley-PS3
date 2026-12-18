@@ -25,6 +25,12 @@ type
     maxItems*: int
     maxStamina*: int
     stamina*: int
+    ## Combat state (Farmer.cs:662-664): health/maxHealth start at 100, the
+    ## combat skill is experiencePoints[4] with its own level.
+    health*: int
+    maxHealth*: int
+    combatLevel*: int
+    combatXp*: int
     positionX*: float32
     positionY*: float32
     speed*: int
@@ -172,6 +178,8 @@ proc initGameSave*(): GameSave =
   result.farmer.maxItems = 36
   result.farmer.maxStamina = 270
   result.farmer.stamina = 270
+  result.farmer.maxHealth = 100
+  result.farmer.health = 100
   result.farmer.speed = 5
   result.farmer.facing = 2
   result.farmer.currentToolIndex = 0

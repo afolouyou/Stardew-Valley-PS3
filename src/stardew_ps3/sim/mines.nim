@@ -20,6 +20,8 @@
 
 import std/[math, options, strutils, tables]
 import ./rng
+import ./mine_monsters
+export mine_monsters
 
 const
   MineFrostLevel* = 40       ## first frost area level (MineShaft.cs:3787-3858)
@@ -56,6 +58,7 @@ type
     stonesLeft*: int
     ladder*: Option[MineTile]
     ladderKind*: LadderKind
+    monsters*: seq[MonsterSpawn]
 
   MineInfo* = object
     ## Saveable per-level counters (MineInfo.cs:3-12).
@@ -370,10 +373,19 @@ proc isBreakableStone(itemId: string): bool =
 proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
                         daysPlayed: uint32, uniqueIdForThisGame: uint64,
                         luckLevel = 0, dailyLuck = 0.0,
-                        dwarfStatueBuff = false): GeneratedMineLevel =
+                        dwarfStatueBuff = false, spawnMonsters = false,
+                        diggable: openArray[bool] = [],
+                        startX = 0, startY = 0): GeneratedMineLevel =
   ## Deterministic port of populateLevel's Back-layer core (:1321-1722).
   ## `clear` is indexed y*width+x and means isTileClearForMineObjects. The
   ## caller supplies the map-derived mask; this proc owns no map data.
+  ##
+  ## `spawnMonsters` defaults to false so the existing mine goldens keep their
+  ## exact RNG sequence. With true, a monster-chance hit calls
+  ## getMonsterForThisLevel (mine_monsters), which consumes the same extra
+  ## draws vanilla does for the type selection. `diggable` is the optional
+  ## Back-layer Diggable mask and `startX/startY` the ladder tile used by
+  ## getDistanceFromStart.
   doAssert level >= 1 and level <= MineBottomLevel
   doAssert clear.len == width * height
   result.level = level
@@ -409,9 +421,18 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
           if isBreakableStone(litter.itemId):
             inc result.stonesLeft                           # :1450-1453
         else:
-          # One draw for the monster chance (:1456). Monsters are out of MVP,
-          # so a hit consumes nothing further and never spawns anything.
+          # One draw for the monster chance (:1456). Without spawnMonsters the
+          # hit consumes nothing further, preserving the legacy RNG stream.
           let monsterRoll = rng.nextDouble()
+          if monsterRoll <= monsterChance and spawnMonsters:
+            let distance = sqrt(float64((j - startX) * (j - startX) +
+                                        (k - startY) * (k - startY)))
+            let isDiggable = diggable.len > k * width + j and
+              diggable[k * width + j]
+            let kind = monsterKindForThisLevel(rng, level, distance,
+                                               diggable = isDiggable)
+            result.monsters.add MonsterSpawn(kind: kind, tileX: j, tileY: k,
+                                             level: level)
           if monsterRoll > monsterChance:
             let itemRoll = rng.nextDouble()                  # :1593
             if itemRoll > itemChance:
@@ -461,6 +482,7 @@ type
     stonesLeft*: int
     ladder*: Option[MineTile]
     ladderKind*: LadderKind
+    monsters*: seq[MonsterSpawn]
 
   MineBreakResult* = object
     ## Outcome of breaking one breakable stone with a pickaxe.
@@ -470,7 +492,10 @@ type
 
 proc createMineFloor*(level, width, height: int, clear: openArray[bool],
                       daysPlayed: uint32, uniqueIdForThisGame: uint64,
-                      luckLevel = 0, dailyLuck = 0.0): MineFloor =
+                      luckLevel = 0, dailyLuck = 0.0,
+                      spawnMonsters = false,
+                      diggable: openArray[bool] = [],
+                      startX = 0, startY = 0): MineFloor =
   ## Builds the runtime state for one generated floor. The caller supplies the
   ## map-derived clear mask (content/mine_data does that for a GameMap), so
   ## this module stays free of content/ imports like the rest of sim/.
@@ -483,11 +508,15 @@ proc createMineFloor*(level, width, height: int, clear: openArray[bool],
   result.height = height
   let generated = generateMineLevel(level, width, height, clear,
                                     daysPlayed, uniqueIdForThisGame,
-                                    luckLevel, dailyLuck)
+                                    luckLevel, dailyLuck,
+                                    spawnMonsters = spawnMonsters,
+                                    diggable = diggable,
+                                    startX = startX, startY = startY)
   result.objects = generated.objects
   result.stonesLeft = generated.stonesLeft
   result.ladder = generated.ladder
   result.ladderKind = generated.ladderKind
+  result.monsters = generated.monsters
 
 proc breakStoneAt*(floor: var MineFloor, x, y: int, daysPlayed: uint32,
                    uniqueIdForThisGame: uint64, luckLevel = 0,
