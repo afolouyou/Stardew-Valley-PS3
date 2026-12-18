@@ -56,7 +56,8 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      farmer: FarmerState,
                      monsters: seq[MonsterState] = @[],
                      monsterAtlas: MonsterAtlas = MonsterAtlas(),
-                     viewportWidth = 1280, viewportHeight = 720) =
+                     viewportWidth = 1280, viewportHeight = 720,
+                     projectiles: seq[MonsterProjectile] = @[]) =
   ## Builds the quad list for one floor: map layers in vanilla draw order,
   ## then generated stones/ores, the ladder marker, and a farmer marker.
   view.quads.setLen(0)
@@ -128,7 +129,7 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
     if monster.invincibleMs > 0 and
        not flashVisible(monster.invincibleMs, monster.animMs):
       continue
-    let key = "Characters/Monsters/" & monster.dataName
+    let key = "Characters/Monsters/" & monsterSpriteKey(monster.dataName)
     if monsterAtlas.sprites.len > 0 and monsterAtlas.sprites.hasKey(key):
       let sprite = monsterAtlas.sprites[key]
       let frame = monsterFrame(sprite.x, sprite.y, sprite.h, monster.kind,
@@ -145,6 +146,16 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
       view.addBlend(int(monster.positionX) - view.cameraX,
                     int(monster.positionY) - view.cameraY,
                     48, 64, monsterTint(monster.kind))
+
+  # Monster projectiles: an 8x8 tinted square until a projectile sheet is
+  # packed (Projectile.projectileSheet is not staged). Debuff shots are violet,
+  # plain shots amber.
+  for projectile in projectiles:
+    let tint =
+      if projectile.kind == mpkDebuff: 0xD0C060D0'u32
+      else: 0xD0F0C040'u32
+    view.addBlend(int(projectile.x) - view.cameraX,
+                  int(projectile.y) - view.cameraY, 8, 8, tint)
 
   # Farmer marker: the full farmer atlas draw lives in the host scene path;
   # the mine preview only needs to show where the player stands.

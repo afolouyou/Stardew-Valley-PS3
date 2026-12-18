@@ -96,6 +96,8 @@ var
   ## Live monsters for the current mine floor and the farmer's temporary
   ## invulnerability timer (Farmer.cs:7357). Host state, never serialized.
   gMineMonsters*: seq[MonsterState]
+  ## Monster projectiles in flight (Shadow Shaman, Skeleton, Squid Kid).
+  gMineProjectiles*: seq[MonsterProjectile]
   gMineMonsterRng*: CompatRandom
   gPlayerInvulnerabilityMs* = 0
   locationHooks*: LocationHooks
@@ -422,6 +424,7 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
   let target = max(0, level)
   gMineState.mineLevel = target
   gMineMonsters.setLen(0)
+  gMineProjectiles.setLen(0)
   gPlayerInvulnerabilityMs = 0
   if target >= 1:
     gMineState.reachMineLevel(target)
@@ -524,8 +527,13 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
   var index = 0
   while index < gMineMonsters.len:
     var monster = gMineMonsters[index]
-    monster.updateMonster(dtMs, farmerX, farmerY, gMineMonsterRng)
-    if not monster.hidden and
+    monster.updateMonster(dtMs, farmerX, farmerY, gMineMonsterRng,
+                          gMineProjectiles)
+    if monster.health <= 0 and monster.deathMs <= 0:
+      # Corpse finished fading: GameLocation.removeMonster.
+      gMineMonsters.delete(index)
+      continue
+    if not monster.hidden and monster.deathMs <= 0 and
        monster.damageToFarmer > 0 and
        monster.overlapsFarmer(farmerX, farmerY) and
        gPlayerInvulnerabilityMs <= 0:
@@ -540,6 +548,22 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
         continue
     gMineMonsters[index] = monster
     inc index
+  # Ranged attacks: advance the projectiles the monsters just spawned and
+  # apply their damage through the same farmer-take-damage rule as contact.
+  updateProjectiles(gMineProjectiles, dtMs)
+  var projectileIndex = 0
+  while projectileIndex < gMineProjectiles.len:
+    let projectile = gMineProjectiles[projectileIndex]
+    if gPlayerInvulnerabilityMs <= 0 and
+       projectileHitsFarmer(projectile, farmerX, farmerY):
+      let hit = farmerTakeDamage(world.rng, world.state.farmer.health,
+                                 max(1, projectile.damage),
+                                 invulnerabilityMs = gPlayerInvulnerabilityMs)
+      if hit.died:
+        applyMineDeath(world)
+      gMineProjectiles.delete(projectileIndex)
+      continue
+    inc projectileIndex
 
 proc weaponFromSlot(world: FarmWorld, slot: int): Option[WeaponData] =
   if slot < 0 or slot >= world.state.farmer.inventory.slots.len:
@@ -597,8 +621,9 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
       if monster.health <= 0:
         gainCombatXp(world, monster.experience)
         addMonsterDrops(world, monster)
-        gMineMonsters.delete(index)
-        continue
+        # Keep the corpse for the 500 ms fade instead of deleting it at once;
+        # updateMineMonsters removes it when deathMs runs out.
+        monster.beginDeath()
     gMineMonsters[index] = monster
     inc index
   true

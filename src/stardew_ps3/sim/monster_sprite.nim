@@ -42,6 +42,17 @@ proc monsterFrameHeight*(kind: MonsterKind): int =
   else:
     24
 
+proc monsterSpriteKey*(dataName: string): string =
+  ## Atlas sheet name (without the "Characters/Monsters/" prefix) for a
+  ## monster. The packed atlas currently ships eight sheets; slime colour
+  ## variants share the Green Slime sheet geometry, so Frost Jelly (levels
+  ## 40-79) and Sludge (80+) fall back to it instead of drawing the debug
+  ## silhouette. Shadow Guy and Skeleton Warrior have no packed sheet yet
+  ## (the atlas is owned by the asset lane) and keep the silhouette fallback.
+  case dataName
+  of "Frost Jelly", "Sludge": "Green Slime"
+  else: dataName
+
 proc monsterFrameColumn*(animMs: int): int =
   ## Four-frame loop. Negative time (uninitialised) clamps to frame 0.
   if animMs <= 0: 0

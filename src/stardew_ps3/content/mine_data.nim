@@ -71,28 +71,35 @@ proc createMineFloorForMap*(level: int, map: GameMap, daysPlayed: uint32,
     occupied.incl(spawn.tileY * map.width + spawn.tileX)
   var containerRng = createDaySaveRandom(daysPlayed, uniqueIdForThisGame,
                                          float64(level) + 0.5)
-  let barrelCount = 2 + level mod 3
+  template placeContainer(containerKind: MineContainerKind, id: string,
+                          hp: int) =
+    ## One container on a free clear tile; the 32 attempts match the retry
+    ## loop the old barrel pass used and keep the stream deterministic.
+    block placeOnce:
+      for _ in 0 ..< 32:
+        let x = int(containerRng.nextInt(int32(map.width)))
+        let y = int(containerRng.nextInt(int32(map.height)))
+        let index = y * map.width + x
+        if not clear[index] or occupied.contains(index):
+          continue
+        occupied.incl(index)
+        result.containers.add MineContainer(
+          x: x, y: y, kind: containerKind, itemId: id, health: hp)
+        break placeOnce
+  # Barrels scale with depth: the deeper areas (frost at 40, lava at 80) carry
+  # more breakables, mirroring MineShaft's platform barrels (MineShaft.cs:767-
+  # 784 canAdd) without claiming an exact per-level count.
+  let area = result.area
+  let barrelCount = 3 + level mod 4 +
+    (if area >= 40: 2 else: 0) + (if area >= 80: 2 else: 0)
   for _ in 0 ..< barrelCount:
-    for _ in 0 ..< 32:
-      let x = int(containerRng.nextInt(int32(map.width)))
-      let y = int(containerRng.nextInt(int32(map.height)))
-      let index = y * map.width + x
-      if not clear[index] or occupied.contains(index):
-        continue
-      occupied.incl(index)
-      result.containers.add MineContainer(
-        x: x, y: y, kind: mcBarrel,
-        itemId: barrelIdForArea(result.area), health: 3)
-      break
+    placeContainer(mcBarrel, barrelIdForArea(area), 3)
   if level mod 10 == 0:
     # One basic treasure chest per tenth floor (MineShaft treasure rooms).
-    for _ in 0 ..< 32:
-      let x = int(containerRng.nextInt(int32(map.width)))
-      let y = int(containerRng.nextInt(int32(map.height)))
-      let index = y * map.width + x
-      if not clear[index] or occupied.contains(index):
-        continue
-      occupied.incl(index)
-      result.containers.add MineContainer(
-        x: x, y: y, kind: mcChest, itemId: "130", health: 1)
-      break
+    placeContainer(mcChest, "130", 1)
+  elif level in [5, 45, 85]:
+    # Platform room on 5/45/85: a treasure chest plus two extra barrels
+    # (MineShaft.preparePlatform room; yearUpdate refreshes it at :750-765).
+    placeContainer(mcChest, "130", 1)
+    for _ in 0 ..< 2:
+      placeContainer(mcBarrel, barrelIdForArea(area), 3)
