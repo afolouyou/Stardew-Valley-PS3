@@ -31,7 +31,9 @@ type
     ecStopMusic
     ecPlaySound
     ecMove
+    ecMoveTo
     ecWarp
+    ecWarpOut
     ecWarpFarmers
     ecSpeed
     ecFaceDirection
@@ -53,8 +55,20 @@ type
     ecIgnoreCollisions
     ecSetRunning
     ecAddItem
+    ecRemoveItem
+    ecMoney
     ecMail
+    ecAddMail
     ecFriendship
+    ecAddQuest
+    ecRemoveQuest
+    ecPositionOffset
+    ecMakeInvisible
+    ecMakeVisible
+    ecEmote
+    ecDoAction
+    ecSkip
+    ecSkippable
     ecAddObject
     ecRemoveObject
     ecAddProp
@@ -198,7 +212,9 @@ proc commandKind(name: string): EventCommandKind =
   of "stopmusic": ecStopMusic
   of "playsound": ecPlaySound
   of "move": ecMove
+  of "moveto": ecMoveTo
   of "warp": ecWarp
+  of "warpout": ecWarpOut
   of "warpfarmers": ecWarpFarmers
   of "speed": ecSpeed
   of "facedirection": ecFaceDirection
@@ -220,8 +236,20 @@ proc commandKind(name: string): EventCommandKind =
   of "ignorecollisions": ecIgnoreCollisions
   of "setrunning": ecSetRunning
   of "additem": ecAddItem
+  of "removeitem": ecRemoveItem
+  of "money": ecMoney
   of "mail": ecMail
+  of "addmail": ecAddMail
   of "friendship": ecFriendship
+  of "addquest": ecAddQuest
+  of "removequest": ecRemoveQuest
+  of "positionoffset": ecPositionOffset
+  of "makeinvisible": ecMakeInvisible
+  of "makevisible": ecMakeVisible
+  of "emote": ecEmote
+  of "doaction": ecDoAction
+  of "skip": ecSkip
+  of "skippable": ecSkippable
   of "addobject": ecAddObject
   of "removeobject": ecRemoveObject
   of "addprop": ecAddProp

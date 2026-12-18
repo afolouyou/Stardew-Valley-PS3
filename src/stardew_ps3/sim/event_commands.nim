@@ -68,6 +68,19 @@ type
     efEnd
     efFestivalSequenceEnd ## egg hunt / ice fishing timer expired.
     efSetRunning
+    efAddItem            ## addItem: text is the item id, durationMs the count.
+    efRemoveItem         ## removeItem: same encoding.
+    efMoney              ## money: durationMs is the signed amount.
+    efFriendship         ## friendship: text is the NPC, durationMs the points.
+    efMail               ## mail/addMail: text is the mail flag.
+    efQuest              ## addQuest/removeQuest: text id, flipped = remove.
+    efMakeInvisible      ## makeInvisible: x/y/w(flipped)/h(durationMs) tiles.
+    efMakeVisible
+    efEmote              ## emote: text actor, durationMs emote id.
+    efDoAction           ## doAction: x/y tile the player acted on.
+    efWarpOut            ## end warpOut: host returns the farmer home.
+    efPositionOffset     ## positionOffset: text actor, x/y pixel delta.
+    efSkip               ## skip/skippable marker reached.
 
   EventEffect* = object
     kind*: EventEffectKind
@@ -195,6 +208,9 @@ proc parseIntOr(text: string, fallback: int): int =
     parseInt(text)
   except ValueError:
     fallback
+
+proc argInt(args: seq[string], index: int, fallback: int): int =
+  if index < args.len: parseIntOr(args[index], fallback) else: fallback
 
 proc parseFloatOr(text: string, fallback: float): float =
   try:
@@ -385,6 +401,33 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       vm.phase = epWaitingMove
       return false
     return false
+
+  of ecMoveTo:
+    ## DefaultCommands.MoveTo (Event.cs:130-170): absolute tile target rather
+    ## than a relative offset. Same trailing [continue] flag as move.
+    let args = command.args
+    if args.len < 5:
+      inc vm.commandIndex
+      return true
+    let index = vm.findActor(args[1])
+    if index < 0:
+      vm.errors.add "moveTo: no actor named '" & args[1] & "'"
+      return false
+    discard vm.moveActorTo(args[1], parseIntOr(args[2], 0),
+                           parseIntOr(args[3], 0), parseIntOr(args[4], 2))
+    if args.len > 5 and args[5].toLowerAscii == "true":
+      vm.continueAfterMove = true
+      inc vm.commandIndex
+      return true
+    vm.phase = epWaitingMove
+    return false
+
+  of ecWarpOut:
+    ## DefaultCommands.WarpOut: the farmer is sent to their home entrance.
+    ## The host owns the actual location change; the VM only announces it.
+    vm.pushEffect EventEffect(kind: efWarpOut, text: "farmer")
+    inc vm.commandIndex
+    return true
 
   of ecWarp:
     let args = command.args
@@ -577,18 +620,18 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
         let keyEnd = rest.find(' ')
         let payload = if keyEnd >= 0: rest[keyEnd + 1 .. ^1] else: ""
         let pieces = payload.split('#')
-        question = pieces[0]
+        question = pieces[0].strip(chars = {' ', '"'})
         for i in 1 ..< pieces.len:
-          choices.add pieces[i]
+          choices.add pieces[i].strip(chars = {' ', '"'})
     else:
       # quickQuestion: question#answer#...#answer(break)logic...
       let rawStart = command.raw.find(' ')
       let payload = if rawStart >= 0: command.raw[rawStart + 1 .. ^1] else: ""
       let first = payload.split("(break)")[0]
       let pieces = first.split('#')
-      question = pieces[0]
+      question = pieces[0].strip(chars = {' ', '"'})
       for i in 1 ..< pieces.len:
-        choices.add pieces[i]
+        choices.add pieces[i].strip(chars = {' ', '"'})
     vm.pushEffect EventEffect(kind: efQuestion, text: question,
                               choices: choices)
     vm.questionUp = true
@@ -603,13 +646,13 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecLoadActors:
-    vm.actors = @[]
+    ## Event.LoadActors (Event.cs:3264-3306) adds the map's Set-Up actors to
+    ## the ones setUpCharacters already placed; it never drops the farmer
+    ## group. Merge by name so a re-run is idempotent.
     for actor in vm.actorLayer:
-      vm.actors.add actor
-    let farmer = vm.findActor("farmer")
-    if farmer < 0:
-      # The farmer is not placed by the Set-Up layer, but keeping the group
-      # alive matches setUpCharacters having created it earlier.
+      if vm.findActor(actor.name) < 0:
+        vm.actors.add actor
+    if vm.findActor("farmer") < 0:
       vm.actors.add EventActor(name: "farmer", kind: akFarmer, speed: 2,
                                visible: true, facing: 2)
     inc vm.commandIndex
@@ -667,8 +710,11 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       inc vm.commandIndex           # setUpPlayerControlSequence, Event.cs:11614
       return true
     elif sequenceId == "iceFishing":
-      vm.festivalTimerMs = IceFishingDurationMs
-      vm.festivalScore = 0
+      # The command stays current while the timer runs, so only arm the timer
+      # once; otherwise every tick would restart it and it could never expire.
+      if vm.festivalTimerMs <= 0:
+        vm.festivalTimerMs = IceFishingDurationMs
+        vm.festivalScore = 0
       return false                  # timer runs, player is fishing
     vm.phase = epPlayerControl
     return false
@@ -710,6 +756,12 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
 
   of ecEnd:
     let args = remainderAfter(command.args, 1)
+    ## EndBehaviors (Event.cs:4750-4867): "warpOut" sends the farmer home,
+    ## "invisible" hides them, "bed" leaves them in bed. The host performs the
+    ## real warp; the VM only reports what the script asked for.
+    if args.splitWhitespace().len > 0 and
+       cmpIgnoreCase("warpOut", args.splitWhitespace()[0]) == 0:
+      vm.pushEffect EventEffect(kind: efWarpOut, text: "farmer")
     vm.pushEffect EventEffect(kind: efEnd, text: args)
     vm.phase = epAwaitingEnd
     if vm.isFestival:
@@ -725,8 +777,106 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       vm.exitFreezeMs = FestivalExitFreezeMs
     return false
 
-  of ecOther, ecChangeLocation, ecIgnoreCollisions, ecAddItem, ecMail,
-     ecFriendship, ecAddObject, ecRemoveObject, ecAddProp, ecAddBigProp,
+  of ecAddItem, ecRemoveItem:
+    ## DefaultCommands.AddItem/RemoveItem: the host owns the inventory.
+    vm.pushEffect EventEffect(
+      kind: (if command.kind == ecAddItem: efAddItem else: efRemoveItem),
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: (if command.args.len > 2: parseIntOr(command.args[2], 1) else: 1))
+    inc vm.commandIndex
+    return true
+
+  of ecMoney:
+    ## DefaultCommands.Money: positive adds, negative removes.
+    vm.pushEffect EventEffect(
+      kind: efMoney,
+      durationMs: (if command.args.len > 1: parseIntOr(command.args[1], 0) else: 0))
+    inc vm.commandIndex
+    return true
+
+  of ecFriendship:
+    ## DefaultCommands.Friendship <npc> <points>.
+    vm.pushEffect EventEffect(
+      kind: efFriendship,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: (if command.args.len > 2: parseIntOr(command.args[2], 0) else: 0))
+    inc vm.commandIndex
+    return true
+
+  of ecMail, ecAddMail:
+    vm.pushEffect EventEffect(
+      kind: efMail,
+      text: (if command.args.len > 1: command.args[1] else: ""))
+    inc vm.commandIndex
+    return true
+
+  of ecAddQuest, ecRemoveQuest:
+    vm.pushEffect EventEffect(
+      kind: efQuest,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      flipped: command.kind == ecRemoveQuest)
+    inc vm.commandIndex
+    return true
+
+  of ecPositionOffset:
+    ## DefaultCommands.PositionOffset <actor> <x> <y>: a pixel nudge on top of
+    ## the tile position.
+    if command.args.len >= 4:
+      let index = vm.findActor(command.args[1])
+      if index >= 0:
+        let dx = parseIntOr(command.args[2], 0)
+        let dy = parseIntOr(command.args[3], 0)
+        vm.actors[index].px += float32(dx)
+        vm.actors[index].py += float32(dy)
+        vm.pushEffect EventEffect(kind: efPositionOffset, text: command.args[1],
+                                  x: dx, y: dy)
+    inc vm.commandIndex
+    return true
+
+  of ecMakeInvisible, ecMakeVisible:
+    ## DefaultCommands.MakeInvisible/MakeVisible <x> <y> <width> <height>:
+    ## toggles actors whose tile falls in the rectangle.
+    let x = argInt(command.args, 1, 0)
+    let y = argInt(command.args, 2, 0)
+    let w = argInt(command.args, 3, 1)
+    let h = argInt(command.args, 4, 1)
+    for i in 0 ..< vm.actors.len:
+      let ax = vm.actors[i].actorTileX
+      let ay = vm.actors[i].actorTileY
+      if ax >= x and ax < x + w and ay >= y and ay < y + h:
+        vm.actors[i].visible = command.kind == ecMakeVisible
+    vm.pushEffect EventEffect(
+      kind: (if command.kind == ecMakeInvisible: efMakeInvisible else: efMakeVisible),
+      x: x, y: y, flipped: w > 0, durationMs: h)
+    inc vm.commandIndex
+    return true
+
+  of ecEmote:
+    ## DefaultCommands.Emote <actor> <emoteId>.
+    vm.pushEffect EventEffect(
+      kind: efEmote,
+      text: (if command.args.len > 1: command.args[1] else: ""),
+      durationMs: (if command.args.len > 2: parseIntOr(command.args[2], 0) else: 0))
+    inc vm.commandIndex
+    return true
+
+  of ecDoAction:
+    ## DefaultCommands.DoAction <x> <y>: touches the map action under the tile.
+    vm.pushEffect EventEffect(kind: efDoAction,
+                              x: argInt(command.args, 1, 0),
+                              y: argInt(command.args, 2, 0))
+    inc vm.commandIndex
+    return true
+
+  of ecSkip, ecSkippable:
+    ## Skip markers: a real skip would jump to the next marker. Advancing keeps
+    ## the script linear and is safe because nothing here waits for input.
+    vm.pushEffect EventEffect(kind: efSkip, text: command.args[0])
+    inc vm.commandIndex
+    return true
+
+  of ecOther, ecChangeLocation, ecIgnoreCollisions,
+     ecAddObject, ecRemoveObject, ecAddProp, ecAddBigProp,
      ecGlow, ecStopGlowing, ecShake, ecAmbientLight, ecBgColor, ecFork,
      ecSwitchEvent:
     ## Out-of-scope commands still advance like a successful vanilla command;
