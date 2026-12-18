@@ -639,6 +639,10 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   # farm cave, until the mine music is extracted and mapped.
   of locationMine: placeMine
   of locationMountain: placeMountain
+  of locationBeach: placeBeach
+  of locationWoods: placeWoods
+  of locationRailroad: placeRailroad
+  of locationTunnel: placeTunnel
   # Town interiors share one silent indoor bucket until their tracks are
   # extracted and mapped (SeedShop and FarmCave are silent the same way).
   else: placeInterior
@@ -1196,6 +1200,41 @@ proc npcTerrainBonus*(s: Session, tx, ty: int): int =
   ## (PathFindController.cs:539-548): Stone -7, Wood -4, Dirt -2, Grass -1.
   s.world.map.scheduleTerrainBonus(tx, ty)
 
+proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
+  ## Building.checkAction human door (Building.cs:947-963): standing on the
+  ## door tile enters the interior at its first warp minus one row. The port
+  ## stores building doors relative-to-tile in BuildingState from saves but
+  ## absolute when placed; the BuildingData relative point + tile is correct
+  ## for both, so it is read from the blueprint.
+  for building in s.world.state.buildings:
+    if building.daysOfConstructionLeft > 0:
+      continue
+    if not s.content.buildings.hasKey(building.buildingType):
+      continue
+    let data = s.content.buildings[building.buildingType]
+    if data.humanDoorX < 0:
+      continue
+    let doorX = building.tileX + data.humanDoorX
+    let doorY = building.tileY + data.humanDoorY
+    if targetX != doorX or targetY != doorY:
+      continue
+    let indoorsName =
+      if building.indoorsName.len > 0: building.indoorsName
+      else: data.indoorMap
+    let destination = locationFromName(indoorsName)
+    if destination.isNone:
+      hostLog("building door: interior not ported: " & indoorsName)
+      return true
+    ensureLocationMap(destination.get)
+    let arrival = warps.interiorDoorArrival(gMaps[destination.get])
+    if arrival.isNone:
+      return true
+    gInteriorDoorX = doorX
+    gInteriorDoorY = doorY + 1
+    beginWarp(destination.get, arrival.get.x, arrival.get.y, sfxDoorOpen)
+    return true
+  false
+
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -1203,6 +1242,10 @@ proc tryMapAction*(s: Session, ): bool =
   let target = frontTile(int(s.world.state.farmer.positionX),
                          int(s.world.state.farmer.positionY),
                          movement.facing(s.world))
+  # A farm building's human door owns the tile before any Buildings.Action
+  # lookup (Building.checkAction, Building.cs:947-963).
+  if s.tryBuildingDoor(target.x, target.y):
+    return true
   # FarmHouse kitchen: the stove (Kitchen action) opens cooking and the fridge
   # tile opens the same page on its storage side (FarmHouse.cs:694-704,
   # GameLocation.cs:9001-9004). Checked before the generic Action parser,
@@ -1256,7 +1299,10 @@ proc tryMapAction*(s: Session, ): bool =
           s.openShopMenu("Traveler")
           return true
     return false
-  of mapActionWarp, mapActionLockedDoorWarp:
+  of mapActionWarp, mapActionLockedDoorWarp, mapActionMagicWarp:
+    if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and
+       action.mailRequired notin s.world.state.farmer.mail.received:
+      return false
     if not action.isOpen(gClock.timeOfDay):
       s.showActionNotice("Closed: " & clockLabel(action.openTime) &
                        " - " & clockLabel(action.closeTime))
@@ -1266,6 +1312,44 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("Unsupported destination: " & action.targetName)
       return true
     beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionCommunityCenter:
+    # GameLocation.cs:9484-9494: the door only opens after ccDoorUnlock or a
+    # Joja membership; the map variant follows CommunityCenter.updateMap.
+    let mail = s.world.state.farmer.mail
+    if "ccDoorUnlock" notin mail.received and
+       not jojaMember(mail):
+      s.showActionNotice("The Community Center door is locked.")
+      return true
+    let center =
+      if jojaMember(mail): locationCommunityCenterJoja
+      elif hasCompletedCommunityCenter(mail): locationCommunityCenterRefurbished
+      else: locationCommunityCenterRuins
+    beginWarp(center, 32, 23, sfxDoorClose)
+    return true
+  of mapActionEnterSewer:
+    # GameLocation.cs:10029-10044.
+    let mail = s.world.state.farmer.mail
+    if "OpenedSewer" in mail.received:
+      beginWarp(locationSewer, 16, 11, sfxDoorClose)
+    elif "HasRustyKey" in mail.received:
+      s.world.state.farmer.mail.received.add("OpenedSewer")
+      s.showActionNotice("The sewer grate is now unlocked.")
+    else:
+      s.showActionNotice("The sewer grate is locked.")
+    return true
+  of mapActionWizardHatch:
+    # GameLocation.cs:10014-10027: 1000 friendship points with the Wizard.
+    let wizard = s.world.state.friendships.getOrDefault("Wizard")
+    if wizard.points >= 1000:
+      beginWarp(locationWizardHouseBasement, 4, 4, sfxDoorClose)
+    else:
+      s.showActionNotice("The Wizard's hatch is sealed.")
+    return true
+  of mapActionDoor:
+    # Vanilla toggles the door sprite; walkability already comes from the
+    # map's Doors property, so the port only acknowledges the press.
+    s.playSfx(sfxDoorOpen)
     return true
   of mapActionOpenShop:
     # Buy/OpenShop/location actions. HandleBuyAction first requires the
@@ -1320,7 +1404,10 @@ proc tryTouchAction*(s: Session, ) =
     let value = s.world.map.effectiveTileProperty("Back", standing.x,
                                                   standing.y, "TouchAction")
     let action = parseTouchAction(value)
-    if action.kind == mapActionWarp:
+    if action.kind == mapActionWarp or action.kind == mapActionMagicWarp:
+      if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and
+         action.mailRequired notin s.world.state.farmer.mail.received:
+        return
       let destination = locationFromName(action.targetName)
       if destination.isSome:
         beginWarp(destination.get, action.targetX, action.targetY)

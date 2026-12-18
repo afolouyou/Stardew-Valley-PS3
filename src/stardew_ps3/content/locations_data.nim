@@ -47,6 +47,31 @@ type
     locationJoshHouse
     locationSamHouse
     locationTrailer
+    # Wave 5 interiors and outer maps. Appended so every existing ordinal
+    # (and the warp table indices in saves/tests) stays stable.
+    locationCommunityCenterRuins
+    locationCommunityCenterRefurbished
+    locationCommunityCenterJoja
+    locationWizardHouse
+    locationWizardHouseBasement
+    locationSewer
+    locationBeach
+    locationWoods
+    locationRailroad
+    locationTent
+    locationTunnel
+    locationFishShop
+    locationLeahHouse
+    locationElliottHouse
+    locationScienceHouse
+    locationSebastianRoom
+    locationMarnieBarn
+    locationCoop
+    locationCoop2
+    locationCoop3
+    locationBarn
+    locationBarn2
+    locationBarn3
 
   LocationDef* = object
     id*: LocationKind
@@ -57,6 +82,8 @@ type
     spawnX*, spawnY*: int  ## defaultSpawn fallback, in pixels
     debugStart*: bool      ## debug_start.txt may name this location
     lazyLoad*: bool        ## map stays unloaded until the first use (heap)
+    buildingInterior*: bool ## Coop/Barn interior reached from a farm building
+                            ## door (Building.cs:1799-1816)
 
 const
   LocationDefs*: array[LocationKind, LocationDef] = [
@@ -162,7 +189,121 @@ const
     LocationDef(id: locationTrailer, name: "Trailer",
                 mapFile: "Trailer.json", interior: true,
                 seasonalSheets: false, spawnX: 12 * 64, spawnY: 9 * 64,
-                debugStart: true, lazyLoad: true)
+                debugStart: true, lazyLoad: true),
+    # --- wave 5: interiors, outer maps and farm-building interiors ----------
+    # Community Center has three map variants chosen by save state at the
+    # Town door (CommunityCenter.updateMap / resetSharedState,
+    # CommunityCenter.cs:508-542). Each is its own row so debug_start and R2
+    # can reach them; the door action picks one at runtime. The arrival tile
+    # is Town's WarpCommunityCenter target (32,23) (GameLocation.cs:2231).
+    LocationDef(id: locationCommunityCenterRuins, name: "CommunityCenter_Ruins",
+                mapFile: "CommunityCenter_Ruins.json", interior: true,
+                seasonalSheets: false, spawnX: 32 * 64, spawnY: 23 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationCommunityCenterRefurbished,
+                name: "CommunityCenter_Refurbished",
+                mapFile: "CommunityCenter_Refurbished.json", interior: true,
+                seasonalSheets: false, spawnX: 32 * 64, spawnY: 23 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationCommunityCenterJoja,
+                name: "CommunityCenter_Joja",
+                mapFile: "CommunityCenter_Joja.json", interior: true,
+                seasonalSheets: false, spawnX: 32 * 64, spawnY: 23 * 64,
+                debugStart: true, lazyLoad: true),
+    # Wizard's tower: Forest door warps to (8,24); the basement hatch is the
+    # WizardHatch action (GameLocation.cs:10014-10027) landing at (4,4).
+    LocationDef(id: locationWizardHouse, name: "WizardHouse",
+                mapFile: "WizardHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 8 * 64, spawnY: 24 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationWizardHouseBasement, name: "WizardHouseBasement",
+                mapFile: "WizardHouseBasement.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 4 * 64,
+                debugStart: true, lazyLoad: true),
+    # Sewer: EnterSewer action from Town lands at (16,11)
+    # (GameLocation.cs:10029-10044).
+    LocationDef(id: locationSewer, name: "Sewer", mapFile: "Sewer.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 16 * 64, spawnY: 11 * 64,
+                debugStart: true, lazyLoad: true),
+    # Outdoor maps: same spring/summer/fall/winter sheet set as Farm/Town, so
+    # seasonalSheets must be true for the asset check to demand all four.
+    LocationDef(id: locationBeach, name: "Beach", mapFile: "Beach.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 38 * 64, spawnY: 0, debugStart: true, lazyLoad: true),
+    LocationDef(id: locationWoods, name: "Woods", mapFile: "Woods.json",
+                interior: false, seasonalSheets: true,
+                spawnX: 59 * 64, spawnY: 15 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationRailroad, name: "Railroad",
+                mapFile: "Railroad.json", interior: false,
+                seasonalSheets: true, spawnX: 29 * 64, spawnY: 59 * 64,
+                debugStart: true, lazyLoad: true),
+    # Tent (Mountain 29,6 -> 2,5) and Tunnel (Backwoods -> 39,9) reuse the
+    # interior sheet sets; Tunnel has no Outdoors property in its map JSON.
+    LocationDef(id: locationTent, name: "Tent", mapFile: "Tent.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 2 * 64, spawnY: 5 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationTunnel, name: "Tunnel", mapFile: "Tunnel.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 39 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    # House interiors hanging off doors already in the maps: Beach -> FishShop
+    # (5,9) / ElliottHouse (3,9), Forest -> LeahHouse (7,9),
+    # Mountain -> ScienceHouse (6,24), ScienceHouse -> SebastianRoom (1,1).
+    LocationDef(id: locationFishShop, name: "FishShop",
+                mapFile: "FishShop.json", interior: true,
+                seasonalSheets: false, spawnX: 5 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationLeahHouse, name: "LeahHouse",
+                mapFile: "LeahHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationElliottHouse, name: "ElliottHouse",
+                mapFile: "ElliottHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 3 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationScienceHouse, name: "ScienceHouse",
+                mapFile: "ScienceHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 24 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationSebastianRoom, name: "SebastianRoom",
+                mapFile: "SebastianRoom.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 1 * 64,
+                debugStart: true, lazyLoad: true),
+    # Marnie's barn interior (AnimalShop is not staged yet; debug reachable).
+    LocationDef(id: locationMarnieBarn, name: "MarnieBarn",
+                mapFile: "MarnieBarn.json", interior: true,
+                seasonalSheets: false, spawnX: 11 * 64, spawnY: 14 * 64,
+                debugStart: true, lazyLoad: true),
+    # Coop/Barn interiors: reached through a building's human door; the
+    # arrival tile is the first interior warp minus one row
+    # (Building.cs:1799-1816). Spawn is the fallback used by debug/R2.
+    LocationDef(id: locationCoop, name: "Coop", mapFile: "Coop.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 2 * 64, spawnY: 9 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true),
+    LocationDef(id: locationCoop2, name: "Coop2", mapFile: "Coop2.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 2 * 64, spawnY: 9 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true),
+    LocationDef(id: locationCoop3, name: "Coop3", mapFile: "Coop3.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 2 * 64, spawnY: 9 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true),
+    LocationDef(id: locationBarn, name: "Barn", mapFile: "Barn.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 11 * 64, spawnY: 14 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true),
+    LocationDef(id: locationBarn2, name: "Barn2", mapFile: "Barn2.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 11 * 64, spawnY: 14 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true),
+    LocationDef(id: locationBarn3, name: "Barn3", mapFile: "Barn3.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 11 * 64, spawnY: 14 * 64, debugStart: true,
+                lazyLoad: true, buildingInterior: true)
   ]
 
 static:

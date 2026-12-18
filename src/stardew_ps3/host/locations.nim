@@ -86,6 +86,11 @@ var
   gPendingWarp*: Option[WarpEntry]
   gWarpArmed* = true
   gStepDistance* = 0.0'f32
+  ## Where the next interior exit warp should land. Set when entering a farm
+  ## building's interior (Building.cs:1799-1816) and cleared on the following
+  ## map switch; -1 means "use the map's own warp target".
+  gInteriorDoorX* = -1
+  gInteriorDoorY* = -1
   gLastTouchTileX* = -1
   gLastTouchTileY* = -1
   ## Mine progress (lowestLevelReached/permanentMineChanges). The current
@@ -154,6 +159,9 @@ proc refreshMusicHook() =
 proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                   initial = false) =
   ensureLocationMap(location)
+  if not locationDef(location).buildingInterior:
+    gInteriorDoorX = -1
+    gInteriorDoorY = -1
   # Any location transition leaves the generated shaft floor; the lobby (and
   # every other location) is level 0. enterMineLevel sets the floor again
   # without warping, so this only runs on real map switches.
@@ -357,6 +365,27 @@ proc switchLocation*(world: FarmWorld) =
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
   of locationMountain:
     useLocation(world, locationFarm, 64 * 64, 16 * 64)
+  else:
+    # Wave 5 rows: walk the appended registry order so R2 still reaches every
+    # new map without a branch per location. The last one returns to the Farm.
+    const wave5Cycle = [
+      locationCommunityCenterRuins, locationCommunityCenterRefurbished,
+      locationCommunityCenterJoja, locationWizardHouse,
+      locationWizardHouseBasement, locationSewer, locationBeach,
+      locationWoods, locationRailroad, locationTent, locationTunnel,
+      locationFishShop, locationLeahHouse, locationElliottHouse,
+      locationScienceHouse, locationSebastianRoom, locationMarnieBarn,
+      locationCoop, locationCoop2, locationCoop3, locationBarn,
+      locationBarn2, locationBarn3]
+    var index = -1
+    for i, kind in wave5Cycle:
+      if kind == gLocation:
+        index = i
+    if index >= 0 and index + 1 < wave5Cycle.len:
+      let next = wave5Cycle[index + 1]
+      useLocation(world, next, defaultSpawn(next).x, defaultSpawn(next).y)
+    else:
+      useLocation(world, locationFarm, 64 * 64, 16 * 64)
 
 proc advanceFade*(world: FarmWorld) =
   if gFadeDirection > 0:
@@ -395,6 +424,13 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
         # Too early for the festival: vanilla redirects the warp to BusStop
         # (34, 23) instead of letting the player into the still-empty venue.
         beginWarp(locationBusStop, 34, 23, sfxDoorClose)
+        return true
+      # A farm-building interior's own warp points at the shared Farm tile
+      # baked into the map. updateInteriorWarps rewrites it to the building's
+      # human door + 1 (Building.cs:1799-1816), so prefer the remembered door.
+      if locationDef(gLocation).buildingInterior and
+         found.get.targetName == "Farm" and gInteriorDoorX >= 0:
+        beginWarp(locationFarm, gInteriorDoorX, gInteriorDoorY, sfxDoorClose)
         return true
       beginWarp(target.get, found.get.targetX, found.get.targetY,
                 sfxDoorClose)
