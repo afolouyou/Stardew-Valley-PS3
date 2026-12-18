@@ -493,16 +493,42 @@ suite "fishing":
     # Summer noon: Bass is out of season; Sunfish (spring/summer) matches.
     var summer = createDailyRandom(1, 1, 0, 1)
     check chooseFish(summer, "Town", Summer, 1200, 0).get.itemId == "145"
-    # Winter noon: only the winter/spring/fall entries remain; Catfish is the
-    # first of those in data order.
+    # Winter noon, dry: Catfish is "rainy" (Data/Fish column 7), so the first
+    # entry that fits is Green Algae; with rain it is Catfish.
     var winter = createDailyRandom(1, 1, 0, 1)
-    check chooseFish(winter, "Town", Winter, 1200, 0).get.itemId == "143"
+    check chooseFish(winter, "Town", Winter, 1200, 0).get.itemId == "153"
+    var winterRain = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(winterRain, "Town", Winter, 1200, 0,
+                     raining = true).get.itemId == "143"
     # Summer 20:00: Sunfish ends at 1900, so Bream (1800..2600) wins.
     var evening = createDailyRandom(1, 1, 0, 1)
     check chooseFish(evening, "Town", Summer, 2000, 0).get.itemId == "132"
     # Unknown location: the tutorial Sunfish fallback (:14047-14051).
     var nowhere = createDailyRandom(1, 1, 0, 1)
     check chooseFish(nowhere, "Farm", Spring, 1200, 0).get.itemId == "145"
+
+  test "the spot filter applies weather and the minimum level":
+    # GameLocation.cs:14124-14146 through meetsRequirements.
+    let catfish = fishById("143").get           # rainy, 600..2400
+    check catfish.meetsRequirements(1200, raining = true, fishingLevel = 0)
+    check not catfish.meetsRequirements(1200, raining = false, fishingLevel = 0)
+    let sunfish = fishById("145").get           # sunny, 600..1900
+    check sunfish.meetsRequirements(1200, raining = false, fishingLevel = 0)
+    check not sunfish.meetsRequirements(1200, raining = true, fishingLevel = 0)
+    let algae = fishById("153").get            # both, any time
+    check algae.meetsRequirements(2500, raining = true, fishingLevel = 0)
+    # Minimum fishing level (column 12) gates the same call.
+    var gated = algae
+    gated.minLevel = 5
+    check not gated.meetsRequirements(1200, raining = false, fishingLevel = 4)
+    check gated.meetsRequirements(1200, raining = false, fishingLevel = 5)
+    # chooseFish consults it: summer noon is Sunfish when dry and Green
+    # Algae when raining (Sunfish is "sunny").
+    var dry = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(dry, "Town", Summer, 1200, 0).get.itemId == "145"
+    var wet = createDailyRandom(1, 1, 0, 1)
+    check chooseFish(wet, "Town", Summer, 1200, 0,
+                     raining = true).get.itemId == "153"
 
   test "fishing XP maps to the vanilla levels":
     # Farmer.getBaseExperienceForLevel (Farmer.cs:3121-3137).

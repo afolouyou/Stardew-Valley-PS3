@@ -159,7 +159,8 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
     if input.use:                          # Cross inside the 800 ms window
       let hooked = chooseFish(f.rng, world.fishingLocation,
                               world.state.date.season, world.timeOfDay,
-                              world.state.farmer.fishingLevel)
+                              world.state.farmer.fishingLevel,
+                              raining = world.state.isRaining)
       if hooked.isSome:
         f.hookedFish = hooked.get
         f.startMinigame(hooked.get, world.state.farmer.fishingLevel,

@@ -187,12 +187,39 @@ proc inTimeSpan*(fish: FishEntry, timeOfDay: int): bool =
     i += 2
   false
 
+proc meetsRequirements*(fish: FishEntry, timeOfDay: int, raining: bool,
+                        fishingLevel: int): bool =
+  ## GameLocation.CheckGenericFishRequirements for the fields the MVP models
+  ## (GameLocation.cs:14071-14160): the Data/Fish time window
+  ## (:14107-14122), the weather column (:14124-14140: "rainy" needs rain,
+  ## "sunny" needs clear, anything else always passes) and the minimum
+  ## fishing level (:14141-14146).
+  if not fish.inTimeSpan(timeOfDay):
+    return false
+  case fish.weather
+  of "rainy":
+    if not raining:
+      return false
+  of "sunny":
+    if raining:
+      return false
+  else:
+    discard
+  fishingLevel >= fish.minLevel
+
 proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
-                 timeOfDay: int, fishingLevel: int): Option[FishEntry] =
+                 timeOfDay: int, fishingLevel: int,
+                 raining = false): Option[FishEntry] =
   ## GameLocation.getFish MVP (GameLocation.cs:13974-14051): walk the spawn
-  ## rules in precedence order, keep the ones matching location/season/time/
-  ## level, and roll each chance with the project RNG. Nothing matched falls
-  ## back to the tutorial Sunfish (:14047-14051).
+  ## rules in precedence order, keep the ones matching location/season/level,
+  ## roll each chance with the project RNG (:14000-14022) and only THEN apply
+  ## the Data/Fish requirements (:14071+), exactly the vanilla order so the
+  ## RNG stream stays aligned. Nothing matched falls back to the tutorial
+  ## Sunfish (:14047-14051).
+  ##
+  ## The 13 Town chances are all 1.0 because that is the real value in
+  ## Data/Locations; the 0.1/0.2 rows belong to junk/legendaries, which the
+  ## MVP drops.
   for spot in MvpSpots:
     if spot.location != location:
       continue
@@ -200,11 +227,13 @@ proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
       continue
     if fishingLevel < spot.minLevel:
       continue
-    let fish = fishById(spot.itemId)
-    if fish.isNone or not fish.get.inTimeSpan(timeOfDay):
+    if not rng.nextBool(spot.chance):
       continue
-    if rng.nextBool(spot.chance):
-      return fish
+    let fish = fishById(spot.itemId)
+    if fish.isNone or not meetsRequirements(fish.get, timeOfDay, raining,
+                                            fishingLevel):
+      continue
+    return fish
   fishById("145")
 
 # --- fishing skill ---------------------------------------------------------
