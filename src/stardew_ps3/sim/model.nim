@@ -1,8 +1,8 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[animals, calendar, crops, items, machines, mines, progression, rng,
-          shipping]
+import ./[animals, calendar, community_center, crops, items, machines, mines,
+          progression, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -78,7 +78,6 @@ type
     mail*: MailState
     ## Typed view of the quest journal (Farmer.questLog, Farmer.cs:199).
     questLog*: seq[QuestEntry]
-
   FurnitureState* = object
     name*: string
     itemId*: string
@@ -172,6 +171,9 @@ type
     minePermanentChanges*: Table[int, MineInfo]
     deepestMineLevel*: int
     timesReachedMineBottom*: int
+    ## Community Center / Joja progress, mapped to the CommunityCenter
+    ## location's saved net fields (CommunityCenter.cs:42-51, :103-107).
+    communityCenter*: CommunityCenterState
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
@@ -195,6 +197,7 @@ proc initGameSave*(): GameSave =
   result.farmer.knownRecipes = initHashSet[string]()
   result.friendships = initTable[string, FriendshipState]()
   result.minePermanentChanges = initTable[int, MineInfo]()
+  result.communityCenter = initCommunityCenter()
   # SaveGame.mine_lowestLevelReachedForOrder defaults to -1 (SaveGame.cs:185).
   result.mineLowestLevelReachedForOrder = -1
   # Fresh saves always wake up under clear skies: Game1.newGame seeds

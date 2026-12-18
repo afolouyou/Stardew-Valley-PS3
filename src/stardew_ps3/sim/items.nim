@@ -51,6 +51,25 @@ type
 
 const MaxItemStack* = 999
 
+proc itemIdMatches*(dataId, localId: string, category: int): bool =
+  ## ItemRegistry id comparison reduced to the port's unqualified ids.
+  ## Negative data ids are categories (Bundle.cs:243-249 and
+  ## ItemHarvestQuest.OnItemReceived). Used by the bundle and quest rules.
+  if dataId.len == 0:
+    return false
+  if dataId == localId:
+    return true
+  if dataId.startsWith("(O)"):
+    return dataId[3 .. ^1] == localId
+  if localId.startsWith("(O)"):
+    return localId[3 .. ^1] == dataId
+  if dataId.startsWith("-"):
+    try:
+      return parseInt(dataId) == category
+    except ValueError:
+      return false
+  false
+
 proc initItemStack*(itemType, itemId: string, stack: int, quality = 0,
                     price = 0, salePriceOverride = -1): ItemStack =
   ## Default-initialise a stack the way the Object field initialisers do

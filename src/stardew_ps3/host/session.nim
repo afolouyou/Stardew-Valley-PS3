@@ -13,7 +13,7 @@
 ## Field names are the old globals without the `g` prefix. `newSession` keeps
 ## their original initial values so module-init time behaviour is unchanged.
 
-import std/[options, sets, strutils, tables]
+import std/[algorithm, options, sets, strutils, tables]
 from std/private/oscommon import fileExists
 
 import bones_rhi
@@ -21,19 +21,20 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, data, map]
+import ../content/[actions, cc_data, data, map, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view, mine_view,
-                  menu_draw, menu_view, scene, shipping_view, shop_view,
-                  slots, texture, title_view, uv]
-import ../sim/[calendar, collision, crafting, event_script, festival, items,
-               machines, model, movement, music_director, npc_facade,
-               progression, rng, shop, sound, weather, world]
-import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
-              shop_helpers, shop_page, shop_session, sleep_prompt, title,
-              ux_hints, ux_machine]
+                  menu_draw, menu_view, quest_view, scene, shipping_view,
+                  shop_view, slots, texture, title_view, uv]
+import ../sim/[calendar, collision, community_center, crafting, event_script,
+               festival, items, machines, model, movement, music_director,
+               npc_facade, progression, quests, rng, shop, sound, weather,
+               world]
+import ../ui/[game_menu, intro, machine_adapter, machine_ui, quest_log,
+              shipping_summary, shop_helpers, shop_page, shop_session,
+              sleep_prompt, title, ux_hints, ux_machine]
 
 const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
@@ -120,6 +121,13 @@ type
     craftReady*: seq[bool]
     craftCursor*: int
     craftScroll*: int
+    ## Quest journal / Community Center / Joja panel (ui/quest_log).
+    questLog*: QuestLogState
+    ## Data/Bundles definitions, keyed by bundle index. Empty when the dump
+    ## has no bundles.json.
+    bundles*: Table[int, BundleDef]
+    ## Pure quest engine fed by Data/Quests and the journal in the save.
+    questEngine*: QuestEngine
     gameMenu*: GameMenuState
     ## Nim->C hand-off for the Exit tab's Quit row.
     exitRequested*: bool
@@ -741,6 +749,8 @@ proc closeCraftMenu*(s: Session) =
   s.craftOpen = false
   s.playSfx(sfxCancel)
 
+proc progressQuests(s: Session, event: QuestEvent)
+
 proc craftSelected*(s: Session) =
   ## CraftingPage.clickCraftingRecipe gamepad path (CraftingPage.cs:433-497):
   ## consume the ingredients, add the product straight to the inventory and
@@ -756,6 +766,10 @@ proc craftSelected*(s: Session) =
   of craftOk:
     s.playSfx(sfxCoin)
     s.setStatus("Crafted " & (if crafted.isSome: crafted.get.name else: recipeName))
+    if crafted.isSome:
+      s.progressQuests(QuestEvent(kind: qeCrafted,
+        itemId: crafted.get.itemId, category: crafted.get.category,
+        count: crafted.get.stack))
   of craftMissingIngredients:
     s.playSfx(sfxCancel)
     s.setStatus("Missing ingredients")
@@ -1313,6 +1327,165 @@ proc tickFestival(s: Session, up, down, left, right, use, useHeld,
       s.playSfx(sfxSelect)
   true
 
+proc progressQuests(s: Session, event: QuestEvent) =
+  ## Feeds one gameplay event to the pure quest engine and applies the
+  ## completion side effects (money, next quests) without touching the DOM;
+  ## the next save syncs the typed journal fields.
+  let updates = s.questEngine.applyEvent(s.world.state.farmer.questLog, event)
+  for update in updates:
+    if not update.completed:
+      continue
+    let reward = s.questEngine.claimReward(s.world.state.farmer.questLog,
+                                          update.questId)
+    s.world.state.farmer.money += reward.money
+    for next in reward.nextQuests:
+      discard s.questEngine.accept(s.world.state.farmer.questLog, next)
+    s.setStatus("Quest complete: " & update.questId)
+
+proc sortedBundleIndices(s: Session): seq[int] =
+  for index in s.bundles.keys:
+    result.add index
+  result.sort()
+
+proc jojaAreaLabels(): array[5, string] =
+  ["Vault", "Boiler Room", "Crafts Room", "Pantry", "Fish Tank"]
+
+proc questLogRows(s: Session): int =
+  case s.questLog.page
+  of qlpQuests: s.world.state.farmer.questLog.len
+  of qlpCommunity: s.bundles.len
+  of qlpJoja: JojaCdPrices.len
+
+proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
+                  back: bool): bool =
+  ## One tick of the progression panel. Returns true while it owns the pad.
+  if not s.questLog.open:
+    return false
+  let rows = s.questLogRows()
+  let action = s.questLog.handle(
+    QuestLogInput(up: up, down: down, left: left, right: right,
+                  confirm: use, back: back,
+                  prevPage: prevSlot, nextPage: nextSlot),
+    s.world.state.farmer.questLog.len, s.bundles.len, JojaCdPrices.len)
+  case action
+  of qlaClose:
+    s.playSfx(sfxCancel)
+  of qlaChanged:
+    s.playSfx(sfxSelect)
+  of qlaConfirm:
+    case s.questLog.page
+    of qlpQuests:
+      if s.questLog.cursor < s.world.state.farmer.questLog.len:
+        let id = s.world.state.farmer.questLog[s.questLog.cursor].id
+        if s.questEngine.accept(s.world.state.farmer.questLog, id):
+          s.questLog.notice = "Quest accepted: " & id
+          s.questLog.noticeTicks = 180
+          s.playSfx(sfxSelect)
+        else:
+          s.questLog.notice = "Quest already active"
+          s.questLog.noticeTicks = 120
+          s.playSfx(sfxCancel)
+    of qlpCommunity:
+      let indices = s.sortedBundleIndices()
+      if s.questLog.cursor < indices.len:
+        let bundleIndex = indices[s.questLog.cursor]
+        let selected = s.world.selectedItem
+        if selected.isNone:
+          s.questLog.notice = "Hold an item to donate"
+          s.questLog.noticeTicks = 120
+          s.playSfx(sfxCancel)
+        else:
+          var item = selected.get
+          let outcome = deposit(s.world.state.communityCenter, s.bundles,
+                                bundleIndex, item)
+          if outcome.accepted:
+            let slot = s.world.selectedSlot
+            if item.stack <= 0:
+              s.world.state.farmer.inventory.slots[slot] = none(ItemStack)
+            else:
+              s.world.state.farmer.inventory.slots[slot] = some(item)
+            s.questLog.notice =
+              if outcome.areaCompleted: "Area complete: " & outcome.areaRewardMail
+              elif outcome.bundleCompleted: "Bundle complete!"
+              else: "Donated"
+            s.questLog.noticeTicks = 180
+            s.playSfx(sfxCoin)
+          else:
+            s.questLog.notice = "The bundle does not accept that item"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+    of qlpJoja:
+      var money = s.world.state.farmer.money
+      let purchase = buyJojaCd(s.world.state.communityCenter,
+                               s.world.state.farmer.mail, money,
+                               s.questLog.cursor)
+      s.world.state.farmer.money = money
+      if purchase.ok:
+        s.questLog.notice = "Purchased for " & $purchase.price & "g"
+        s.questLog.noticeTicks = 180
+        s.playSfx(sfxCoin)
+      elif purchase.alreadyOwned:
+        s.questLog.notice = "Already purchased"
+        s.questLog.noticeTicks = 120
+        s.playSfx(sfxCancel)
+      else:
+        s.questLog.notice = "Not enough gold"
+        s.questLog.noticeTicks = 120
+        s.playSfx(sfxCancel)
+  of qlaNone:
+    discard
+  true
+
+proc questLogView(s: Session): quest_view.QuestLogView =
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.page = s.questLog.page
+  result.selected = s.questLog.cursor
+  result.notice = s.questLog.notice
+  case s.questLog.page
+  of qlpQuests:
+    result.title = "Journal"
+    result.subtitle = $s.world.state.farmer.questLog.len & " quest(s)"
+    for entry in s.world.state.farmer.questLog:
+      let title = if entry.title.len > 0: entry.title else: "Quest " & entry.id
+      let status =
+        if entry.completed: " [done]"
+        elif entry.accepted: " [active]"
+        else: " [new]"
+      result.rows.add title & status
+  of qlpCommunity:
+    result.title = "Community Center"
+    var complete = 0
+    for index in s.sortedBundleIndices():
+      let bundle = s.bundles[index]
+      let slots = s.world.state.communityCenter.bundles.getOrDefault(index)
+      var filled = 0
+      for slot in slots:
+        if slot: inc filled
+      let done = s.world.state.communityCenter.bundleComplete(index)
+      if done: inc complete
+      result.rows.add community_center.areaName(bundle.area) & " - " &
+        (if bundle.displayName.len > 0: bundle.displayName else: bundle.name) &
+        " " & $filled & "/" & $max(1, bundle.ingredients.len) &
+        (if done: " [complete]" else: "")
+    result.subtitle = $complete & " bundle(s) complete, " &
+      $s.world.state.communityCenter.stars & " star(s)"
+  of qlpJoja:
+    result.title = "Joja Community Development"
+    let labels = jojaAreaLabels()
+    for button, label in labels:
+      let owned = jojaCdOwned(s.world.state.farmer.mail, button)
+      result.rows.add label & "  " & $JojaCdPrices[button] & "g" &
+        (if owned: " [owned]" else: "")
+    result.subtitle = "Membership: " &
+      (if jojaMember(s.world.state.farmer.mail): "active" else: "not joined") &
+      "   Gold: " & $s.world.state.farmer.money & "g"
+  result.footer = "L1/R1 page   D-pad select   Cross confirm   Circle close"
+
+proc drawQuestLogPanel(s: Session, commands: ptr RhiCmd, count,
+                       maxCommands: cint): cint =
+  quest_view.drawQuestLog(commands, count, maxCommands, s.questLogView())
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -1526,6 +1699,17 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # processing/empty/no-held returns false and lets the tool path run.
     return
 
+  # Progression panel: Square (secondary) opens it from the world; while open
+  # it owns the pad and the clock keeps running underneath like a vanilla menu.
+  if s.questLogTick(upPressed, downPressed, leftPressed, rightPressed,
+                    use, prevSlot, nextSlot, menu or openCraft):
+    advanceClockAndTickNpcs()
+    return
+  if secondary:
+    s.questLog.openQuestLog()
+    s.playSfx(sfxSelect)
+    return
+
   if menu or openCraft or craftTab:
     # Start and Circle open the GameMenu (vanilla Start / B, Game1.cs:13384-
     # 13399). Triangle is vanilla's crafting shortcut (Game1.cs:13402-13408),
@@ -1604,6 +1788,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       if giveGiftToNpc(npcIndex):
         return
       talkToNpc(npcIndex)
+      s.progressQuests(QuestEvent(kind: qeNpcSpoke,
+        npcName: npcInternalName(s.npcHandle, npcIndex)))
       return
     # Nobody in front: clear the seam so a stale index from an earlier frame
     # cannot leak into the next tick's routing once DialogueBox lands.
@@ -1680,6 +1866,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.playSfx(sfxBigSelect)
   of actionFishCaught:
     s.playSfx(sfxCoin)
+    if s.world.state.farmer.fishCaught.len > 0:
+      s.progressQuests(QuestEvent(kind: qeFishCaught,
+        itemId: s.world.state.farmer.fishCaught[^1].itemId, count: 1))
   of actionFishEscaped:
     s.playSfx(sfxCancel)
   of actionBlocked, actionNone:
@@ -1914,6 +2103,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     # The GameMenu is the topmost opaque screen; draw it after the notice so a
     # stale world message cannot bleed through the cream panel.
     count = int(s.drawGameMenu(commands, cint(count), maxCommands))
+  if s.questLog.open:
+    # Same topmost layer as the GameMenu; the two never open together.
+    count = int(s.drawQuestLogPanel(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
@@ -1965,6 +2157,14 @@ proc initSession*(s: Session): bool =
     # by ensureShops the first time a shop menu opens.
     s.content = loadContent(s.assetRoot & "/data", lazyShops = true)
     platformPump()
+    # Progression content: optional Data/Bundles and Data/Quests dumps. Empty
+    # tables simply disable the panel rows; nothing loads at boot that is not
+    # already needed by the session (both files are tiny string tables).
+    s.bundles = loadBundles(s.assetRoot & "/data/bundles.json")
+    s.questEngine = initQuestEngine(
+      loadQuestDefinitions(s.assetRoot & "/data/quests.json"))
+    platformLog(("bundles loaded: " & $s.bundles.len & ", quests loaded: " &
+            $s.questEngine.definitions.len).cstring)
     s.machineRules = machine_content.loadMachineRuleSet(
       s.assetRoot & "/data/machines.json")
     platformLog("content parsed")

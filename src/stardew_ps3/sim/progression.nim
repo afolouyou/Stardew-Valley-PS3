@@ -43,6 +43,12 @@ type
     moneyReward*: int
     questType*: int
     title*: string
+    ## Per-type progress counters the quest engine writes. Vanilla keeps
+    ## them in the concrete Quest subclasses (ItemHarvestQuest.Number,
+    ## SlayMonsterQuest.numberKilled, ItemDeliveryQuest.number,
+    ## FishingQuest.numberFished); the DOM still owns every other field.
+    number*: int
+    numberKilled*: int
 
   QuestDefinition* = object
     ## One Data/Quests row (DataLoader.cs:452-456), split by '/'
