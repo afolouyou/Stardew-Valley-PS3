@@ -1,0 +1,53 @@
+# Definition of done — "equal to the original and runs on a PS3"
+
+The operation stops only when all four conditions below hold at once, each
+verified from evidence rather than estimates. Until then the expansion keeps
+moving.
+
+## 1. Parity with the original (Stardew Valley 1.6.15)
+
+- `.opencode/plan/GAP_ANALYSIS.md` has no in-scope system left as partial or
+  missing; the only entries not implemented are the declared out-of-scope
+  ones (multiplayer, mods, SDK integrations).
+- Every closed system cites the decompilation (`file:line`) and is covered by
+  host tests.
+- An independent review pass (catadora, read-only) finds no open high or
+  medium finding on the merged code.
+
+## 2. Fidelity
+
+- `uicap --measure` holds every screen within 2% between 720p and 1080p (the
+  current baseline is 100% green).
+- UI geometry and colours match the decompiled constants and the retail
+  references; deviations that remain are documented with their reason.
+- Behaviour matches the decompiled rules wherever the port implements one.
+
+## 3. Runs on the device
+
+- RPCS3 run of the merged `origin/main` build, video mode 1920x1080.
+- Sustain 60 fps (59.9+) in the heaviest scene (Town in daytime with NPCs)
+  and in the title, menus, shop, dialogue, fishing and the mine floors.
+- No stall line, no rewind timeout, no dropped command, no save round-trip
+  change.
+
+## 4. Device budget keeps headroom
+
+Measured in the boot log, not estimated:
+
+| Budget | Limit | Target with headroom |
+| --- | --- | --- |
+| Commands / frame | 8192 (silent truncation above) | <= ~6000 |
+| Texture slots | 15 (0..14), policy in `RHI_CONTRACT.md` §8 | within the policy, no atlas > 4096 per axis |
+| Heap | 128 MiB on the legacy staged toolchain | stay well under, no growth across frames |
+| Frame pacing | 16.7 ms at 60 Hz | 60 fps sustained; present cadence steady |
+
+Every lane that adds rendering reports its cost (commands, textures, memory)
+with the change; the coordinator measures the merged build on the device at
+each milestone and records the numbers here.
+
+## Ledger
+
+| Date | Commit | 1080p fps | Commands/frame | Notes |
+| --- | --- | --- | --- | --- |
+| 2026-12-16 | `b8a5ad0` | 59.9 | 37 title / 1235 shop | before the session shim |
+| 2026-12-17 | `4d33358` | 59.9-60.1 | 44 boot / 1763 farm / 338 menu | session shim on device |
