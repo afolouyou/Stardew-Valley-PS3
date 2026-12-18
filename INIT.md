@@ -1,3 +1,10 @@
+> **Histórico / obsoleto.** Este documento é o bootstrap original do port
+> (renderer `ps3_rsx2d`, MVP limitado a Farm + FarmHouse) e é mantido apenas
+> como registro do processo. O estado atual está em `README.md` (escopo) e
+> `AGENTS.md` (regras, arquitetura e comandos); a definição de pronto está em
+> `docs/ACCEPTANCE.md` e a auditoria de lacunas em
+> `.opencode/plan/GAP_ANALYSIS.md`. O texto abaixo não foi reescrito.
+
 ## Trilha 0 — Extração de especificação a partir da decompilação
 
 *Objetivo: transformar o código C# em documentos de spec que você possa consultar sem abrir o ILSpy.*

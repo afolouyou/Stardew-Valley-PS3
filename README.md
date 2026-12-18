@@ -4,81 +4,112 @@ A native PS3 port of Stardew Valley 1.6.15.24356, written in Nim on top of
 PSL1GHT and the `bones_rhi` renderer. The project targets RPCS3 first
 and real PS3 hardware when it is available.
 
-This repository contains source code and build tools only. It does not
-contain Stardew Valley assets or personal save files.
+This repository contains the port's source code and build tools, and by
+design also commits extracted game assets under `build/ps3/run/assets` plus a
+seed save at `assets/save_seed.xml` (see `AGENTS.md`). Stardew Valley itself is
+not included: you still need a legally owned installation to regenerate or
+extend the assets.
 
 ## Current scope
 
-Implemented and validated on the host and in RPCS3:
+Implemented and exercised by the host suite; device validation is tracked in
+`docs/ACCEPTANCE.md`. This list is checked against the code; the expansion
+specs live in `.opencode/plan/EXPANSION_*.md` and the gap audit in
+`.opencode/plan/GAP_ANALYSIS.md`.
 
-- Farm and FarmHouse maps, including the farmhouse door, bed, shipping bin,
-  crops, dirt, furniture, and the four standard farm buildings.
-- Bus Stop and Town map rendering, including all xTile draw groups
-  (`Back`, `Buildings`, `Front`, `AlwaysFront`), per-tile collision and action
-  properties, water and bridge collision, and seasonal map sheets for spring,
-  summer, fall, and winter.
-- Generic vanilla map-action parsing for `Action.Warp`, `Action.LockedDoorWarp`
-  and `Back.TouchAction.Warp`; Pierre's SeedShop map is extracted and wired
-  into the location/warp system.
-- Map warps from the `Warp` property: Farm <-> Bus Stop <-> Town. Unsupported
-  targets such as Forest, Backwoods, FarmCave, and Desert are ignored.
-- Fixed 60 Hz simulation, independent of the 30/60 Hz presentation cadence.
-  The frame loop catches up after slow RPCS3 frames instead of slowing the
-  game clock.
-- Save XML round-trip: unknown nodes and attributes are preserved, untouched
-  saves are returned byte-for-byte, and typed mutations edit only the nodes
-  the port owns.
-- Calendar, clock, inventory, hotbar, tool use, planting, watering, growth,
-  harvesting, shipping, sleeping, and HUD.
-- Stardew sound effects through the `miniaudio-ps3` cellAudio backend:
-  hoeing, watering, planting, harvesting, shipping, doors, map transitions,
-  hotbar changes, and terrain-aware footsteps.
-- Streamed seasonal music and ambience, with per-map selection and separate
-  master, music, and SFX volumes.
-- Short black fade transitions between maps.
-- Town NPC spawn, schedule walking, collision blocking, and sprite draw from
-  the stacked `Characters_NPCs_atlas.rgba`; characters follow their dumped
-  routes on ten-minute clock ticks and block the farmer's path.
-- NPC dialogue: daily lines resolved through vanilla's season-prefixed /
-  bare-day / heart-tier ladder from dumped `Characters/Dialogue/<Name>`
-  payloads, rendered in a typewriter modal that owns the pad until dismissed.
-- Friendships persisted from the `<friendshipData>` DOM with a once-per-day
-  first-talk point grant and untouched-save byte-for-byte round-trip.
-- Pierre's SeedShop buy/sell overlay driven by `Data/Shops` stock hints,
-  seasonal filtering, and quantity stepping.
-- Farm Paths-layer weeds, twigs, and breakable stones: spawned for new
-  locations, loaded from `<objects>`, cleared with the axe/pickaxe using
-  vanilla stamina and drops, blocking movement, and removed from the save DOM
-  when cleared.
-- Overnight Farm debris: `Farm.DayUpdate` grows weeds, twigs, and stones on
-  Diggable tiles around existing litter using the daily `CreateRandomSeed`
-  stream (rain doubles the attempts, day 1 multiplies by five, winter skips);
-  new spawns get full `<objects>` nodes, destroyed tilled soil loses its
-  terrain node, and trees/chests/machines are preserved rather than
-  overwritten. Grass growth (`spawnWeeds`) is not modelled yet.
-- Opening sequence and title screen: the ConcernedApe splash (5 s, white fade,
-  skippable with Cross/Start) hands over to a painted title menu
-  (New/Load/Co-op/Exit) with the animated entrance (viewport pan, logo swipe
-  with a +5% pop, four button pops), drifting clouds, birds and leaf gusts.
-  UI cues are Cowboy_gunshot (button pops), Cowboy_Footstep (cursor moves),
-  bigDeSelect (Exit) and mouseClick (splash logos), with MainTheme taking over
-  after the swipe. Deviations: Load continues the save already loaded, New and
-  Co-op show a "Not available in this build" notice, there is no save list and
-  no About/Language page, and the in-game Exit only quits (no Exit to Title).
+- **One shared session, two hosts.** `host/session.nim` owns the world, save
+  document, clock, renderer bank and screen state machines
+  (`src/stardew_ps3/host/session.nim:63`, `:171`, `:1207`).
+  `src/ps3_main.nim` is the PS3 ABI shim (init, pad adapter, install-root
+  resolution; 146 lines) and `src/linux_main.nim` drives the same session on
+  desktop Linux with keyboard/gamepad input and an optional SDL3/Vulkan window
+  (`src/linux_main.nim:1-7`, `:596-606`, `:831`).
+- **Locations and maps.** Ten registered locations: Farm, FarmHouse, BusStop,
+  Town, SeedShop, FarmCave, Forest, Backwoods, Mine and Mountain
+  (`src/stardew_ps3/content/locations_data.nim:24-36`, table at `:49-101`).
+  All xTile draw groups, per-tile collision/action properties, seasonal sheets
+  and warps between ported locations are handled. The Desert map is staged
+  (`build/ps3/run/assets/maps/Desert.json`) but has no `LocationKind` or warp.
+- **Mines.** The lobby and generated `UndergroundMine<level>` floors: pure
+  floor rules in `sim/mines.nim` (stones, ores, ladder/shaft, elevator floors),
+  scene building in `render/mine_view.nim:32`, and host wiring for entering,
+  breaking stones and riding the ladder/elevator
+  (`src/stardew_ps3/host/locations.nim:360-379`, `:401-457`;
+  `src/stardew_ps3/host/session.nim:1711-1714`). No monsters or combat yet.
+- **Fishing.** Cast/bite/hook state machine, the BobberBar minigame, fish
+  selection by location/season/time/level, catch flow and XP in
+  `sim/fishing.nim`, `sim/fishing_flow.nim` and `render/fishing_view.nim`; the
+  console draws the bar at `src/stardew_ps3/host/session.nim:1761-1774` and
+  `<fishCaught>`/fishing XP persist (`save_xml.nim:59-61`, `:623-658`, `:1117`).
+- **NPCs, friendship and gifts.** Spawn, schedules, pathfinding, daily
+  dialogue, friendship points and gifting from the real
+  `Data/NPCGiftTastes` (`sim/gifting.nim`, `sim/gift_data.nim`,
+  `content/data.nim:639`), with `<friendshipData>` round-trip.
+- **Festival day (Feast of the Winter Star MVP).** Parsed event-script subset
+  in `sim/event_script.nim:1-10` and the day flow in
+  `src/stardew_ps3/host/session.nim:1076` (`startFestival`) and `:1151`
+  (`tickFestival`); calendar/weather gates remain in `sim/festival.nim`.
+- **Farming, crafting, machines and buildings.** Crops/tools/resources,
+  crafting, data-driven machine rules from `Data/Machines`
+  (`sim/machines.nim:1-25`), and building data from
+  `content/building_data.nim` loaded in `content/data.nim:640-641`.
+- **Animals (rules and save only).** Pure chicken/coop rules in
+  `sim/animals.nim:1-16`, `<animals>` persistence (`save_xml.nim:1186-1205`)
+  and the animal tab entry in the GameMenu (the page itself is not drawn).
+  There is no coop interaction or animal purchase yet.
+- **Audio.** SFX, the music director (location/season/time/rain plus the
+  vanilla fade envelope, `sim/music_director.nim:1-25`) and ambience selection
+  (`src/stardew_ps3/host/session.nim:587`), with separate master, music and SFX
+  volumes. Positional maths exists (`sim/sound.nim:19`, helper at
+  `session.nim:575-585`) but the backend has no per-voice gain and no gameplay
+  cue calls the positioned helper yet.
+- **UI and presentation.** 720p-authored UI scaled to 1080p in one place
+  (`ui/ui_scale.nim:71`; PS3 call at `src/ps3_main.nim:98-99`, desktop at
+  `src/linux_main.nim:554-557`, `nimble uicap` for captures), nine-slice vanilla
+  menu chrome (`render/menu_box.nim:56`), HUD, inventory/hotbar, crafting,
+  dialogue, shipping summary, sleep prompt, shop page against `ShopMenu.cs`
+  (portrait, currency, scrolling, welcome lines) and the opening/title screen.
+- **Shop engine.** `sim/shop.nim:1-20` plus `ui/shop_page.nim`,
+  `ui/shop_session.nim` (welcome lines at `:41-88`) and Pierre's SeedShop
+  (`src/stardew_ps3/host/session.nim:627`).
+- **Save, time and RNG.** Byte-preserving XML DOM round-trip, fixed 60 Hz
+  simulation independent of presentation cadence, calendar/clock, inventory,
+  shipping, sleeping and HUD.
 
-Not implemented yet:
+Not implemented yet (verified against the code; see `GAP_ANALYSIS.md` for the
+long form):
 
-- Additional Town interiors and destinations (Forest, Backwoods, FarmCave,
-  Desert) are not wired; unsupported warp targets are ignored.
-- Mines, fishing, and animals are not implemented. Festivals are calendar
-  gates only (`sim/festival.nim`): `Data/Festivals` dates drive tomorrow's
-  weather short-circuit and festival dialogue conditions, but the festival-day
-  map events, minigames and shops do not exist. Machines cover the Furnace,
-  Keg and Preserves Jar through `Data/Machines` rules.
-- Time-of-day music transitions, rain music, positional audio, and layered
-  night ambience.
-- Multiplayer, Steam integration, and mods.
-- Full object, furniture, and building behavior outside the MVP set.
+- **Interiors and destinations.** Beyond FarmHouse, SeedShop and FarmCave
+  there are no house/shop interiors (no Community Center, museum, guild or
+  other shops). The Desert has no warp, and Skull Cavern, the Quarry and the
+  Volcano dungeon are absent.
+- **Combat and monsters.** Mine floors have no monsters, combat, chests, coal
+  carts or challenge statues; `sim/mines.nim:7-9` states the MVP cut.
+- **Quests and progression.** No quests, mail (`mailReceived` is not in the
+  save), Community Center bundles, Joja, TV, achievements or special orders.
+- **GameMenu pages.** The shell has the vanilla ten tabs
+  (`ui/game_menu.nim:8`) but only inventory and exit render; the rest show
+  "Not implemented yet" (`render/menu_view.nim:306`).
+- **Cooking.** `save_xml.nim:409` deliberately does not read
+  `<cookingRecipes>`, and there is no stove/fridge UI.
+- **Animals and buildings in play.** No Carpenter menu, no building purchase,
+  placement or demolition, and no coop/barn interaction despite the pure
+  animal rules.
+- **Remaining farming/tool content.** Greenhouse, trees, grass, bushes,
+  seasonal forage, and the scythe, pan, milk pail, shears, slingshot and
+  weapons.
+- **Fishing depth.** Bait, tackle, treasure, crab pots and professions.
+- **NPC depth.** Heart events, `$q`/`$r` dialogue responses with portraits,
+  marriage, children and spouse routines.
+- **Festival depth.** Only the Winter Star MVP; other festivals still have
+  calendar gates only, and there are no festival minigames or festival shops.
+- **Weather visuals.** Rain/snow/lightning particles are not drawn (the HUD
+  shows the weather icon).
+- **Positioned audio and ambience layers.** The distance maths and helper
+  exist, but no cue is played positionally and there are no layered day/night
+  ambience tracks.
+- **Multiplayer, Steam integration and mods.**
+- **Full object, furniture and building behaviour outside the MVP set.**
 
 ## Requirements
 
@@ -131,8 +162,9 @@ SDV_AUDIO_DIR="$PWD/build/audio" \
 ```
 
 The result is `build/ps3/run/sdv.fake.self` plus `build/ps3/run/assets`.
-The staged assets are for local testing only and must not be redistributed.
-Audio details and the cue table are in `docs/AUDIO.md`.
+The staged assets are committed in this personal repository for convenience,
+but they are still not redistributable. Audio details and the cue table are in
+`docs/AUDIO.md`.
 
 Wrap the finished build into an installable PS3 package (fake package, NPDRM
 EBOOT, installs on HEN/CFW consoles):
@@ -203,11 +235,13 @@ assets/
   textures/
 ```
 
-Two documents describe the current state of the port: `docs/LINUX.md` covers the
-desktop build (tasks, run modes, keys, save contract, troubleshooting) and
+Documents describing the current state of the port: `docs/LINUX.md` covers the
+desktop build (tasks, run modes, keys, save contract, troubleshooting),
 `docs/RHI_MIGRATION.md` maps the old `ps3_rsx2d`/`audio_bridge` semantics onto
-`bones_rhi`/`bones_audio`, including the traps of reading the old notes as the
-current contract.
+`bones_rhi`/`bones_audio`, and `docs/ACCEPTANCE.md` is the definition of done
+("equal to the original and runs on a PS3") with the device budget ledger. The
+expansion specs live in `.opencode/plan/EXPANSION_*.md`, with the gap audit in
+`.opencode/plan/GAP_ANALYSIS.md`.
 
 `save.xml` is a normal Stardew Valley save file. Back it up before testing;
 the port writes it when the in-game save action is used and on shutdown.
@@ -241,8 +275,10 @@ toggles 30/60 Hz presentation.
 crafts it when the ingredients are available, L1/R1 page through the list, and
 Circle closes it.
 
-The R2 debug cycle is `Farm -> FarmHouse -> Bus Stop -> Town -> Pierre's -> Farm`. It is
-only for testing map loading; normal play uses the map warps.
+The R2 debug cycle is `Farm -> FarmHouse -> Bus Stop -> Town -> SeedShop ->
+FarmCave -> Forest -> Backwoods -> Mountain -> Farm` (Mine returns to Farm).
+It is only for testing map loading (`src/stardew_ps3/host/locations.nim:281-306`);
+normal play uses the map warps.
 
 The Town/Bus Stop conversion and collision details are in `docs/TOWN.md`.
 The audio backend, extraction tool, and cue mapping are in `docs/AUDIO.md`.
