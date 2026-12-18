@@ -8340,3 +8340,53 @@ suite "animals":
     check coop.floor.len == 1
     check coop.floor[0].itemId == "180"
     check coop.collectFloorItem(3).isNone
+
+suite "animal persistence":
+  const animalIndoors = """<buildings><Building><buildingType>Coop</buildingType><tileX>10</tileX><tileY>5</tileY><tilesWide>6</tilesWide><tilesHigh>3</tilesHigh><humanDoor><X>2</X><Y>2</Y></humanDoor><indoors><GameLocation xsi:type="AnimalHouse"><name>Coop</name><animals><item><key><long>42</long></key><value><FarmAnimal><currentProduce>176</currentProduce><friendshipTowardFarmer>120</friendshipTowardFarmer><age>5</age><daysOwned>5</daysOwned><health>3</health><produceQuality>1</produceQuality><daysSinceLastLay>0</daysSinceLastLay><happiness>180</happiness><fullness>0</fullness><wasAutoPet>false</wasAutoPet><wasPet>true</wasPet><allowReproduction>true</allowReproduction><type>White Chicken</type><buildingTypeILiveIn>Coop</buildingTypeILiveIn><myID>42</myID><ownerID>123</ownerID><parentId>0</parentId><hasEatenAnimalCracker>false</hasEatenAnimalCracker><moodMessage>1</moodMessage><isEating>false</isEating><customAnimalField note="keep">preserved</customAnimalField></FarmAnimal></value></item></animals><unknownIndoorsField keep="yes">x</unknownIndoorsField></GameLocation></indoors><unknownBuildingField keep="yes">y</unknownBuildingField></Building></buildings>"""
+  const animalsFixture = farmFixture.replace("</GameLocation></locations>",
+    animalIndoors & "</GameLocation></locations>")
+
+  test "animals inside <indoors> parse into the typed building state":
+    let save = loadSaveXml(animalsFixture)
+    check save.state.buildings.len == 1
+    let building = save.state.buildings[0]
+    check building.buildingType == "Coop"
+    check building.animals.len == 1
+    let animal = building.animals[0]
+    check animal.kind == akWhiteChicken
+    check animal.id == 42
+    check animal.age == 5
+    check animal.friendship == 120
+    check animal.happiness == 180
+    check animal.wasPet
+    check animal.currentProduce == "176"
+    check animal.produceQuality == 1
+
+  test "an untouched animal save round-trips byte-for-byte":
+    let save = loadSaveXml(animalsFixture)
+    check save.toXml() == animalsFixture
+
+  test "typed animal fields are written and unknown XML is preserved":
+    var save = loadSaveXml(animalsFixture)
+    save.state.buildings[0].animals[0].friendship = 500
+    save.state.buildings[0].animals[0].happiness = 255
+    let written = save.toXml()
+    check written.contains("<friendshipTowardFarmer>500</friendshipTowardFarmer>")
+    check written.contains("<happiness>255</happiness>")
+    check written.contains("""<customAnimalField note="keep">preserved</customAnimalField>""")
+    check written.contains("""<unknownIndoorsField keep="yes">x</unknownIndoorsField>""")
+    check written.contains("""<unknownBuildingField keep="yes">y</unknownBuildingField>""")
+    let reloaded = loadSaveXml(written)
+    check reloaded.state.buildings[0].animals[0].friendship == 500
+    check reloaded.state.buildings[0].animals[0].happiness == 255
+    # A second round-trip is stable.
+    check reloaded.toXml() == written
+
+  test "the real staged save still round-trips byte-for-byte":
+    ## Optional: clean checkouts without the run directory skip it. This is
+    ## the golden the coordination gates animals on (a copy is read, never
+    ## written).
+    const path = "build/ps3/run/save.xml"
+    if fileExists(path):
+      let original = readFile(path)
+      check loadSaveXml(original).toXml() == original
