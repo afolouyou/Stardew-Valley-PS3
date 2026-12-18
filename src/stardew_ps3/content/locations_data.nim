@@ -72,6 +72,19 @@ type
     locationBarn
     locationBarn2
     locationBarn3
+    # Wave 6 house/greenhouse interiors. Appended so every existing ordinal
+    # (and the warp table indices in saves/tests) stays stable.
+    #
+    # FarmHouse1/FarmHouse2 are deliberately NOT rows: the house stays one
+    # logical location (locationFarmHouse) whose map is swapped by
+    # houseUpgradeLevel (FarmHouse.cs:1801-1806). clock.nim, the bed and the
+    # save all key off locationFarmHouse, so a second house location would
+    # split that state. See houseMapFile/houseEntrySpawn below.
+    locationGreenhouse
+    locationCellar
+    locationIslandFarmHouse
+    locationIslandHut
+    locationIslandS
 
   LocationDef* = object
     id*: LocationKind
@@ -303,7 +316,41 @@ const
     LocationDef(id: locationBarn3, name: "Barn3", mapFile: "Barn3.json",
                 interior: true, seasonalSheets: false,
                 spawnX: 11 * 64, spawnY: 14 * 64, debugStart: true,
-                lazyLoad: true, buildingInterior: true)
+                lazyLoad: true, buildingInterior: true),
+    # --- wave 6: the house variants, greenhouse, cellar and island interiors --
+    # Greenhouse is reached through the Greenhouse building's human door on
+    # the Farm (Building.checkAction, Building.cs:947-963). Its first warp is
+    # 10 24 -> Farm, so the door arrival is (10,23); buildingInterior lets the
+    # exit warp be rewritten back to the remembered human door.
+    LocationDef(id: locationGreenhouse, name: "Greenhouse",
+                mapFile: "Greenhouse.json", interior: true,
+                seasonalSheets: false, spawnX: 10 * 64, spawnY: 23 * 64,
+                debugStart: true, lazyLoad: true, buildingInterior: true),
+    # Cellar: the wine cellar under FarmHouse2 once houseUpgradeLevel == 3.
+    # Cellar.json warps back to "FarmHouse" at (19,34)/(20,34); the matching
+    # touch tiles come from the FarmHouse_Cellar map override merged into
+    # FarmHouse2 by the host (see applyCellarOverride in host/locations).
+    LocationDef(id: locationCellar, name: "Cellar", mapFile: "Cellar.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 3 * 64, spawnY: 2 * 64,
+                debugStart: true, lazyLoad: true),
+    # Ginger Island interiors. Their outdoor warp targets (IslandWest,
+    # IslandEast, ...) are not registered yet, so for now they are debug-only
+    # views; the maps and their sheets are already staged.
+    LocationDef(id: locationIslandFarmHouse, name: "IslandFarmHouse",
+                mapFile: "IslandFarmHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 14 * 64, spawnY: 17 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandHut, name: "Island_Hut",
+                mapFile: "Island_Hut.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 13 * 64,
+                debugStart: true, lazyLoad: true),
+    # Island_S is outdoors and uses Maps/summer_outdoorsTileSheet, which the
+    # renderer season-swaps like any other seasonal sheet.
+    LocationDef(id: locationIslandS, name: "Island_S",
+                mapFile: "Island_S.json", interior: false,
+                seasonalSheets: true, spawnX: 19 * 64, spawnY: 42 * 64,
+                debugStart: true, lazyLoad: true)
   ]
 
 static:
@@ -314,6 +361,24 @@ static:
 
 proc locationDef*(kind: LocationKind): LocationDef =
   LocationDefs[kind]
+
+proc houseMapFile*(upgradeLevel: int): string =
+  ## FarmHouse.updateMap (FarmHouse.cs:1801-1806): level 0 is the starter
+  ## cabin, level 1 the kitchen, levels 2 and 3 both use FarmHouse2 (level 3
+  ## adds the cellar override on top).
+  case upgradeLevel
+  of 0: "FarmHouse.json"
+  of 1: "FarmHouse1.json"
+  else: "FarmHouse2.json"
+
+proc houseEntrySpawn*(upgradeLevel: int): tuple[x, y: int] =
+  ## FarmHouse.getEntryLocation (FarmHouse.cs:632-646), in the port's 64px
+  ## tile units. Level 0 (3,11), level 1 (9,11), levels 2/3 (27,30); each is
+  ## one row above the map's exit warp, so the existing stair tile lines up.
+  case upgradeLevel
+  of 0: (3 * 64, 11 * 64)
+  of 1: (9 * 64, 11 * 64)
+  else: (27 * 64, 30 * 64)
 
 proc debugKey*(def: LocationDef): string =
   ## debug_start.txt spelling: the map file without .json, lowercased

@@ -714,6 +714,7 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   of locationWoods: placeWoods
   of locationRailroad: placeRailroad
   of locationTunnel: placeTunnel
+  of locationIslandS: placeIsland
   # Town interiors share one silent indoor bucket until their tracks are
   # extracted and mapped (SeedShop and FarmCave are silent the same way).
   else: placeInterior
@@ -1336,6 +1337,17 @@ proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
     let indoorsName =
       if building.indoorsName.len > 0: building.indoorsName
       else: data.indoorMap
+    # GreenhouseBuilding.OnUseHumanDoor (GreenhouseBuilding.cs:42-51): the
+    # ruined greenhouse only opens after the Community Center pantry.
+    if building.buildingType == "Greenhouse" and
+       not s.world.greenhouseUnlocked():
+      let message = resolveLocalizedText(
+        "[LocalizedText Strings\\Locations:Farm_GreenhouseRuins]",
+        s.content.strings)
+      s.showActionNotice(
+        if message.startsWith("[LocalizedText"): "The greenhouse is in ruins."
+        else: message)
+      return true
     let destination = locationFromName(indoorsName)
     if destination.isNone:
       hostLog("building door: interior not ported: " & indoorsName)
@@ -3177,7 +3189,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif s.tryMapAction():
       discard
     elif doorAhead(s.world):
-      beginDoorWarp()
+      beginDoorWarp(s.world)
     elif gLocation == locationFarmHouse and s.world.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue
       # (GameLocation.cs:3786); only Sleep_Yes reaches startSleep (:12380).
@@ -3694,6 +3706,8 @@ proc initSession*(s: Session): bool =
     let debugBusStop = debugStart == "busstop"
     let debugFarmGate = debugStart == "farmgate"
     let debugBusGate = debugStart == "busgate"
+    let debugFarmHouse1 = debugStart == "farmhouse1"
+    let debugFarmHouse2 = debugStart == "farmhouse2"
     # Generic debug entry: any row with debugStart accepts its debugKey
     # ("farmcave", "forest", ...) and spawns at its default spawn.
     let debugGeneric = locationForDebugName(debugStart)
@@ -3714,6 +3728,13 @@ proc initSession*(s: Session): bool =
       startLocation = locationFarm
     elif debugBusGate:
       startLocation = locationBusStop
+    elif debugFarmHouse1 or debugFarmHouse2:
+      # FarmHouse.mapPath is "Maps\FarmHouse" plus the upgrade level
+      # (FarmHouse.cs:1804). The house stays one logical location; the map
+      # follows houseUpgradeLevel, so the debug keys only pick a level.
+      startLocation = locationFarmHouse
+      s.saveDocument.state.farmer.houseUpgradeLevel =
+        if debugFarmHouse1: 1 else: 2
     elif debugGeneric.isSome:
       startLocation = debugGeneric.get
     elif not forceFarm and savedLocation.isSome:
@@ -3723,16 +3744,10 @@ proc initSession*(s: Session): bool =
     # ensureLocationMap loads every other row on first use instead of keeping
     # all ~22 maps resident from startup.
     ensureLocationMap(locationFarm)
-    ensureLocationMap(startLocation)
-    # FarmHouse.mapPath is "Maps\FarmHouse" plus the upgrade level
-    # (FarmHouse.cs:1804); use the upgraded file when the dump staged it.
-    if startLocation == locationFarmHouse and
-       s.saveDocument.state.farmer.houseUpgradeLevel >= 1 and
-       fileExists(s.assetRoot & "/maps/FarmHouse1.json"):
-      gMaps[locationFarmHouse] =
-        loadMap(s.assetRoot & "/maps/FarmHouse1.json")
-      gWarps[locationFarmHouse] = warps.parseWarps(gMaps[locationFarmHouse])
-      platformLog("map parsed: FarmHouse (upgraded)")
+    ensureLocationMap(startLocation,
+      if startLocation == locationFarmHouse:
+        s.saveDocument.state.farmer.houseUpgradeLevel
+      else: -1)
     let startMap = mapFor(startLocation)
     let startX = int(s.saveDocument.state.farmer.positionX)
     let startY = int(s.saveDocument.state.farmer.positionY)
@@ -3774,6 +3789,10 @@ proc initSession*(s: Session): bool =
         safeSpawn(startMap, 64 * 64, 15 * 64, 64 * 64, 16 * 64)
       elif forceFarm:
         safeSpawn(startMap, 64 * 64, 16 * 64, 64 * 64, 15 * 64)
+      elif debugFarmHouse1 or debugFarmHouse2:
+        let entry = houseEntrySpawn(
+          s.saveDocument.state.farmer.houseUpgradeLevel)
+        safeSpawn(startMap, entry.x, entry.y, entry.x, entry.y)
       elif startLocation == locationFarmHouse:
         safeSpawn(startMap, houseSpawnX, houseSpawnY, 9 * 64, 9 * 64)
       elif startX > 0 or startY > 0:

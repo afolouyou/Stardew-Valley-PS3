@@ -11,7 +11,7 @@
 ## log/pump callbacks come from host/services so this file never imports the
 ## PS3 ABI. Sim modules never import this file.
 
-import std/[options, strutils, tables]
+import std/[options, os, strutils, tables]
 import ../content/[locations_data, map, mine_data, warps]
 from ../content/data import objectById
 # LocationKind and its table are part of this module's public surface.
@@ -105,6 +105,10 @@ var
   gMineProjectiles*: seq[MonsterProjectile]
   gMineMonsterRng*: CompatRandom
   gPlayerInvulnerabilityMs* = 0
+  ## Which houseUpgradeLevel the currently loaded FarmHouse map belongs to.
+  ## -1 means no FarmHouse map has been chosen yet; used to reload when the
+  ## level changes (debug switch) and to apply the level-3 cellar override.
+  gLoadedHouseUpgrade* = -1
   locationHooks*: LocationHooks
 
 proc locationName*(location: LocationKind): string =
@@ -119,16 +123,69 @@ proc locationFromName*(name: string): Option[LocationKind] =
 proc mapFor*(location: LocationKind): GameMap =
   gMaps[location]
 
-proc ensureLocationMap*(location: LocationKind) =
+proc applyMapOverride*(base: var GameMap, overlay: GameMap) =
+  ## Minimal GameLocation.ApplyMapOverride (GameLocation.cs:1684-1834) for the
+  ## cases the port needs: paste an overlay map at (0,0) over the matching
+  ## layers, replacing non-empty tiles and merging per-tile properties. Map
+  ## and layer properties are deliberately left alone (the cellar overlay
+  ## carries a Warp property of its own that must not replace the house's).
+  for overlayLayer in overlay.layers:
+    if not base.layerIndex.hasKey(overlayLayer.id):
+      continue
+    let layerIndex = base.layerIndex[overlayLayer.id]
+    var layer = base.layers[layerIndex]
+    let width = min(layer.width, overlayLayer.width)
+    let height = min(layer.height, overlayLayer.height)
+    for y in 0 ..< height:
+      for x in 0 ..< width:
+        let source = y * overlayLayer.width + x
+        let target = y * layer.width + x
+        if overlayLayer.tiles[source] != EmptyTileCode:
+          layer.tiles[target] = overlayLayer.tiles[source]
+        if overlayLayer.tileProperties.hasKey(source):
+          var properties = layer.tileProperties.mgetOrPut(
+            target, initTable[string, string]())
+          for key, value in overlayLayer.tileProperties[source]:
+            properties[key] = value
+          layer.tileProperties[target] = properties
+    base.layers[layerIndex] = layer
+
+proc applyCellarOverride(map: var GameMap) =
+  ## FarmHouse.AddCellarTiles applies "FarmHouse_Cellar" once the house reaches
+  ## upgrade level 3 (FarmHouse.cs:960-968). The overlay adds the stairs tiles
+  ## and the TouchAction warps into the Cellar location.
+  let path = AssetRoot & "/maps/FarmHouse_Cellar.json"
+  if not fileExists(path):
+    hostLog("FarmHouse_Cellar override missing: " & path)
+    return
+  applyMapOverride(map, loadMap(path))
+  hostLog("FarmHouse_Cellar override applied")
+
+proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
   ## Parse a location's map the first time it is needed. The boot only loads
   ## the start location and the Farm; every interior and every other outdoor
   ## map is deferred to its first warp or debug switch. width == 0 is the
   ## "not loaded" sentinel, so a second call is a no-op.
+  ##
+  ## FarmHouse is special: it is one logical location whose map follows
+  ## houseUpgradeLevel (FarmHouse.cs:1801-1806), so a changed level reloads
+  ## the map and, at level 3, merges the cellar override. Any other location
+  ## ignores houseUpgrade.
   let def = locationDef(location)
-  if gMaps[location].width == 0:
-    gMaps[location] = loadMap(AssetRoot & "/maps/" & def.mapFile)
-    gWarps[location] = warps.parseWarps(gMaps[location])
-    hostLog(def.name & " map parsed")
+  let house = location == locationFarmHouse and houseUpgrade >= 0
+  let needsLoad = gMaps[location].width == 0 or
+    (house and gLoadedHouseUpgrade != houseUpgrade)
+  if not needsLoad:
+    return
+  let mapFile = if house: houseMapFile(houseUpgrade) else: def.mapFile
+  gMaps[location] = loadMap(AssetRoot & "/maps/" & mapFile)
+  gWarps[location] = warps.parseWarps(gMaps[location])
+  if house:
+    gLoadedHouseUpgrade = houseUpgrade
+    if houseUpgrade >= 3:
+      applyCellarOverride(gMaps[location])
+  hostLog(def.name & " map parsed" &
+    (if house and houseUpgrade > 0: " (upgrade " & $houseUpgrade & ")" else: ""))
 
 proc safeSpawn*(map: GameMap, x, y, fallbackX, fallbackY: int):
     tuple[x, y: int] =
@@ -160,7 +217,10 @@ proc refreshMusicHook() =
 
 proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                   initial = false) =
-  ensureLocationMap(location)
+  let houseUpgrade =
+    if location == locationFarmHouse: world.state.farmer.houseUpgradeLevel
+    else: -1
+  ensureLocationMap(location, houseUpgrade)
   if not locationDef(location).buildingInterior:
     gInteriorDoorX = -1
     gInteriorDoorY = -1
@@ -282,8 +342,10 @@ proc doorAhead*(world: FarmWorld): bool =
   let target = frontTile(int(world.state.farmer.positionX),
                          int(world.state.farmer.positionY),
                          world.facing)
+  let entry = houseEntrySpawn(world.state.farmer.houseUpgradeLevel)
   if gLocation == locationFarmHouse:
-    target.x in 2 .. 4 and target.y in 10 .. 11 and
+    target.x in (entry.x div 64 - 1) .. (entry.x div 64 + 1) and
+      target.y in (entry.y div 64 - 1) .. (entry.y div 64 + 1) and
       world.state.farmer.facing == 2
   else:
     target.x in 63 .. 65 and target.y in 14 .. 16 and
@@ -299,11 +361,12 @@ proc beginWarp*(target: LocationKind, targetX, targetY: int,
   gWarpArmed = false
   emitSfx(sound)
 
-proc beginDoorWarp*() =
+proc beginDoorWarp*(world: FarmWorld) =
+  let entry = houseEntrySpawn(world.state.farmer.houseUpgradeLevel)
   if gLocation == locationFarmHouse:
     beginWarp(locationFarm, 64, 15, sfxDoorOpen)
   elif gLocation == locationFarm:
-    beginWarp(locationFarmHouse, 3, 11, sfxDoorOpen)
+    beginWarp(locationFarmHouse, entry.x div 64, entry.y div 64, sfxDoorOpen)
 
 proc switchLocation*(world: FarmWorld) =
   ## Direct debug cycle used by the R2 button. Normal play uses the fade and
@@ -378,7 +441,8 @@ proc switchLocation*(world: FarmWorld) =
       locationFishShop, locationLeahHouse, locationElliottHouse,
       locationScienceHouse, locationSebastianRoom, locationMarnieBarn,
       locationCoop, locationCoop2, locationCoop3, locationBarn,
-      locationBarn2, locationBarn3]
+      locationBarn2, locationBarn3, locationGreenhouse, locationCellar,
+      locationIslandFarmHouse, locationIslandHut, locationIslandS]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
