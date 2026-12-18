@@ -386,18 +386,21 @@ proc drawShippingSummary*(s: Session, commands: ptr RhiCmd, count,
 
 # --- texture bank and title atlases -----------------------------------------
 
-proc uploadTextureSlot*(s: Session, bank: var TextureBank, slot: int) =
-  ## Uploads one slot and never fails silently: a real failure (art present but
-  ## rejected) goes to the boot log with the slot, its dimensions and the RHI
-  ## error. Unbound slots are normal and stay quiet.
+proc uploadTextureValue*(s: Session, texture: var Texture, slot: int) =
+  ## Uploads one already-loaded texture and releases its CPU RGBA copy right
+  ## away. Uploading per slot while the view is still loading keeps the peak
+  ## to one sheet (plus the temporary ARGB words) instead of every sheet of
+  ## the location at once: Town needed ~17 MiB of raw RGBA plus the words copy
+  ## and hit the PS3 VM ceiling (RPCS3 sys_mmapper ENOMEM with 100 KiB free).
   platformPump()
-  if slot < 0 or slot >= bank.len:
+  if slot < 0 or slot >= RhiTextureSlots:
     platformLog("texture slot " & $slot & " skipped: outside 0..14")
     return
-  let texture = bank[slot]
   if texture.width <= 0 or texture.height <= 0:
     return
   let pixelCount = texture.width * texture.height
+  if texture.rgba.len == 0:
+    return
   if texture.rgba.len < pixelCount * 4:
     platformLog("texture slot " & $slot & " skipped: " & $texture.rgba.len &
                 " bytes for " & $texture.width & "x" & $texture.height)
@@ -415,12 +418,23 @@ proc uploadTextureSlot*(s: Session, bank: var TextureBank, slot: int) =
     platformLog("texture slot " & $slot & " FAILED: " & $texture.width & "x" &
                 $texture.height & ", err=" & $rhiLastError())
     s.setStatus("texture slot " & $slot & " failed")
-  elif slot == FontSlot or s.uploadedW[slot] != texture.width or
+  else:
+    if slot == FontSlot or s.uploadedW[slot] != texture.width or
        s.uploadedH[slot] != texture.height:
-    platformLog("texture slot " & $slot & " uploaded: " & $texture.width & "x" &
-                $texture.height)
-    s.uploadedW[slot] = texture.width
-    s.uploadedH[slot] = texture.height
+      platformLog("texture slot " & $slot & " uploaded: " & $texture.width &
+                  "x" & $texture.height)
+      s.uploadedW[slot] = texture.width
+      s.uploadedH[slot] = texture.height
+    texture.rgba = @[]
+
+proc uploadTextureSlot*(s: Session, bank: var TextureBank, slot: int) =
+  ## Uploads one slot and never fails silently: a real failure (art present but
+  ## rejected) goes to the boot log with the slot, its dimensions and the RHI
+  ## error. Unbound slots are normal and stay quiet.
+  if slot < 0 or slot >= bank.len:
+    platformLog("texture slot " & $slot & " skipped: outside 0..14")
+    return
+  s.uploadTextureValue(bank[slot], slot)
 
 proc uploadTextureBank*(s: Session, bank: var TextureBank) =
   for slot in 0 ..< bank.len:
@@ -1079,7 +1093,9 @@ proc installLocationHooks*(s: Session, ) =
     setStatus: proc(message: string) = s.setStatus(message),
     playSfx: proc(sfx: Sfx) = s.playSfx(sfx),
     refreshMusic: proc() = s.refreshMusic(),
-    presentView: proc(view: var FarmView) = s.presentLocationView(view))
+    presentView: proc(view: var FarmView) = s.presentLocationView(view),
+    uploadSlot: proc(slot: int, tex: var Texture) =
+      s.uploadTextureValue(tex, slot))
 
 proc installHostCallbacks*(s: Session, ) =
   ## Adapters from the platform ABI into host/services, so host/* keeps zero

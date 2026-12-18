@@ -84,7 +84,7 @@ proc composeFarmerAppearance*(textureDirectory: string,
                               farmer: FarmerState): FarmerAppearance =
   ## Builds an atlas holding three walk frames for the base, pants, shirt and
   ## hair layers. Textures whose index is absent are left transparent.
-  let base = loadTexture(textureDirectory & "Characters_Farmer_farmer_base.rgba")
+  var base = loadTexture(textureDirectory & "Characters_Farmer_farmer_base.rgba")
   if base.width <= 0:
     return
   result.texture = blankTexture(AtlasWidth, AtlasHeight)
@@ -92,12 +92,13 @@ proc composeFarmerAppearance*(textureDirectory: string,
     for frame in 0 ..< WalkFrameCount:
       result.texture.blit(facing.col, frame * 32, 16, 32, base,
                           FrameColumns[frame], facing.row, 0xFFFFFF'u32)
+  base.rgba = @[]
   result.hasBase = true
 
   # Farmer.GetDisplayPants falls back to sprite 14 when no pants item exists
   # (Farmer.cs:6086-6092); the item's indexInTileSheet is used otherwise.
   let pantsIndex = if farmer.pantsIndex >= 0: farmer.pantsIndex else: 14
-  let pants = loadTexture(textureDirectory & "Characters_Farmer_pants.rgba")
+  var pants = loadTexture(textureDirectory & "Characters_Farmer_pants.rgba")
   if pants.width > 0:
     let blockX = (pantsIndex mod 10) * 192 +
       (if farmer.female: 96 else: 0)
@@ -113,6 +114,7 @@ proc composeFarmerAppearance*(textureDirectory: string,
                             farmer.pantsColor)
         copied = true
     result.hasPants = copied
+  pants.rgba = @[]
 
   # Farmer.GetDisplayShirt falls back to sprite 209 (male) / 41 (female)
   # (Farmer.cs:6130-6137).
@@ -120,7 +122,7 @@ proc composeFarmerAppearance*(textureDirectory: string,
     if farmer.shirtIndex >= 0: farmer.shirtIndex
     elif farmer.female: 41
     else: 209
-  let shirts = loadTexture(textureDirectory & "Characters_Farmer_shirts.rgba")
+  var shirts = loadTexture(textureDirectory & "Characters_Farmer_shirts.rgba")
   if shirts.width > 0:
     let spriteX = (shirtIndex * 8) mod 128
     let spriteY = ((shirtIndex * 8) div 128) * 32
@@ -134,6 +136,7 @@ proc composeFarmerAppearance*(textureDirectory: string,
                             farmer.shirtColor)
         copied = true
     result.hasShirt = copied
+  shirts.rgba = @[]
 
   let hair = loadTexture(textureDirectory & "Characters_Farmer_hairstyles.rgba")
   if farmer.hairIndex >= 0 and hair.width > 0:

@@ -107,7 +107,13 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
                    indoor = false, farmer = FarmerState(),
                    mapSlotStart = 2, loadFarmTextures = true,
                    season = "", npcAtlas = "",
-                   npcSlotOverride = -1): FarmView =
+                   npcSlotOverride = -1,
+                   onSlot: proc(slot: int, tex: var Texture) = nil): FarmView =
+  ## `onSlot` lets the host upload each bound texture as soon as it is loaded
+  ## and drop its CPU pixels, keeping the PS3 heap peak to one sheet at a time.
+  template notifySlot(slot: int) =
+    if onSlot != nil:
+      onSlot(slot, result.bank[slot])
   result.playerSlot = PlayerSlot
   result.cropSlot = if loadFarmTextures: CropSlot else: -1
   result.dirtSlot = if loadFarmTextures: DirtSlot else: -1
@@ -146,23 +152,29 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   elif not result.bank.bindTexture(PlayerSlot,
       textureDirectory & "Characters_Farmer_farmer_base.rgba"):
     result.error = "missing farmer_base.rgba"
+  notifySlot(PlayerSlot)
   if loadFarmTextures:
     if not result.bank.bindTexture(CropSlot,
         textureDirectory & "TileSheets_crops.rgba"):
       result.error = "missing crops.rgba"
+    notifySlot(CropSlot)
     if not result.bank.bindTexture(DirtSlot,
         textureDirectory & "TerrainFeatures_hoeDirt.rgba"):
       result.error = "missing hoeDirt.rgba"
+    notifySlot(DirtSlot)
     # Big-craftable/machine sheet. Optional while the extractor catches up:
     # bindTexture leaves width 0 when absent, and addSprite skips the quads.
     discard result.bank.bindTexture(CraftablesSlot,
         textureDirectory & "TileSheets_craftables.rgba")
+    notifySlot(CraftablesSlot)
     if indoor:
       discard result.bank.bindTexture(FurnitureSlot,
           textureDirectory & "TileSheets_furniture.rgba")
+      notifySlot(FurnitureSlot)
     else:
       discard result.bank.bindTexture(BuildingSlot,
           textureDirectory & "Buildings_farm_atlas.rgba")
+      notifySlot(BuildingSlot)
   # Lane A: real item icons in the hotbar. Maps/springobjects.rgba is a
   # 384x624 grid of 16x16 tiles, 24 columns wide; drawHotbar indexes it by
   # parentSheetIndex. Bound on every location so Town/SeedShop menus can reuse
@@ -170,11 +182,13 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   if not mapClaimsObjectsSlot:
     discard result.bank.bindTexture(ObjectsSlot,
         textureDirectory & "Maps_springobjects.rgba")
+    notifySlot(ObjectsSlot)
 
   # Fase 0 UI: the Cursors atlas backs the vanilla clock/money HUD. Bound on
   # every location (not just the farm) so the clock persists across warps.
   discard result.bank.bindTexture(CursorsSlot,
       textureDirectory & "LooseSprites_Cursors.rgba")
+  notifySlot(CursorsSlot)
 
   # Wave 2 NPC draw. Bind the atlas only where npcSlot is usable (non-farm
   # outdoor maps). Missing file leaves width 0; addSprite already skips
@@ -185,6 +199,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
       else: "Characters_NPCs_atlas"
     discard result.bank.bindTexture(result.npcSlot,
         textureDirectory & atlasName & ".rgba")
+    notifySlot(result.npcSlot)
 
   for i in 0 ..< map.tileSheets.len:
     let slot = mapSlotStart + i
@@ -196,6 +211,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     if not result.bank.bindTexture(slot, textureDirectory & name & ".rgba"):
       result.error = "missing map sheet " & name & ".rgba"
       continue
+    notifySlot(slot)
     result.mapSlots[i] = slot
 
 proc addSprite*(view: var FarmView, slot: int,

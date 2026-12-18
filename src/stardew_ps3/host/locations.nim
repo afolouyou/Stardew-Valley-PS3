@@ -17,6 +17,7 @@ from ../content/data import objectById
 # LocationKind and its table are part of this module's public surface.
 export locations_data
 import ../render/scene
+import ../render/texture
 import ../sim/[calendar, collision, combat, items, mines, model, monster, monster_data, resources, rng, types, weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
@@ -63,6 +64,9 @@ type
     playSfx*: proc(sfx: Sfx)
     refreshMusic*: proc()
     presentView*: proc(view: var FarmView)
+    ## Upload one texture slot during loadFarmView so the raw RGBA pixels are
+    ## released immediately instead of all being held until presentView.
+    uploadSlot*: proc(slot: int, tex: var Texture)
 
 const
   FadeStep* = 16
@@ -189,7 +193,8 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                        mapSlotStart = (if farmLike: 2 else: 1),
                        loadFarmTextures = farmLike,
                        season = (if indoor: ""
-                                 else: seasonName(world.state.date.season)))
+                                 else: seasonName(world.state.date.season)),
+                       onSlot = locationHooks.uploadSlot)
   if gView.error.len > 0:
     gError = gView.error
   presentView(gView)
@@ -223,7 +228,8 @@ proc useFestivalMap*(world: FarmWorld, map: GameMap, spawnX, spawnY: int) =
                        mapSlotStart = 1,
                        loadFarmTextures = false,
                        season = seasonName(world.state.date.season),
-                       npcSlotOverride = FestivalNpcSlot)
+                       npcSlotOverride = FestivalNpcSlot,
+                       onSlot = locationHooks.uploadSlot)
   if gView.error.len > 0:
     gError = gView.error
   presentView(gView)
@@ -253,7 +259,8 @@ proc rebindSeasonalView*(world: FarmWorld, initial: bool) =
                        mapSlotStart = (if farmLike: 2 else: 1),
                        loadFarmTextures = farmLike,
                        season = (if indoor: ""
-                                 else: seasonName(world.state.date.season)))
+                                 else: seasonName(world.state.date.season)),
+                       onSlot = locationHooks.uploadSlot)
   if gView.error.len > 0:
     gError = gView.error
   presentView(gView)

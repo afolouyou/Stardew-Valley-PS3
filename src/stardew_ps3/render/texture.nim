@@ -2,7 +2,7 @@
 ## The file is intentionally trivial so the same loader works on the host and
 ## on the PS3; no image codec or platform graphics API is involved here.
 
-import std/[streams, strutils]
+import std/[strutils, syncio]
 import bones_rhi
 
 type
@@ -36,35 +36,41 @@ proc noteTextureFailure(path, reason: string) =
   if textureFailureHook != nil:
     textureFailureHook(path, reason)
 
-proc readU32Le(data: string, offset: int): uint32 =
-  if offset + 4 > data.len:
-    return 0
-  uint32(uint8(data[offset])) or
-    (uint32(uint8(data[offset + 1])) shl 8) or
-    (uint32(uint8(data[offset + 2])) shl 16) or
-    (uint32(uint8(data[offset + 3])) shl 24)
-
 proc loadTexture*(path: string): Texture =
   ## Returns an empty texture when the file is absent or truncated. Callers
   ## should treat width/height 0 as "slot not bound" and skip those quads.
-  let stream = newFileStream(path, fmRead)
-  if stream.isNil:
+  ##
+  ## Streams the file row by row into the padded pixel buffer instead of
+  ## reading the whole file into a string first: on the 128 MiB PS3 heap the
+  ## old readAll + padded copy peaked at twice the sheet size (a 10 MiB
+  ## farmer sheet needed >20 MiB transient) and Town/Mountain ran out of
+  ## memory right here (RPCS3 sys_mmapper_allocate_shared_memory ENOMEM).
+  var stream: File
+  try:
+    if not open(stream, path, fmRead):
+      noteTextureFailure(path, "open")
+      return
+  except IOError:
     noteTextureFailure(path, "open")
     return
-  defer: stream.close()
-  let data = stream.readAll()
-  if data.len < 15 or data[0 ..< Magic.len] != Magic:
-    noteTextureFailure(path, "magic/short len=" & $data.len)
+  defer: close(stream)
+  var header: array[15, uint8]
+  let gotHeader = stream.readBuffer(addr header[0], header.len)
+  const magic = "SDVTEX1"
+  if gotHeader < header.len:
+    noteTextureFailure(path, "magic/short len=" & $gotHeader)
     return
-  let width = int(readU32Le(data, 7))
-  let height = int(readU32Le(data, 11))
+  for i in 0 ..< magic.len:
+    if header[i] != uint8(magic[i]):
+      noteTextureFailure(path, "magic/short len=" & $gotHeader)
+      return
+  let width = int(uint32(header[7]) or (uint32(header[8]) shl 8) or
+                  (uint32(header[9]) shl 16) or (uint32(header[10]) shl 24))
+  let height = int(uint32(header[11]) or (uint32(header[12]) shl 8) or
+                   (uint32(header[13]) shl 16) or (uint32(header[14]) shl 24))
   if width <= 0 or height <= 0 or width > MaxTextureDimension or
      height > MaxTextureDimension:
     noteTextureFailure(path, "dims " & $width & "x" & $height)
-    return
-  let bytes = width * height * 4
-  if data.len < 15 + bytes:
-    noteTextureFailure(path, "truncated len=" & $data.len & " want=" & $(15 + bytes))
     return
   # The RSX takes the texture pitch straight from the width (bones_rhi
   # rsx core: `tex.pitch = tw * 4`) and a linear surface pitch has to be 64-byte
@@ -74,14 +80,19 @@ proc loadTexture*(path: string): Texture =
   # source rectangles keep their pixel coordinates, only the normalising width
   # grows.
   let paddedWidth = (width + 15) and not 15
-  result.width = paddedWidth
-  result.height = height
-  result.rgba = newSeq[uint8](paddedWidth * height * 4)
+  var tex: Texture
+  tex.width = paddedWidth
+  tex.height = height
+  tex.rgba = newSeq[uint8](paddedWidth * height * 4)
+  var row = newSeq[uint8](width * 4)
   for y in 0 ..< height:
-    let src = y * width * 4
-    let dst = y * paddedWidth * 4
-    for i in 0 ..< width * 4:
-      result.rgba[dst + i] = uint8(data[15 + src + i])
+    let got = stream.readBuffer(addr row[0], row.len)
+    if got < row.len:
+      noteTextureFailure(path, "truncated row=" & $y & " got=" & $got &
+                         " want=" & $row.len)
+      return
+    copyMem(addr tex.rgba[y * paddedWidth * 4], addr row[0], row.len)
+  result = tex
 
 proc sampleRgba*(texture: Texture, x, y: int,
                  outR, outG, outB, outA: var uint8) =
