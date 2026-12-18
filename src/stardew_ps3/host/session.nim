@@ -1715,11 +1715,11 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          s.screenWidth, s.screenHeight)
   else:
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
-                         showFarmFeatures: gLocation == locationFarm,
-                         showBuildings: gLocation == locationFarm,
-                         showFurniture: gLocation == locationFarmHouse,
-                         npcs: npcList, machines: machineList,
-                         farmerWalkFrame: WalkPhaseFrames[s.walkPhase],
+                         showFarmFeatures = gLocation == locationFarm,
+                         showBuildings = gLocation == locationFarm,
+                         showFurniture = gLocation == locationFarmHouse,
+                         npcs = npcList, machines = machineList,
+                         farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = s.world.festival.phase == fpInactive)
   for quad in gView.quads:
     if count >= int(maxCommands):
