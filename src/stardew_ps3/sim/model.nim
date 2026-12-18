@@ -1,12 +1,15 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[sets, tables]
-import ./[animals, calendar, crops, items, machines, mines, rng, shipping]
+import ./[animals, calendar, crops, items, machines, mines, progression, rng,
+          shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
 # MachineState/MachineKind are part of GameSave's public surface.
 export machines
+# MailState is part of FarmerState's public surface.
+export progression
 
 type
   FishCaughtEntry* = object
@@ -64,6 +67,11 @@ type
     ## Farmer.stats counters by vanilla key ("Book_Roe", "ticketPrizesClaimed",
     ## "daysPlayed", ...). Shops read these through PLAYER_STAT.
     playerStats*: Table[string, int]
+    ## Mail flags and queued letters (Farmer.cs:253-259). The save layer owns
+    ## the DOM mapping; the daily transfer runs in beginNextDay.
+    mail*: MailState
+    ## Typed view of the quest journal (Farmer.questLog, Farmer.cs:199).
+    questLog*: seq[QuestEntry]
 
   FurnitureState* = object
     name*: string
@@ -256,6 +264,12 @@ proc beginNextDay*(state: var GameSave) =
   # Game1._newDayAfterFade increments the day counter beside dayOfMonth
   # (Game1.cs:7793-7797); every per-day RNG seed sees the new value.
   inc state.daysPlayed
+  # Mail queued yesterday becomes today's mailbox before the weather pass
+  # (Game1.cs:7920 ReceiveMailForTomorrow, :8359 UpdateWeatherForNewDay).
+  discard state.farmer.mail.receiveMailForTomorrow()
+  # Timed quests lose a day and expired ones leave the journal (Farmer.cs:
+  # 3553-3560 runs inside player.dayupdate, Game1.cs:7932).
+  discard state.farmer.questLog.advanceQuestDays()
   # Wave 3 weather seam: resolve today's sky from yesterday's forecast and
   ## roll the next one before crops read moisture (vanilla applies weather
   ## inside _newDayAfterFade ahead of location DayUpdate, Game1.cs:7800+).

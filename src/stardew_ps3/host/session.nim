@@ -29,8 +29,8 @@ import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
                   menu_draw, menu_view, scene, shipping_view, shop_view,
                   slots, texture, title_view, uv]
 import ../sim/[calendar, collision, crafting, event_script, festival, items,
-               machines, model, movement, music_director, npc_facade, rng,
-               shop, sound, weather, world]
+               machines, model, movement, music_director, npc_facade,
+               progression, rng, shop, sound, weather, world]
 import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
               shop_helpers, shop_page, shop_session, sleep_prompt, title,
               ux_hints, ux_machine]
@@ -94,6 +94,10 @@ type
     status*: string
     statusTicks*: int
     noticeTicks*: int
+    ## Letter bodies read from the mailbox, oldest first. The text letter
+    ## viewer is simulated: the HUD notice shows the first line and this log
+    ## keeps the full body for tests and later UI.
+    mailLog*: seq[string]
     presentationHz*: int
     screenWidth*: int
     screenHeight*: int
@@ -992,6 +996,20 @@ proc tryMapAction*(s: Session, ): bool =
     if shopId.len == 0:
       return false
     s.openShopMenu(shopId)
+    return true
+  of mapActionMailbox:
+    # GameLocation.mailbox: consume one queued letter and show its Data/Mail
+    # body (GameLocation.cs:10570-10614). The full viewer is simulated: the
+    # notice carries the first line while mailLog keeps the whole letter.
+    let letter = readMailbox(s.world.state.farmer.mail, s.content.mail)
+    if not letter.consumed:
+      s.showActionNotice("The mailbox is empty.")
+    elif letter.text.len > 0:
+      s.mailLog.add letter.text
+      s.showActionNotice(letter.text.splitLines()[0])
+    else:
+      s.mailLog.add letter.id
+      s.showActionNotice("Letter: " & letter.id)
     return true
   of mapActionUnsupported:
     s.showActionNotice("Unavailable: " & action.name)

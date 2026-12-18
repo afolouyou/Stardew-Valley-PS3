@@ -60,6 +60,15 @@ type
     # array, captured at load so sync edits only owned fields.
     fishCaughtNode: XmlNode
     experienceNode: XmlNode
+    # Mail containers (Farmer.cs:253-259, serialized :2125-2127). Retained so
+    # sync rewrites only these nodes and leaves every other player field alone.
+    mailReceivedNode: XmlNode
+    mailForTomorrowNode: XmlNode
+    mailboxNode: XmlNode
+    # <questLog> plus one retained <Quest> node per typed entry, so sync edits
+    # only owned fields (and removes only entries the day pass expired).
+    questLogNode: XmlNode
+    questNodes: Table[string, XmlNode]
     # S2: ROOT-level <SaveGame> fields (SaveGame.cs:110, :167). Captured at
     # load so syncState reproduces the original digits verbatim on round-trip.
     uniqueIDForThisGame*: uint64
@@ -532,6 +541,16 @@ proc loadStats(save: SaveDocument) =
       save.state.farmer.stepsTaken = parseInt64Or(
         obsolete, save.state.farmer.stepsTaken)
 
+proc loadStringList(node: XmlNode): seq[string] =
+  ## NetStringHashSet / NetStringList serialize as repeated <string> children
+  ## (Farmer.cs:2125-2127). Order is kept verbatim; an absent or self-closing
+  ## node yields an empty seq.
+  if node.isNil:
+    return
+  for child in node:
+    if child.kind == xnElement and child.tag == "string":
+      result.add nodeText(child)
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -560,6 +579,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.objectNodes = initTable[(int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
+  result.questNodes = initTable[string, XmlNode]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
   # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
@@ -678,6 +698,43 @@ proc loadSaveXml*(xml: string): SaveDocument =
       result.state.farmer.fishCaught.add FishCaughtEntry(
         itemId: id, count: count, maxSize: maxSize)
 
+  # Mail: <mailReceived>/<mailForTomorrow>/<mailbox> hold repeated <string>
+  # children (Farmer.cs:253-259, :2125-2127). The nodes are retained for sync.
+  result.mailReceivedNode = childNamed(result.playerNode, "mailReceived")
+  result.mailForTomorrowNode = childNamed(result.playerNode, "mailForTomorrow")
+  result.mailboxNode = childNamed(result.playerNode, "mailbox")
+  result.state.farmer.mail.received = loadStringList(result.mailReceivedNode)
+  result.state.farmer.mail.forTomorrow =
+    loadStringList(result.mailForTomorrowNode)
+  result.state.farmer.mail.mailbox = loadStringList(result.mailboxNode)
+
+  # <questLog>: polymorphic <Quest xsi:type="..."> entries (Farmer.cs:199,
+  # :2149). Only the shared mutable fields are typed; every per-type field and
+  # unknown element stays in the retained node.
+  result.questLogNode = childNamed(result.playerNode, "questLog")
+  if not result.questLogNode.isNil:
+    for node in result.questLogNode:
+      if node.kind != xnElement or node.tag != "Quest":
+        continue
+      var entry = QuestEntry()
+      entry.id = nodeText(childNamed(node, "id")).strip
+      if entry.id.len == 0:
+        continue
+      entry.accepted = save_dom.parseBool(
+        nodeText(childNamed(node, "accepted")))
+      entry.completed = save_dom.parseBool(
+        nodeText(childNamed(node, "completed")))
+      entry.dailyQuest = save_dom.parseBool(
+        nodeText(childNamed(node, "dailyQuest")))
+      entry.daysLeft = parseIntOr(childNamed(node, "daysLeft"), 0)
+      entry.moneyReward = parseIntOr(childNamed(node, "moneyReward"), 0)
+      entry.questType = parseIntOr(childNamed(node, "questType"), 0)
+      entry.title = nodeText(childNamed(node, "questTitle"))
+      if entry.title.len == 0:
+        entry.title = nodeText(childNamed(node, "_questTitle"))
+      result.state.farmer.questLog.add entry
+      result.questNodes[entry.id] = node
+
   let shirtItem = childNamed(result.playerNode, "shirtItem")
   let pantsItem = childNamed(result.playerNode, "pantsItem")
   result.state.farmer.shirtIndex = parseIntOr(
@@ -743,6 +800,11 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.initialState.minePermanentChanges = initTable[int, MineInfo]()
   for level, info in result.state.minePermanentChanges:
     result.initialState.minePermanentChanges[level] = info
+  # Mail seqs share their backing store after the object copy; clone them for
+  # the same reason as the mine table.
+  result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
+  result.initialState.farmer.questLog =
+    cloneQuests(result.state.farmer.questLog)
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -1130,6 +1192,51 @@ proc setNodeText(node: XmlNode, value: string) =
       return
   node.add newText(value)
 
+proc syncMailList(save: SaveDocument, node: var XmlNode, tag: string,
+                  values: seq[string]) =
+  ## Rewrites one mail container as repeated <string> children, keeping the
+  ## element (and its attributes) in place. Only called when the typed seq
+  ## differs from the loaded baseline, so untouched saves keep their bytes.
+  if node.isNil:
+    node = newElement(tag)
+    save.playerNode.add node
+  clearChildren(node)
+  for value in values:
+    node.add newItemText("string", value)
+
+proc syncQuests(save: SaveDocument) =
+  ## Writes back only the shared mutable quest fields on retained <Quest>
+  ## nodes, and deletes a node only when the timed-quest pass removed it
+  ## (Farmer.cs:3553-3560). Per-type and unknown fields are never touched.
+  if save.questLogNode.isNil:
+    return
+  for entry in save.state.farmer.questLog:
+    let node = save.questNodes.getOrDefault(entry.id)
+    if node.isNil:
+      continue
+    let index = save.initialState.farmer.questLog.findQuest(entry.id)
+    if index < 0:
+      continue
+    let before = save.initialState.farmer.questLog[index]
+    if entry.accepted != before.accepted:
+      discard setChildText(node, "accepted", $entry.accepted)
+    if entry.completed != before.completed:
+      discard setChildText(node, "completed", $entry.completed)
+    if entry.dailyQuest != before.dailyQuest:
+      discard setChildText(node, "dailyQuest", $entry.dailyQuest)
+    if entry.daysLeft != before.daysLeft:
+      discard setChildText(node, "daysLeft", $entry.daysLeft)
+    if entry.moneyReward != before.moneyReward:
+      discard setChildText(node, "moneyReward", $entry.moneyReward)
+  # Removed entries: drop exactly the retained node.
+  for id, node in save.questNodes:
+    if save.state.farmer.questLog.findQuest(id) >= 0:
+      continue
+    for index in 0 ..< save.questLogNode.len:
+      if save.questLogNode[index] == node:
+        save.questLogNode.delete(index)
+        break
+
 proc syncFishCaught(save: SaveDocument) =
   ## Updates only the typed entries: existing <item> nodes keep their position
   ## and unknown siblings, new fish append one node in the vanilla serializer
@@ -1391,6 +1498,18 @@ proc syncState(save: SaveDocument) =
     save.syncCraftingRecipes()
   if save.state.farmer.fishCaught != save.initialState.farmer.fishCaught:
     save.syncFishCaught()
+  if save.state.farmer.mail.received != save.initialState.farmer.mail.received:
+    save.syncMailList(save.mailReceivedNode, "mailReceived",
+                      save.state.farmer.mail.received)
+  if save.state.farmer.mail.forTomorrow !=
+       save.initialState.farmer.mail.forTomorrow:
+    save.syncMailList(save.mailForTomorrowNode, "mailForTomorrow",
+                      save.state.farmer.mail.forTomorrow)
+  if save.state.farmer.mail.mailbox != save.initialState.farmer.mail.mailbox:
+    save.syncMailList(save.mailboxNode, "mailbox",
+                      save.state.farmer.mail.mailbox)
+  if save.state.farmer.questLog != save.initialState.farmer.questLog:
+    save.syncQuests()
   if save.state.farmer.fishingExperience !=
        save.initialState.farmer.fishingExperience or
      save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
