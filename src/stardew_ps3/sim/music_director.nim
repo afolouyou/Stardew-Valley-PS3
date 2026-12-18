@@ -25,7 +25,7 @@
 
 import std/options
 
-import ./calendar
+import ./[calendar, rng]
 
 type
   MusicPlace* = enum
@@ -57,6 +57,26 @@ type
     track*: string
     volume*: float
     phase*: MusicPhase
+
+  AmbientSound* = enum
+    ## The one-shot ambience GameLocation.Update can request.
+    ambientNone, ambientBirds, ambientCrickets, ambientRain
+
+  AmbienceInput* = object
+    ## One update's world state for the random ambience
+    ## (GameLocation.cs:4228-4243). Booleans mirror the vanilla guards so the
+    ## sim never imports the host's location types.
+    outdoor*: bool
+    playRandomAmbient*: bool   ## GetLocationContext().PlayRandomAmbientSounds
+    raining*: bool
+    season*: Season
+    timeOfDay*: int            ## HHMM.
+    musicActiveButNotPlaying*: bool
+    musicVolume*: float       ## 0..1; the rainsound guard needs > 0.
+    eventUp*: bool
+    isTown*: bool
+    isBeach*: bool
+    temporaryLocation*: bool
 
 const
   MusicFadeSteps* = 100
@@ -165,3 +185,52 @@ proc updateMusicDirector*(director: var MusicDirector,
     discard
 
   director.frame
+
+const
+  BirdsChance* = 0.002
+    ## GameLocation.cs:4230: SpringBirds before 20:00.
+  CricketsChance* = 0.0005
+    ## GameLocation.cs:4235: summer crickets after 21:00.
+  RainSoundChance* = 0.00015
+    ## GameLocation.cs:4240: rainsound while it rains.
+
+proc needsAmbientRoll*(input: AmbienceInput): bool =
+  ## Whether vanilla would reach a `Game1.random.NextDouble()` this update.
+  ## Keeping the short-circuit order exact means the shared RNG stream stays
+  ## in step with the original (GameLocation.cs:4228-4243).
+  if not input.outdoor or not input.playRandomAmbient:
+    return false
+  if not input.raining:
+    if input.timeOfDay < 2000:
+      return input.musicActiveButNotPlaying and input.season != Winter
+    if input.timeOfDay > 2100 and not input.isBeach and
+       input.season == Summer and not input.temporaryLocation:
+      return true
+    return false
+  not input.eventUp and input.musicVolume > 0.0 and not input.isTown
+
+proc ambienceFor*(input: AmbienceInput, roll: float): AmbientSound =
+  ## The branch result for one already-drawn random value.
+  if not input.outdoor or not input.playRandomAmbient:
+    return ambientNone
+  if not input.raining:
+    if input.timeOfDay < 2000:
+      if input.musicActiveButNotPlaying and input.season != Winter and
+         roll < BirdsChance:
+        return ambientBirds
+    elif input.timeOfDay > 2100 and not input.isBeach and
+         input.season == Summer and not input.temporaryLocation and
+         roll < CricketsChance:
+      return ambientCrickets
+  elif not input.eventUp and input.musicVolume > 0.0 and
+       not input.isTown and roll < RainSoundChance:
+    return ambientRain
+  ambientNone
+
+proc updateAmbience*(input: AmbienceInput,
+                     rng: var CompatRandom): AmbientSound =
+  ## One update of the shared sim RNG stream: draw only when a vanilla branch
+  ## would, then return the requested one-shot.
+  if not needsAmbientRoll(input):
+    return ambientNone
+  ambienceFor(input, float(rng.nextDouble()))

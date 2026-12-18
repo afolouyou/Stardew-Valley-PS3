@@ -46,6 +46,9 @@ type
     sfxDuck          # Duck: splash easter egg
     sfxFishSlap      # fishSlap: splash easter egg
     sfxMossCut       # moss_cut: splash easter egg special
+    sfxBirds         # SpringBirds: outdoor daytime ambience
+    sfxCrickets      # crickets: summer night ambience
+    sfxRainSound     # rainsound: outdoor rain ambience
 
   WarpEntry* = object
     sourceX, sourceY*: int

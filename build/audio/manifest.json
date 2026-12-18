@@ -337,5 +337,77 @@
     "sample_rate": 48000,
     "channels": 2,
     "bitrate": "160k"
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_0.wav",
+    "track": 86,
+    "sample_rate": 44100,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_1.wav",
+    "track": 87,
+    "sample_rate": 44073,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_2.wav",
+    "track": 88,
+    "sample_rate": 44010,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_3.wav",
+    "track": 89,
+    "sample_rate": 44161,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_4.wav",
+    "track": 90,
+    "sample_rate": 44064,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "crickets",
+    "file": "crickets.wav",
+    "track": 117,
+    "sample_rate": 44139,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_0.wav",
+    "track": 135,
+    "sample_rate": 44114,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_1.wav",
+    "track": 136,
+    "sample_rate": 44087,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_2.wav",
+    "track": 137,
+    "sample_rate": 44089,
+    "channels": 2
   }
 ]

@@ -35,4 +35,7 @@ const AudioCueDefs*: array[Sfx, AudioCueDef] = [
   sfxDuck: AudioCueDef(gain: 0.62, files: @["Duck.wav"]),
   sfxFishSlap: AudioCueDef(gain: 0.62, files: @["fishSlap.wav"]),
   sfxMossCut: AudioCueDef(gain: 0.60, files: @["moss_cut.wav"]),
+  sfxBirds: AudioCueDef(gain: 1.00, files: @["SpringBirds_0.wav", "SpringBirds_1.wav", "SpringBirds_2.wav", "SpringBirds_3.wav", "SpringBirds_4.wav"]),
+  sfxCrickets: AudioCueDef(gain: 1.00, files: @["crickets.wav"]),
+  sfxRainSound: AudioCueDef(gain: 1.00, files: @["rainsound_0.wav", "rainsound_1.wav", "rainsound_2.wav"]),
 ]

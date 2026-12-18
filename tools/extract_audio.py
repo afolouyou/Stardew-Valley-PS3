@@ -60,6 +60,11 @@ CUES = [
     "fishSlap",
     "moss_cut",
     "drumkit6",
+    # Random outdoor ambience (GameLocation.cs:4230-4242). They are short
+    # one-shots played through the voice pool, not music streams.
+    "SpringBirds",
+    "crickets",
+    "rainsound",
 ]
 
 # Music is streamed as MP3 so a full seasonal soundtrack does not have to fit

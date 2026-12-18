@@ -47,6 +47,11 @@ SFX_CUES = {
     "sfxDuck": ("Duck", 0.62),
     "sfxFishSlap": ("fishSlap", 0.62),
     "sfxMossCut": ("moss_cut", 0.60),
+    # Random outdoor ambience (GameLocation.cs:4230-4242). They had no entry
+    # in the old bridge, so they keep XACT's neutral gain.
+    "sfxBirds": ("SpringBirds", 1.00),
+    "sfxCrickets": ("crickets", 1.00),
+    "sfxRainSound": ("rainsound", 1.00),
 }
 
 
