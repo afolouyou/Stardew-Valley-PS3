@@ -310,6 +310,14 @@ int main(void)
 
   input_state input;
 
+  /* Nim module initialisers: the Session object, the shared tables and the
+   * string defaults are created here, not in static storage. Without this call
+   * sdv_init dereferences a nil Session (the crash read 0x208 right after
+   * "sdv_init begin"). The value-typed globals the host used before happened to
+   * survive a zeroed BSS, which is why this went unnoticed until the session
+   * moved into a ref object. */
+  NimMain();
+
   sdv_log("main start");
   host_address = memalign(1024 * 1024, HOST_SIZE);
   if (host_address == NULL) {
