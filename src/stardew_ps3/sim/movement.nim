@@ -108,10 +108,14 @@ proc effectiveSpeed(input: PlayerInput): int =
   ## behave like vanilla without mutating persisted state every tick.
   if input.running: RunSpeed else: WalkSpeed
 
-proc movementDistance(input: PlayerInput, dt: float64): float64 =
-  ## Vanilla formula: max(1, speed * 0.066 * elapsedMs), scaled by 0.707 when
-  ## more than one direction is held (Farmer.cs:8071-8077). Same-axis
-  ## opposites resolve exactly like updateMovement below.
+proc movementDistance*(input: PlayerInput, dt: float64,
+                      speedBonus = 0.0'f32,
+                      frozen = false): float64 =
+  ## Vanilla formula: max(1, (speed + addedSpeed) * 0.066 * elapsedMs), scaled
+  ## by 0.707 when more than one direction is held (Farmer.cs:8071-8077).
+  ## `speedBonus` is Farmer.addedSpeed (buffs + speed books); `frozen` is buff
+  ## 19, which zeroes the step after the formula (Farmer.cs:8078-8081).
+  ## Same-axis opposites resolve exactly like updateMovement below.
   let upHeld = input.up
   let downHeld = input.down and not input.up
   let rightHeld = input.right
@@ -120,19 +124,25 @@ proc movementDistance(input: PlayerInput, dt: float64): float64 =
   if upHeld or downHeld: inc axisCount
   if rightHeld or leftHeld: inc axisCount
   let elapsedMs = dt * 1000.0
-  result = max(1.0, float64(effectiveSpeed(input)) *
-               MovementMultiplier * elapsedMs)
+  let speed = float64(effectiveSpeed(input)) + float64(speedBonus)
+  result = max(1.0, speed * MovementMultiplier * elapsedMs)
   if axisCount > 1:
     result *= DiagonalFactor
+  if frozen:
+    result = 0.0
 
-proc warpLookahead*(input: PlayerInput, dt = FixedStepSeconds): int =
+proc warpLookahead*(input: PlayerInput, dt = FixedStepSeconds,
+                    speedBonus = 0.0'f32,
+                    frozen = false): int =
   ## Farmer.nextPosition shifts the bounding box by ceil(getMovementSpeed())
   ## (Farmer.cs:8148-8166) before MovePositionImpl checks for a warp
   ## (Farmer.cs:8583-8597). Walk is 3 px, run 6 px, diagonal scales by 0.707.
-  int(ceil(movementDistance(input, dt)))
+  int(ceil(movementDistance(input, dt, speedBonus, frozen)))
 
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
-                     dt: float64) =
+                     dt: float64,
+                     speedBonus = 0.0'f32,
+                     frozen = false) =
   # Vanilla's movementDirections never holds both opposites on one axis
   # (setMoving guards, Farmer.cs:6881-6906); the port resolves a same-axis
   # conflict deterministically: Up over Down, Right over Left.
@@ -150,7 +160,7 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
   # getMovementSpeed yields a single value that every per-axis step reuses
   # (Farmer.cs:8544-8551 passes the same movementSpeed to each
   # MovePositionImpl).
-  let distance = movementDistance(input, dt)
+  let distance = movementDistance(input, dt, speedBonus, frozen)
   # Farmer.MovePosition (Farmer.cs:8544-8551) calls MovePositionImpl for every
   # held direction in chain order up,down,right,left; its || short-circuit
   # fires only on a warp return, which this port's stepping never produces, so

@@ -4,7 +4,7 @@
 ## device. Both the menu and the host tests exercise the same logic.
 
 import std/options
-import ../sim/items
+import ../sim/[equipment, items, model]
 
 type
   Cursor* = Option[ItemStack]  ## The item currently held by the gamepad
@@ -92,3 +92,32 @@ proc secondaryClick*(inv: var Inventory, cursor: var Cursor, index: int): bool =
   inv.slots[i] = some(held)
   cursor = some(target)
   return true
+
+proc equipFromInventory*(farmer: var FarmerState, inv: var Inventory,
+                         index: int): bool =
+  ## Equips the item in one inventory slot (InventoryPage.cs:444-490): the
+  ## displaced equipment goes back into the same slot. Returns false when the
+  ## slot is empty or the item is not equippable.
+  let i = clampIndex(inv, index)
+  if inv.slots[i].isNone:
+    return false
+  let item = inv.slots[i].get
+  let slot = farmer.equipment.equipmentSlotFor(item)
+  if slot.isNone:
+    return false
+  let replaced = farmer.equipment.equipped(slot.get)
+  inv.slots[i] = replaced
+  farmer.equipment.setEquipped(slot.get, some(item))
+  true
+
+proc unequipToInventory*(farmer: var FarmerState, inv: var Inventory,
+                         slot: EquipmentSlot): bool =
+  ## Moves one equipped item back to the bag. Returns false when the slot is
+  ## empty or the bag has no room (the item then stays equipped).
+  let item = farmer.equipment.unequipItem(slot)
+  if item.isNone:
+    return false
+  if inv.add(item.get) != 0:
+    farmer.equipment.setEquipped(slot, item)
+    return false
+  true

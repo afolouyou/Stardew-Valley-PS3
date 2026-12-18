@@ -16,7 +16,7 @@ import ../content/[data, map]
 import ./[calendar, collision, crops, items, model, rng, types]
 # Extracted domains. All four modules depend only on ./types + leaf sim modules,
 # so there is no circular import between them and this facade.
-import ./[fishing_flow, interaction, movement, tools]
+import ./[farmer_stats, fishing_flow, interaction, movement, tools]
 
 # Re-export the shared vocabulary so callers importing only stardew_ps3/sim/world
 # see FarmWorld, PlayerInput, ActionKind values, ActionResult, FixedStepSeconds,
@@ -66,7 +66,12 @@ proc movePlayer*(world: FarmWorld, direction: Direction,
 
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt = FixedStepSeconds) =
-  movement.updateMovement(world, input, dt)
+  ## Farmer.getMovementSpeed reads addedSpeed from active buffs and equipped
+  ## gear and zeroes the step under the Frozen debuff (Farmer.cs:8063-8082).
+  let farmer = world.state.farmer
+  movement.updateMovement(world, input, dt,
+                          speedBonus = farmer.effectiveSpeedBonus(),
+                          frozen = farmer.isFrozen())
 
 proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
   tools.useHoe(world, tx, ty)
