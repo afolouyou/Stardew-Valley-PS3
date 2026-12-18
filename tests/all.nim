@@ -21,6 +21,7 @@ import ./wave5_npc2
 import ./wave5_interiores
 import ./wave5_clima
 import ./wave5_farming2
+import ./wave5_uipolish
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without

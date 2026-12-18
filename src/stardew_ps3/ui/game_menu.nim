@@ -69,7 +69,7 @@ const
   GridRows* = layout.InventoryRows
   GridCapacity* = GridColumns * GridRows
   ExitRowCount* = 2
-  CraftingVisibleRows* = 10
+  CraftingVisibleRows* = 8
 
 proc tabCount*(): int =
   ord(high(GameMenuTab)) + 1

@@ -6,6 +6,11 @@
 ## and this module pushes rsx2d commands inside the already-drawn menu rect.
 ## Every coordinate is 720p UI space; ui_scale maps it at emission time.
 ##
+## Two-space rule: quad rects are mapped to the screen with uiPx/uiSpan, while
+## text origins are passed raw to textCmds, which applies the UI scale itself.
+## textWidth returns screen pixels, so any offset derived from it is converted
+## back with uiScreenWidth (helper `textUi` below).
+##
 ## Vanilla anchors: SocialPage five slots per page (SocialPage.cs:145),
 ## PowersTab 9-column grid (PowersTab.cs:65-76), SkillsPage five skill bars plus
 ## luck (SkillsPage.cs:152-197, :521), OptionsPage widgets
@@ -27,11 +32,18 @@ const
   FocusBlend = 0x70D8B060'u32
   BarBack = 0x503A2410'u32
   BarFill = 0xFFC08A3A'u32
-  PageRowPitch = 42        ## one SpriteFont1 line at 720p
-  PageRowHeight = 38
+  ## One row is a scale-2 SpriteFont1 line (42 px at 720p), so the row box is
+  ## 44 and the pitch 48: the line no longer bleeds into the next row.
+  PageRowPitch = 48
+  PageRowHeight = 44
   PageLeft = 32
   PageTop = 150
   HeartsWidth = 10
+
+proc textUi(kind: FontKind, text: string, scale: int): int =
+  ## A text measurement converted from screen pixels back to UI units, so it
+  ## can be subtracted from a UI-space origin.
+  uiScreenWidth(textWidth(kind, text, scale))
 
 proc label(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
            x, y: int, text: string, scale: int, argb: uint32) =
@@ -72,6 +84,29 @@ proc bar(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                           cint(uiSpan(x0 + 1, x1)), cint(uiSpan(y, y + h)),
                           BarFill))
 
+proc gauge(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+           x, y, w, h, filled, total: int) =
+  ## Continuous slider (volume, UI scale): one track, one fill and a knob.
+  ## Unlike `bar` it has no per-unit segments, so a 0..100 volume reads as a
+  ## solid slider instead of a dashed line.
+  if total <= 0 or w <= 0 or h <= 0:
+    return
+  index = cint(uiFill(commands, int(index), int(maxCommands), cint(uiPx(x)),
+                      cint(uiPx(y)), cint(uiSpan(x, x + w)),
+                      cint(uiSpan(y, y + h)), BarBack))
+  let clamped = max(0, min(filled, total))
+  let fillW = w * clamped div total
+  if fillW > 0:
+    index = cint(uiFill(commands, int(index), int(maxCommands),
+                        cint(uiPx(x)), cint(uiPx(y)), cint(uiSpan(x, x + fillW)),
+                        cint(uiSpan(y, y + h)), BarFill))
+  if clamped > 0 and clamped < total:
+    let knobX = x + fillW
+    index = cint(uiFill(commands, int(index), int(maxCommands),
+                        cint(uiPx(knobX - 1)), cint(uiPx(y - 2)),
+                        cint(uiSpan(knobX - 1, knobX + 1)),
+                        cint(uiSpan(y - 2, y + h + 2)), 0xFFF0D090'u32))
+
 proc fit(kind: FontKind, text: string, maxWidth, scale: int): string =
   ## Trims a line to the row width with an ASCII ellipsis.
   if maxWidth <= 0 or text.len == 0:
@@ -103,27 +138,36 @@ proc pageFooter(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   label(commands, index, maxCommands, uiScreenWidth(menu.x) + PageLeft,
         uiScreenHeight(menu.y) + uiScreenHeight(menu.h) - 34, text, 1, argb)
 
+proc rangeText(first, shown, total: int): string =
+  ## " (3-10 of 23)" while a list scrolls, empty when everything is visible.
+  if total <= shown:
+    return ""
+  "   (" & $(first + 1) & "-" & $(first + shown) & " of " & $total & ")"
+
 proc drawSkills(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 menu: layout.Rect, pages: MenuPages, data: MenuData) =
   let r = contentRect(menu)
   let focus = pages.skills.focusedSkill(data)
   var y = r.y
+  if data.skills.len == 0:
+    label(commands, index, maxCommands, r.x, r.y,
+          "No skill data in this save yet.", 2, DimText)
   for i, skill in data.skills:
     index = cint(row(commands, index, maxCommands, r.x, y, r.w, PageRowHeight,
                      i == focus))
-    label(commands, index, maxCommands, r.x + 12, y + 6, skill.name, 2,
+    label(commands, index, maxCommands, r.x + 12, y + 2, skill.name, 2,
           TextColor)
     if skill.tracked:
       let levelText = "Lv " & $skill.level
-      let w = textWidth(fontSmall, levelText, vanillaScale(fontSmall, 1))
-      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 6,
+      let w = textUi(fontSmall, levelText, vanillaScale(fontSmall, 1))
+      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 10,
             levelText, 1, TextColor)
-      bar(commands, index, maxCommands, r.x + 12, y + 30, r.w - 24, 5,
+      bar(commands, index, maxCommands, r.x + 12, y + 38, r.w - 24, 5,
           skill.level, 10)
     else:
       let missing = "not tracked in this save yet"
-      let w = textWidth(fontSmall, missing, vanillaScale(fontSmall, 1))
-      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 6,
+      let w = textUi(fontSmall, missing, vanillaScale(fontSmall, 1))
+      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 10,
             missing, 1, DimText)
     y += PageRowPitch
   y += 8
@@ -137,27 +181,33 @@ proc drawSkills(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 menu: layout.Rect, pages: MenuPages, data: MenuData) =
+  const SocialPitch = 68
+  const SocialRowH = 64
   let r = contentRect(menu)
   let visible = visibleEntries(pages.social, data)
   if data.social.len == 0:
     label(commands, index, maxCommands, r.x, r.y,
           "No friendships recorded in this save yet.", 2, DimText)
   var y = r.y
+  let small = vanillaScale(fontSmall, 1)
+  let rightX = r.x + r.w div 2
   for i in 0 ..< visible.count:
     let entry = data.social[visible.first + i]
     let focused = pages.social.nav.cursor == visible.first + i
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w, 56, focused))
-    label(commands, index, maxCommands, r.x + 12, y + 4, entry.name, 2,
+    index = cint(row(commands, index, maxCommands, r.x, y, r.w, SocialRowH,
+                     focused))
+    label(commands, index, maxCommands, r.x + 12, y + 2, entry.name, 2,
           TextColor)
-    label(commands, index, maxCommands, r.x + 12, y + 30,
+    label(commands, index, maxCommands, r.x + 12, y + 36,
           heartsText(entry.hearts) & "  " & $entry.hearts & "/10 hearts", 1,
           if entry.hearts >= 8: GoodText else: DimText)
-    label(commands, index, maxCommands, r.x + 260, y + 8,
-          entry.status & "   gifts " & $entry.giftsThisWeek & "/2", 1, DimText)
-    label(commands, index, maxCommands, r.x + 260, y + 30,
+    label(commands, index, maxCommands, rightX, y + 6,
+          fit(fontSmall, entry.status & "   gifts " & $entry.giftsThisWeek &
+              "/2", r.x + r.w - rightX - 12, small), 1, DimText)
+    label(commands, index, maxCommands, rightX, y + 36,
           $entry.points & " points" &
           (if entry.talkedToToday: "   talked today" else: ""), 1, DimText)
-    y += 64
+    y += SocialPitch
   pageFooter(commands, index, maxCommands, menu,
              "Page " & $(pages.social.pageOf() + 1) & "/" & $pageCount(data) &
              "   Up/Down scrolls the villager list.")
@@ -166,31 +216,36 @@ proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
              menu: layout.Rect, pages: MenuPages, data: MenuData) =
   let r = contentRect(menu)
   label(commands, index, maxCommands, r.x, r.y,
-        "You are in: " & (if data.locationName.len > 0: data.locationName
-                          else: "Unknown location"), 3, TextColor)
-  label(commands, index, maxCommands, r.x, r.y + 52,
-        "Exits from this location:", 2, TextColor)
-  var y = r.y + 96
+        fit(fontSprite, "You are in: " & (if data.locationName.len > 0:
+               data.locationName else: "Unknown location"), r.w,
+            vanillaScale(fontSprite, 2)), 2, TextColor)
+  label(commands, index, maxCommands, r.x, r.y + 48,
+        "Exits from this location:", 1, TextColor)
+  var y = r.y + 84
   if data.mapExits.len == 0:
     label(commands, index, maxCommands, r.x + 12, y,
           "No warp exits on this map.", 1, DimText)
-  for i, exit in data.mapExits:
-    if i >= 10:
-      break
+  let listTop = y
+  let visible = max(1, (r.y + r.h - listTop) div PageRowPitch)
+  let first = max(0, min(pages.map.nav.scroll, max(0, data.mapExits.len - 1)))
+  for i in 0 ..< min(visible, data.mapExits.len - first):
+    let exitIndex = first + i
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, pages.map.nav.cursor == i))
-    label(commands, index, maxCommands, r.x + 12, y + 6,
-          fit(fontSprite, exit, r.w - 24, vanillaScale(fontSprite, 2)), 2,
-          TextColor)
+                     PageRowHeight, pages.map.nav.cursor == exitIndex))
+    label(commands, index, maxCommands, r.x + 12, y + 2,
+          fit(fontSprite, data.mapExits[exitIndex], r.w - 24,
+              vanillaScale(fontSprite, 2)), 2, TextColor)
     y += PageRowPitch
   pageFooter(commands, index, maxCommands, menu,
              "The world-map artwork is not staged; this lists the real " &
-             "location and warps.")
+             "location and warps." & rangeText(first, visible,
+                                               data.mapExits.len))
 
 proc drawCollections(commands: ptr RhiCmd, index: var cint,
                      maxCommands: cint, menu: layout.Rect, pages: MenuPages,
                      data: MenuData) =
   let r = contentRect(menu)
+  let small = vanillaScale(fontSmall, 1)
   # Tab strip: the active collection is highlighted; Left/Right cycles it.
   let tabW = r.w div collectionTabCount()
   for i in 0 ..< collectionTabCount():
@@ -199,68 +254,73 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
     let tx = r.x + i * tabW
     index = cint(uiBlend(commands, int(index), int(maxCommands), cint(uiPx(tx)),
                         cint(uiPx(r.y)), cint(uiSpan(tx, tx + tabW - 2)),
-                        cint(uiSpan(r.y, r.y + 30)),
+                        cint(uiSpan(r.y, r.y + 28)),
                         if active: FocusBlend else: RowBlend))
-    let name = collectionTabName(tab)
-    let tw = textWidth(fontSmall, name, vanillaScale(fontSmall, 1))
-    label(commands, index, maxCommands, tx + (tabW - tw) div 2, r.y + 4,
+    let name = fit(fontSmall, collectionTabName(tab), tabW - 8, small)
+    let tw = textUi(fontSmall, name, small)
+    label(commands, index, maxCommands, tx + (tabW - tw) div 2, r.y + 2,
           name, 1, if active: TextColor else: DimText)
 
   let entries = pages.collections.currentEntries(data)
   let got = gotCount(entries)
-  label(commands, index, maxCommands, r.x, r.y + 44,
+  label(commands, index, maxCommands, r.x, r.y + 36,
         $got & " collected of " & $entries.len & " listed", 2, TextColor)
-  var y = r.y + 86
+  var y = r.y + 84
   if entries.len == 0:
     label(commands, index, maxCommands, r.x, y,
           "No " & collectionTabName(pages.collections.tab) &
           " data is tracked in this save yet.", 2, DimText)
   let visible = max(1, (r.y + r.h - y) div PageRowPitch)
-  let first = pages.collections.nav.scroll
+  let first = max(0, min(pages.collections.nav.scroll,
+                        max(0, entries.len - 1)))
   for i in 0 ..< min(visible, entries.len - first):
     let entryIndex = first + i
     let entry = entries[entryIndex]
     let focused = entryIndex == pages.collections.nav.cursor
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
                      PageRowHeight, focused))
-    label(commands, index, maxCommands, r.x + 12, y + 6,
+    label(commands, index, maxCommands, r.x + 12, y + 2,
           (if entry.got: "[x] " else: "[ ] ") &
-          fit(fontSmall, entry.name, r.w div 2, vanillaScale(fontSmall, 1)),
+          fit(fontSmall, entry.name, r.w div 2, small),
           1, if entry.got: TextColor else: DimText)
-    label(commands, index, maxCommands, r.x + r.w div 2 + 12, y + 6,
-          fit(fontSmall, entry.detail, r.w div 2 - 24,
-              vanillaScale(fontSmall, 1)), 1, DimText)
+    label(commands, index, maxCommands, r.x + r.w div 2 + 12, y + 2,
+          fit(fontSmall, entry.detail, r.w div 2 - 24, small), 1, DimText)
     y += PageRowPitch
   pageFooter(commands, index, maxCommands, menu,
-             "Left/Right changes collection, Up/Down scrolls entries.")
+             "Left/Right changes collection, Up/Down scrolls entries." &
+             rangeText(first, visible, entries.len))
 
 proc drawAnimals(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                  menu: layout.Rect, pages: MenuPages, data: MenuData) =
   let r = contentRect(menu)
+  let small = vanillaScale(fontSmall, 1)
   if data.animals.len == 0:
     label(commands, index, maxCommands, r.x, r.y,
           "No animals are saved in this game.", 2, DimText)
   let focus = pages.animals.focusedAnimal(data)
   var y = r.y
-  for i, animal in data.animals:
-    if i >= 10:
-      break
+  let visible = visibleRows(r)
+  let first = max(0, min(pages.animals.nav.scroll, max(0, data.animals.len - 1)))
+  for i in 0 ..< min(visible, data.animals.len - first):
+    let animalIndex = first + i
+    let animal = data.animals[animalIndex]
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, i == focus))
-    label(commands, index, maxCommands, r.x + 12, y + 6,
+                     PageRowHeight, animalIndex == focus))
+    label(commands, index, maxCommands, r.x + 12, y + 2,
           fit(fontSprite, animal.name & "  (" & animal.species & ")",
               r.w div 2, vanillaScale(fontSprite, 2)), 2, TextColor)
-    label(commands, index, maxCommands, r.x + r.w div 2, y + 6,
+    label(commands, index, maxCommands, r.x + r.w div 2, y + 10,
           "friendship " & $animal.friendshipHearts & "/10   happiness " &
           $animal.happiness & "   age " & $animal.age, 1, DimText)
-    bar(commands, index, maxCommands, r.x + 12, y + 30, r.w - 24, 4,
+    bar(commands, index, maxCommands, r.x + 12, y + 38, r.w - 24, 4,
         animal.friendship div 100, 10)
     y += PageRowPitch
   pageFooter(commands, index, maxCommands, menu,
-             "Animals come from the <animals> entries of saved buildings.")
+             "Animals come from the <animals> entries of saved buildings." &
+             rangeText(first, visible, data.animals.len))
 
 proc shortPower(name: string): string =
-  ## Grid cells are 76 px wide; keep the first word plus initials.
+  ## Grid cells are ~90 px wide; keep the first word plus initials.
   let space = name.find(' ')
   if space < 0: name
   elif space <= 6: name[0 .. space] & "..."
@@ -277,21 +337,26 @@ proc drawPowers(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     let rowIndex = i div columns
     let x = r.x + col * cell
     let y = r.y + rowIndex * cell
-    index = cint(uiBlend(commands, int(index), int(maxCommands), cint(x),
-                        cint(y), cint(cell - 6), cint(cell - 6),
+    # Both the cell and its labels are UI-space; map each through uiPx/uiSpan.
+    index = cint(uiBlend(commands, int(index), int(maxCommands), cint(uiPx(x)),
+                        cint(uiPx(y)), cint(uiSpan(x, x + cell - 6)),
+                        cint(uiSpan(y, y + cell - 6)),
                         if i == focus: FocusBlend else: RowBlend))
-    label(commands, index, maxCommands, x + 8, y + 8,
+    label(commands, index, maxCommands, x + 8, y + 4,
           (if power.owned: "[x]" else: "[ ]"), 1,
           if power.owned: GoodText else: DimText)
     label(commands, index, maxCommands, x + 6, y + 30,
           shortPower(power.name), 1, if power.owned: TextColor else: DimText)
+  let gridRows = max(1, (data.powers.len + columns - 1) div columns)
   if data.powers.len == 0:
     label(commands, index, maxCommands, r.x, r.y,
           "No power data in this save.", 2, DimText)
   elif focus >= 0:
     let power = data.powers[focus]
-    label(commands, index, maxCommands, r.x, r.y + 3 * cell + 8,
-          power.name & (if power.owned: "  (owned)" else: "  (not owned)"),
+    label(commands, index, maxCommands, r.x, r.y + gridRows * cell + 8,
+          fit(fontSprite, power.name &
+              (if power.owned: "  (owned)" else: "  (not owned)"), r.w,
+              vanillaScale(fontSprite, 2)),
           2, TextColor)
   pageFooter(commands, index, maxCommands, menu,
              "Special items derived from vanilla mail flags " &
@@ -299,18 +364,20 @@ proc drawPowers(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc drawOptions(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                  menu: layout.Rect, options: MenuOptions) =
+  const OptionPitch = 52
+  const OptionRowH = 48
   let r = contentRect(menu)
   let rows = options.optionRows
+  let small = vanillaScale(fontSmall, 1)
   var y = r.y
   for i, optionRow in rows:
     let focused = i == options.cursor
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, focused))
-    label(commands, index, maxCommands, r.x + 12, y + 6, optionRow.label, 2,
+                     OptionRowH, focused))
+    label(commands, index, maxCommands, r.x + 12, y + 2, optionRow.label, 2,
           TextColor)
-    let valueW = textWidth(fontSmall, optionRow.valueText,
-                           vanillaScale(fontSmall, 1))
-    label(commands, index, maxCommands, r.x + r.w - valueW - 12, y + 6,
+    let valueW = textUi(fontSmall, optionRow.valueText, small)
+    label(commands, index, maxCommands, r.x + r.w - valueW - 12, y + 10,
           optionRow.valueText, 1, TextColor)
     if optionRow.kind == okSlider:
       let value = case optionRow.id
@@ -318,9 +385,9 @@ proc drawOptions(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
         of optMusicVolume: options.musicVolume
         of optSfxVolume: options.sfxVolume
         else: 0
-      bar(commands, index, maxCommands, r.x + 12, y + 30, r.w - 24, 5,
-          value, 100)
-    y += PageRowPitch
+      gauge(commands, index, maxCommands, r.x + 12, y + 40, r.w - 24, 5,
+            value, 100)
+    y += OptionPitch
   if options.cursor >= 0 and options.cursor < rows.len:
     pageFooter(commands, index, maxCommands, menu,
                rows[options.cursor].detail)
@@ -329,19 +396,23 @@ proc drawCrafting(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                   menu: layout.Rect, selected: int, data: MenuData) =
   let r = contentRect(menu)
   let entries = data.collections.crafting
+  let small = vanillaScale(fontSmall, 1)
   label(commands, index, maxCommands, r.x, r.y,
         "Known recipes: " & $gotCount(entries) & "/" & $entries.len, 2,
         TextColor)
-  var y = r.y + PageRowPitch
-  let first = max(0, selected - CraftingVisibleRows + 1)
-  for i in 0 ..< min(CraftingVisibleRows, entries.len - first):
-    let entry = entries[first + i]
-    if not entry.got:
-      continue
+  let listTop = r.y + PageRowPitch
+  let visible = max(1, (r.y + r.h - listTop) div PageRowPitch)
+  let first = max(0, selected - visible + 1)
+  var y = listTop
+  for i in 0 ..< min(visible, entries.len - first):
+    let entryIndex = first + i
+    let entry = entries[entryIndex]
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, first + i == selected))
-    label(commands, index, maxCommands, r.x + 12, y + 6, entry.name, 2,
-          TextColor)
+                     PageRowHeight, entryIndex == selected))
+    label(commands, index, maxCommands, r.x + 12, y + 2,
+          (if entry.got: "[x] " else: "[ ] ") &
+          fit(fontSmall, entry.name, r.w - 24, small), 1,
+          if entry.got: TextColor else: DimText)
     y += PageRowPitch
   if entries.len == 0:
     label(commands, index, maxCommands, r.x, y,
@@ -354,15 +425,18 @@ proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
               menu: layout.Rect, cursor: int) =
   ## ExitPage keeps no confirmation in 1.6.15; the two rows are title and
   ## desktop, and Cross acts on the highlighted one.
+  const ExitPitch = 68
+  const ExitRowH = 56
   let r = contentRect(menu)
   let rows = ["Exit to Title", "Quit Game"]
   var y = r.y + 40
   for i, name in rows:
     let focused = i == cursor
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w, 52, focused))
-    label(commands, index, maxCommands, r.x + 16, y + 8, name, 3,
+    index = cint(row(commands, index, maxCommands, r.x, y, r.w, ExitRowH,
+                     focused))
+    label(commands, index, maxCommands, r.x + 16, y + 6, name, 2,
           if focused: TextColor else: DimText)
-    y += 64
+    y += ExitPitch
   pageFooter(commands, index, maxCommands, menu,
              "Cross selects the highlighted row; Circle closes the menu.")
 

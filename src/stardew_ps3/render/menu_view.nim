@@ -154,6 +154,12 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                                       layout.MapTabExtraWidth
                                     else:
                                       0)
+  ## Text-space origin: menu is a screen-space rect, but textCmds applies the
+  ## UI scale to its origin itself, so every label is positioned in raw 720p
+  ## UI units. Quads keep using the screen-space rect above.
+  let ux = uiScreenWidth(menu.x)
+  let uy = uiScreenHeight(menu.y)
+  let uh = uiScreenHeight(menu.h)
   let topH = max(0, menu.y)
   let bottomY = menu.y + menu.h
   let bottomH = max(0, view.screenHeight - bottomY)
@@ -209,14 +215,19 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                      icon.x, icon.y, 16, 16)
     else:
       # No atlas bound: keep the compact text so the strip is still usable.
-      menuLabel(commands, result, maxCommands, tr.x + uiPx(6), ty + uiPx(20),
+      menuLabel(commands, result, maxCommands,
+                uiScreenWidth(tr.x) + 6, uiScreenHeight(ty) + 20,
                 tab.gameMenuTabShort, 1,
                 if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
 
-  menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 96,
+  # Page title sits just under the lifted tab strip and above the page body
+  # (pages start at PageTop = 150).
+  menuLabel(commands, result, maxCommands, ux + 32, uy + 84,
             view.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
   if view.noticeTicks > 0 and view.notice.len > 0:
-    menuLabel(commands, result, maxCommands, menu.x + 32, menu.y + 130,
+    # The blocked-close notice lives above the footer so it never covers the
+    # page rows.
+    menuLabel(commands, result, maxCommands, ux + 32, uy + uh - 68,
               view.notice, 1, 0xFF8A2A1A'u32)
 
   case view.tab
@@ -248,7 +259,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                            cint(cell.x + 16), cint(cell.y + 16),
                            cint(32), cint(32), 0xC09A6A3A'u32))
       if item.stack > 1:
-        menuLabel(commands, result, maxCommands, cell.x + 36, cell.y + 42,
+        menuLabel(commands, result, maxCommands,
+                  uiScreenWidth(cell.x) + 36, uiScreenHeight(cell.y) + 42,
                   $item.stack, 1, 0xFFFFFFFF'u32)
     if view.held.isSome:
       let src = menuItemSource(view.held.get)
@@ -258,43 +270,49 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
         emitMenuSprite(commands, result, maxCommands, view.objects,
                        cell.x + 10, cell.y + 10, 44, 44,
                        s.x, s.y, s.w, s.h, 190)
-    let footerY = origin.y + origin.h + 20
+    let originUiX = uiScreenWidth(origin.x)
+    let originUiY = uiScreenHeight(origin.y)
+    let footerY = originUiY + layout.InventoryRows * layout.InventoryCell + 20
     if selected < inv.slots.len and inv.slots[selected].isSome:
       let item = inv.slots[selected].get
-      menuLabel(commands, result, maxCommands, origin.x, footerY,
+      menuLabel(commands, result, maxCommands, originUiX, footerY,
                 item.name & "  x" & $item.stack, 2, 0xFF3A2410'u32)
       let kind = if item.objType.len > 0: item.objType else: item.itemType
-      menuLabel(commands, result, maxCommands, origin.x,
-                footerY + lineHeight(fontSprite, vanillaScale(fontSprite, 2)),
+      menuLabel(commands, result, maxCommands, originUiX,
+                footerY + fontLineHeight(fontSprite) *
+                vanillaScale(fontSprite, 2),
                 kind & "   " & $item.price & "g", 1, 0xFF6A4A28'u32)
     else:
-      menuLabel(commands, result, maxCommands, origin.x, footerY,
+      menuLabel(commands, result, maxCommands, originUiX, footerY,
                 "Empty slot", 2, 0xFF6A4A28'u32)
     var footer = flowHintText(flowGameMenu)
     when defined(sdvDebug):
       # -d:sdvDebug keeps Square=save and Triangle=advance-day, so the release
       # "Square split" hint would be false in a debug build.
       footer = hintText([hintMove, hintBack, hintSwitchTab])
-    menuLabel(commands, result, maxCommands, origin.x,
-              menu.y + menu.h - 36, footer, 1, 0xFF6A4A28'u32)
+    menuLabel(commands, result, maxCommands, originUiX,
+              uy + uh - 36, footer, 1, 0xFF6A4A28'u32)
     # Bottom info column (InventoryPage.draw, InventoryPage.cs:864-872):
     # player name under the portrait column, then farm name, funds and date
     # centred at x + 576. Dialogue font at scale 1; the date is dimmed.
-    let infoX = menu.x + 32 + 512 + 32
-    let infoY = menu.y + layout.BorderWidth + layout.SpaceToClearTopBorder
+    # textWidth is a screen-pixel measurement, so every centring offset is
+    # converted back to UI space before it is used as an origin.
+    let infoX = ux + 32 + 512 + 32
+    let infoY = uy + layout.BorderWidth + layout.SpaceToClearTopBorder
     menuLabel(commands, result, maxCommands,
-              menu.x + 192 - 8 - textWidth(fontSprite, view.playerName) div 2,
+              ux + 192 - 8 -
+              uiScreenWidth(textWidth(fontSprite, view.playerName)) div 2,
               infoY + 448 + 8, view.playerName, 2, 0xFF3A2410'u32)
     let farmLine = "Farm: " & view.farmName
     menuLabel(commands, result, maxCommands,
-              infoX - textWidth(fontSprite, farmLine) div 2,
+              infoX - uiScreenWidth(textWidth(fontSprite, farmLine)) div 2,
               infoY + 256 + 4, farmLine, 2, 0xFF3A2410'u32)
     let fundsLine = "Current Funds: " & $view.money & "g"
     menuLabel(commands, result, maxCommands,
-              infoX - textWidth(fontSprite, fundsLine) div 2,
+              infoX - uiScreenWidth(textWidth(fontSprite, fundsLine)) div 2,
               infoY + 320 + 4, fundsLine, 2, 0xFF3A2410'u32)
     menuLabel(commands, result, maxCommands,
-              infoX - textWidth(fontSprite, view.dateText) div 2,
+              infoX - uiScreenWidth(textWidth(fontSprite, view.dateText)) div 2,
               infoY + 448, view.dateText, 2, 0xFF2E1C0C'u32)
   else:
     result = drawMenuPages(commands, result, maxCommands, view.tab,
