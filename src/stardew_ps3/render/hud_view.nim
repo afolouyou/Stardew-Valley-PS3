@@ -9,9 +9,17 @@
 ## clock cache (DayTimeMoneyBox), whose keys and rebuilt command list live in
 ## HudClockCache and are passed in by the caller.
 
+import std/unicode
 import bones_rhi
+import text
 import ../ui/[hud, stamina_hud, ui_scale]
 import ./[font, scene, ui_metrics, uv]
+
+const
+  ## Clock text shadow offset in 720p UI units (unchanged from the old
+  ## pre-UI-space layout; textCmds maps it once).
+  ClockShadowDx = 3
+  ClockShadowDy = 3
 
 type
   HudViewState* = object
@@ -79,6 +87,22 @@ proc emitSceneQuad*(commands: ptr RhiCmd, index: int, quad: SceneQuad) =
     command.v1 = mapped.v1
   table[index] = command
 
+proc textWidthUi(kind: FontKind, s: string, scale: int): int =
+  ## Text width in 720p UI space. textWidth() returns the width already snapped
+  ## to the screen, which must never be mixed with a UI-space origin.
+  rhiTextWidth(fontOf(kind), s, scale, 1, 1)
+
+proc textHeightUi(kind: FontKind, s: string, scale: int): int =
+  ## Tallest glyph box in 720p UI space (textHeight's yOffset cancels before
+  ## the snap, leaving glyph height * scale).
+  if scale <= 0:
+    return 0
+  let f = fontOf(kind)
+  for rune in s.runes:
+    let i = f.rhiGlyphIndex(int32(rune))
+    if i >= 0:
+      result = max(result, int(f.glyphs[i].h) * scale)
+
 proc emitCursorSprite(commands: ptr RhiCmd, index: var cint,
                        maxCommands: cint, slot, texW, texH: int,
                        dstX, dstY: int, src: SrcRect,
@@ -109,7 +133,10 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   let texH = state.cursorsTexH
   if texW <= 0 or texH <= 0:
     return
+  # Atlas sprites are placed at device coordinates; text is laid out in 720p
+  # UI space because textCmds maps it through ui_scale itself.
   let (clockX, clockY) = clockOrigin(state.screenWidth)
+  let (clockUiX, clockUiY) = clockOriginUi(state.screenWidth)
   # Clock face (DayTimeMoneyBox.cs:360, 4x).
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
@@ -117,13 +144,13 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
   let clockSize = vanillaScale(fontSmall, 2)
   let dateText = formatDate(state.day)
-  let dateW = textWidth(fontSmall, dateText, clockSize)
-  let dateH = textHeight(fontSmall, dateText, clockSize)
-  let dateX = clockX + uiPx(int(DateAnchorX)) - int(dateW) div 2
-  let dateY = clockY + uiPx(int(DateAnchorY)) - int(dateH) div 2
+  let dateW = textWidthUi(fontSmall, dateText, clockSize)
+  let dateH = textHeightUi(fontSmall, dateText, clockSize)
+  let dateX = clockUiX + int(DateAnchorX) - dateW div 2
+  let dateY = clockUiY + int(DateAnchorY) - dateH div 2
   result = textCmds(commands, result, maxCommands, fontSmall,
-                    cint(dateX + uiPx(3)), cint(dateY + uiPx(3)), dateText,
-                    cint(clockSize), TextShadowColor)
+                    cint(dateX + ClockShadowDx), cint(dateY + ClockShadowDy),
+                    dateText, cint(clockSize), TextShadowColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(dateX), cint(dateY), dateText, cint(clockSize),
                     TextColor)
@@ -142,16 +169,16 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
 
   # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
   let timeText = formatClock(state.timeOfDay)
-  let timeW = textWidth(fontSmall, timeText, clockSize)
-  let timeH = textHeight(fontSmall, timeText, clockSize)
-  let timeX = clockX + uiPx(int(TimeAnchorX)) - int(timeW) div 2
-  let timeY = clockY + uiPx(int(TimeAnchorY)) - int(timeH) div 2
+  let timeW = textWidthUi(fontSmall, timeText, clockSize)
+  let timeH = textHeightUi(fontSmall, timeText, clockSize)
+  let timeX = clockUiX + int(TimeAnchorX) - timeW div 2
+  let timeY = clockUiY + int(TimeAnchorY) - timeH div 2
   let timeColor =
     if state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
-                    cint(timeX + uiPx(3)), cint(timeY + uiPx(3)), timeText,
-                    cint(clockSize), TextShadowColor)
+                    cint(timeX + ClockShadowDx), cint(timeY + ClockShadowDy),
+                    timeText, cint(clockSize), TextShadowColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(timeX), cint(timeY), timeText, cint(clockSize),
                     timeColor)
@@ -318,12 +345,18 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     # Vanilla's health bar sits at the right edge above the hotbar and is shown
     # in MineShaft (Game1.cs:14534-14556). The MVP draws the same geometry with
     # flat fills instead of Cursors sub-sprites.
-    let barH = uiPx(168 + (state.maxHealth - 100))
-    let barW = uiPx(24)
-    let barX = state.screenWidth - uiPx(72)
-    let barY = state.screenHeight - uiPx(224 + 16 + max(0, state.maxHealth - 100))
+    # Lay the gauge out in 720p UI space and map each edge once: mixing the
+    # real screen size into the fill was fine, but the numeric readout goes
+    # through textCmds, which maps its origin again (invisible at 1080p).
+    let uiW = uiScreenWidth(state.screenWidth)
+    let uiH = uiScreenHeight(state.screenHeight)
+    let barH = 168 + (state.maxHealth - 100)
+    let barW = 24
+    let barX = uiW - 72
+    let barY = uiH - (224 + 16 + max(0, state.maxHealth - 100))
     result = cint(uiBlend(commands, int(result), int(maxCommands),
-                         cint(barX), cint(barY), cint(barW), cint(barH),
+                         cint(uiPx(barX)), cint(uiPx(barY)),
+                         cint(uiPx(barW)), cint(uiPx(barH)),
                          0x80202020'u32))
     let fraction = min(1.0, max(0.0,
       float(state.health) / float(state.maxHealth)))
@@ -331,18 +364,19 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let color = if fraction < 0.25: 0xFF6060D0'u32 else: 0xFF30C030'u32
     if fillH > 0:
       result = cint(uiBlend(commands, int(result), int(maxCommands),
-                           cint(barX + uiPx(4)),
-                           cint(barY + barH - fillH),
-                           cint(barW - uiPx(8)), cint(fillH), color))
+                           cint(uiPx(barX + 4)),
+                           cint(uiPx(barY + barH - fillH)),
+                           cint(uiPx(barW - 8)), cint(uiPx(fillH)), color))
     # Numeric readout left of the gauge so combat damage is legible without a
     # monster HP bar (vanilla has none). The colour follows the same low-health
     # threshold as the fill.
     let hpText = $state.health & "/" & $state.maxHealth
     let hpSize = vanillaScale(fontSmall, 1)
-    let hpWidth = textWidth(fontSmall, hpText, hpSize)
+    let hpWidth = textWidthUi(fontSmall, hpText, hpSize)
+    let hpLineH = fontLineHeight(fontSmall) * hpSize
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(barX - hpWidth - uiPx(8)),
-                      cint(barY + barH div 2 - lineHeight(fontSmall, hpSize) div 2),
+                      cint(barX - hpWidth - 8),
+                      cint(barY + barH div 2 - hpLineH div 2),
                       hpText, cint(hpSize),
                       (if fraction < 0.25: 0xFFFF6060'u32 else: 0xFFFFFFFF'u32))
 
