@@ -30,7 +30,7 @@ import ../render/[craft_view, dialogue_view, fishing_view, font, hud_view,
                   slots, texture, title_view, uv]
 import ../sim/[calendar, collision, crafting, festival, items, machines,
                model, movement, music_director, npc_facade, rng, shop,
-               weather,
+               sound, weather,
                world]
 import ../ui/[game_menu, intro, machine_adapter, machine_ui, shipping_summary,
               shop_helpers, shop_page, shop_session, sleep_prompt, title,
@@ -513,6 +513,43 @@ proc closeTitleToWorld*(s: Session) =
 proc playSfx*(s: Session, sfx: Sfx) =
   if sfx != sfxNone:
     audioPlayCue(sfx)
+
+proc playSfxAt*(s: Session, sfx: Sfx, tileX, tileY: float) =
+  ## Positional variant: the distance factor comes from sim/sound.nim. The
+  ## backend has no per-voice gain yet, so audioPlayCueAt only drops sounds
+  ## whose volume is already zero (12 tiles or more).
+  if s.world.isNil or sfx == sfxNone:
+    return
+  let farmer = s.world.state.farmer
+  let distance = tileDistance(tileX, tileY,
+                              float(farmer.positionX) / PixelsPerTile,
+                              float(farmer.positionY) / PixelsPerTile)
+  audioPlayCueAt(sfx, volumeForPosition(true, true, distance))
+
+proc updateAmbient*(s: Session) =
+  ## One GameLocation.Update ambience roll (GameLocation.cs:4228-4243), using
+  ## the shared sim RNG so the sequence stays deterministic in tests.
+  if s.world.isNil:
+    return
+  let music = s.musicInput()
+  let input = AmbienceInput(
+    outdoor: isOutdoor(music.place),
+    playRandomAmbient: true,
+    raining: music.raining,
+    season: music.season,
+    timeOfDay: music.timeOfDay,
+    musicActiveButNotPlaying: s.musicDirector.target.len > 0 and
+                              s.musicPlaying.len == 0,
+    musicVolume: audioGetMusicVolume(),
+    eventUp: false,
+    isTown: gLocation == locationTown,
+    isBeach: false,
+    temporaryLocation: false)
+  case updateAmbience(input, s.world.rng)
+  of ambientNone: discard
+  of ambientBirds: s.playSfx(sfxBirds)
+  of ambientCrickets: s.playSfx(sfxCrickets)
+  of ambientRain: s.playSfx(sfxRainSound)
 
 proc bindShopPortrait*(s: Session) =
   ## Portraits/<owner>.rgba into the shop portrait slot. The merchant column
@@ -1959,3 +1996,4 @@ proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
        openCraft != 0, menu != 0, craftTab != 0, secondary != 0)
   advanceClockAndTickNpcs()
   s.driveMusic()
+  s.updateAmbient()

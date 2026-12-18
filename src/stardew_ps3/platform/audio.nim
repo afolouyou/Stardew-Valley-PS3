@@ -20,6 +20,7 @@ when defined(sdvNoAudio):
     false
 
   proc audioPlayCue*(sfx: Sfx) = discard
+  proc audioPlayCueAt*(sfx: Sfx, volume: float) = discard
   proc audioCueIndex*(sfx: Sfx): int = ord(sfx)
   proc audioMusic*(name: string) = discard
   proc audioUpdate*() = discard
@@ -57,6 +58,16 @@ else:
   proc audioPlayCue*(sfx: Sfx) =
     ## Forward a game cue to the registered table (sfxNone is unregistered and
     ## therefore ignored by the backend).
+    audioPlay(ord(sfx))
+
+  proc audioPlayCueAt*(sfx: Sfx, volume: float) =
+    ## Positional play. bones_audio's ABI only exposes `ba_play(int cue)`
+    ## (bindings/audio.h), with no per-voice gain, so the distance factor can
+    ## only gate silence today: a sound beyond 12 tiles is dropped instead of
+    ## played at the wrong volume. Once the backend grows `ba_play_at(cue,
+    ## gain)` this is the one place that forwards `volume`.
+    if volume <= 0.0:
+      return
     audioPlay(ord(sfx))
 
   proc audioCueIndex*(sfx: Sfx): int =

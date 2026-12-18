@@ -2,7 +2,7 @@ import std/[json, options, os, sets, strutils, tables, unittest, xmltree]
 import stardew_ps3/[fileio, fixed_step, save_farm, save_xml]
 import stardew_ps3/content/[actions, data, machines, map, npc, warps]
 from stardew_ps3/sim/interaction import giftToNpc
-import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, weather, world]
+import stardew_ps3/sim/[animals, bed, calendar, collision, crafting, crops, daily_rng, dialogue, fatigue, festival, fishing, fishing_flow, gifting, items, machines, mines, model, music_director, npc_runtime, resources, rng, shipping, shop, sound, weather, world]
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
@@ -171,6 +171,98 @@ suite "music director":
       discard updateMusicDirector(director, outdoor(place = placeTown))
     check director.level == 100
     check director.track == "springtown"
+
+  proc ambience(outdoor = true, playRandomAmbient = true, raining = false,
+                season = Spring, timeOfDay = 1200,
+                musicActiveButNotPlaying = true, musicVolume = 0.55,
+                eventUp = false, isTown = false, isBeach = false,
+                temporaryLocation = false): AmbienceInput =
+    AmbienceInput(outdoor: outdoor, playRandomAmbient: playRandomAmbient,
+                  raining: raining, season: season, timeOfDay: timeOfDay,
+                  musicActiveButNotPlaying: musicActiveButNotPlaying,
+                  musicVolume: musicVolume, eventUp: eventUp, isTown: isTown,
+                  isBeach: isBeach, temporaryLocation: temporaryLocation)
+
+  test "birds need daytime, no rain, spring-like season and an idle music context":
+    check ambienceFor(ambience(), 0.0019) == ambientBirds
+    check ambienceFor(ambience(), 0.002) == ambientNone
+    check ambienceFor(ambience(season = Winter), 0.0) == ambientNone
+    check ambienceFor(ambience(musicActiveButNotPlaying = false), 0.0) ==
+      ambientNone
+    check ambienceFor(ambience(timeOfDay = 2000), 0.0) == ambientNone
+
+  test "crickets are summer nights only, after 21:00 and away from the beach":
+    check ambienceFor(ambience(season = Summer, timeOfDay = 2200), 0.0004) ==
+      ambientCrickets
+    check ambienceFor(ambience(season = Summer, timeOfDay = 2200),
+                      0.0005) == ambientNone
+    check ambienceFor(ambience(season = Summer, timeOfDay = 2100), 0.0) ==
+      ambientNone
+    check ambienceFor(ambience(season = Summer, timeOfDay = 2200,
+                              isBeach = true), 0.0) == ambientNone
+    check ambienceFor(ambience(season = Spring, timeOfDay = 2200), 0.0) ==
+      ambientNone
+    check ambienceFor(ambience(season = Summer, timeOfDay = 2200,
+                              temporaryLocation = true), 0.0) == ambientNone
+
+  test "rainsound needs rain, music volume and no event or town":
+    check ambienceFor(ambience(raining = true), 0.0001) == ambientRain
+    check ambienceFor(ambience(raining = true), 0.00015) == ambientNone
+    check ambienceFor(ambience(raining = true, isTown = true), 0.0) ==
+      ambientNone
+    check ambienceFor(ambience(raining = true, musicVolume = 0.0), 0.0) ==
+      ambientNone
+    check ambienceFor(ambience(raining = true, eventUp = true), 0.0) ==
+      ambientNone
+
+  test "indoor maps roll nothing":
+    check needsAmbientRoll(ambience(outdoor = false)) == false
+    check ambienceFor(ambience(outdoor = false), 0.0) == ambientNone
+    check needsAmbientRoll(ambience(playRandomAmbient = false)) == false
+
+  test "the shared RNG is consumed exactly when a branch would roll":
+    var untouched = initCompatRandom(7)
+    var skipped = initCompatRandom(7)
+    discard updateAmbience(ambience(outdoor = false), skipped)
+    check skipped.nextInt() == untouched.nextInt()
+
+    var expected = initCompatRandom(7)
+    var drawn = initCompatRandom(7)
+    discard expected.nextDouble()
+    discard updateAmbience(ambience(), drawn)
+    check drawn.nextInt() == expected.nextInt()
+
+  test "the same seed gives the same ambience sequence":
+    var first = initCompatRandom(1234)
+    var second = initCompatRandom(1234)
+    for _ in 1 .. 200:
+      check updateAmbience(ambience(), first) ==
+        updateAmbience(ambience(), second)
+
+suite "positional sound":
+  test "volume falls linearly to zero at 12 tiles":
+    check volumeForDistance(-1.0) == 1.0
+    check volumeForDistance(0.0) == 1.0
+    check volumeForDistance(6.0) == 0.5
+    check abs(volumeForDistance(5.0) - 7.0 / 12.0) < 1e-9
+    check volumeForDistance(12.0) == 0.0
+    check volumeForDistance(30.0) == 0.0
+
+  test "other locations are silent and unpositioned sounds are full volume":
+    check volumeForPosition(false, false, 0.0) == 0.0
+    check volumeForPosition(false, true, 1.0) == 0.0
+    check volumeForPosition(true, false, 99.0) == 1.0
+    check volumeForPosition(true, true, 6.0) == 0.5
+
+  test "viewport distance is zero inside and grows outside":
+    check distanceFromViewport(5.0, 5.0, 0.0, 0.0, 20.0, 15.0) == 0.0
+    # The vanilla clamp stops one pixel short of the right/bottom edge, so the
+    # edge sits at 20 - 1/64 tiles, not exactly 20 (Utility.cs:7659-7662).
+    check abs(distanceFromViewport(23.0, 5.0, 0.0, 0.0, 20.0, 15.0) -
+              (23.0 - (20.0 - 1.0 / 64.0))) < 1e-9
+    check abs(distanceFromViewport(5.0, 19.0, 0.0, 0.0, 20.0, 15.0) -
+              (19.0 - (15.0 - 1.0 / 64.0))) < 1e-9
+    check tileDistance(0.0, 0.0, 3.0, 4.0) == 5.0
 
 suite "deterministic RNG":
   test "seeded .NET Random sequence matches the runtime":
