@@ -18,6 +18,7 @@ import ./wave4_menu
 import ./wave5_buffs
 import ./wave5_combat3
 import ./wave5_npc2
+import ./wave5_interiores
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
@@ -8763,9 +8764,9 @@ suite "Mountain warp round trip":
       travel(locationBackwoods, locationMountain, "Mountain", 0, 13)
       travel(locationMountain, locationBackwoods, "Backwoods", 49, 14)
 
-      # Tent and Railroad have no port location: their warps stay ignored.
-      check locations.locationFromName("Tent").isNone
-      check locations.locationFromName("Railroad").isNone
+      # Tent and Railroad are registered by wave 5, so their warps resolve now.
+      check locations.locationFromName("Tent") == some(locationTent)
+      check locations.locationFromName("Railroad") == some(locationRailroad)
 
 import stardew_ps3/host/dialogue
 

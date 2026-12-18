@@ -11,6 +11,17 @@ type
     mapActionLockedDoorWarp
     mapActionOpenShop
     mapActionMailbox
+    ## Door tiles (ScienceHouse "Door", "Door Maru"): vanilla opens/closes the
+    ## door sprite; the port already treats the Doors property as walkable.
+    mapActionDoor
+    ## MagicWarp <location> <x> <y> [mail] (TouchAction, GameLocation.cs:3670-3685).
+    mapActionMagicWarp
+    ## Town's Community Center door (GameLocation.cs:9484-9494).
+    mapActionCommunityCenter
+    ## Town's manhole (GameLocation.cs:10029-10044).
+    mapActionEnterSewer
+    ## WizardHouse hatch down to the basement (GameLocation.cs:10014-10027).
+    mapActionWizardHatch
     mapActionUnsupported
 
   MapAction* = object
@@ -26,6 +37,9 @@ type
     shopId*: string
     direction*: string
     shopAreaX*, shopAreaY*, shopAreaW*, shopAreaH*: int
+    ## MagicWarp's optional fourth argument: the mail flag that must be in
+    ## mailReceived for the warp to fire (GameLocation.cs:3676-3680).
+    mailRequired*: string
 
 proc parseIntAt(parts: seq[string], index: int, value: var int): bool =
   if index >= parts.len:
@@ -110,6 +124,32 @@ proc parseMapAction*(value: string): MapAction =
     # Buildings.Action on the farm's mailbox (Buildings.json Default_Mailbox).
     # GameLocation.mailbox opens the next queued letter (GameLocation.cs:10570).
     result.kind = mapActionMailbox
+  of "WarpCommunityCenter":
+    # GameLocation.cs:9484-9494: only opens after ccDoorUnlock/JojaMember.
+    result.kind = mapActionCommunityCenter
+  of "EnterSewer":
+    # GameLocation.cs:10029-10044: OpenedSewer, else the rusty key.
+    result.kind = mapActionEnterSewer
+  of "WizardHatch":
+    # GameLocation.cs:10014-10027: 1000 friendship points with the Wizard.
+    result.kind = mapActionWizardHatch
+  of "MagicWarp":
+    # MagicWarp <location> <x> <y> [mail] in both Action and TouchAction
+    # (GameLocation.cs:3670-3685).
+    if parts.len < 4 or
+       not parseIntAt(parts, 2, result.targetX) or
+       not parseIntAt(parts, 3, result.targetY):
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    result.kind = mapActionMagicWarp
+    result.targetName = parts[1]
+    if parts.len > 4:
+      result.mailRequired = parts[4]
+  of "Door":
+    # Door [npc ...]: the tile is an interior door. The port only needs the
+    # recognition (walkability comes from the map Doors property).
+    result.kind = mapActionDoor
+    if parts.len > 1:
+      result.npcName = parts[1]
   else:
     result.kind = mapActionUnsupported
 
@@ -122,6 +162,18 @@ proc parseTouchAction*(value: string): MapAction =
   if parts.len == 0:
     return MapAction(kind: mapActionNone)
   result.name = parts[0]
+  if result.name == "MagicWarp":
+    # TouchAction MagicWarp <location> <x> <y> [mail]
+    # (GameLocation.cs:3670-3685).
+    if parts.len < 4 or
+       not parseIntAt(parts, 2, result.targetX) or
+       not parseIntAt(parts, 3, result.targetY):
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    result.kind = mapActionMagicWarp
+    result.targetName = parts[1]
+    if parts.len > 4:
+      result.mailRequired = parts[4]
+    return
   if result.name != "Warp" or parts.len < 4 or
      not parseIntAt(parts, 2, result.targetX) or
      not parseIntAt(parts, 3, result.targetY):

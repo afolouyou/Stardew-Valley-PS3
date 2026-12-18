@@ -36,6 +36,9 @@ type
     ## Shared bucket for the Town interiors (Saloon, Blacksmith, ...). They are
     ## all indoor and have no extracted track, so chooseTrack returns silence.
     placeInterior
+    ## Wave 5 outdoor maps. Beach keeps its own place so the beach ambience
+    ## guards (isBeach) can be fed separately; all three are outdoor.
+    placeBeach, placeWoods, placeRailroad, placeTunnel
 
   MusicInput* = object
     ## One frame's worth of world state the director reacts to.
@@ -103,7 +106,7 @@ const
 proc isOutdoor*(place: MusicPlace): bool =
   ## Maps on the outdoor side of GameLocation.IsOutdoors for the port's maps.
   place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods,
-            placeMountain}
+            placeMountain, placeBeach, placeWoods, placeRailroad}
 
 proc startingToGetDarkTime*(season: Season): int =
   ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513).

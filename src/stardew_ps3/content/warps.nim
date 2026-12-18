@@ -92,3 +92,14 @@ proc findWarp*(warps: seq[MapWarp], mapWidth, mapHeight, positionX,
                     up, down, left, right, lookahead):
       return some(warp)
   none(MapWarp)
+
+proc interiorDoorArrival*(map: GameMap): Option[tuple[x, y: int]] =
+  ## Where a building's human door puts the farmer inside its interior.
+  ## Building.checkAction warps to `indoors.warps[0]` one tile above its
+  ## source (Building.cs:947-963); updateInteriorWarps points that warp back at
+  ## the human door (Building.cs:1799-1816). Returns none when the interior
+  ## has no warp rows.
+  let warps = parseWarps(map)
+  if warps.len == 0:
+    return none(tuple[x, y: int])
+  some((warps[0].sourceX, warps[0].sourceY - 1))
