@@ -64,6 +64,14 @@ type
     ## purchases with isRecipe=true add entries here instead of inventory.
     ## Mirrors Farmer.craftingRecipes (Farmer.cs:608, NetStringDictionary).
     knownRecipes*: HashSet[string]
+    ## Farmer.cookingRecipes (Farmer.cs:220-221, NetStringDictionary): the
+    ## cooking recipes the farmer has learned. The save layer keeps the int
+    ## values (times crafted) in the retained DOM.
+    knownCookingRecipes*: HashSet[string]
+    ## Farmer.houseUpgradeLevel (NetInt). 0 is the starter cabin; the kitchen
+    ## (stove + fridge) exists from level 1 onwards (FarmHouse.cs:108-118,
+    ## :1804).
+    houseUpgradeLevel*: int
     ## Farmer.achievements (Farmer.cs:243): achievement indices the player has
     ## earned. Used by the shop owner/stock gates (PLAYER_HAS_ACHIEVEMENT).
     achievements*: HashSet[int]
@@ -129,6 +137,10 @@ type
     ## serialized copy.
     machines*: seq[MachineState]
     shippingBin*: seq[ItemStack]
+    ## FarmHouse fridge contents (FarmHouse.cs:26-33). Typed view of the
+    ## `<fridge><items>` Chest dictionary; the save layer preserves every
+    ## unknown chest field and rewrites only the item list.
+    fridge*: seq[ItemStack]
     ## Runtime-only overnight shipping breakdown (ShippingMenu.parseItems).
     ## Populated by beginNextDay before the bin is sold/cleared and consumed
     ## by the UI, then cleared via clearShippingSummary. Never serialized.
@@ -195,6 +207,7 @@ proc initGameSave*(): GameSave =
   result.farmer.hairColor = 0x592717'u32
   result.farmer.inventory = initInventory(36)
   result.farmer.knownRecipes = initHashSet[string]()
+  result.farmer.knownCookingRecipes = initHashSet[string]()
   result.friendships = initTable[string, FriendshipState]()
   result.minePermanentChanges = initTable[int, MineInfo]()
   result.communityCenter = initCommunityCenter()

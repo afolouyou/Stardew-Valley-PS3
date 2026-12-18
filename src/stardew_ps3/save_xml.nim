@@ -99,6 +99,15 @@ type
     # but preserves the int values verbatim on round-trip.
     craftingRecipesNode: XmlNode
     craftingRecipesValues: Table[string, int]
+    # Cooking recipes (Farmer.cs:220-221) use the same dictionary shape as
+    # craftingRecipes; the two nodes are separate and never folded together
+    # (Item.LearnRecipe splits on Category == -7, Item.cs:604).
+    cookingRecipesNode: XmlNode
+    cookingRecipesValues: Table[string, int]
+    # FarmHouse fridge Chest (FarmHouse.cs:26-33). The Chest element keeps all
+    # its unknown fields; only its <items> list is rebuilt from typed state.
+    fridgeNode: XmlNode
+    fridgeItemsNode: XmlNode
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -258,6 +267,34 @@ proc loadFurniture(save: SaveDocument) =
         boxH: boxH,
         flipped: save_dom.parseBool(nodeText(childNamed(node, "flipped")))
       )
+    return
+
+proc loadFridge(save: SaveDocument) =
+  ## FarmHouse fridge (FarmHouse.cs:26-33) and house upgrade level. The fridge
+  ## is a Chest serialized as <fridge> with its own <items> list; we type the
+  ## items and keep the Chest node so sync rewrites only that list.
+  save.state.farmer.houseUpgradeLevel =
+    parseIntOr(childNamed(save.playerNode, "houseUpgradeLevel"), 0)
+  let locations = childNamed(save.root, "locations")
+  if locations.isNil:
+    return
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    if nodeText(childNamed(location, "name")).strip != "FarmHouse":
+      continue
+    save.fridgeNode = childNamed(location, "fridge")
+    if save.fridgeNode.isNil:
+      return
+    save.fridgeItemsNode = childNamed(save.fridgeNode, "items")
+    if save.fridgeItemsNode.isNil:
+      return
+    for node in save.fridgeItemsNode:
+      if node.kind != xnElement or node.tag != "Item":
+        continue
+      let parsed = save.parseItemNode(node)
+      if parsed.isSome:
+        save.state.fridge.add parsed.get
     return
 
 proc loadFarmObjects(save: SaveDocument) =
@@ -513,6 +550,31 @@ proc loadCraftingRecipes(save: SaveDocument) =
     save.craftingRecipesValues[recipeName] =
       parseIntOr(childNamed(valueNode, "int"), 0)
 
+proc loadCookingRecipes(save: SaveDocument) =
+  ## Reads <cookingRecipes> (Farmer.cs:220-221), the cooking sibling of
+  ## <craftingRecipes>. Membership is typed; the int values stay in the DOM so
+  ## times-cooked counters round-trip untouched.
+  save.cookingRecipesNode = childNamed(save.playerNode, "cookingRecipes")
+  if save.cookingRecipesNode.isNil:
+    return
+  for item in save.cookingRecipesNode:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let keyNode = childNamed(item, "key")
+    let valueNode = childNamed(item, "value")
+    if keyNode.isNil or valueNode.isNil:
+      continue
+    var recipeName = ""
+    for kid in keyNode:
+      if kid.kind == xnElement and kid.tag == "string":
+        recipeName = nodeText(kid).strip
+        break
+    if recipeName.len == 0:
+      continue
+    save.state.farmer.knownCookingRecipes.incl(recipeName)
+    save.cookingRecipesValues[recipeName] =
+      parseIntOr(childNamed(valueNode, "int"), 0)
+
 proc loadFriendships(save: SaveDocument) =
   ## Reads <friendshipData> from the player node into state.friendships.
   ## Format confirmed against the committed real save and Farmer.cs:771-772
@@ -654,6 +716,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.objectNodes = initTable[(int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
+  result.cookingRecipesValues = initTable[string, int]()
   result.questNodes = initTable[string, XmlNode]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
@@ -883,11 +946,19 @@ proc loadSaveXml*(xml: string): SaveDocument =
   if not result.farmNode.isNil:
     result.loadFarm()
   result.loadFurniture()
+  result.loadFridge()
   result.loadBuildings()
   result.loadCommunityCenter()
   result.loadFriendships()
   result.loadCraftingRecipes()
+  result.loadCookingRecipes()
   result.initialState = result.state
+  # Seq assignment shares the backing store; fridge operations shift elements
+  # in place (delete), so give the baseline its own sequence.
+  var fridgeCopy: seq[ItemStack]
+  for item in result.state.fridge:
+    fridgeCopy.add item
+  result.initialState.fridge = fridgeCopy
   # Table assignment shares the backing sequence. Deep-copy the mine table so
   # an in-place mutation of state can never leak into the round-trip baseline.
   result.initialState.minePermanentChanges = initTable[int, MineInfo]()
@@ -1115,6 +1186,51 @@ proc syncCraftingRecipes(save: SaveDocument) =
     itemNode.add(valueNode)
     save.craftingRecipesNode.add(itemNode)
     save.craftingRecipesValues[recipeName] = 0
+
+proc syncCookingRecipes(save: SaveDocument) =
+  ## Same DOM-preserving append as syncCraftingRecipes, against the sibling
+  ## <cookingRecipes> node.
+  if save.cookingRecipesNode.isNil:
+    save.cookingRecipesNode = newElement("cookingRecipes")
+    save.playerNode.add(save.cookingRecipesNode)
+  for recipeName in save.state.farmer.knownCookingRecipes:
+    if save.cookingRecipesValues.hasKey(recipeName):
+      continue
+    let itemNode = newElement("item")
+    let keyNode = newElement("key")
+    let nameNode = newElement("string")
+    nameNode.add(newText(recipeName))
+    keyNode.add(nameNode)
+    itemNode.add(keyNode)
+    let valueNode = newElement("value")
+    let countNode = newElement("int")
+    countNode.add(newText("0"))
+    valueNode.add(countNode)
+    itemNode.add(valueNode)
+    save.cookingRecipesNode.add(itemNode)
+    save.cookingRecipesValues[recipeName] = 0
+
+proc syncFridge(save: SaveDocument) =
+  ## Rebuild only the fridge Chest's <items> list from typed state, reusing
+  ## retained item nodes by uid exactly like syncInventory. Every other Chest
+  ## field (tint, lid frame, playerChest, ...) stays byte-for-byte.
+  if save.fridgeNode.isNil:
+    return
+  if save.fridgeItemsNode.isNil:
+    save.fridgeItemsNode = newElement("items")
+    save.fridgeNode.add save.fridgeItemsNode
+  clearChildren(save.fridgeItemsNode)
+  for item in save.state.fridge.mitems:
+    if item.uid == 0:
+      item.uid = save.allocUid()
+    var node: XmlNode
+    if not save.itemNodes.hasKey(item.uid):
+      node = createItemNode(item)
+      save.itemNodes[item.uid] = node
+    else:
+      node = save.itemNodes[item.uid]
+      syncItemNode(node, item)
+    save.fridgeItemsNode.add node
 
 proc firstValueElement(item: XmlNode): XmlNode =
   ## First element under <item><value>: an <Object> for the object dictionary,
@@ -1734,6 +1850,15 @@ proc syncState(save: SaveDocument) =
     save.syncFriendships()
   if save.state.farmer.knownRecipes != save.initialState.farmer.knownRecipes:
     save.syncCraftingRecipes()
+  if save.state.farmer.knownCookingRecipes !=
+       save.initialState.farmer.knownCookingRecipes:
+    save.syncCookingRecipes()
+  if save.state.fridge != save.initialState.fridge:
+    save.syncFridge()
+  if save.state.farmer.houseUpgradeLevel !=
+       save.initialState.farmer.houseUpgradeLevel:
+    discard setChildText(save.playerNode, "houseUpgradeLevel",
+                         $save.state.farmer.houseUpgradeLevel)
   if save.state.farmer.fishCaught != save.initialState.farmer.fishCaught:
     save.syncFishCaught()
   if save.state.farmer.mail.received != save.initialState.farmer.mail.received:

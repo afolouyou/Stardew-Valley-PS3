@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave4_eventos
 import ./wave4_memoria
 import ./wave4_quests
+import ./wave4_cooking
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
