@@ -374,7 +374,10 @@ proc drawDialogueBox*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
       speaker: speaker, lines: gDialoguePageLines,
       charsShown: gDialogueCharsShown, pageChars: gDialoguePageChars,
-      pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len))
+      pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len,
+      responses: dialogueResponseLabels(),
+      selectedResponse: gDialogueResponseIndex,
+      responsesShown: gDialogueResponding))
 
 proc drawSleepConfirm*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
@@ -2348,15 +2351,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # Start still quits at the C shim, so Triangle (advanceDay) doubles as a
     # hard close for debugging without waiting for the typewriter to finish.
     if advanceDay:
-      gDialoguePageLines = @[]
-      gDialoguePageChars = 0
-      gDialogueCharsShown = 0
-      gDialogueTypingTicks = 0
-      gDialoguePages = @[]
-      gDialoguePageIndex = 0
-      gDialogueNpcIndex = -1
+      closeDialogue()
       return
-    tickDialogueInput(use)
+    tickDialogueInput(use, upPressed, downPressed)
     advanceClockAndTickNpcs()
     return
 

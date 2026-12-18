@@ -10,9 +10,9 @@
 ## dialogue flag and the clock time). The platform text-width/log/pump
 ## callbacks come from host/services. Sim modules never import this file.
 
-import std/[math, options, strutils, tables]
+import std/[math, options, sets, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
-import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, npc_facade, types, world]
+import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, npc_facade, rng, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
@@ -67,6 +67,28 @@ var
   gDialoguePageIndex* = 0
   gDialoguePageLines*: seq[string] = @[]
   gDialoguePageChars* = 0
+  ## Interpreted script for the open conversation ($q/$r/$y pages). Empty
+  ## while a plain openDialogueLine (gift reaction, notice) is displayed.
+  gDialogueScript*: DialogueScript = DialogueScript()
+  ## Highlighted answer in gDialogueScript.responses.
+  gDialogueResponseIndex* = 0
+  ## True once the text pages are exhausted and the answer list owns the box.
+  gDialogueResponding* = false
+  ## Farmer.DialogueQuestionsAnswered stand-in for the $q/$p/$r flow. The real
+  ## set is a NetStringHashSet on the Farmer (Farmer.cs:218), but the save lane
+  ## has not typed it yet, so this runtime set mirrors it for the session and
+  ## is documented as not persisted.
+  gDialogueAnswers*: HashSet[string]
+  ## Speaker's Characters/Dialogue sheet for the open script ($q/$r lookups).
+  gDialogueSpeakerLines*: Table[string, string]
+  ## Context captured at open time so a $r/$y branch re-decorates with the
+  ## same player/season/time tokens as the opening line.
+  gDialogueCtx*: DialogueContext
+  ## $t topics queued by the script (activeDialogueEvents stand-in) and the
+  ## $v event id, which stops the script because the event engine is a
+  ## separate lane.
+  gDialogueTimedTopics*: seq[tuple[topic: string, days: int]]
+  gDialogueEventId* = ""
   dialogueEnv*: DialogueEnv
   dialogueHooks*: DialogueHooks
 
@@ -96,6 +118,11 @@ proc openDialogueLine*(line: string): bool =
   ## of overflowing. Returns false when there is nothing to show, letting the
   ## caller fall back to the HUD notice rather than opening an empty box.
   let display = resolveLocalizedText(line, dialogueEnv.strings)
+  # A gift reaction or notice is a plain line: drop any interpreted script so
+  # stale answers cannot reappear under it.
+  gDialogueScript = DialogueScript()
+  gDialogueResponding = false
+  gDialogueResponseIndex = 0
   gDialoguePages = paginatePages(splitPages(display), DialogueInnerW,
                                  DialogueMaxLines, dialogueMeasure)
   gDialoguePageIndex = 0
@@ -107,6 +134,94 @@ proc openDialogueLine*(line: string): bool =
     return false
   gDialoguePageLines = gDialoguePages[0]
   gDialoguePageChars = pageLength(gDialoguePageLines)
+  true
+
+proc closeDialogue*() =
+  ## Drop every modal field. Shared by the response flow, the typewriter path
+  ## and the debug hard-close so they reset identically.
+  gDialoguePageLines = @[]
+  gDialoguePageChars = 0
+  gDialogueCharsShown = 0
+  gDialogueTypingTicks = 0
+  gDialoguePages = @[]
+  gDialoguePageIndex = 0
+  gDialogueScript = DialogueScript()
+  gDialogueResponseIndex = 0
+  gDialogueResponding = false
+  gDialogueNpcIndex = -1
+
+proc dialogueResponseLabels*(): seq[string] =
+  ## Display labels of the open script's answers, for render/dialogue_view.
+  ## `$r` shows the page after the command, `$y` shows the option word
+  ## (Dialogue.cs:745, :800).
+  for response in gDialogueScript.responses:
+    result.add displayText(response)
+
+proc loadDialoguePages(pageTexts: seq[string]) =
+  ## Decorate (gender/tokens/control codes), localise and paginate the pages
+  ## produced by interpretDialogue. Empty pages are dropped so the box never
+  ## opens on a blank screen.
+  var decorated: seq[string] = @[]
+  for page in pageTexts:
+    let text = resolveLocalizedText(decorateLine(page, gDialogueCtx),
+                                   dialogueEnv.strings)
+    if text.strip.len > 0:
+      decorated.add text
+  gDialoguePages = paginatePages(decorated, DialogueInnerW, DialogueMaxLines,
+                                 dialogueMeasure)
+  gDialoguePageIndex = 0
+  gDialogueCharsShown = 0
+  gDialogueTypingTicks = 0
+  if gDialoguePages.len > 0:
+    gDialoguePageLines = gDialoguePages[0]
+    gDialoguePageChars = pageLength(gDialoguePageLines)
+  else:
+    gDialoguePageLines = @[]
+    gDialoguePageChars = 0
+
+proc startDialogue*(raw: string): bool =
+  ## Interpret one raw dialogue string ($q/$r/$y/$d/$c/$p/$1/$t/$v commands,
+  ## Dialogue.parseDialogueString, Dialogue.cs:588-913) and load its text
+  ## pages. The speaker sheet was captured by the caller in
+  ## gDialogueSpeakerLines; gDialogueCtx drives token substitution. Returns
+  ## false when the script produced neither text nor answers.
+  var rng = createDaySaveRandom(
+    gDialogueCtx.daysPlayed, gDialogueCtx.uniqueIDForThisGame,
+    float64(gDialogueCtx.daysPlayed) * 77.0,
+    2.0 + float64(gDialogueCtx.tileX) * 77.0,
+    float64(gDialogueCtx.tileY) * 777.0)
+  var commandCtx = DialogueCommandContext(answers: gDialogueAnswers)
+  for mail in dialogueEnv.world.state.farmer.mail.received:
+    commandCtx.mailReceived.incl mail
+  gDialogueScript = interpretDialogue(raw, commandCtx,
+                                     gDialogueSpeakerLines, rng)
+  gDialogueTimedTopics = gDialogueScript.timedTopics
+  gDialogueEventId = gDialogueScript.eventId
+  gDialogueResponseIndex = 0
+  gDialogueResponding = false
+  loadDialoguePages(gDialogueScript.pages)
+  if gDialoguePages.len == 0 and gDialogueScript.responses.len > 0:
+    gDialogueResponding = true
+  gDialoguePages.len > 0 or gDialogueResponding
+
+proc chooseDialogueResponse*(): bool =
+  ## Commit the highlighted answer. `$r` records its seen-response id and
+  ## continues into speaker.Dialogue[responseKey] (Dialogue.cs:1621-1635);
+  ## `$y` shows the paired quick reply (Dialogue.cs:802). Returns false when
+  ## the box closed (no branch text).
+  if not gDialogueResponding or gDialogueScript.responses.len == 0:
+    return false
+  let response = gDialogueScript.responses[gDialogueResponseIndex]
+  let id = seenResponseId(response)
+  if id.len > 0:
+    gDialogueAnswers.incl id
+  let branch = branchFor(response, gDialogueSpeakerLines)
+  if branch.len == 0:
+    closeDialogue()
+    return false
+  if not startDialogue(branch):
+    closeDialogue()
+    return false
   true
 
 proc giveGiftToNpc*(index: int): bool =
@@ -195,6 +310,10 @@ proc talkToNpc*(index: int) =
     # Krobus-on-Friday exclusion.
     npcName: internalName,
     rainy: world.state.isRaining,
+    # %spouse comes from the Married friendship entry (Farmer.spouse is not a
+    # typed save field yet); children/pet names stay empty until their state is
+    # modelled, so those tokens keep their raw form rather than inventing text.
+    spouseName: marriage.spouseName(world.state.friendships),
     uniqueIDForThisGame: dialogueEnv.uniqueId)
   # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
   # dumped payload carries a row for this villager, serve it through the same
@@ -213,8 +332,12 @@ proc talkToNpc*(index: int) =
   if todayFest.isSome and locationName(gLocation) == todayFest.get.locationName:
     festivalLine = festivalLineFor(todayFest.get, internalName,
                                    world.state.date.year, false)
+  # The response interpreter ($q/$r/$y) needs the speaker sheet and the same
+  # context the line was resolved with; capture both before opening.
+  gDialogueCtx = ctx
+  gDialogueSpeakerLines = dialogueEnv.dialogues.getOrDefault(internalName)
   if festivalLine.isSome:
-    if openDialogueLine(decorateLine(festivalLine.get, ctx)):
+    if startDialogue(festivalLine.get):
       gDialogueNpcIndex = index
     else:
       notify("Spoke with " & displayName)
@@ -223,18 +346,32 @@ proc talkToNpc*(index: int) =
   # instead of a bare greeting notice. Falls back to the notice when the table
   # has no entry for this NPC or resolveLine returns none, preserving the
   # pre-modal behavior for NPCs whose dialogue has not been authored yet.
-  let resolved = resolveLine(dialogueEnv.dialogues.getOrDefault(internalName),
-                             ctx, world.state.date.day,
+  let resolved = resolveLine(gDialogueSpeakerLines, ctx, world.state.date.day,
                              dialogueEnv.rainyLines)
-  if resolved.isSome and openDialogueLine(resolved.get):
+  if resolved.isSome and startDialogue(resolved.get):
     gDialogueNpcIndex = index
   else:
     notify("Spoke with " & displayName)
 
-proc tickDialogueInput*(use: bool) =
-  ## Drives the typewriter reveal, page advance and dismissal. Called from
-  ## tick() whenever gDialogueNpcIndex >= 0; owns the pad exclusively while a
-  ## conversation is open so movement/tool-use never leak through underneath.
+proc tickDialogueInput*(use: bool, up = false, down = false) =
+  ## Drives the typewriter reveal, page advance, answer selection and
+  ## dismissal. Called from tick() whenever gDialogueNpcIndex >= 0; owns the
+  ## pad exclusively while a conversation is open so movement/tool-use never
+  ## leak through underneath.
+  if gDialogueResponding:
+    # Answer list owns the pad: up/down wrap, Cross commits.
+    if up:
+      gDialogueResponseIndex = moveSelection(
+        gDialogueResponseIndex, gDialogueScript.responses.len, -1)
+      emitSfx(sfxFootstep)
+    elif down:
+      gDialogueResponseIndex = moveSelection(
+        gDialogueResponseIndex, gDialogueScript.responses.len, 1)
+      emitSfx(sfxFootstep)
+    if use:
+      emitSfx(sfxSelect)
+      discard chooseDialogueResponse()
+    return
   inc gDialogueTypingTicks
   if gDialogueTypingTicks >= DialogueTypingFramesPerChar:
     gDialogueTypingTicks = 0
@@ -253,13 +390,13 @@ proc tickDialogueInput*(use: bool) =
       gDialogueCharsShown = 0
       gDialogueTypingTicks = 0
       emitSfx(sfxSelect)
+    elif gDialogueScript.responses.len > 0:
+      # Last text page done: hand the box to the answer list. The page stays
+      # visible above the answers.
+      gDialogueResponding = true
+      gDialogueResponseIndex = 0
+      emitSfx(sfxSelect)
     else:
       # Last page: dismiss and reset so the next talk re-resolves a fresh line.
-      gDialoguePageLines = @[]
-      gDialoguePageChars = 0
-      gDialogueCharsShown = 0
-      gDialogueTypingTicks = 0
-      gDialoguePages = @[]
-      gDialoguePageIndex = 0
-      gDialogueNpcIndex = -1
+      closeDialogue()
       emitSfx(sfxSelect)
