@@ -14,6 +14,7 @@ using StardewValley.GameData;
 using StardewValley.GameData.Characters;
 using StardewValley.GameData.BigCraftables;
 using StardewValley.GameData.Crops;
+using StardewValley.GameData.FishPonds;
 using StardewValley.GameData.Objects;
 using StardewValley.GameData.Buildings;
 using StardewValley.GameData.Shops;
@@ -109,11 +110,23 @@ internal static class Program
         var weapons = content.Load<Dictionary<string, WeaponData>>("Data/Weapons");
         File.WriteAllText(Path.Combine(output, "data", "weapons.json"),
             JsonSerializer.Serialize(weapons, Indented));
-        // Monster sprites live one file per Data/Monsters key under
-        // Characters/Monsters; the melee weapon sheet is TileSheets/weapons.
-        // Missing entries are skipped loudly by the texture pass below.
-        foreach (string monsterName in monsters.Keys)
-            textureNames.Add("Characters/Monsters/" + monsterName);
+        // Monster sprites live one file per sheet under Characters/Monsters;
+        // the melee weapon sheet is TileSheets/weapons. Enumerate the real
+        // directory instead of Data/Monsters keys: four keys (Frost Jelly,
+        // Shadow Guy, Skeleton Warrior, Sludge) reuse another sheet and have no
+        // file of their own (GreenSlime.cs:156,174,207; ShadowGuy.cs:55;
+        // Skeleton.cs:40), while the directory also holds _dangerous variants
+        // the data table never names directly.
+        string monstersRoot = Path.Combine(contentRoot, "Characters", "Monsters");
+        if (Directory.Exists(monstersRoot))
+        {
+            foreach (string file in Directory.EnumerateFiles(monstersRoot, "*.xnb"))
+                textureNames.Add("Characters/Monsters/" + Path.GetFileNameWithoutExtension(file));
+        }
+        else
+        {
+            Console.WriteLine($"monster texture directory missing: {monstersRoot}");
+        }
         textureNames.Add("TileSheets/weapons");
 
         var buildings = content.Load<Dictionary<string, BuildingData>>("Data/Buildings");
@@ -126,6 +139,40 @@ internal static class Program
         var shops = content.Load<Dictionary<string, ShopData>>("Data/Shops");
         File.WriteAllText(Path.Combine(output, "data", "shops.json"),
             JsonSerializer.Serialize(shops, Indented));
+        // Shop owners are not necessarily Town NPCs (Marlon, Krobus, Dwarf,
+        // Sandy...), so the Town-only character pass above would miss their
+        // portraits. Only real files are added: many 1.6 shops use the
+        // AnyOrNone/Any pseudo-owner with an empty Portrait, and those keep the
+        // runtime's placeholder instead of a bogus texture.
+        var shopPortraitNames = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var shop in shops.Values)
+        {
+            if (shop?.Owners == null)
+                continue;
+            foreach (var owner in shop.Owners)
+            {
+                if (owner == null)
+                    continue;
+                foreach (string candidate in new[] { owner.Id, owner.Name })
+                {
+                    if (!string.IsNullOrEmpty(candidate))
+                        shopPortraitNames.Add(candidate);
+                }
+                if (!string.IsNullOrEmpty(owner.Portrait))
+                {
+                    string portrait = owner.Portrait.Replace('\\', '/');
+                    if (!portrait.StartsWith("Portraits/", StringComparison.Ordinal))
+                        portrait = "Portraits/" + portrait;
+                    textureNames.Add(portrait);
+                }
+            }
+        }
+        foreach (string name in shopPortraitNames)
+        {
+            string portrait = "Portraits/" + name;
+            if (File.Exists(Path.Combine(contentRoot, portrait.Replace('/', Path.DirectorySeparatorChar) + ".xnb")))
+                textureNames.Add(portrait);
+        }
         foreach (var building in buildings.Values)
         {
             if (!string.IsNullOrEmpty(building.Texture))
@@ -496,6 +543,50 @@ internal static class Program
                 JsonSerializer.Serialize(notes, Indented));
             Console.WriteLine($"secret notes: {notes.Count} -> data/secret_notes.json");
         }
+        // Community Center bundle definitions. Data/Bundles is
+        // Dictionary<string,string> keyed by "Area/index" (DataLoader.cs:126),
+        // exactly the shape content/cc_data.nim consumes.
+        WriteStringTable(content, output, "Data/Bundles", "bundles.json");
+        {
+            // Achievements is Dictionary<int,string> (DataLoader.cs:45-49);
+            // keys become decimal strings in JSON. The menu collections page
+            // reads the indices back from the save's <achievements> node.
+            var achievements = content.Load<Dictionary<int, string>>("Data/Achievements");
+            File.WriteAllText(Path.Combine(output, "data", "achievements.json"),
+                JsonSerializer.Serialize(achievements, Indented));
+            Console.WriteLine($"achievements: {achievements.Count} -> data/achievements.json");
+        }
+        {
+            // FishPondData is List<FishPondData> (DataLoader.cs:230-234), not a
+            // dictionary. The typed record graph is emitted with IncludeFields
+            // so the pond's population/reward rules survive without picking
+            // fields by hand.
+            var fishPonds = content.Load<List<FishPondData>>("Data/FishPondData");
+            File.WriteAllText(Path.Combine(output, "data", "fish_ponds.json"),
+                JsonSerializer.Serialize(fishPonds, Indented));
+            Console.WriteLine($"fish pond data: {fishPonds.Count} -> data/fish_ponds.json");
+        }
+        {
+            // The two TV data assets are separate Dictionary<string,string>
+            // tables (DataLoader.cs:555-566). Keep both under one tv.json so the
+            // future TV menu has one dump to load, with the asset names as keys.
+            var tv = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            foreach (string channel in new[] { "CookingChannel", "TipChannel" })
+            {
+                try
+                {
+                    tv[channel] = content.Load<Dictionary<string, string>>("Data/TV/" + channel);
+                }
+                catch (ContentLoadException ex)
+                {
+                    Console.WriteLine($"Data/TV/{channel} missing; tv.json omits it ({ex.Message})");
+                }
+            }
+            File.WriteAllText(Path.Combine(output, "data", "tv.json"),
+                JsonSerializer.Serialize(tv, Indented));
+            Console.WriteLine(
+                $"tv data: {string.Join(", ", tv.Select(p => $"{p.Key}={p.Value.Count}"))} -> data/tv.json");
+        }
         {
             // Shirts/SpecialOrders/TriggerActions are typed GameData records
             // with public fields; the Indented options set IncludeFields=true,
@@ -673,16 +764,29 @@ internal static class Program
             "CommunityCenter_Joja", "WizardHouse", "WizardHouseBasement",
             "Sewer", "Beach", "Woods", "Railroad", "Tent", "Tunnel",
             "FishShop", "LeahHouse", "ElliottHouse", "ScienceHouse",
-            "SebastianRoom", "MarnieBarn"
+            "SebastianRoom", "MarnieBarn",
+            // Upgraded farmhouses (kitchen/bedroom/cellar), the greenhouse
+            // interior and a few island destinations the next location slice
+            // needs. Their tile sheets are collected by WriteMap below.
+            "FarmHouse1", "FarmHouse2", "FarmHouse_Cellar", "Cellar",
+            "Greenhouse", "IslandFarmHouse", "Island_Hut", "Island_S"
         };
         foreach (string name in mapNames)
+            WriteMap(content, output, name, textureNames);
+        // Real mine floors are plain Maps/Mines/<level> assets (1-60 and the
+        // 120 shaft floor in this install). Only numeric levels are floors;
+        // mine.xnb and the volcano entries in the same directory are sheets.
+        string minesRoot = Path.Combine(contentRoot, "Maps", "Mines");
+        if (Directory.Exists(minesRoot))
         {
-            var map = content.Load<Map>("Maps/" + name);
-            string path = Path.Combine(output, "maps", name + ".json");
-            File.WriteAllText(path, JsonSerializer.Serialize(DumpMap(map), Indented));
-            Console.WriteLine($"{name}: {map.DisplayWidth}x{map.DisplayHeight}, {map.Layers.Count} layers -> {path}");
-            foreach (var sheet in map.TileSheets)
-                AddSeasonalTextureNames(textureNames, sheet.ImageSource);
+            var mineLevels = Directory.EnumerateFiles(minesRoot, "*.xnb")
+                .Select(Path.GetFileNameWithoutExtension)
+                .Where(name => int.TryParse(name, out _))
+                .Select(int.Parse)
+                .Where(level => level >= 1 && level <= 120)
+                .OrderBy(level => level);
+            foreach (int level in mineLevels)
+                WriteMap(content, output, "Mines/" + level, textureNames);
         }
 
         // Heart/festival events live one asset per location under
@@ -741,6 +845,14 @@ internal static class Program
         // character/title screens (LooseSprites/logo, LooseSprites/daybg).
         textureNames.Add("LooseSprites/logo");
         textureNames.Add("LooseSprites/daybg");
+        // World map tab art: LooseSprites/map is the spring base and the
+        // three seasonal overrides sit next to it (map_summer/fall/winter).
+        // map_island is the Ginger Island inset.
+        textureNames.Add("LooseSprites/map");
+        textureNames.Add("LooseSprites/map_summer");
+        textureNames.Add("LooseSprites/map_fall");
+        textureNames.Add("LooseSprites/map_winter");
+        textureNames.Add("LooseSprites/map_island");
         // TitleMenu loads this for the ConcernedApe splash and the title
         // buttons (TitleMenu.cs:256). The runtime only binds the cropped intro
         // atlas; the full sheet is dumped for later title-menu work.
@@ -782,6 +894,7 @@ internal static class Program
         }
 
         WriteFarmBuildingAtlas(loadedTextures, output);
+        WriteMonsterAtlas(loadedTextures, output, monsters.Keys);
         WriteNpcAtlas(loadedTextures, output);
         WriteTitleButtonsIntro(loadedTextures, output);
         WriteUiAtlasRepack(loadedTextures, output);
@@ -1006,6 +1119,129 @@ internal static class Program
         }
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(patched, Indented));
         Console.WriteLine($"npc atlas: rewrote atlasX/atlasY for {offsetByName.Count} characters in {jsonPath}");
+    }
+
+    /// <summary>
+    /// Data/Monsters names that reuse another monster sheet. GreenSlime renames
+    /// itself to Frost Jelly / Sludge at mine depths while keeping the slime
+    /// sprite (GreenSlime.cs:156,174,207,624); ShadowGuy reloads
+    /// "Shadow Girl" or "Shadow Guy" (ShadowGuy.cs:55) and only the Girl file
+    /// ships; Skeleton Warrior uses the Skeleton sheet (Skeleton.cs:40).
+    /// monster_atlas.json is keyed by the Data/Monsters name the runtime
+    /// requests (render/mine_view.nim), so each alias gets the source rect too.
+    /// </summary>
+    private static readonly Dictionary<string, string> MonsterSheetAliases =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Frost Jelly"] = "Green Slime",
+            ["Sludge"] = "Green Slime",
+            ["Shadow Guy"] = "Shadow Girl",
+            ["Skeleton Warrior"] = "Skeleton"
+        };
+
+    /// <summary>
+    /// Pack every real Characters/Monsters sheet into one atlas (the runtime's
+    /// slot 7) and write the rect index. The old MVP packed only the sheets it
+    /// happened to load, which left the four aliased Data/Monsters names with
+    /// no rect at all. Packing the whole directory and then adding aliases
+    /// keeps every monster drawable. RSX caps one texture dimension at 4096.
+    /// </summary>
+    private static void WriteMonsterAtlas(
+        Dictionary<string, DecodedTexture> textures, string output,
+        IEnumerable<string> monsterNames)
+    {
+        const int MaxAtlasHeight = 4096;
+        var blocks = textures
+            .Where(pair => pair.Key.StartsWith("Characters/Monsters/",
+                StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(pair => pair.Value.Height)
+            .ThenBy(pair => pair.Key, StringComparer.Ordinal)
+            .ToList();
+        if (blocks.Count == 0)
+        {
+            Console.WriteLine("monster atlas skipped: no Monsters textures");
+            return;
+        }
+
+        int atlasWidth = Math.Max(512, blocks.Max(b => b.Value.Width));
+        var placements = new List<(string Name, DecodedTexture Texture, int X, int Y)>();
+        int x = 0;
+        int y = 0;
+        int shelfHeight = 0;
+        foreach (var block in blocks)
+        {
+            if (x + block.Value.Width > atlasWidth)
+            {
+                x = 0;
+                y += shelfHeight;
+                shelfHeight = 0;
+            }
+            if (y + block.Value.Height > MaxAtlasHeight)
+                throw new InvalidOperationException(
+                    $"monster atlas: {block.Key} would exceed {MaxAtlasHeight}px");
+            placements.Add((block.Key, block.Value, x, y));
+            x += block.Value.Width;
+            shelfHeight = Math.Max(shelfHeight, block.Value.Height);
+        }
+
+        int atlasHeight = y + shelfHeight;
+        var atlas = new DecodedTexture
+        {
+            Width = atlasWidth,
+            Height = atlasHeight,
+            Rgba = new byte[atlasWidth * atlasHeight * 4]
+        };
+        var rectByName = new Dictionary<string, (int X, int Y, int W, int H)>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var placement in placements)
+        {
+            Blit(atlas, placement.X, placement.Y,
+                 placement.Texture.Width, placement.Texture.Height,
+                 placement.Texture, 0, 0);
+            rectByName[placement.Name] =
+                (placement.X, placement.Y, placement.Texture.Width, placement.Texture.Height);
+        }
+
+        var sprites = new SortedDictionary<string, object>(StringComparer.Ordinal);
+        foreach (var pair in rectByName)
+        {
+            sprites[pair.Key] = new
+            {
+                x = pair.Value.X,
+                y = pair.Value.Y,
+                w = pair.Value.W,
+                h = pair.Value.H
+            };
+        }
+        int aliasCount = 0;
+        foreach (string monster in monsterNames.OrderBy(n => n, StringComparer.Ordinal))
+        {
+            string key = "Characters/Monsters/" + monster;
+            if (sprites.ContainsKey(key))
+                continue;
+            string source = MonsterSheetAliases.TryGetValue(monster, out var alias)
+                ? alias : monster;
+            if (!rectByName.TryGetValue("Characters/Monsters/" + source, out var rect))
+            {
+                Console.WriteLine($"monster atlas: no sheet for {monster} (looked for {source})");
+                continue;
+            }
+            sprites[key] = new { x = rect.X, y = rect.Y, w = rect.W, h = rect.H };
+            aliasCount++;
+        }
+
+        WriteTexture(atlas, Path.Combine(output, "textures", "Monsters_atlas"));
+        File.WriteAllText(Path.Combine(output, "data", "monster_atlas.json"),
+            JsonSerializer.Serialize(new
+            {
+                texture = "Monsters_atlas",
+                width = atlasWidth,
+                height = atlasHeight,
+                sprites
+            }, Indented));
+        Console.WriteLine(
+            $"monster atlas: {atlasWidth}x{atlasHeight} ({placements.Count} sheets, " +
+            $"{aliasCount} aliases) -> textures/Monsters_atlas + data/monster_atlas.json");
     }
 
     /// <summary>
@@ -1759,6 +1995,26 @@ internal static class Program
         foreach (var pair in properties)
             result[pair.Key] = pair.Value?.ToString() ?? "";
         return result;
+    }
+
+    /// <summary>
+    /// Convert one xTile map and collect every tile sheet it references.
+    /// Map names may contain a directory ("Mines/12"), so the JSON keeps the
+    /// same hierarchy under maps/ instead of flattening the name.
+    /// </summary>
+    private static void WriteMap(ContentManager content, string output,
+                                 string name, HashSet<string> textureNames)
+    {
+        var map = content.Load<Map>("Maps/" + name);
+        string path = Path.Combine(output, "maps",
+            name.Replace('/', Path.DirectorySeparatorChar) + ".json");
+        string directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        File.WriteAllText(path, JsonSerializer.Serialize(DumpMap(map), Indented));
+        Console.WriteLine($"{name}: {map.DisplayWidth}x{map.DisplayHeight}, {map.Layers.Count} layers -> {path}");
+        foreach (var sheet in map.TileSheets)
+            AddSeasonalTextureNames(textureNames, sheet.ImageSource);
     }
 
     private static void AddSeasonalTextureNames(HashSet<string> names,
