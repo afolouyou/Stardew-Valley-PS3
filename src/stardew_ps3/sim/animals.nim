@@ -20,7 +20,7 @@
 ## produce ids, ...) come from Data/FarmAnimals, which assetdump does not emit
 ## yet: the caller passes them in, so nothing here invents a constant.
 
-import std/[options, sequtils]
+import std/[options, sequtils, strutils]
 
 import ./rng
 
@@ -32,9 +32,22 @@ type
     htDropOvernight
 
   AnimalKind* = enum
-    ## MVP species. The names are the Data/FarmAnimals keys the save uses.
+    ## Species the Data/FarmAnimals dump defines. The enum ordinals are not
+    ## persisted; the save keeps the vanilla type string.
     akWhiteChicken
     akBrownChicken
+    akBlueChicken
+    akVoidChicken
+    akGoldenChicken
+    akDuck
+    akRabbit
+    akDinosaur
+    akWhiteCow
+    akBrownCow
+    akGoat
+    akSheep
+    akPig
+    akOstrich
 
   AnimalData* = object
     ## The subset of Data/FarmAnimals the MVP reads.
@@ -62,6 +75,8 @@ type
     produceQuality*: int
     daysSinceLastLay*: int
     wasPet*, wasAutoPet*: bool
+    allowReproduction*: bool
+    ownerId*: int64
     currentProduce*: string  ## "" when there is nothing to collect
     moodMessage*: int        ## 1 happy, 2 neutral, 3 sad, 4 hungry, 6 stuck
 
@@ -273,3 +288,88 @@ proc collectFloorItem*(coop: var CoopState, index: int): Option[FloorItem] =
     return none(FloorItem)
   result = some(coop.floor[index])
   coop.floor.delete(index)
+
+# --- species names and ownership -------------------------------------------
+
+proc animalKindFor*(typeName: string): Option[AnimalKind] =
+  ## Maps a Data/FarmAnimals key (also the save's <type> text) to the enum.
+  ## Unknown and modded species stay untyped in the DOM.
+  case typeName.strip
+  of "White Chicken": some(akWhiteChicken)
+  of "Brown Chicken": some(akBrownChicken)
+  of "Blue Chicken": some(akBlueChicken)
+  of "Void Chicken": some(akVoidChicken)
+  of "Golden Chicken": some(akGoldenChicken)
+  of "Duck": some(akDuck)
+  of "Rabbit": some(akRabbit)
+  of "Dinosaur": some(akDinosaur)
+  of "White Cow": some(akWhiteCow)
+  of "Brown Cow": some(akBrownCow)
+  of "Goat": some(akGoat)
+  of "Sheep": some(akSheep)
+  of "Pig": some(akPig)
+  of "Ostrich": some(akOstrich)
+  else: none(AnimalKind)
+
+proc typeName*(kind: AnimalKind): string =
+  ## Inverse of animalKindFor; the exact Data/FarmAnimals key.
+  case kind
+  of akWhiteChicken: "White Chicken"
+  of akBrownChicken: "Brown Chicken"
+  of akBlueChicken: "Blue Chicken"
+  of akVoidChicken: "Void Chicken"
+  of akGoldenChicken: "Golden Chicken"
+  of akDuck: "Duck"
+  of akRabbit: "Rabbit"
+  of akDinosaur: "Dinosaur"
+  of akWhiteCow: "White Cow"
+  of akBrownCow: "Brown Cow"
+  of akGoat: "Goat"
+  of akSheep: "Sheep"
+  of akPig: "Pig"
+  of akOstrich: "Ostrich"
+
+proc addAnimal*(animals: var seq[AnimalState], animal: AnimalState,
+                maxOccupants: int): bool =
+  ## AnimalHouse.adoptAnimal capacity gate (AnimalHouse.cs:53,
+  ## isFull at :53-56; PurchaseAnimalsMenu.cs:403-427).
+  if maxOccupants > 0 and animals.len >= maxOccupants:
+    return false
+  animals.add animal
+  true
+
+proc animalIndex*(animals: seq[AnimalState], id: int): int =
+  for i, animal in animals:
+    if animal.id == id:
+      return i
+  -1
+
+proc renameAnimal*(animals: var seq[AnimalState], index: int,
+                   name: string): bool =
+  ## AnimalQueryMenu name field (AnimalQueryMenu.cs text box).
+  if index < 0 or index >= animals.len or name.strip.len == 0:
+    return false
+  animals[index].name = name.strip
+  true
+
+proc sellAnimal*(animals: var seq[AnimalState], index: int,
+                 sellPrice: int): Option[AnimalState] =
+  ## AnimalQueryMenu "Sell" (AnimalQueryMenu.cs): removes the animal and
+  ## returns it so the caller can credit sellPrice.
+  if index < 0 or index >= animals.len:
+    return none(AnimalState)
+  result = some(animals[index])
+  animals.delete(index)
+  discard sellPrice
+
+proc moveAnimal*(fromHouse, toHouse: var seq[AnimalState], index: int,
+                 maxOccupants: int): bool =
+  ## AnimalQueryMenu "Move" to another building with room.
+  if index < 0 or index >= fromHouse.len:
+    return false
+  if maxOccupants > 0 and toHouse.len >= maxOccupants:
+    return false
+  toHouse.add fromHouse[index]
+  fromHouse.delete(index)
+  true
+

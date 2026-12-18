@@ -54,6 +54,11 @@ type
     # syncAnimals edits only the typed fields, so unknown animal fields and
     # the rest of the interior stay verbatim.
     animalNodes: Table[int, XmlNode]
+    # Original <Building> nodes in document order, so syncBuildings can edit
+    # them in place, append new ones and drop demolished ones while keeping
+    # every unknown field.
+    buildingNodes: seq[XmlNode]
+    nextBuildingSerial: int
     cropNodes: Table[int, XmlNode]
     dirtNodes: Table[int, XmlNode]
     # Player fishing state: <fishCaught> dictionary and <experiencePoints>
@@ -163,16 +168,13 @@ proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
         break
     if animalNode.isNil:
       continue
-    let kind =
-      case nodeText(childNamed(animalNode, "type")).strip
-      of "White Chicken": some(akWhiteChicken)
-      of "Brown Chicken": some(akBrownChicken)
-      else: none(AnimalKind)
+    let kind = animalKindFor(nodeText(childNamed(animalNode, "type")))
     if kind.isNone:
       continue
     let animalId = int(id)
     building.animals.add AnimalState(
       kind: kind.get, id: animalId,
+      name: nodeText(childNamed(animalNode, "name")),
       age: parseIntOr(childNamed(animalNode, "age"), 0),
       daysOwned: parseIntOr(childNamed(animalNode, "daysOwned"), 0),
       health: parseIntOr(childNamed(animalNode, "health"), 0),
@@ -183,6 +185,9 @@ proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
       daysSinceLastLay: parseIntOr(childNamed(animalNode, "daysSinceLastLay"), 0),
       wasPet: save_dom.parseBool(nodeText(childNamed(animalNode, "wasPet"))),
       wasAutoPet: save_dom.parseBool(nodeText(childNamed(animalNode, "wasAutoPet"))),
+      allowReproduction:
+        save_dom.parseBool(nodeText(childNamed(animalNode, "allowReproduction"))),
+      ownerId: parseInt64Or(childNamed(animalNode, "ownerID"), 0),
       currentProduce: nodeText(childNamed(animalNode, "currentProduce")).strip,
       moodMessage: parseIntOr(childNamed(animalNode, "moodMessage"), 0))
     save.animalNodes[animalId] = animalNode
@@ -197,17 +202,50 @@ proc loadBuildings(save: SaveDocument) =
     if node.kind != xnElement or node.tag != "Building":
       continue
     let door = childNamed(node, "humanDoor")
+    let animalDoor = childNamed(node, "animalDoor")
     var building = BuildingState(
+      id: nodeText(childNamed(node, "id")),
+      skinId: nodeText(childNamed(node, "skinId")),
       buildingType: nodeText(childNamed(node, "buildingType")),
       tileX: parseIntOr(childNamed(node, "tileX"), 0),
       tileY: parseIntOr(childNamed(node, "tileY"), 0),
       tilesWide: max(1, parseIntOr(childNamed(node, "tilesWide"), 1)),
       tilesHigh: max(1, parseIntOr(childNamed(node, "tilesHigh"), 1)),
       humanDoorX: parseIntOr(childNamed(door, "X"), -1),
-      humanDoorY: parseIntOr(childNamed(door, "Y"), -1)
+      humanDoorY: parseIntOr(childNamed(door, "Y"), -1),
+      animalDoorX: parseIntOr(childNamed(animalDoor, "X"), -1),
+      animalDoorY: parseIntOr(childNamed(animalDoor, "Y"), -1),
+      maxOccupants: parseIntOr(childNamed(node, "maxOccupants"), 0),
+      currentOccupants: parseIntOr(childNamed(node, "currentOccupants"), 0),
+      daysOfConstructionLeft:
+        parseIntOr(childNamed(node, "daysOfConstructionLeft"), 0),
+      daysUntilUpgrade: parseIntOr(childNamed(node, "daysUntilUpgrade"), 0),
+      upgradeName: nodeText(childNamed(node, "upgradeName")),
+      hayCapacity: parseIntOr(childNamed(node, "hayCapacity"), 0),
+      magical: save_dom.parseBool(nodeText(childNamed(node, "magical"))),
+      animalDoorOpen:
+        save_dom.parseBool(nodeText(childNamed(node, "animalDoorOpen"))),
+      animalDoorOpenAmount: parseFloat64Or(
+        childNamed(node, "animalDoorOpenAmount"), 0.0),
+      owner: parseInt64Or(childNamed(node, "owner"), 0)
     )
+    let indoors = childNamed(node, "indoors")
+    let location = childNamed(indoors, "GameLocation")
+    if not location.isNil:
+      building.indoorsName = nodeText(childNamed(location, "name"))
+      let warps = childNamed(location, "warps")
+      if not warps.isNil:
+        for warp in warps:
+          if warp.kind == xnElement and warp.tag == "Warp":
+            building.warpFromX = parseIntOr(childNamed(warp, "x"), 0)
+            building.warpFromY = parseIntOr(childNamed(warp, "y"), 0)
+            building.warpTargetX = parseIntOr(childNamed(warp, "targetX"), 0)
+            building.warpTargetY = parseIntOr(childNamed(warp, "targetY"), 0)
+            building.warpTargetName = nodeText(childNamed(warp, "targetName"))
+            break
     save.loadAnimalsInto(building, node)
     save.state.buildings.add building
+    save.buildingNodes.add node
 
 proc loadFurniture(save: SaveDocument) =
   let locations = childNamed(save.root, "locations")
@@ -806,6 +844,19 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadFriendships()
   result.loadCraftingRecipes()
   result.initialState = result.state
+  # Seq/Option payloads share their backing store after the object copy. Clone
+  # the ones the carpenter mutates so a build/sale is visible to the
+  # state != initialState check that decides whether to reserialize.
+  result.initialState.buildings = @[]
+  for building in result.state.buildings:
+    var copy = building
+    copy.animals = @[]
+    for animal in building.animals:
+      copy.animals.add animal
+    result.initialState.buildings.add copy
+  result.initialState.farmer.inventory.slots = @[]
+  for slot in result.state.farmer.inventory.slots:
+    result.initialState.farmer.inventory.slots.add slot
   # Table assignment shares the backing sequence. Deep-copy the mine table so
   # an in-place mutation of state can never leak into the round-trip baseline.
   result.initialState.minePermanentChanges = initTable[int, MineInfo]()
@@ -1350,14 +1401,81 @@ proc syncAnimalField(node: XmlNode, tag, value: string) =
     return
   discard setChildText(node, tag, value)
 
-proc syncAnimals(save: SaveDocument) =
-  ## Mirrors the typed AnimalState back into the original <FarmAnimal> nodes
-  ## (save_xml loadAnimalsInto). Only owned fields are touched.
-  for building in save.state.buildings:
-    for animal in building.animals:
-      if not save.animalNodes.hasKey(animal.id):
-        continue
+proc animalItemId(item: XmlNode): int =
+  ## The <key><long>id</long></key> of one animals dictionary entry.
+  parseInt64Or(childNamed(childNamed(item, "key"), "long"), -1).int
+
+proc animalValueNode(item: XmlNode): XmlNode =
+  ## The <FarmAnimal> child of <value> (the value can also be xsi:nil).
+  let value = childNamed(item, "value")
+  if value.isNil:
+    return nil
+  for child in value:
+    if child.kind == xnElement:
+      return child
+
+proc findAnimalItem(animalsNode: XmlNode, id: int): XmlNode =
+  if animalsNode.isNil:
+    return nil
+  for item in animalsNode:
+    if item.kind == xnElement and item.tag == "item" and
+       animalItemId(item) == id:
+      return item
+
+proc ensureAnimalsNode(buildingNode: XmlNode, interiorName: string): XmlNode =
+  ## Returns <indoors><GameLocation><animals>, creating the minimal interior
+  ## when a building (from an older or hand-written save) has none.
+  var indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    indoors = newElement("indoors")
+    buildingNode.add indoors
+  var location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    location = newXmlTree("GameLocation",
+      @[newItemText("name", interiorName)],
+      {XsiTypeAttr: "AnimalHouse"}.toXmlAttributes)
+    indoors.add location
+  var animalsNode = childNamed(location, "animals")
+  if animalsNode.isNil:
+    animalsNode = newElement("animals")
+    location.add animalsNode
+  animalsNode
+
+proc syncAnimalsInBuilding(save: SaveDocument, buildingNode: XmlNode,
+                           building: BuildingState,
+                           animalHome: Table[int, int], buildingIndex: int) =
+  ## Adds new animals, drops animals moved out or sold, and updates the typed
+  ## fields of every animal that stayed. Unknown species and unknown fields
+  ## are never touched.
+  if building.animals.len == 0 and save.animalNodes.len == 0:
+    return
+  let animalsNode = ensureAnimalsNode(buildingNode, building.indoorsName)
+  # Remove entries this building no longer owns. Only animals the port had
+  # typed are candidates; an unknown FarmAnimal stays where it is.
+  var remove: seq[int]
+  for i in 0 ..< animalsNode.len:
+    let item = animalsNode[i]
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let id = animalItemId(item)
+    if save.animalNodes.hasKey(id) and
+       (not animalHome.hasKey(id) or animalHome[id] != buildingIndex):
+      remove.add i
+  for offset, index in remove:
+    animalsNode.delete(index - offset)
+  for animal in building.animals:
+    var item = animalsNode.findAnimalItem(animal.id)
+    if item.isNil:
+      item = createAnimalNode(animal)
+      animalsNode.add item
+      save.animalNodes[animal.id] = animalValueNode(item)
+    if save.animalNodes.hasKey(animal.id):
       let node = save.animalNodes[animal.id]
+      node.syncAnimalField("type", animal.kind.typeName)
+      if animal.name.len > 0 and childNamed(node, "name").isNil:
+        node.add newItemText("name", animal.name)
+      else:
+        node.syncAnimalField("name", animal.name)
       node.syncAnimalField("friendshipTowardFarmer", $animal.friendship)
       node.syncAnimalField("age", $animal.age)
       node.syncAnimalField("daysOwned", $animal.daysOwned)
@@ -1368,8 +1486,127 @@ proc syncAnimals(save: SaveDocument) =
       node.syncAnimalField("fullness", $animal.fullness)
       node.syncAnimalField("wasPet", $animal.wasPet)
       node.syncAnimalField("wasAutoPet", $animal.wasAutoPet)
+      node.syncAnimalField("allowReproduction", $animal.allowReproduction)
+      node.syncAnimalField("ownerID", $animal.ownerId)
       node.syncAnimalField("currentProduce", $animal.currentProduce)
       node.syncAnimalField("moodMessage", $animal.moodMessage)
+
+proc nextBuildingGuid(save: SaveDocument): string =
+  ## Deterministic GUID-shaped id: unique inside one save, stable in tests.
+  inc save.nextBuildingSerial
+  "00000000-0000-0000-0000-" & toHex(save.nextBuildingSerial, 12).toLowerAscii
+
+proc syncBuildingField(node: XmlNode, tag, value: string) =
+  ## DOM-preserving write: only an existing tag changes, and only when its
+  ## text differs. animalDoorOpenAmount is deliberately not synced because the
+  ## port does not animate the door yet and "0" vs "0.0" would rewrite bytes.
+  let child = childNamed(node, tag)
+  if child.isNil or nodeText(child).strip == value:
+    return
+  discard setChildText(node, tag, value)
+
+proc syncBuildingChildField(node: XmlNode, parentTag, tag, value: string) =
+  let parent = childNamed(node, parentTag)
+  if parent.isNil:
+    return
+  let child = childNamed(parent, tag)
+  if child.isNil or nodeText(child).strip == value:
+    return
+  discard setChildText(parent, tag, value)
+
+proc syncBuildingFields(node: XmlNode, building: BuildingState) =
+  ## Only fields already present in the DOM are rewritten, so a minimal
+  ## hand-written fixture round-trips byte-for-byte while a real save keeps
+  ## every value current.
+  node.syncBuildingField("tileX", $building.tileX)
+  node.syncBuildingField("tileY", $building.tileY)
+  node.syncBuildingField("tilesWide", $building.tilesWide)
+  node.syncBuildingField("tilesHigh", $building.tilesHigh)
+  if building.buildingType.len > 0:
+    node.syncBuildingField("buildingType", building.buildingType)
+  node.syncBuildingField("skinId", building.skinId)
+  node.syncBuildingField("maxOccupants", $building.maxOccupants)
+  node.syncBuildingField("currentOccupants", $building.animals.len)
+  node.syncBuildingField("daysOfConstructionLeft",
+                         $building.daysOfConstructionLeft)
+  node.syncBuildingField("daysUntilUpgrade", $building.daysUntilUpgrade)
+  node.syncBuildingField("upgradeName", building.upgradeName)
+  node.syncBuildingField("hayCapacity", $building.hayCapacity)
+  node.syncBuildingField("animalDoorOpen", $building.animalDoorOpen)
+  node.syncBuildingField("magical", $building.magical)
+  node.syncBuildingField("owner", $building.owner)
+  node.syncBuildingChildField("humanDoor", "X", $building.humanDoorX)
+  node.syncBuildingChildField("humanDoor", "Y", $building.humanDoorY)
+  node.syncBuildingChildField("animalDoor", "X", $building.animalDoorX)
+  node.syncBuildingChildField("animalDoor", "Y", $building.animalDoorY)
+proc sameFootprint(node: XmlNode, building: BuildingState): bool =
+  nodeText(childNamed(node, "buildingType")) == building.buildingType and
+    parseIntOr(childNamed(node, "tileX"), -1) == building.tileX and
+    parseIntOr(childNamed(node, "tileY"), -1) == building.tileY
+
+proc syncBuildings(save: SaveDocument) =
+  ## Mirrors the typed Building list into <buildings>: edits existing nodes in
+  ## place, appends nodes for newly constructed buildings and removes nodes of
+  ## demolished buildings. Unknown building/interior fields are preserved.
+  if save.farmNode.isNil:
+    return
+  var buildingsNode = childNamed(save.farmNode, "buildings")
+  if buildingsNode.isNil:
+    if save.state.buildings.len == 0:
+      return
+    buildingsNode = newElement("buildings")
+    save.farmNode.add buildingsNode
+  var claimed = newSeq[bool](save.buildingNodes.len)
+  var animalHome = initTable[int, int]()
+  for i, building in save.state.buildings:
+    for animal in building.animals:
+      animalHome[animal.id] = i
+  var newNodes: seq[XmlNode]
+  for i, building in save.state.buildings:
+    var node: XmlNode
+    if building.id.len > 0:
+      for j, candidate in save.buildingNodes:
+        if not claimed[j] and
+           nodeText(childNamed(candidate, "id")) == building.id:
+          node = candidate
+          claimed[j] = true
+          break
+    if node.isNil:
+      for j, candidate in save.buildingNodes:
+        if not claimed[j] and sameFootprint(candidate, building):
+          node = candidate
+          claimed[j] = true
+          break
+    if node.isNil and i < save.buildingNodes.len and not claimed[i]:
+      node = save.buildingNodes[i]
+      claimed[i] = true
+    if node.isNil:
+      node = createBuildingNode(building,
+        if building.id.len > 0: building.id else: save.nextBuildingGuid)
+      newNodes.add node
+    if building.id.len == 0 and not childNamed(node, "id").isNil:
+      discard setChildText(node, "id", "")
+
+    syncBuildingFields(node, building)
+    syncAnimalsInBuilding(save, node, building, animalHome, i)
+  # Demolished buildings: drop their nodes, keep the document order of the
+  # survivors and append the new ones after them.
+  var kept: seq[XmlNode]
+  for j, node in save.buildingNodes:
+    if claimed[j]:
+      kept.add node
+  for node in newNodes:
+    kept.add node
+  if kept.len != save.buildingNodes.len or newNodes.len > 0:
+    clearChildren(buildingsNode)
+    for node in kept:
+      buildingsNode.add node
+  save.buildingNodes = kept
+
+proc syncAnimals(save: SaveDocument) =
+  ## Compatibility shim: the full pass lives in syncBuildings.
+  save.syncBuildings()
+
 
 proc syncMineChanges(save: SaveDocument) =
   ## Rebuilds <mine_permanentMineChanges> only when the typed table changed.
