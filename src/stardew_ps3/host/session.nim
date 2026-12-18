@@ -24,13 +24,13 @@ import ../save_xml
 import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[carpenter_view, craft_view, cooking_view, dialogue_view,
-                  fishing_view, font, hud_view, intro_view, letter_view as letter_render,
-                  mine_view,
+import ../render/[buff_view, carpenter_view, craft_view, cooking_view,
+                  dialogue_view, fishing_view, font, hud_view, intro_view,
+                  letter_view as letter_render, mine_view,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
-import ../sim/[animals, calendar, carpenter, collision, community_center,
-               cooking, crafting, event_script, festival, items, mines,
+import ../sim/[animals, buffs, calendar, carpenter, collision, community_center,
+               cooking, crafting, event_script, festival, food, items, mines,
                mine_loot, machines, model, movement, music_director,
                npc_facade, progression, quests, rng, shop, sound, weather,
                world]
@@ -1090,6 +1090,43 @@ proc consumeSelectedItems*(s: Session, count: int) =
     s.world.state.farmer.inventory.slots[index] = none(ItemStack)
   else:
     s.world.state.farmer.inventory.slots[index] = some(item)
+
+proc tryEatSelected*(s: Session): bool =
+  ## The use button on a held edible item. Vanilla resolves map actions first
+  ## and then opens the Eat question dialogue (Game1.cs:11456-11474); the port
+  ## eats immediately because it has no modal question for this yet. Returns
+  ## true when the press was consumed (eaten or refused), false when the item
+  ## is not edible and the normal tool/harvest path must run.
+  let selected = s.world.selectedItem
+  if selected.isNone:
+    return false
+  var item = selected.get
+  var isDrink = false
+  var foodBuffs: seq[FoodBuffData] = @[]
+  if s.content.objects.hasKey(item.itemId):
+    let data = s.content.objects[item.itemId]
+    isDrink = data.isDrink
+    foodBuffs = data.buffs
+    if item.name.len == 0:
+      item.applyObjectData(data)
+  let outcome = eatFood(item, s.world.state.farmer, foodBuffs, isDrink)
+  case outcome.status
+  of eatOk:
+    s.consumeSelectedItems(1)
+    s.playSfx(sfxSelect)
+    let verb = if isDrink: "Drank " else: "Ate "
+    s.setStatus(verb & item.name)
+    true
+  of eatFull:
+    s.setStatus("You are full")
+    s.playSfx(sfxCancel)
+    true
+  of eatQuenched:
+    s.setStatus("You are quenched")
+    s.playSfx(sfxCancel)
+    true
+  of eatNotEdible:
+    false
 
 proc machineUxContext*(s: Session, index: int): MachineUxContext =
   s.hydrateMachineHeld(index)
@@ -2514,6 +2551,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Buff timers run on the fixed step while the world is live; the menus
+  # above freeze time exactly like Game1.shouldTimePass (Buff.cs:224-226).
+  discard s.world.state.farmer.buffs.updateBuffs(int(FixedStepSeconds * 1000.0))
   if s.tickMachineInteraction(use, openCraft):
     # A machine action, refusal, notice or open confirmation owns the press;
     # processing/empty/no-held returns false and lets the tool path run.
@@ -2670,6 +2710,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       gSleepNavDownPrev = down or right
       s.playSfx(sfxSelect)
       return
+    elif s.tryEatSelected():
+      discard
     elif gLocation == locationFarm or gLocation == locationFarmHouse:
       let previousNotice = s.world.notice
       action = s.world.step(PlayerInput(up: up, down: down, left: left,
@@ -2929,6 +2971,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   # the item atlas would use). The exit confirmation below is the only chrome.
   if s.world.festival.phase == fpInactive:
     count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
+    count = int(drawBuffHud(commands, cint(count), maxCommands,
+      buffHudEntries(s.world.state.farmer.buffs),
+      s.screenWidth, s.screenHeight))
   if s.world.fishing.phase == fpMinigame:
     let liveView = FishingViewState(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,

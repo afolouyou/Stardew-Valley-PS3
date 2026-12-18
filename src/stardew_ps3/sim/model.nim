@@ -1,8 +1,8 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[options, sets, tables]
-import ./[animals, calendar, community_center, crops, items, machines, mines,
-          progression, rng, shipping]
+import ./[animals, buffs, calendar, community_center, crops, equipment, items,
+          machines, mines, progression, rng, shipping]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -86,6 +86,14 @@ type
     mail*: MailState
     ## Typed view of the quest journal (Farmer.questLog, Farmer.cs:199).
     questLog*: seq[QuestEntry]
+    ## Runtime buffs (Farmer.buffs, Farmer.cs:331). Never serialized: the
+    ## BuffManager net fields are not part of the save XML, so a reload starts
+    ## with an empty manager exactly like vanilla.
+    buffs*: BuffManager
+    ## Equipped gear read from <hat>/<boots>/<shirtItem>/<pantsItem>/
+    ## <leftRing>/<rightRing>/<trinket>. The DOM keeps the original nodes; this
+    ## is the typed view used for stat effects.
+    equipment*: EquipmentState
   FurnitureState* = object
     name*: string
     itemId*: string
@@ -244,6 +252,8 @@ proc initGameSave*(): GameSave =
   result.farmer.inventory = initInventory(36)
   result.farmer.knownRecipes = initHashSet[string]()
   result.farmer.knownCookingRecipes = initHashSet[string]()
+  result.farmer.buffs = initBuffManager()
+  result.farmer.equipment = initEquipmentState()
   result.friendships = initTable[string, FriendshipState]()
   result.minePermanentChanges = initTable[int, MineInfo]()
   result.communityCenter = initCommunityCenter()

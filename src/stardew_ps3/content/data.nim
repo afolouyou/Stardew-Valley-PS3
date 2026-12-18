@@ -4,8 +4,10 @@
 
 import std/[json, options, os, strutils, tables]
 import ../sim/calendar
+import ../sim/buffs
 import ../sim/gift_data
 import ./building_data
+import ./equipment_data
 import ./[monster_data, weapon_data]
 
 type
@@ -42,6 +44,9 @@ type
     spriteIndex*: int
     isDrink*: bool
     contextTags*: seq[string]
+    ## Inline food/drink buffs (Object.cs:5195-5268). Empty when the object is
+    ## not edible or the dump predates the Buffs field.
+    buffs*: seq[FoodBuffData]
 
   BigCraftableData* = object
     ## Parsed from Data/BigCraftables (DataLoader.BigCraftables,
@@ -250,6 +255,7 @@ proc parseObject(itemId: string, node: JsonNode): ObjectData =
   result.spriteIndex = jsonInt(node, "SpriteIndex")
   result.isDrink = jsonBool(node, "IsDrink")
   result.contextTags = stringArray(node, "ContextTags")
+  result.buffs = parseFoodBuffs(node{"Buffs"})
 
 proc jsonOptBool(node: JsonNode, key: string): Option[bool] =
   ## Data/Shops stores ApplyProfitMargins as either null or a real bool. A

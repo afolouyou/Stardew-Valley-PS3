@@ -22,6 +22,10 @@ type
     waterLeft*: int
     upgradeLevel*: int
     isBottomless*: bool
+    ## Boots payload (Boots.cs:86-100). Read from the equipped <boots> node and
+    ## consumed by sim/equipment; other item types leave them at 0.
+    defenseBonus*: int
+    immunityBonus*: int
     ## Serializer-relevant Object payload, filled by the producers that resolve
     ## Data/Objects (crops harvest, tool drops, crafting, shop). Defaults
     ## mirror the Object() field initialisers for a data-less item:
