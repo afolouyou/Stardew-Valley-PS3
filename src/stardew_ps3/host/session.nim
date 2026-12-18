@@ -35,7 +35,9 @@ import ../sim/[calendar, collision, community_center, cooking, crafting,
 import ../ui/[cooking_ui, game_menu, intro, machine_adapter, machine_ui,
               menu_data, pages_options, quest_log, shipping_summary,
               shop_helpers, shop_page, shop_session, sleep_prompt, title,
-              ui_scale, ux_hints, ux_machine]const
+              ui_scale, ux_hints, ux_machine]
+
+const
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
   ## each. Presentation only; the sim owns the position.
   WalkFrameTicks* = 10
