@@ -9652,3 +9652,5 @@ suite "mine save persistence":
     check reloaded.state.mineLowestLevelReached == 30
     check reloaded.state.minePermanentChanges.len == 2
     check reloaded.state.minePermanentChanges[10].coalCartsLeft == 0
+
+import ./wave4_farming

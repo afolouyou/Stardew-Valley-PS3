@@ -186,7 +186,7 @@ proc isNoSpawnTile(map: GameMap, buildings: seq[BuildingState],
       return true
   buildingOccupies(buildings, tileX, tileY)
 
-proc canPlaceHere(farm: FarmState, map: GameMap,
+proc canPlaceHere*(farm: FarmState, map: GameMap,
                   buildings: seq[BuildingState], tileX, tileY: int): bool =
   ## GameLocation.CanItemBePlacedHere for an ordinary object with the default
   ## collision masks (GameLocation.cs:7311-7342): on-map, Back tile present,
@@ -204,6 +204,9 @@ proc canPlaceHere(farm: FarmState, map: GameMap,
   if dirt.isSome and dirt.get.crop.isSome:
     return false
   if farm.objectIndexAt(tileX, tileY) >= 0:
+    return false
+  if farm.treeIndexAt(tileX, tileY) >= 0 or
+     farm.bushIndexAt(tileX, tileY) >= 0:
     return false
   if farm.otherObjectTiles.contains((tileX, tileY)):
     return false

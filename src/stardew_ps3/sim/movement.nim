@@ -50,6 +50,10 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   if world.map.name == "Farm" and
      world.state.machineIndexAt(tx, ty) >= 0:
     return false
+  # Terrain features on the Farm: grown trees and bushes block, grass does
+  # not (Tree.isPassable, Tree.cs:737-745; Bush.getBoundingBox, Bush.cs:302-320).
+  if world.map.name == "Farm" and world.state.farm.blocksMovement(tx, ty):
+    return false
   if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
     return false
   true
