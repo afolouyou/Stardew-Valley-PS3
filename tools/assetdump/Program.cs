@@ -11,6 +11,7 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
 using StardewValley.GameData;
+using StardewValley.GameData.Buffs;
 using StardewValley.GameData.Characters;
 using StardewValley.GameData.BigCraftables;
 using StardewValley.GameData.Crops;
@@ -747,6 +748,47 @@ internal static class Program
             Console.WriteLine($"machines: {machines.Count} -> data/machines.json");
         }
 
+        // Wave 6: trinkets and buffs. Both are typed GameData tables whose
+        // records carry the icon texture name (TrinketData.Texture is read by
+        // TrinketDataDefinition.GetData; BuffData.IconTexture by Buff.cs:177),
+        // so collecting those names here keeps the icon sheets in the same
+        // dump as the data that points at them. Serializing the typed graph
+        // keeps every vanilla field without hand-picking.
+        {
+            var trinkets = content.Load<Dictionary<string, TrinketData>>("Data/Trinkets");
+            File.WriteAllText(Path.Combine(output, "data", "trinkets.json"),
+                JsonSerializer.Serialize(trinkets, Indented));
+            int trinketTextures = 0;
+            foreach (var pair in trinkets)
+            {
+                dynamic t = pair.Value;
+                string? texture = t.Texture;
+                if (!string.IsNullOrEmpty(texture))
+                {
+                    textureNames.Add(texture.Replace('\\', '/'));
+                    trinketTextures++;
+                }
+            }
+            Console.WriteLine($"trinkets: {trinkets.Count} ({trinketTextures} icon textures) -> data/trinkets.json");
+        }
+        {
+            var buffs = content.Load<Dictionary<string, BuffData>>("Data/Buffs");
+            File.WriteAllText(Path.Combine(output, "data", "buffs.json"),
+                JsonSerializer.Serialize(buffs, Indented));
+            int buffTextures = 0;
+            foreach (var pair in buffs)
+            {
+                dynamic b = pair.Value;
+                string? iconTexture = b.IconTexture;
+                if (!string.IsNullOrEmpty(iconTexture))
+                {
+                    textureNames.Add(iconTexture.Replace('\\', '/'));
+                    buffTextures++;
+                }
+            }
+            Console.WriteLine($"buffs: {buffs.Count} ({buffTextures} icon textures) -> data/buffs.json");
+        }
+
         // Keep this list in sync with content/locations_data.nim LocationDefs:
         // every registered location needs its converted map here, and each
         // map's sheets are added to the texture list below automatically.
@@ -769,7 +811,22 @@ internal static class Program
             // interior and a few island destinations the next location slice
             // needs. Their tile sheets are collected by WriteMap below.
             "FarmHouse1", "FarmHouse2", "FarmHouse_Cellar", "Cellar",
-            "Greenhouse", "IslandFarmHouse", "Island_Hut", "Island_S"
+            "Greenhouse", "IslandFarmHouse", "Island_Hut", "Island_S",
+            // Wave 6 festival maps. Each festival has a base map and a "_2"
+            // variant the event engine swaps in (the second is the same map
+            // with the festival set-up applied); dumping both keeps the
+            // runtime independent of which one vanilla loads that year.
+            // Egg Festival (spring 13), Flower Dance (spring 24),
+            // Luau (summer 11), Moonlight Jellies (summer 28),
+            // Stardew Valley Fair (fall 16), Spirit's Eve (fall 27),
+            // Festival of Ice (winter 8).
+            "Town-EggFestival", "Town-EggFestival2",
+            "Forest-FlowerFestival", "Forest-FlowerFestival2",
+            "Beach-Luau", "Beach-Luau2",
+            "Beach-Jellies", "Beach-Jellies2",
+            "Town-Fair", "Town-Fair2",
+            "Town-Halloween", "Town-Halloween2",
+            "Forest-IceFestival", "Forest-IceFestival2"
         };
         foreach (string name in mapNames)
             WriteMap(content, output, name, textureNames);
@@ -827,6 +884,13 @@ internal static class Program
 
         textureNames.Add("Maps/springobjects");
         textureNames.Add("TileSheets/crops");
+        // Wave 6 icon sheets: buff/trinket icons, fishing bobbers and the rain
+        // overlay are all drawn from fixed TileSheets (Game1.cs:2359,3005,3029;
+        // Buff.cs:177). The trinket sheet is not a fixed file in 1.6: each
+        // TrinketData row names its own Texture, collected with the data above.
+        textureNames.Add("TileSheets/BuffsIcons");
+        textureNames.Add("TileSheets/bobbers");
+        textureNames.Add("TileSheets/rain");
         textureNames.Add("Characters/Farmer/farmer_base");
         textureNames.Add("Characters/Farmer/pants");
         textureNames.Add("Characters/Farmer/shirts");
@@ -860,6 +924,19 @@ internal static class Program
         // Cloud layer of the painted title backdrop (TitleMenu draws it behind
         // the sign). Dumped as Minigames_Clouds.rgba for render/title_view.
         textureNames.Add("Minigames/Clouds");
+        // Wave 6: stage every NPC portrait, not just the Town NPCs and shop
+        // owners collected above. Portraits/<name>.xnb is the 64x64-per-cell
+        // dialogue sheet for each character (NPC.cs portrait loading); modded
+        // or non-Town NPCs (Sandy, Krobus, Dwarf, Leo, the Wizard...) would
+        // otherwise have no face when their dialogue plays. Enumerating the
+        // directory also picks up the seasonal variants (_Beach, _Winter,
+        // _JojaMart) without hardcoding names.
+        string portraitsRoot = Path.Combine(contentRoot, "Portraits");
+        if (Directory.Exists(portraitsRoot))
+        {
+            foreach (string file in Directory.EnumerateFiles(portraitsRoot, "*.xnb"))
+                textureNames.Add("Portraits/" + Path.GetFileNameWithoutExtension(file));
+        }
         var loadedTextures = new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase);
         foreach (string textureName in textureNames.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
@@ -903,6 +980,10 @@ internal static class Program
         // dialogue face; vanilla overrides both line spacings.
         var smallFont = WriteSpriteFont(contentRoot, output, "SmallFont", "Fonts/SmallFont", 28);
         var dialogueFont = WriteSpriteFont(contentRoot, output, "SpriteFont1", "Fonts/SpriteFont1", 42);
+        // Wave 6: tinyFont is the last non-localized face (tiny labels,
+        // tooltips). Pass 0 to keep the XNB's own line spacing instead of
+        // overriding it like the two UI faces above.
+        WriteSpriteFont(contentRoot, output, "tinyFont", "Fonts/tinyFont", 0);
         if (smallFont != null && dialogueFont != null)
             WriteUiFontAtlas(output, dialogueFont, smallFont);
 
@@ -1628,6 +1709,9 @@ internal static class Program
         }
         var font = LoadSpriteFont(path);
         font.Name = name;
+        // A non-positive override keeps the XNB's own line spacing (tinyFont),
+        // while the UI faces keep passing vanilla's effective values.
+        int effectiveLineSpacing = lineSpacing > 0 ? lineSpacing : font.LineSpacing;
         WriteTexture(font.Texture, Path.Combine(output, "textures", "Fonts_" + name));
         string directory = Path.Combine(output, "fonts");
         Directory.CreateDirectory(directory);
@@ -1637,7 +1721,7 @@ internal static class Program
             texture = "Fonts_" + name,
             width = font.Texture.Width,
             height = font.Texture.Height,
-            lineSpacing,
+            lineSpacing = effectiveLineSpacing,
             spacing = font.Spacing,
             defaultCharacter = font.DefaultCharacter?.ToString(),
             glyphs = font.Glyphs.Select(g => new
@@ -1658,9 +1742,9 @@ internal static class Program
             JsonSerializer.Serialize(json, Indented));
         Console.WriteLine(
             $"font {asset}: {font.Texture.Width}x{font.Texture.Height}, " +
-            $"{font.Glyphs.Count} glyphs, lineSpacing {lineSpacing} " +
+            $"{font.Glyphs.Count} glyphs, lineSpacing {effectiveLineSpacing} " +
             $"(xnb {font.LineSpacing})");
-        font.LineSpacing = lineSpacing;   // effective value the UI uses
+        font.LineSpacing = effectiveLineSpacing;   // effective value the UI uses
         return font;
     }
 
