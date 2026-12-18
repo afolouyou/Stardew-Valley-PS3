@@ -99,6 +99,28 @@ type
     tileX*, tileY*: int
     tilesWide*, tilesHigh*: int
     humanDoorX*, humanDoorY*: int
+    ## Persisted Building fields the carpenter and the interior warps read
+    ## (Building.cs:38-164). Defaults are the vanilla NetField defaults.
+    id*: string              ## <id>, a GUID string
+    skinId*: string
+    maxOccupants*: int
+    currentOccupants*: int
+    daysOfConstructionLeft*: int
+    daysUntilUpgrade*: int
+    upgradeName*: string
+    animalDoorX*, animalDoorY*: int
+    animalDoorOpen*: bool
+    animalDoorOpenAmount*: float
+    hayCapacity*: int
+    magical*: bool
+    owner*: int64
+    ## First warp of the interior GameLocation, read from
+    ## <indoors><GameLocation><warps><Warp>. Empty targetName when there is no
+    ## interior. Building.cs:1799-1816 derives the door warp from it.
+    indoorsName*: string
+    warpTargetName*: string
+    warpTargetX*, warpTargetY*: int
+    warpFromX*, warpFromY*: int
     ## Animals living in this building's <indoors> (Coop/Barn interiors).
     ## Typed view of the <animals> dictionary; the DOM layer preserves every
     ## unknown FarmAnimal field. Empty for buildings without an interior.

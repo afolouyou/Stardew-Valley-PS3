@@ -32,6 +32,12 @@ type
     builder*: string
     buildCondition*: string
     magicalConstruction*: bool
+    ## ValidOccupantTypes: the animal house kinds this building accepts
+    ## (Building.cs GetData, FarmAnimal.CanLiveIn FarmAnimal.cs:1227-1237).
+    validOccupantTypes*: seq[string]
+    ## BuildingToUpgrade: the building type this blueprint upgrades
+    ## (CarpenterMenu.cs:272, :1034-1050).
+    buildingToUpgrade*: string
 
 proc jsonInt(node: JsonNode, key: string, default = 0): int =
   if node.isNil or not node.hasKey(key):
@@ -105,6 +111,12 @@ proc parseBuilding(id: string, node: JsonNode): BuildingData =
   result.builder = jsonString(node, "Builder")
   result.buildCondition = jsonString(node, "BuildCondition")
   result.magicalConstruction = jsonBool(node, "MagicalConstruction")
+  result.buildingToUpgrade = jsonString(node, "BuildingToUpgrade")
+  if node.hasKey("ValidOccupantTypes") and
+     node["ValidOccupantTypes"].kind == JArray:
+    for occupant in node["ValidOccupantTypes"]:
+      if occupant.kind == JString:
+        result.validOccupantTypes.add occupant.getStr
 
 proc loadBuildingData*(path: string): Table[string, BuildingData] =
   let root = parseFile(path)

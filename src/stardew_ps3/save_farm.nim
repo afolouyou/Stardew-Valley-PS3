@@ -9,7 +9,7 @@
 import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
 import ./save_player
-import ./sim/[crops, items, machines, model]
+import ./sim/[animals, crops, items, machines, model]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -403,3 +403,97 @@ proc createDirtNode*(dirt: HoeDirtState,
   item.add key
   item.add value
   (item, feature)
+
+# --- buildings and farm animals ---------------------------------------------
+# Building's XmlSerializer field order is the declaration order in
+# Building.cs:38-164; FarmAnimal's is FarmAnimal.cs:77-156. New nodes only:
+# an existing node is always edited in place by save_xml so unknown fields,
+# attributes and ordering survive.
+
+proc createAnimalNode*(animal: AnimalState): XmlNode =
+  ## One <item><key><long>id</long></key><value><FarmAnimal> entry
+  ## (GameLocation.cs:190-191, serialized dictionary shape).
+  var fields: seq[XmlNode]
+  fields.add newItemText("currentProduce", animal.currentProduce)
+  fields.add newIntText("friendshipTowardFarmer", animal.friendship)
+  fields.add newItemText("skinID", "")
+  fields.add newIntText("age", animal.age)
+  fields.add newIntText("daysOwned", animal.daysOwned)
+  fields.add newIntText("health", animal.health)
+  fields.add newIntText("produceQuality", animal.produceQuality)
+  fields.add newIntText("daysSinceLastLay", animal.daysSinceLastLay)
+  fields.add newIntText("happiness", animal.happiness)
+  fields.add newIntText("fullness", animal.fullness)
+  fields.add newItemText("wasAutoPet", $animal.wasAutoPet)
+  fields.add newItemText("wasPet", $animal.wasPet)
+  fields.add newItemText("allowReproduction", $animal.allowReproduction)
+  if animal.name.len > 0:
+    fields.add newItemText("name", animal.name)
+  fields.add newItemText("type", animal.kind.typeName)
+  fields.add newItemText("buildingTypeILiveIn", "")
+  fields.add newIntText("myID", animal.id)
+  fields.add newIntText("ownerID", int(animal.ownerId))
+  fields.add newIntText("parentId", -1)
+  fields.add newItemText("hasEatenAnimalCracker", "false")
+  fields.add newIntText("moodMessage", animal.moodMessage)
+  fields.add newItemText("isEating", "false")
+  let animalNode = newXmlTree("FarmAnimal", fields)
+  let key = newElement("key")
+  key.add newIntText("long", animal.id)
+  let value = newElement("value")
+  value.add animalNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
+proc createBuildingNode*(building: BuildingState, guid: string): XmlNode =
+  ## A new <Building> with the vanilla field order. Interior locations are
+  ## minimal AnimalHouse-shaped GameLocations: the port's own loader is the
+  ## consumer, and every field it does not own stays absent rather than
+  ## fabricated with a wrong value.
+  var children: seq[XmlNode]
+  children.add newItemText("id", guid)
+  children.add newItemText("skinId", building.skinId)
+  if building.indoorsName.len > 0:
+    var indoorsChildren: seq[XmlNode]
+    indoorsChildren.add newItemText("name", building.indoorsName)
+    let animalsNode = newElement("animals")
+    for animal in building.animals:
+      animalsNode.add createAnimalNode(animal)
+    indoorsChildren.add animalsNode
+    let indoors = newXmlTree("GameLocation", indoorsChildren,
+      {XsiTypeAttr: "AnimalHouse"}.toXmlAttributes)
+    let indoorsWrap = newElement("indoors")
+    indoorsWrap.add indoors
+    children.add indoorsWrap
+  children.add newItemText("nonInstancedIndoorsName", "")
+  children.add newIntText("tileX", building.tileX)
+  children.add newIntText("tileY", building.tileY)
+  children.add newIntText("tilesWide", building.tilesWide)
+  children.add newIntText("tilesHigh", building.tilesHigh)
+  children.add newIntText("maxOccupants", building.maxOccupants)
+  children.add newIntText("currentOccupants", building.animals.len)
+  children.add newIntText("daysOfConstructionLeft",
+                          building.daysOfConstructionLeft)
+  children.add newIntText("daysUntilUpgrade", building.daysUntilUpgrade)
+  children.add newItemText("upgradeName", building.upgradeName)
+  children.add newItemText("buildingType", building.buildingType)
+  children.add newIntText("hayCapacity", building.hayCapacity)
+  let humanDoor = newElement("humanDoor")
+  humanDoor.add newIntText("X", building.humanDoorX)
+  humanDoor.add newIntText("Y", building.humanDoorY)
+  children.add humanDoor
+  let animalDoor = newElement("animalDoor")
+  animalDoor.add newIntText("X", building.animalDoorX)
+  animalDoor.add newIntText("Y", building.animalDoorY)
+  children.add animalDoor
+  children.add newItemText("animalDoorOpen", $building.animalDoorOpen)
+  children.add newItemText("animalDoorOpenAmount", $building.animalDoorOpenAmount)
+  children.add newItemText("magical", $building.magical)
+  children.add newItemText("fadeWhenPlayerIsBehind", "true")
+  children.add newIntText("owner", int(building.owner))
+  children.add newIntText("newConstructionTimer", 0)
+  children.add newElement("modData")
+  newXmlTree("Building", children,
+             {XsiTypeAttr: building.buildingType}.toXmlAttributes)

@@ -52,9 +52,7 @@ proc statusName(status: FriendshipStatus): string =
   of friendDivorced: "Divorced"
 
 proc speciesName(kind: AnimalKind): string =
-  case kind
-  of akWhiteChicken: "White Chicken"
-  of akBrownChicken: "Brown Chicken"
+  typeName(kind)
 
 proc buildSkills(save: GameSave): seq[SkillInfo] =
   result = @[

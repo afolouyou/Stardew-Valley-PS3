@@ -21,19 +21,22 @@ import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
-import ../content/[actions, cc_data, cooking_data, data, map, monster_data, quests_data, warps]
+import ../content/[actions, animal_data, building_data, cc_data, cooking_data, data, map, monster_data, quests_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[craft_view, cooking_view, dialogue_view, fishing_view, font,
-                  hud_view, intro_view, mine_view,
+import ../render/[carpenter_view, craft_view, cooking_view, dialogue_view,
+                  fishing_view, font, hud_view, intro_view, mine_view,
                   menu_draw, menu_view, quest_view, scene, shipping_view,
                   shop_view, slots, texture, title_view, uv]
-import ../sim/[calendar, collision, community_center, cooking, crafting,
-               event_script, festival, items, mines, mine_loot, machines,
-               model, movement, music_director, npc_facade, progression,
-               quests, rng, shop, sound, weather, world]
-import ../ui/[cooking_ui, game_menu, intro, machine_adapter, machine_ui,
-              menu_data, pages_options, quest_log, shipping_summary,
+import ../sim/[animals, calendar, carpenter, collision, community_center,
+               cooking, crafting, event_script, festival, items, mines,
+               mine_loot, machines, model, movement, music_director,
+               npc_facade, progression, quests, rng, shop, sound, weather,
+               world]
+import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, machine_adapter,
+              machine_ui, menu_data, pages_options, quest_log,
+              shipping_summary, shop_helpers, shop_page, shop_session,
+              sleep_prompt, title, ui_scale, ux_hints, ux_machine]
               shop_helpers, shop_page, shop_session, sleep_prompt, title,
               ui_scale, ux_hints, ux_machine]
 
@@ -142,6 +145,19 @@ type
     ## Real save snapshot feeding the GameMenu pages, rebuilt while the menu
     ## is open (ui/menu_data).
     menuData*: MenuData
+    ## Wave 4 carpenter/animal overlays. carpentry is the build/move/demolish
+    ## menu, animalShop is Marnie's purchase flow and animalQuery the per-animal
+    ## rename/move/sell page. At most one is open; the tick checks in that order.
+    carpentry*: CarpenterUiState
+    animalShop*: AnimalShopState
+    animalQuery*: AnimalQueryState
+    ## Data/FarmAnimals loaded from the asset dump (lazy: an install without the
+    ## file keeps both animal menus closed).
+    farmAnimals*: Table[string, FarmAnimalData]
+    farmAnimalsLoaded*: bool
+    ## Monotonic ids for animals and buildings created at runtime.
+    nextAnimalSerial*: int
+    nextBuildingSerial*: int
     ## Nim->C hand-off for the Exit tab's Quit row.
     exitRequested*: bool
     ## ConcernedApe splash: owns the screen until the timeline ends or the
@@ -1790,6 +1806,460 @@ proc openMineChest(s: Session, x, y: int): bool =
   s.setStatus("Opened the chest")
   s.playSfx(sfxPickup)
   true
+# --- carpenter and animal overlays -----------------------------------------
+# The pure rules live in sim/carpenter, ui/carpenter_ui and sim/animals; this
+# block is only the host glue between them, the save and the pad.
+
+proc farmMapFor(s: Session): GameMap =
+  ## Building construction always targets the Farm, even when the player is
+  ## standing in the FarmHouse (CarpenterMenu targets Game1.getFarm()).
+  if s.world.farmMap.width > 0: s.world.farmMap else: s.world.map
+
+proc setMessage*(s: Session, message: string) =
+  ## Carpenter notice line; the view shows it until messageTicks runs out.
+  s.carpentry.message = message
+  s.carpentry.messageTicks = 180
+
+proc carpenterTile(s: Session): tuple[x, y: int] =
+  standingTile(movement.playerBox(s.world))
+
+proc loadFarmAnimals(s: Session) =
+  if s.farmAnimalsLoaded:
+    return
+  s.farmAnimalsLoaded = true
+  s.farmAnimals = loadFarmAnimalData(s.assetRoot & "/data/farm_animals.json")
+
+proc upgradeBlueprintFor(s: Session, buildingType: string): string =
+  for id, data in s.content.buildings:
+    if data.buildingToUpgrade == buildingType:
+      return id
+
+proc buildingDataFor(s: Session, building: BuildingState): BuildingData =
+  if s.content.buildings.hasKey(building.buildingType):
+    s.content.buildings[building.buildingType]
+  else:
+    BuildingData(id: building.buildingType,
+                 sizeX: building.tilesWide, sizeY: building.tilesHigh,
+                 maxOccupants: building.maxOccupants)
+
+proc refreshCarpenterEntries(s: Session) =
+  var entries: seq[CarpenterEntry]
+  for id in blueprintsFor(s.content.buildings, s.world.state):
+    let data = s.content.buildings[id]
+    let check = canAfford(s.world.state, data)
+    var detail = $data.buildCost & "g"
+    for line in materialLines(data):
+      detail &= "  " & line
+    entries.add CarpenterEntry(
+      kind: (if data.buildingToUpgrade.len > 0: cekUpgrade else: cekBlueprint),
+      id: id, label: id & "  (" & $data.sizeX & "x" & $data.sizeY & ")",
+      detail: detail, enabled: check.ok)
+  for i, building in s.world.state.buildings:
+    entries.add CarpenterEntry(kind: cekMove, id: "move:" & $i,
+      label: "Move: " & building.buildingType,
+      detail: "(" & $building.tileX & "," & $building.tileY & ")", enabled: true)
+    let upgrade = s.upgradeBlueprintFor(building.buildingType)
+    if upgrade.len > 0:
+      let data = s.content.buildings[upgrade]
+      let check = canAfford(s.world.state, data)
+      entries.add CarpenterEntry(kind: cekUpgrade,
+        id: "upgrade:" & $i & ":" & upgrade,
+        label: "Upgrade: " & building.buildingType & " -> " & upgrade,
+        detail: $data.buildCost & "g  " & $data.buildMaterials.len & " materials",
+        enabled: check.ok)
+    entries.add CarpenterEntry(kind: cekDemolish, id: "demolish:" & $i,
+      label: "Demolish: " & building.buildingType,
+      detail: "(" & $building.tileX & "," & $building.tileY & ")", enabled: true)
+  s.carpentry.setCarpenterEntries(entries)
+
+proc openCarpenterMenu*(s: Session) =
+  s.loadFarmAnimals()
+  let tile = s.carpenterTile()
+  s.carpentry.openCarpenterUi(@[], tile.x, tile.y)
+  s.refreshCarpenterEntries()
+
+proc applyCarpenterSelection*(s: Session) =
+  let entry = s.carpentry.selectedEntry()
+  if entry.isNone:
+    return
+  let e = entry.get
+  if not e.enabled:
+    s.setMessage(if e.detail.len > 0: e.detail else: "Not available yet")
+    s.playSfx(sfxCancel)
+    return
+  case e.kind
+  of cekBlueprint:
+    let tile = s.carpenterTile()
+    s.carpentry.beginPlacement(e.id, tile.x, tile.y)
+    s.playSfx(sfxSelect)
+  of cekMove:
+    let index = parseInt(e.id["move:".len .. ^1])
+    if index >= 0 and index < s.world.state.buildings.len:
+      let building = s.world.state.buildings[index]
+      s.carpentry.beginPlacement("", building.tileX, building.tileY, index)
+      s.playSfx(sfxSelect)
+  of cekUpgrade:
+    let parts = e.id.split(':')
+    if parts.len == 3:
+      let index = parseInt(parts[1])
+      let data = s.content.buildings.getOrDefault(parts[2])
+      if s.world.state.upgradeBuilding(index, data):
+        s.setMessage("Upgrade started: " & parts[2])
+        s.playSfx(sfxSelect)
+      else:
+        s.setMessage("Cannot upgrade that building")
+        s.playSfx(sfxCancel)
+      s.refreshCarpenterEntries()
+  of cekDemolish:
+    let index = parseInt(e.id["demolish:".len .. ^1])
+    if s.world.state.demolishBuilding(index):
+      s.setMessage("Building demolished")
+      s.playSfx(sfxHoe)
+      s.refreshCarpenterEntries()
+    else:
+      s.playSfx(sfxCancel)
+
+proc newBuildingId(s: Session): string =
+  inc s.nextBuildingSerial
+  var hex = ""
+  var value = s.nextBuildingSerial
+  while value > 0:
+    hex = "0123456789abcdef"[value and 0xF] & hex
+    value = value shr 4
+  while hex.len < 12:
+    hex = "0" & hex
+  "00000000-0000-0000-0000-" & hex
+
+proc carpenterBlocked(s: Session): proc(tileX, tileY: int): bool =
+  ## Objects and machines under the footprint make it unbuildable, the way
+  ## GameLocation.isBuildable's CanItemBePlacedHere check rejects them
+  ## (GameLocation.cs:17131-17152).
+  result = proc(tileX, tileY: int): bool =
+    for obj in s.world.state.farm.objects:
+      if obj.tileX == tileX and obj.tileY == tileY:
+        return true
+    for machine in s.world.state.machines:
+      if machine.tileX == tileX and machine.tileY == tileY:
+        return true
+
+proc applyCarpenterPlacement*(s: Session) =
+  let map = s.farmMapFor()
+  let box = movement.playerBox(s.world)
+  if s.carpentry.targetBuilding >= 0:
+    let check = s.world.state.moveBuilding(map, box,
+      s.carpentry.targetBuilding, s.carpentry.placeX, s.carpentry.placeY,
+      s.carpenterBlocked())
+    if check.ok:
+      s.setMessage("Building moved")
+      s.playSfx(sfxSelect)
+    else:
+      s.setMessage(check.reason)
+      s.playSfx(sfxCancel)
+    s.carpentry.cancelPlacement()
+    s.refreshCarpenterEntries()
+    return
+  if s.carpentry.pendingId.len == 0:
+    s.carpentry.cancelPlacement()
+    return
+  let data = s.content.buildings.getOrDefault(s.carpentry.pendingId)
+  let check = s.world.state.placeBuilding(map, box, data,
+    s.carpentry.placeX, s.carpentry.placeY, s.newBuildingId(),
+    s.carpenterBlocked())
+  if check.ok:
+    s.setMessage(data.id & " construction started")
+    s.playSfx(sfxSelect)
+    s.carpentry.cancelPlacement()
+    s.refreshCarpenterEntries()
+  else:
+    s.setMessage(check.reason)
+    s.playSfx(sfxCancel)
+
+proc animalBuildingTargets(s: Session, house: string,
+                           exclude = -1): tuple[labels: seq[string],
+                                                valid: seq[bool]] =
+  ## One row per constructed building, in save order. Valid means the building
+  ## accepts this animal house and has room (AnimalHouse.isFull).
+  for i, building in s.world.state.buildings:
+    if i == exclude:
+      continue
+    let data = s.buildingDataFor(building)
+    let capacity = if building.maxOccupants > 0: building.maxOccupants
+                   else: data.maxOccupants
+    let room = capacity <= 0 or building.animals.len < capacity
+    let accepts = data.validOccupantTypes.len == 0 or
+                  data.validOccupantTypes.contains(house)
+    let valid = accepts and room and building.daysOfConstructionLeft == 0
+    result.labels.add building.buildingType & " (" & $building.tileX & "," &
+                      $building.tileY & ") " & $building.animals.len & "/" &
+                      $capacity
+    result.valid.add valid
+
+proc openAnimalShopMenu*(s: Session) =
+  s.loadFarmAnimals()
+  var entries: seq[AnimalShopEntry]
+  for id, data in s.farmAnimals:
+    if data.house.len == 0:
+      continue
+    let price = data.purchasePrice
+    entries.add AnimalShopEntry(animalId: id, label: id,
+      house: data.house, price: price,
+      available: price >= 0 and s.world.state.farmer.money >= price,
+      detail: (if price >= 0: $price & "g" else: "Not for sale"))
+  s.animalShop.openAnimalShop(entries, @[], @[])
+  s.animalShop.cursor = 0
+
+proc refreshAnimalShopBuildings*(s: Session) =
+  let entry = s.animalShop.chosenEntry()
+  let house = if entry.isSome: s.farmAnimals.getOrDefault(entry.get.animalId).house
+              else: ""
+  let targets = s.animalBuildingTargets(house)
+  s.animalShop.setAnimalShopBuildings(targets.labels, targets.valid)
+
+proc newAnimalId(s: Session): int =
+  var highest = 0
+  for building in s.world.state.buildings:
+    for animal in building.animals:
+      highest = max(highest, animal.id)
+  inc s.nextAnimalSerial
+  highest + s.nextAnimalSerial
+
+proc openAnimalQueryMenu*(s: Session, buildingIndex, animalIndex: int)
+
+proc applyAnimalPurchase*(s: Session) =
+  let shop = s.animalShop
+  let kind = animalKindFor(shop.chosen)
+  if kind.isNone or shop.buildingIndex < 0 or
+     shop.buildingIndex >= s.world.state.buildings.len:
+    return
+  let data = s.farmAnimals.getOrDefault(shop.chosen)
+  let capacity = block:
+    let building = s.world.state.buildings[shop.buildingIndex]
+    let blueprint = s.buildingDataFor(building)
+    if building.maxOccupants > 0: building.maxOccupants
+    else: blueprint.maxOccupants
+  let animal = AnimalState(kind: kind.get, id: s.newAnimalId(),
+    name: shop.name, age: 0, daysOwned: 0, health: 3,
+    happiness: 0, fullness: 0, allowReproduction: true,
+    ownerId: 0)
+  if addAnimal(s.world.state.buildings[shop.buildingIndex].animals,
+               animal, capacity):
+    if data.purchasePrice > 0:
+      s.world.state.farmer.money -= data.purchasePrice
+    s.setMessage(shop.name & " joined the " &
+                 s.world.state.buildings[shop.buildingIndex].buildingType)
+    s.playSfx(sfxSelect)
+    s.openAnimalQueryMenu(shop.buildingIndex,
+      s.world.state.buildings[shop.buildingIndex].animals.len - 1)
+  else:
+    s.setMessage("That building is full")
+    s.playSfx(sfxCancel)
+
+proc openAnimalQueryMenu*(s: Session, buildingIndex, animalIndex: int) =
+  if buildingIndex < 0 or buildingIndex >= s.world.state.buildings.len:
+    return
+  let animals = s.world.state.buildings[buildingIndex].animals
+  if animalIndex < 0 or animalIndex >= animals.len:
+    return
+  s.animalQuery.openAnimalQuery(buildingIndex, animalIndex,
+                                animals[animalIndex].name)
+  let animal = animals[animalIndex]
+  let data = s.farmAnimals.getOrDefault(animal.kind.typeName)
+  let targets = s.animalBuildingTargets(data.house, exclude = buildingIndex)
+  s.animalQuery.moveLabels = targets.labels
+  s.animalQuery.moveValid = targets.valid
+
+proc applyAnimalQuery*(s: Session, event: AnimalQueryEvent) =
+  let q = s.animalQuery
+  if q.buildingIndex < 0 or q.buildingIndex >= s.world.state.buildings.len:
+    return
+  case event
+  of aqeRename:
+    if renameAnimal(s.world.state.buildings[q.buildingIndex].animals,
+                    q.animalIndex, q.name):
+      s.setMessage("Renamed to " & q.name)
+      s.playSfx(sfxSelect)
+  of aqeSell:
+    if q.animalIndex >= 0 and
+       q.animalIndex < s.world.state.buildings[q.buildingIndex].animals.len:
+      let animal = s.world.state.buildings[q.buildingIndex].animals[q.animalIndex]
+      let data = s.farmAnimals.getOrDefault(animal.kind.typeName)
+      discard sellAnimal(s.world.state.buildings[q.buildingIndex].animals,
+                         q.animalIndex, data.sellPrice)
+      if data.sellPrice > 0:
+        s.world.state.farmer.money += data.sellPrice
+      s.setMessage(animal.name & " sold")
+      s.playSfx(sfxCoin)
+      s.animalQuery.open = false
+  of aqeMove:
+    if q.moveTarget >= 0 and q.moveTarget < q.moveValid.len and
+       q.moveValid[q.moveTarget]:
+      # moveLabels skipped this building, so map the row back to a real index.
+      var real = -1
+      var seen = 0
+      for i in 0 ..< s.world.state.buildings.len:
+        if i == q.buildingIndex:
+          continue
+        if seen == q.moveTarget:
+          real = i
+          break
+        inc seen
+      if real >= 0:
+        let capacity = s.world.state.buildings[real].maxOccupants
+        if moveAnimal(s.world.state.buildings[q.buildingIndex].animals,
+                      s.world.state.buildings[real].animals,
+                      q.animalIndex, capacity):
+          s.setMessage("Animal moved")
+          s.playSfx(sfxSelect)
+          s.animalQuery.open = false
+  else:
+    discard
+
+proc tickCarpenterMenus*(s: Session, up, down, left, right, use,
+                         cancel: bool): bool =
+  ## Returns true when one of the overlays owns the pad.
+  let input = CarpenterInput(up: up, down: down, left: left, right: right,
+                             confirm: use, cancel: cancel)
+  if s.carpentry.open:
+    s.carpentry.tickCarpenterUi()
+    case s.carpentry.handleCarpenterInput(input)
+    of cueSelect: s.applyCarpenterSelection()
+    of cuePlaceConfirm: s.applyCarpenterPlacement()
+    of cuePlaceCancel: s.playSfx(sfxCancel)
+    of cueClose: s.playSfx(sfxCancel)
+    of cueChanged, cueNone: discard
+    return true
+  if s.animalShop.open:
+    let before = s.animalShop.phase
+    let event = s.animalShop.handleAnimalShopInput(input)
+    if event == aseChanged and s.animalShop.phase == aspPlace and
+       before != aspPlace:
+      s.refreshAnimalShopBuildings()
+    case event
+    of aseNameConfirmed: s.applyAnimalPurchase()
+    of aseClose: s.playSfx(sfxCancel)
+    of aseNoRoom: s.playSfx(sfxCancel)
+    of aseChanged, aseNone: discard
+    return true
+  if s.animalQuery.open:
+    let event = s.animalQuery.handleAnimalQueryInput(input)
+    s.applyAnimalQuery(event)
+    if event == aqeChanged:
+      s.playSfx(sfxToolSwap)
+    elif event == aqeClose:
+      s.playSfx(sfxCancel)
+    return true
+  false
+
+proc carpenterMenuTiles(): MenuBoxAtlas =
+  MenuBoxAtlas(slot: MenuChromeSlot, width: gView.bank[MenuChromeSlot].width,
+               height: gView.bank[MenuChromeSlot].height)
+
+proc drawCarpenterOverlay*(s: Session, commands: ptr RhiCmd,
+                           count, maxCommands: cint): cint =
+  result = count
+  if s.carpentry.open:
+    var view = CarpenterPanelView(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      title: "Carpenter", moneyText: $s.world.state.farmer.money & "g",
+      cursor: s.carpentry.cursor, message: s.carpentry.message,
+      menuTiles: carpenterMenuTiles(),
+      footer: (if s.carpentry.placing:
+                 "D-pad move  X place  O cancel"
+               else: "X select  O close"))
+    for entry in s.carpentry.entries:
+      view.rows.add CarpenterRowView(label: entry.label, detail: entry.detail,
+                                     enabled: entry.enabled)
+    let selected = s.carpentry.selectedEntry()
+    if selected.isSome:
+      view.detailLines.add selected.get.label
+      if selected.get.detail.len > 0:
+        view.detailLines.add selected.get.detail
+    if s.carpentry.placing:
+      var data = BuildingData(id: "", sizeX: 1, sizeY: 1)
+      var ignore = -1
+      if s.carpentry.pendingId.len > 0:
+        data = s.content.buildings.getOrDefault(s.carpentry.pendingId)
+      elif s.carpentry.targetBuilding >= 0 and
+           s.carpentry.targetBuilding < s.world.state.buildings.len:
+        let building = s.world.state.buildings[s.carpentry.targetBuilding]
+        data = BuildingData(id: building.buildingType,
+          sizeX: building.tilesWide, sizeY: building.tilesHigh,
+          humanDoorX: building.humanDoorX - building.tileX,
+          humanDoorY: building.humanDoorY - building.tileY)
+        ignore = s.carpentry.targetBuilding
+      let placement = canPlace(s.farmMapFor(), s.world.state.buildings,
+                               movement.playerBox(s.world), data,
+                               s.carpentry.placeX, s.carpentry.placeY, ignore,
+                               s.carpenterBlocked())
+      view.detailLines.add "Placing at " & $s.carpentry.placeX & "," &
+                           $s.carpentry.placeY
+      if not placement.ok and placement.reason.len > 0:
+        view.detailLines.add placement.reason
+      result = drawPlacementGhost(commands, result, maxCommands,
+        PlacementGhostView(cameraX: gView.cameraX, cameraY: gView.cameraY,
+          tileX: s.carpentry.placeX, tileY: s.carpentry.placeY,
+          tilesWide: data.sizeX, tilesHigh: data.sizeY,
+          valid: placement.ok, ticks: s.carpentry.placeTicks),
+        s.screenWidth, s.screenHeight)
+    result = drawCarpenterPanel(commands, result, maxCommands, view)
+  elif s.animalShop.open:
+    var view = CarpenterPanelView(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      title: (case s.animalShop.phase
+              of aspChoose: "Purchase Animals"
+              of aspPlace: "Choose a building"
+              of aspName: "Name your animal"),
+      moneyText: $s.world.state.farmer.money & "g",
+      cursor: (if s.animalShop.phase == aspChoose: s.animalShop.cursor
+               elif s.animalShop.phase == aspPlace: s.animalShop.buildingIndex
+               else: s.animalShop.nameCursor),
+      message: s.animalShop.message, menuTiles: carpenterMenuTiles(),
+      footer: "X confirm  O back")
+    case s.animalShop.phase
+    of aspChoose:
+      for entry in s.animalShop.entries:
+        view.rows.add CarpenterRowView(label: entry.label,
+          detail: (if entry.price >= 0: $entry.price & "g" else: "-"),
+          enabled: entry.available)
+      let chosen = s.animalShop.chosenEntry()
+      if chosen.isSome:
+        view.detailLines.add chosen.get.label & "  (" & chosen.get.house & ")"
+        if chosen.get.detail.len > 0:
+          view.detailLines.add chosen.get.detail
+    of aspPlace:
+      for i, label in s.animalShop.buildingLabels:
+        view.rows.add CarpenterRowView(label: label,
+          detail: (if s.animalShop.buildingValid[i]: "OK" else: "No room"),
+          enabled: s.animalShop.buildingValid[i])
+      if s.animalShop.buildingLabels.len == 0:
+        view.detailLines.add "You have no Coop or Barn yet."
+    of aspName:
+      view.rows.add CarpenterRowView(label: s.animalShop.name,
+                                     detail: "< >", enabled: true)
+      view.detailLines.add "Pick a name with the D-pad."
+    result = drawCarpenterPanel(commands, result, maxCommands, view)
+  elif s.animalQuery.open:
+    let q = s.animalQuery
+    var animal = AnimalState()
+    if q.buildingIndex >= 0 and q.buildingIndex < s.world.state.buildings.len and
+       q.animalIndex >= 0 and
+       q.animalIndex < s.world.state.buildings[q.buildingIndex].animals.len:
+      animal = s.world.state.buildings[q.buildingIndex].animals[q.animalIndex]
+    var view = CarpenterPanelView(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      title: if animal.name.len > 0: animal.name else: animal.kind.typeName,
+      cursor: q.cursor, message: q.message, menuTiles: carpenterMenuTiles(),
+      footer: "X confirm  O close")
+    view.rows.add CarpenterRowView(label: "Rename: " & q.name, enabled: true)
+    view.rows.add CarpenterRowView(
+      label: "Move -> " & (if q.moveTarget < q.moveLabels.len:
+                            q.moveLabels[q.moveTarget] else: "no building"),
+      enabled: q.moveTarget < q.moveValid.len and q.moveValid[q.moveTarget])
+    view.rows.add CarpenterRowView(label: "Sell", enabled: true)
+    view.rows.add CarpenterRowView(label: "Back", enabled: true)
+    view.detailLines.add animal.kind.typeName & "  age " & $animal.age &
+                       "  friendship " & $animal.friendship & "/1000"
+    result = drawCarpenterPanel(commands, result, maxCommands, view)
 
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
@@ -1898,6 +2368,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     discard s.startFestival()
   if s.world.festival.phase != fpInactive:
     discard s.tickFestival(up, down, left, right, use, useHeld, openCraft, menu)
+    return
+
+  if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
+    # The carpenter/animal overlay owns the pad while it is open.
+    discard s.tickCarpenterMenus(upPressed, downPressed, leftPressed,
+                                 rightPressed, use, openCraft or menu)
+    advanceClockAndTickNpcs()
     return
 
   if s.gameMenu.open:
@@ -2410,7 +2887,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       bobberY: s.world.fishing.bobberY * 64,
       bar: s.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
-  s.syncMenuChrome(s.shop.open or s.gameMenu.open)
+  s.syncMenuChrome(s.shop.open or s.gameMenu.open or s.carpentry.open or
+                   s.animalShop.open or s.animalQuery.open)
   if s.shop.open:
     count = int(s.drawShop(commands, cint(count), maxCommands))
   if s.craftOpen:
@@ -2436,6 +2914,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   if s.questLog.open:
     # Same topmost layer as the GameMenu; the two never open together.
     count = int(s.drawQuestLogPanel(commands, cint(count), maxCommands))
+  if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
+    count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
@@ -2684,6 +3164,15 @@ proc initSession*(s: Session): bool =
         int32(h) * 11'i32 + int32(s.saveDocument.state.date.day) *
             int32(s.saveDocument.state.date.year + 1)
     s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
+    # Building.dayUpdate runs on every new day: construction and upgrade
+    # countdowns, skipping festival/green-rain nights (Building.cs:1580-1598).
+    # The weather flags are not resolved yet at this seam, so the handler
+    # passes false; the countdown is still correct for ordinary nights.
+    s.world.registerDayStartHandler(proc(world: FarmWorld) =
+      let finished = world.state.advanceConstruction(
+        false, false, world.state.date.year, s.content.buildings)
+      if finished.len > 0:
+        s.setStatus(finished.join(", ")))
     # Mine progress lives in the save (lowest level, per-level MineInfo); the
     # host floor state is seeded from it here and written back in saveNow.
     loadMineProgress(s.world.state)
@@ -2817,6 +3306,23 @@ proc initSession*(s: Session): bool =
       s.openCookingMenu()
       platformLog(("cooking menu built: " & $s.cooking.recipes.len &
               " recipes").cstring)
+    if debugStart in ["carpenter", "animalshop", "animalquery"]:
+      # These overlays are pad-driven: skip the splash/title so the debug start
+      # lands directly in the world with the menu open.
+      s.introActive = false
+    if debugStart == "carpenter":
+      s.openCarpenterMenu()
+      platformLog(("carpenter menu: " & $s.carpentry.entries.len &
+              " entries").cstring)
+    elif debugStart == "animalshop":
+      s.openAnimalShopMenu()
+      platformLog(("animal shop: " & $s.animalShop.entries.len &
+              " species").cstring)
+    elif debugStart == "animalquery":
+      for bi, building in s.world.state.buildings:
+        if building.animals.len > 0:
+          s.openAnimalQueryMenu(bi, 0)
+          break
     return true
     true
   except CatchableError as error:
