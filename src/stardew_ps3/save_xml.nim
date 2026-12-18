@@ -1065,8 +1065,10 @@ proc syncFishingSkill(save: SaveDocument) =
   if save.state.farmer.fishingExperience !=
      save.initialState.farmer.fishingExperience:
     if save.experienceNode.isNil:
+      # Farmer.experiencePoints is NetArray<int, NetInt>(6) (Farmer.cs:211):
+      # five skills plus the mastery slot, so create all six.
       save.experienceNode = newElement("experiencePoints")
-      for _ in 0 ..< 5:
+      for _ in 0 ..< 6:
         save.experienceNode.add newIntText("int", 0)
       save.playerNode.add save.experienceNode
     var skill = 0

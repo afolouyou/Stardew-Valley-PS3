@@ -587,6 +587,24 @@ suite "save fishing persistence":
     let save = loadSaveXml(fishingFixture)
     check save.toXml() == fishingFixture
 
+  test "a save without experiencePoints gets the full six-slot array":
+    # Farmer.experiencePoints is NetArray<int, NetInt>(6) (Farmer.cs:211):
+    # five skills plus mastery.
+    const noXpFixture = """<?xml version="1.0" encoding="utf-8"?>
+<SaveGame><player><name>Wren</name><money>50</money></player><dayOfMonth>5</dayOfMonth><season>spring</season><yearForSaveGame>1</yearForSaveGame></SaveGame>"""
+    let save = loadSaveXml(noXpFixture)
+    save.state.farmer.fishingExperience = 120
+    save.state.farmer.fishingLevel = levelForFishingXp(120)
+    let written = save.toXml()
+    let start = written.find("<experiencePoints>")
+    let finish = written.find("</experiencePoints>")
+    check start >= 0 and finish > start
+    let xp = written[start .. finish]
+    check xp.count("<int>") == 6
+    check "<int>120</int>" in xp
+    check "<fishingLevel>1</fishingLevel>" in written
+    check loadSaveXml(written).state.farmer.fishingExperience == 120
+
   test "catching a fish rewrites only the fishing nodes":
     let save = loadSaveXml(fishingFixture)
     save.state.farmer.fishCaught[0].count = 4
