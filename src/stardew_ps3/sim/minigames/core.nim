@@ -26,6 +26,12 @@ type
     mgkTargetGame = "TargetGame"
     mgkMineCart = "MineCart"
     mgkPrairieKing = "PrairieKing"
+    ## The three Stardew Valley Fair attractions. WheelSpinGame and
+    ## StrengthGame are IClickableMenus and FishingGame an IMinigame in
+    ## vanilla; the port treats all three as pad-driven full screens.
+    mgkWheelSpin = "WheelSpin"
+    mgkStrength = "Strength"
+    mgkFairFishing = "FishingGame"
 
   MinigameInput* = object
     ## Edge-triggered pad state, already folded by the host: menus act on

@@ -11,6 +11,7 @@ import ./wave9_audio3
 import ./wave9_familia2
 import ./wave7_pesca3
 import ./wave9_prairieking
+import ./wave10_feirinha
 import ./wave9_cutscenes
 import ./wave8_pecuaria
 import ./wave8_combate4

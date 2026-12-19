@@ -1217,7 +1217,8 @@ proc minigameSfx(name: string): Sfx =
      "Pickup_Coin15": sfxSelect
   else: sfxNone
 
-proc openMinigame*(s: Session; kind: MinigameKind; coins = 500): bool =
+proc openMinigame*(s: Session; kind: MinigameKind; coins = 500;
+                   wager = 100): bool =
   ## Opens one minigame with a deterministic seed derived from the save and
   ## the tick counter. `coins` seeds the runtime casino wallet until the save
   ## model grows a clubCoins field.
@@ -1231,7 +1232,8 @@ proc openMinigame*(s: Session; kind: MinigameKind; coins = 500): bool =
     s.world.state.farmer.luckLevel,
     timesPlayed = 1 + s.tickCount,
     daysPlayed = s.world.state.daysPlayed,
-    uniqueId = int32(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF'u64))
+    uniqueId = int32(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF'u64),
+    wager = wager)
   true
 
 proc playSfxAt*(s: Session, sfx: Sfx, tileX, tileY: float) =
@@ -3235,6 +3237,38 @@ proc tryFestivalTileAction(s: Session, tx, ty: int): bool =
   ## Their names come from the temporary maps (Luau pot, Fair grange slots,
   ## egg props); on the location fallback map they never match. Returns false
   ## so an ordinary tile keeps its normal behaviour.
+  if s.festivalPlan.id == "fall16":
+    # Event.checkAction's Fair booth switch (Event.cs:12220-12325) keys the
+    # booths by Buildings tile index, not by an Action property.
+    let tile = s.world.map.tileAt("Buildings", tx, ty)
+    if tile.present:
+      case tile.index
+      of 308, 309:
+        # Wheel booth: vanilla asks Orange/Green/I then a number. The port has
+        # no NumberSelectionMenu, so it bets min(100, wallet) with the normal
+        # (not flipped) payout half.
+        let wager = min(100, s.eventVm.festivalScore)
+        if wager <= 0:
+          s.showActionNotice("You need star tokens to spin the wheel.")
+        elif s.openMinigame(mgkWheelSpin, wager = wager):
+          s.minigame.tokens = s.eventVm.festivalScore
+        return true
+      of 501, 502:
+        # Fishing contest: 50g entry (Event.cs:12857-12865).
+        if s.world.state.farmer.money < 50:
+          s.showActionNotice("You need 50g to enter the fishing contest.")
+        else:
+          s.world.state.farmer.money -= 50
+          if s.openMinigame(mgkFairFishing):
+            s.minigame.tokens = s.eventVm.festivalScore
+        return true
+      of 540:
+        # Strength test (Event.cs:12305-12320).
+        if s.openMinigame(mgkStrength):
+          s.minigame.tokens = s.eventVm.festivalScore
+        return true
+      else:
+        discard
   let raw = s.world.map.effectiveTileProperty("Buildings", tx, ty, "Action")
   if raw.len == 0:
     return false
@@ -5572,6 +5606,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
                               int(FixedStepSeconds * 1000.0))
     for sound in events.sounds:
       s.playSfx(minigameSfx(sound.name))
+    if s.minigame.kind in {mgkWheelSpin, mgkStrength, mgkFairFishing} and
+       events.tokensDelta != 0:
+      # The fair games pay in festival star tokens (Game1.player.festivalScore).
+      s.eventVm.addFestivalScore(events.tokensDelta)
     return
 
   if gDialogueNpcIndex >= 0:
@@ -7185,7 +7223,7 @@ proc initSession*(s: Session): bool =
         if building.animals.len > 0:
           s.openAnimalQueryMenu(bi, 0)
           break
-    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame", "minecart", "prairiek"]:
+    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame", "minecart", "prairiek", "wheelspin", "strength", "fairfishing"]:
       # Pad-driven full-screen games: skip the splash/title and open directly.
       s.introActive = false
       s.titleActive = false
@@ -7195,8 +7233,16 @@ proc initSession*(s: Session): bool =
         of "darts": mgkDarts
         of "minecart": mgkMineCart
         of "prairiek": mgkPrairieKing
+        of "wheelspin": mgkWheelSpin
+        of "strength": mgkStrength
+        of "fairfishing": mgkFairFishing
         else: mgkTargetGame
       discard s.openMinigame(kind, 500)
+      if kind in {mgkWheelSpin, mgkStrength, mgkFairFishing}:
+        # The fair games pay in festival star tokens; seed both wallets so a
+        # debug start is playable and the wheel can be bet on.
+        s.minigame.tokens = 500
+        s.eventVm.festivalScore = 500
       platformLog(("minigame: " & $kind).cstring)
     if debugStart in ["introcutscene", "busintro", "grandpastory", "grandpa",
                       "boatjourney", "boattrip", "boat", "boatspring",

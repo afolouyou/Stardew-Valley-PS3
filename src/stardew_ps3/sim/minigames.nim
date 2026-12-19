@@ -12,7 +12,8 @@
 ## Leaf module: imports ../rng and the game modules, never render or platform.
 
 import ./rng
-import ./minigames/[core, slots, calicojack, darts, target, minecart, prairieking]
+import ./minigames/[core, slots, calicojack, darts, target, minecart, prairieking,
+                   wheelspin, strength, fishinggame]
 export core
 
 type
@@ -33,6 +34,9 @@ type
     target*: TargetGame
     minecart*: MineCartGame
     prairie*: PrairieKingGame
+    wheel*: WheelSpinGame
+    strength*: StrengthGame
+    fairFishing*: FairFishingGame
     ## Best coin total seen across Prairie King runs. Vanilla's `score` field
     ## is never incremented in 1.6.15, so coins are the arcade high score.
     prairieHighScore*: int
@@ -45,7 +49,8 @@ type
 proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
                     dailyLuck = 0.0; luckLevel = 0;
                     timesPlayed = 1; daysPlayed = 1;
-                    uniqueId = 1'i32): MinigameSession =
+                    uniqueId = 1'i32; wager = 100;
+                    specialEventVariable2 = false): MinigameSession =
   ## Opens one game with a fresh state, like assigning Game1.currentMinigame.
   result.open = true
   result.kind = kind
@@ -71,6 +76,13 @@ proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
     result.minecart = initMineCart(result.rng)
   of mgkPrairieKing:
     result.prairie = initPrairieKing(result.rng)
+  of mgkWheelSpin:
+    result.wheel = initWheelSpin(result.rng, wager, luckLevel,
+                                 specialEventVariable2)
+  of mgkStrength:
+    result.strength = initStrength(result.rng)
+  of mgkFairFishing:
+    result.fairFishing = initFairFishing(result.rng)
 
 proc availableActions*(s: MinigameSession): seq[MinigameAction] =
   ## The rows the current screen offers, in draw order.
@@ -93,7 +105,8 @@ proc availableActions*(s: MinigameSession): seq[MinigameAction] =
       rows
     else:
       @[]
-  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing:
+  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing, mgkWheelSpin,
+     mgkStrength, mgkFairFishing:
     @[]
 
 proc moveCursor*(count, cursor: int; delta: int): int =
@@ -129,7 +142,8 @@ proc performAction*(s: var MinigameSession; action: MinigameAction;
       s.calicoTimesPlayed = s.calico.timesPlayed
     of maQuit: quit(s.calico, ev)
     else: discard
-  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing:
+  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing, mgkWheelSpin,
+     mgkStrength, mgkFairFishing:
     discard
 
 proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
@@ -171,6 +185,12 @@ proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
     tickPrairieKing(s.prairie, dtMs, input, result)
     s.prairieHighScore = max(s.prairieHighScore, s.prairie.coins)
     s.prairie.highScore = s.prairieHighScore
+  of mgkWheelSpin:
+    tickWheelSpin(s.wheel, dtMs, result)
+  of mgkStrength:
+    tickStrength(s.strength, input, dtMs, result)
+  of mgkFairFishing:
+    tickFairFishing(s.fairFishing, input, dtMs, result)
 
   s.clubCoins = max(0, s.clubCoins + result.coinsDelta)
   s.tokens += result.tokensDelta
