@@ -21,6 +21,11 @@ using StardewValley.GameData.Buildings;
 using StardewValley.GameData.Shops;
 using StardewValley.GameData.LocationContexts;
 using StardewValley.GameData.Machines;
+using StardewValley.GameData.Locations;
+using StardewValley.GameData.WildTrees;
+using StardewValley.GameData.FloorsAndPaths;
+using StardewValley.GameData.Movies;
+using StardewValley.GameData.Minecarts;
 using StardewValley.GameData.Shirts;
 using StardewValley.GameData.SpecialOrders;
 using StardewValley.GameData.Weapons;
@@ -789,6 +794,63 @@ internal static class Program
             Console.WriteLine($"buffs: {buffs.Count} ({buffTextures} icon textures) -> data/buffs.json");
         }
 
+        // Wave 7: the remaining 1.6 data tables the next fronts need. Every
+        // asset name matches DataLoader.cs exactly and the typed graph is
+        // serialized with IncludeFields, so no vanilla field is hand-picked or
+        // dropped:
+        //   Data/Locations        per-location fish/forage/artifact tables
+        //   Data/WildTrees        tree growth, tap and seed rules
+        //   Data/FloorsAndPaths   floor/path item rules (FloorPathData)
+        //   Data/AdditionalWallpaperFlooring  extra wallpaper/floor styles;
+        //                         their Texture sheets are collected below
+        //   Data/Movies + Data/MoviesReactions  movie theater
+        //   Data/Minecarts        minecart network graph
+        //   Data/NPCGiftTastes    flat gift table (gift_tastes.json)
+        // There is no Data/Wallpapers or Data/Floors asset in 1.6: the base
+        // wallpaper/floor sprites are the Maps/wallpapers_2 and
+        // Maps/walls_and_floors sheets (also collected below), and the extra
+        // styles come from AdditionalWallpaperFlooring.
+        {
+            var locations = content.Load<Dictionary<string, LocationData>>("Data/Locations");
+            File.WriteAllText(Path.Combine(output, "data", "locations.json"),
+                JsonSerializer.Serialize(locations, Indented));
+            Console.WriteLine($"locations: {locations.Count} -> data/locations.json");
+
+            var wildTrees = content.Load<Dictionary<string, WildTreeData>>("Data/WildTrees");
+            File.WriteAllText(Path.Combine(output, "data", "wild_trees.json"),
+                JsonSerializer.Serialize(wildTrees, Indented));
+            Console.WriteLine($"wild trees: {wildTrees.Count} -> data/wild_trees.json");
+
+            var floorsAndPaths = content.Load<Dictionary<string, FloorPathData>>("Data/FloorsAndPaths");
+            File.WriteAllText(Path.Combine(output, "data", "floors_and_paths.json"),
+                JsonSerializer.Serialize(floorsAndPaths, Indented));
+            Console.WriteLine($"floors and paths: {floorsAndPaths.Count} -> data/floors_and_paths.json");
+
+            var wallpaperFlooring = content.Load<List<ModWallpaperOrFlooring>>("Data/AdditionalWallpaperFlooring");
+            File.WriteAllText(Path.Combine(output, "data", "wallpaper_flooring.json"),
+                JsonSerializer.Serialize(wallpaperFlooring, Indented));
+            foreach (var entry in wallpaperFlooring)
+                if (entry != null && !string.IsNullOrEmpty(entry.Texture))
+                    textureNames.Add(entry.Texture.Replace('\\', '/'));
+            Console.WriteLine($"wallpaper/flooring: {wallpaperFlooring.Count} -> data/wallpaper_flooring.json");
+
+            var movies = content.Load<List<MovieData>>("Data/Movies");
+            File.WriteAllText(Path.Combine(output, "data", "movies.json"),
+                JsonSerializer.Serialize(movies, Indented));
+            Console.WriteLine($"movies: {movies.Count} -> data/movies.json");
+
+            var movieReactions = content.Load<List<MovieCharacterReaction>>("Data/MoviesReactions");
+            File.WriteAllText(Path.Combine(output, "data", "movie_reactions.json"),
+                JsonSerializer.Serialize(movieReactions, Indented));
+            Console.WriteLine($"movie reactions: {movieReactions.Count} -> data/movie_reactions.json");
+
+            var minecarts = content.Load<Dictionary<string, MinecartNetworkData>>("Data/Minecarts");
+            File.WriteAllText(Path.Combine(output, "data", "minecarts.json"),
+                JsonSerializer.Serialize(minecarts, Indented));
+            Console.WriteLine($"minecarts: {minecarts.Count} -> data/minecarts.json");
+        }
+        WriteStringTable(content, output, "Data/NPCGiftTastes", "gift_tastes.json");
+
         // Keep this list in sync with content/locations_data.nim LocationDefs:
         // every registered location needs its converted map here, and each
         // map's sheets are added to the texture list below automatically.
@@ -826,7 +888,28 @@ internal static class Program
             "Beach-Jellies", "Beach-Jellies2",
             "Town-Fair", "Town-Fair2",
             "Town-Halloween", "Town-Halloween2",
-            "Forest-IceFestival", "Forest-IceFestival2"
+            "Forest-IceFestival", "Forest-IceFestival2",
+            // Feast of the Winter Star (winter 25, Town): the base map and
+            // the set-up variant, like the other seven festivals.
+            "Town-Christmas", "Town-Christmas2",
+            // Wave 7: every remaining Ginger Island map (the three in the
+            // farmhouse group above are already staged) plus the volcano
+            // caldera map.
+            "Island_E", "Island_N", "Island_W", "Island_SE",
+            "IslandNorthCave1", "IslandWestCave1", "IslandSouthEastCave",
+            "IslandSouthEastCave_pirates", "Island_FieldOffice", "Island_Shrine",
+            "Island_Secret", "Island_Resort", "Island_CaptainRoom",
+            "Island_House_Bin", "Island_House_Cave", "Island_House_Restored",
+            "Island_Bridge_Broken", "Island_Bridge_Repaired", "Island_N_Trader",
+            "Island_W_Obelisk", "Island_FarmCave", "Caldera",
+            // Wave 7: passive-festival maps (Desert Festival, Night Market,
+            // Trout Derby, Squid Fest) and the _Revert/Sign variants the event
+            // engine swaps back in after the festival.
+            "Desert-Festival", "Beach-NightMarket",
+            "Forest_FishingDerby", "Forest_FishingDerby_Revert",
+            "Forest_FishingDerbySign", "Forest_FishingDerbySign_Revert",
+            "Beach_SquidFest", "Beach_SquidFest_Revert",
+            "Beach_SquidFestSign_Revert"
         };
         foreach (string name in mapNames)
             WriteMap(content, output, name, textureNames);
@@ -924,6 +1007,42 @@ internal static class Program
         // Cloud layer of the painted title backdrop (TitleMenu draws it behind
         // the sign). Dumped as Minigames_Clouds.rgba for render/title_view.
         textureNames.Add("Minigames/Clouds");
+        // Wave 7 minigame sheets: every texture the minigames load directly
+        // (MineCart.cs:3838, Darts.cs:95, MaruComet.cs:50, Intro.cs:150-153,
+        // GrandpaStory.cs:81, FantasyBoardGame.cs:35-36,
+        // HaleyCowPictures.cs:33, TelescopeScene.cs:26-27), the seasonal boat
+        // journey maps (BoatJourney.cs texture_path) and the arcade UI sheets.
+        textureNames.Add("Minigames/MineCart");
+        textureNames.Add("Minigames/Darts");
+        textureNames.Add("Minigames/MaruComet");
+        textureNames.Add("Minigames/Intro");
+        textureNames.Add("Minigames/treestrip");
+        textureNames.Add("Minigames/jojacorps");
+        textureNames.Add("Minigames/Amuzio");
+        textureNames.Add("Minigames/Xb1ProfileButton");
+        textureNames.Add("Minigames/spring_boatJourneyMap");
+        textureNames.Add("Minigames/summer_boatJourneyMap");
+        textureNames.Add("Minigames/fall_boatJourneyMap");
+        textureNames.Add("Minigames/winter_boatJourneyMap");
+        textureNames.Add("LooseSprites/cowPhotos");
+        textureNames.Add("LooseSprites/cowPhotosWinter");
+        textureNames.Add("LooseSprites/boardGame");
+        textureNames.Add("LooseSprites/boardGameBorder");
+        // TelescopeScene loads these through temporaryContent; on disk they
+        // live under Maps/ (Maps/nightSceneMaru*.xnb), not LooseSprites/.
+        textureNames.Add("Maps/nightSceneMaru");
+        textureNames.Add("Maps/nightSceneMaruTrees");
+        // Maps/TargetGame and Maps/FishingGame are not plain RGBA textures
+        // (the texture reader finds no Color header in FishingGame), so they
+        // are deliberately not dumped here.
+        // Wallpaper/flooring base sheets; Data/AdditionalWallpaperFlooring
+        // contributes its own Texture names above.
+        textureNames.Add("Maps/wallpapers_2");
+        textureNames.Add("Maps/walls_and_floors");
+        // Maps/Mines/volcano_dungeon is a Texture2D, not a Map (loading it
+        // through Map threw "No Graphics Device Service"), and no decompiled
+        // code references it by name; dump it as a sheet for completeness.
+        textureNames.Add("Maps/Mines/volcano_dungeon");
         // Wave 6: stage every NPC portrait, not just the Town NPCs and shop
         // owners collected above. Portraits/<name>.xnb is the 64x64-per-cell
         // dialogue sheet for each character (NPC.cs portrait loading); modded
