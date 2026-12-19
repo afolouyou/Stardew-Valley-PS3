@@ -140,6 +140,8 @@ type
     ## Data/Weapons entries. Empty when the install predates the dump.
     monsters*: Table[string, MonsterData]
     weapons*: Table[string, WeaponData]
+    ## Data/Buffs defaults for named food/drink buffs (Buff.cs:160-180).
+    buffs*: Table[string, NamedBuffData]
     ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
@@ -698,6 +700,7 @@ proc loadContent*(dataDirectory: string, lazyShops = false): ContentData =
     result.buildings = loadBuildingData(dataDirectory & "/buildings.json")
   result.monsters = loadMonsterTable(dataDirectory & "/monsters.json")
   result.weapons = loadWeaponTable(dataDirectory & "/weapons.json")
+  result.buffs = loadBuffs(dataDirectory & "/buffs.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):

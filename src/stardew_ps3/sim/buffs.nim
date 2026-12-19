@@ -8,9 +8,9 @@
 ##   * BuffManager        - the applied-buff dictionary, refresh-on-apply,
 ##                          timer update and combined-effects cache
 ##                          (BuffManager.cs:84-256).
-## Data/Buffs is not part of the staged asset dump; food buffs come from the
-## inline Buffs array of Data/Objects (Object.cs:5182-5268), parsed into
-## FoodBuffData by content/equipment_data.
+## Named buffs come from Data/Buffs (buffs.json, NamedBuffData) and food buffs
+## from the inline Buffs array of Data/Objects (Object.cs:5182-5268), both
+## parsed by content/equipment_data.
 
 import std/strutils
 
@@ -72,6 +72,21 @@ type
     glowColor*: string
     iconSheetIndex*: int
     attributes*: BuffAttributes
+
+  NamedBuffData* = object
+    ## One Data/Buffs row (StardewValley.GameData.Buffs.BuffData), the defaults
+    ## the Buff constructor seeds before Object's inline overrides
+    ## (Buff.cs:160-180). Parsed by content/equipment_data from buffs.json.
+    id*: string
+    displayName*: string
+    description*: string
+    isDebuff*: bool
+    glowColor*: string
+    durationMs*: int
+    maxDurationMs*: int
+    iconSheetIndex*: int
+    effects*: BuffAttributes
+    actionsOnApply*: seq[string]
 
 const
   BuffEndless* = -2

@@ -48,6 +48,7 @@ type
     hats*: Table[string, HatData]
     boots*: Table[string, BootsData]
     shirts*: Table[string, ShirtData]
+    buffs*: Table[string, NamedBuffData]
 
 proc field(parts: seq[string], index: int, default = ""): string =
   ## ArgUtility.Get's tolerant read: a short row yields the default.
@@ -136,14 +137,6 @@ proc loadShirts*(path: string): Table[string, ShirtData] =
       isPrismatic: node{"IsPrismatic"}.getBool(false),
       hasSleeves: node{"HasSleeves"}.getBool(false))
 
-proc loadEquipmentData*(dataDirectory: string): EquipmentData =
-  ## Loads the three optional tables next to the other Data dumps. Missing
-  ## files leave an empty table, exactly like the other optional loaders.
-  EquipmentData(
-    hats: loadHats(dataDirectory & "/hats.json"),
-    boots: loadBoots(dataDirectory & "/boots.json"),
-    shirts: loadShirts(dataDirectory & "/shirts.json"))
-
 const attributeNames* = [
   "CombatLevel", "FarmingLevel", "FishingLevel", "MiningLevel", "LuckLevel",
   "ForagingLevel", "MaxStamina", "MagneticRadius", "Speed", "Defense",
@@ -186,6 +179,52 @@ proc attributesFromJson*(node: JsonNode): BuffAttributes =
   result.criticalChanceMultiplier = jsonNumber(node, "CriticalChanceMultiplier")
   result.criticalPowerMultiplier = jsonNumber(node, "CriticalPowerMultiplier")
   result.weaponPrecisionMultiplier = jsonNumber(node, "WeaponPrecisionMultiplier")
+
+proc parseBuffs*(root: JsonNode): Table[string, NamedBuffData] =
+  ## The decoded Data/Buffs graph, split from the file read so tests can use
+  ## inline JSON without a staged asset.
+  result = initTable[string, NamedBuffData]()
+  if root.isNil or root.kind != JObject:
+    return
+  for id, node in root:
+    if node.kind != JObject:
+      continue
+    var row = NamedBuffData(
+      id: id,
+      displayName: node{"DisplayName"}.getStr(""),
+      description: node{"Description"}.getStr(""),
+      isDebuff: node{"IsDebuff"}.getBool(false),
+      glowColor: node{"GlowColor"}.getStr(""),
+      durationMs: node{"Duration"}.getInt(0),
+      maxDurationMs: node{"MaxDuration"}.getInt(-1),
+      iconSheetIndex: node{"IconSpriteIndex"}.getInt(-1),
+      effects: attributesFromJson(node{"Effects"}))
+    let actions = node{"ActionsOnApply"}
+    if not actions.isNil and actions.kind == JArray:
+      for action in actions:
+        if action.kind == JString:
+          row.actionsOnApply.add action.getStr
+    result[id] = row
+
+proc loadBuffs*(path: string): Table[string, NamedBuffData] =
+  ## buffs.json is the raw Dictionary<string, BuffData> of Data/Buffs, the
+  ## defaults the Buff constructor reads in Buff.cs:160-180. A missing file
+  ## leaves an empty table like the other optional loaders.
+  if not fileExists(path):
+    return initTable[string, NamedBuffData]()
+  let root = parseFile(path)
+  if root.kind != JObject:
+    raise newException(ValueError, "Data/Buffs must be an object: " & path)
+  parseBuffs(root)
+
+proc loadEquipmentData*(dataDirectory: string): EquipmentData =
+  ## Loads the four optional tables next to the other Data dumps. Missing
+  ## files leave an empty table, exactly like the other optional loaders.
+  EquipmentData(
+    hats: loadHats(dataDirectory & "/hats.json"),
+    boots: loadBoots(dataDirectory & "/boots.json"),
+    shirts: loadShirts(dataDirectory & "/shirts.json"),
+    buffs: loadBuffs(dataDirectory & "/buffs.json"))
 
 proc parseFoodBuffs*(node: JsonNode): seq[FoodBuffData] =
   ## Parses one ObjectData.Buffs array (Object.cs:5195-5268). A null array is

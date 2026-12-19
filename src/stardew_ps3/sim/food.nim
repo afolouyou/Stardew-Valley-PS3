@@ -9,7 +9,7 @@
 ##   * the "full"/"quenched" gate that refuses another meal while the matching
 ##     debuff is active (Farmer.cs:9124-9141).
 
-import std/[math, strutils]
+import std/[math, strutils, tables]
 import ./[buffs, equipment, farmer_stats, items, model]
 
 type
@@ -61,10 +61,16 @@ proc healthRecoveredOnConsumption*(item: ItemStack): int =
 
 proc eatFood*(item: ItemStack, farmer: var FarmerState,
               foodBuffs: seq[FoodBuffData] = @[],
-              isDrink = false): EatResult =
+              isDrink = false,
+              namedBuffs: Table[string, NamedBuffData] = initTable[
+                string, NamedBuffData](),
+              durationRoll = 0): EatResult =
   ## Applies one consumable to the farmer. The caller consumes the inventory
   ## stack when result.consumed is true. Sturdy Ring halves debuff durations
-  ## through the equipped state (Buff.cs:218-221).
+  ## through the equipped state (Buff.cs:218-221). `namedBuffs` is Data/Buffs:
+  ## a non-empty BuffId seeds the Buff constructor's defaults before the
+  ## inline attributes are added (Buff.cs:160-180). `durationRoll` resolves the
+  ## one Data/Buffs row with MaxDuration > Duration (slimed, 2500-3000 ms).
   result = EatResult(status: eatNotEdible, isDrink: isDrink)
   if item.edibility < 0:
     return
@@ -91,22 +97,49 @@ proc eatFood*(item: ItemStack, farmer: var FarmerState,
   result.buffIds = @[]
   for data in foodBuffs:
     var buffId = data.buffId
+    let named = buffId.len > 0 and namedBuffs.hasKey(buffId)
     if buffId.len == 0:
       buffId = if isDrink: "drink" else: "food"
-    let duration = eatDurationMs(data.durationMinutes, item.quality)
-    if data.buffId.len == 0 and
+    var duration = eatDurationMs(data.durationMinutes, item.quality)
+    var effects = data.attributes
+    var displayName = data.id
+    var isDebuff = data.isDebuff
+    var iconSheetIndex = data.iconSheetIndex
+    if named:
+      # Buff constructor (Buff.cs:160-180): Data/Buffs seeds name, glow,
+      # duration, icon and effects; the inline CustomAttributes are added
+      # afterwards. The 1.5x quality multiplier never applies to named buffs
+      # (Object.cs:5207).
+      let row = namedBuffs[buffId]
+      if duration == 0:
+        duration = row.durationMs
+        if row.maxDurationMs > row.durationMs:
+          let span = row.maxDurationMs - row.durationMs + 1
+          duration = row.durationMs +
+            ((if durationRoll < 0: 0 else: durationRoll) mod span)
+      effects = row.effects
+      effects.add data.attributes
+      if row.displayName.len > 0:
+        displayName = row.displayName
+      if row.iconSheetIndex >= 0 and iconSheetIndex < 0:
+        iconSheetIndex = row.iconSheetIndex
+      # The Buff object stores no debuff flag; the row is the best source for
+      # the HUD colour when the inline entry left it at its false default.
+      if row.isDebuff:
+        isDebuff = true
+    if not named and
        (not (duration > 0 or duration == BuffEndless) or
-        not data.attributes.hasAnyValue()):
+        not effects.hasAnyValue()):
       continue
     var buff = Buff(
       id: buffId,
-      displayName: data.id,
+      displayName: displayName,
       source: item.name,
       durationMs: duration,
       totalDurationMs: duration,
-      effects: data.attributes,
-      isDebuff: data.isDebuff,
-      iconSheetIndex: data.iconSheetIndex,
+      effects: effects,
+      isDebuff: isDebuff,
+      iconSheetIndex: iconSheetIndex,
       visible: true)
     if sturdy and buff.isDebuff and buff.durationMs != BuffEndless:
       buff.durationMs = buff.durationMs div 2
