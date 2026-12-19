@@ -73,6 +73,13 @@ type
     ## the time window and clock.shouldTimePass freezes time while it runs
     ## (Game1.isFestival -> shouldTimePass false, Game1.cs:9277-9282).
     festival*: FestivalEventState
+    ## Bath house runtime state (Farmer.swimming / bathingClothes /
+    ## swimTimer, Farmer.cs:717, :784). Never serialized: the port does not
+    ## type the vanilla <bathingClothes> node yet, and the pool is a
+    ## per-visit state. `swimTimerMs` counts down between recovery ticks.
+    swimming*: bool
+    bathingClothes*: bool
+    swimTimerMs*: int
 
   PlayerInput* = object
     up*: bool

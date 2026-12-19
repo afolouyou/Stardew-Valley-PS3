@@ -506,6 +506,12 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   gVolcanoLevel = -1
   gVolcanoFloor = default(VolcanoFloor)
   gVolcanoMap = default(GameMap)
+  # BathHousePool.cleanupBeforePlayerExit (:41-52): leaving the pool stops
+  # swimming, and moving outside the bath house takes the swimsuit off.
+  world.swimming = false
+  world.swimTimerMs = 0
+  if not locationDef(location).name.startsWith("BathHouse"):
+    world.bathingClothes = false
   gLocation = location
   hostPump()
   hostLog("location " & locationName(location))

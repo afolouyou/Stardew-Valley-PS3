@@ -106,14 +106,18 @@ proc isFurnitureTileBlocked*(furniture: seq[FurnitureState],
       return true
   false
 
-proc isTilePassable*(map: GameMap, tileX, tileY: int): bool =
+proc isTilePassable*(map: GameMap, tileX, tileY: int,
+                     swimming = false): bool =
   if not map.isTileOnMap(tileX, tileY):
     return false
   # GameLocation.isTilePassable rejects water before it looks at the Back
   # Passable key. Bridges are ordinary non-water Back/Buildings tiles, so
   # this keeps their walkable centers open while blocking the river.
-  if map.hasTileProperty("Back", tileX, tileY, "Water") or
-     map.hasTileProperty("Buildings", tileX, tileY, "Water"):
+  # A swimming farmer (bath house pool, Farmer.swimming) can cross water;
+  # every other caller keeps the default and the dry-land rule.
+  if not swimming and
+     (map.hasTileProperty("Back", tileX, tileY, "Water") or
+      map.hasTileProperty("Buildings", tileX, tileY, "Water")):
     return false
   let back = map.tileAt("Back", tileX, tileY)
   if back.present and

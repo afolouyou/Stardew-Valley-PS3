@@ -69,6 +69,22 @@ type
     mapActionWarpMensLocker
     mapActionWarpWomensLocker
     mapActionMasteryRoom
+    ## Wave 13. Appended after every wave-12 ordinal so old values never move.
+    ## Casino tiles (GameLocation.cs:9929-9975, :12267-12498) and the bath
+    ## house's TouchAction tiles (GameLocation.cs:3806-3844, :4002-4021).
+    mapActionClubSlots
+    mapActionClubShop
+    mapActionClubCards
+    mapActionBuyQiCoins
+    mapActionQiCoins
+    mapActionClubSeller
+    mapActionClubComputer
+    mapActionMessage
+    mapActionPoolEntrance
+    mapActionChangeIntoSwimsuit
+    mapActionChangeOutOfSwimsuit
+    mapActionMensLocker
+    mapActionWomensLocker
 
   MapAction* = object
     kind*: MapActionKind
@@ -261,6 +277,37 @@ proc parseMapAction*(value: string): MapAction =
   of "MasteryRoom":
     # Forest's mastery door (GameLocation.cs:8801-8815).
     result.kind = mapActionMasteryRoom
+  of "ClubSlots":
+    # GameLocation.cs:9929-9931 opens the Slots minigame.
+    result.kind = mapActionClubSlots
+  of "ClubShop":
+    # GameLocation.cs:9932-9934 opens Data/Shops "Casino".
+    result.kind = mapActionClubShop
+  of "ClubCards", "BlackJack":
+    # GameLocation.cs:9935-9954: "ClubCards 1000" is the high-stakes table,
+    # the bare action the normal one. The stake rides in targetName.
+    result.kind = mapActionClubCards
+    if parts.len > 1:
+      result.targetName = parts[1]
+  of "BuyQiCoins":
+    # GameLocation.cs:9303-9305 / :12267-12278: 100 club coins for 1000g.
+    result.kind = mapActionBuyQiCoins
+  of "QiCoins":
+    # GameLocation.cs:9955-9964: balance line, or the 10-coin starter
+    # purchase when the wallet is empty (:12488-12498).
+    result.kind = mapActionQiCoins
+  of "ClubSeller":
+    # GameLocation.cs:9969-9975 / :12254-12266: one rare item for 1,000,000g.
+    result.kind = mapActionClubSeller
+  of "ClubComputer", "FarmerFile":
+    # GameLocation.cs:9965-9968 opens the farmer file page.
+    result.kind = mapActionClubComputer
+  of "Message":
+    # Message "key" shows a Strings/Locations line. Keep the key verbatim
+    # minus the surrounding quotes; the host resolves or displays it.
+    result.kind = mapActionMessage
+    if parts.len > 1:
+      result.targetName = parts[1].strip(chars = {'"', '\''})
   of "SkullDoor":
     # GameLocation.cs:9388-9408.
     result.kind = mapActionSkullDoor
@@ -297,6 +344,26 @@ proc parseTouchAction*(value: string): MapAction =
     # Desert.cs:410-427: vanilla asks "return to the valley?"; the host skips
     # the prompt like LeaveIsland and warps straight back to BusStop.
     result.kind = mapActionDesertBus
+    return
+  if result.name == "PoolEntrance":
+    # GameLocation.cs:3817-3843: dive into / climb out of the bath house pool.
+    result.kind = mapActionPoolEntrance
+    return
+  if result.name == "ChangeIntoSwimsuit":
+    # GameLocation.cs:4010-4015.
+    result.kind = mapActionChangeIntoSwimsuit
+    return
+  if result.name == "ChangeOutOfSwimsuit":
+    # GameLocation.cs:4016-4021.
+    result.kind = mapActionChangeOutOfSwimsuit
+    return
+  if result.name == "MensLocker":
+    # GameLocation.cs:4002-4009: wrong-gender bump on the pool exit tiles.
+    result.kind = mapActionMensLocker
+    return
+  if result.name == "WomensLocker":
+    # GameLocation.cs:3806-3816.
+    result.kind = mapActionWomensLocker
     return
   if result.name != "Warp" or parts.len < 4 or
      not parseIntAt(parts, 2, result.targetX) or
