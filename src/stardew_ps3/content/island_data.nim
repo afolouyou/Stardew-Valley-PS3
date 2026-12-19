@@ -173,3 +173,107 @@ proc perchIndicesAt*(mapFile: string, tileX, tileY: int): seq[int] =
     if perch.mapFile == mapFile and perch.tileX == tileX and
        perch.tileY == tileY:
       result.add i
+
+# ---------------------------------------------------------------------------
+# Wave 9: parrot hint categories, the shrine/mermaid/crystal/darts puzzles and
+# the Field Office's persisted flags.
+# ---------------------------------------------------------------------------
+
+type
+  NutHintCategory* = enum
+    ## One entry of IslandHut.ShowNutHint's list (IslandHut.cs:61-280).
+    nhVolcanoLava, nhBuriedArch, nhArch, nhNorthBuried, nhNorthHidden,
+    nhHutTree, nhTigerSlime, nhWestBuried, nhMusselStone, nhIslandFarming,
+    nhWestHidden, nhIslandFishing, nhVolcanoTreasure, nhVolcanoBarrel,
+    nhVolcanoMining, nhVolcanoMonsters, nhJournal, nhSouthEastBuried,
+    nhStardropPool, nhCaldera, nhGourmand, nhIslandShrine, nhGoldenCoconut
+
+  NutHint* = object
+    ## `count` is what the vanilla string would interpolate (0 when the
+    ## message has no number).
+    category*: NutHintCategory
+    count*: int
+
+  GemBirdType* = enum
+    ## IslandGemBird.GemBirdType order (IslandGemBird.cs:112-123).
+    gemEmerald, gemAquamarine, gemRuby, gemAmethyst, gemTopaz
+
+const
+  ## IslandHut.ShowNutHint key groups. Each list is copied verbatim from the
+  ## MissingTheseNuts calls; comments point at the grouping that matters.
+  HintVolcanoLavaKeys* = ["Bush_IslandNorth_13_33", "Bush_IslandNorth_5_30"]
+  HintBuriedArchKeys* = ["Buried_IslandNorth_19_39"]
+  HintArchPlantKeys* = ["IslandLeftPlantRestored", "IslandRightPlantRestored",
+                        "IslandBatRestored", "IslandFrogRestored"]
+  HintNorthBuriedKeys* = ["Buried_IslandNorth_19_13",
+                          "Buried_IslandNorth_57_79",
+                          "Buried_IslandNorth_54_21",
+                          "Buried_IslandNorth_42_77",
+                          "Buried_IslandNorth_62_54",
+                          "Buried_IslandNorth_26_81"]
+  HintNorthHiddenKeys* = ["Bush_IslandNorth_4_42",
+                          "Bush_IslandNorth_45_38",
+                          "Bush_IslandNorth_47_40",
+                          "Bush_IslandNorth_20_26",
+                          "Bush_IslandNorth_9_84",
+                          "Bush_IslandNorth_56_27",
+                          "Bush_IslandSouth_31_5"]
+  HintWestBuriedKeys* = ["Buried_IslandWest_21_81",
+                         "Buried_IslandWest_62_76",
+                         "Buried_IslandWest_39_24",
+                         "Buried_IslandWest_88_14",
+                         "Buried_IslandWest_43_74",
+                         "Buried_IslandWest_30_75"]
+  HintWestHiddenKeys* = ["Bush_IslandWest_104_3", "Bush_IslandWest_31_24",
+                         "Bush_IslandWest_38_56", "Bush_IslandWest_75_29",
+                         "Bush_IslandWest_64_30", "Bush_IslandWest_54_18",
+                         "Bush_IslandWest_25_30", "Bush_IslandWest_15_3"]
+  HintCalderaKeys* = ["Bush_Caldera_28_36", "Bush_Caldera_9_34"]
+  HintGourmandKeys* = ["IslandGourmand1", "IslandGourmand2",
+                       "IslandGourmand3"]
+  HintJournalBuriedKeys* = ["Island_N_BuriedTreasureNut",
+                            "Island_W_BuriedTreasureNut",
+                            "Island_W_BuriedTreasureNut2", "TreeNutShot"]
+  HintSouthEastBuriedKeys* = ["Buried_IslandSouthEastCave_36_26",
+                              "Buried_IslandSouthEast_25_17"]
+
+  ## Limited-drop pools (FarmerTeam.RequestLimitedNutDrops call sites).
+  DartsDropKey* = "Darts"
+  DartsNutLimit* = 3
+  IslandFishingNutLimit* = 5       ## IslandLocation.cs:379
+  MusselStoneNutLimit* = 5        ## IslandHut.cs:132
+  IslandFarmingNutLimit* = 5      ## IslandHut.cs:134
+  VolcanoBarrelNutLimit* = 5      ## IslandHut.cs:166
+  VolcanoMiningNutLimit* = 5      ## IslandHut.cs:172
+  VolcanoMonsterNutLimit* = 5     ## IslandHut.cs:178
+  TigerSlimeNutLimit* = 1         ## IslandHut.cs:121
+
+  ## Gem birds (IslandGemBird.cs:112-138). The shrine pedestal at
+  ## IslandShrine.cs:48-60 wants the gem of the bird assigned to its location.
+  GemBirdLocations* = ["IslandNorth", "IslandSouth", "IslandEast",
+                       "IslandWest"]
+  GemBirdItemIndex*: array[GemBirdType, string] = ["60", "62", "64", "66", "68"]
+
+  ## Shrine pedestals (IslandShrine.cs:55-58): tile -> bird location.
+  ShrinePedestals*: array[4, tuple[x, y: int, location: string]] = [
+    (x: 21, y: 27, location: "IslandWest"),
+    (x: 27, y: 27, location: "IslandEast"),
+    (x: 24, y: 28, location: "IslandSouth"),
+    (x: 24, y: 25, location: "IslandNorth")
+  ]
+
+  ## Mermaid flute song (IslandSouthEast.cs:319-381): each note is compared
+  ## with the previous pitch and must match these deltas in order.
+  MermaidSongDeltas* = [900, -200, -400, 200]
+  MermaidWalnutReward* = 5        ## five (O)73 debris, IslandSouthEast.cs:87-95
+
+  ## Simon crystal cave (IslandWestCave1.cs:276-420).
+  CrystalCount* = 5
+  CrystalMaxDifficulty* = 7
+  CrystalEasyMaxDifficulty* = 6   ## after 8 failures
+  CrystalFailuresToEase* = 8
+  CrystalWalnutReward* = 3        ## three (O)73 debris
+
+  ## IslandFieldOffice GameLocation name and persisted fields
+  ## (IslandFieldOffice.cs:42-88).
+  FieldOfficeLocationName* = "IslandFieldOffice"

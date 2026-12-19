@@ -5,6 +5,7 @@
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
+import ./content/island_data
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
                  island, items, mines, model, museum, placement, resources,
                  special_orders, terrain_features]
@@ -102,6 +103,10 @@ type
     # state and sync never fabricates a whole GameLocation.
     museumNode: XmlNode
     museumPiecesNode: XmlNode
+    # Ginger Island Field Office GameLocation (IslandFieldOffice.cs:42-88).
+    # Optional: a save without the location keeps default progress and sync
+    # never fabricates a whole GameLocation.
+    fieldOfficeNode: XmlNode
     lostBooksNode: XmlNode
     bundlesNode: XmlNode
     bundleRewardsNode: XmlNode
@@ -515,6 +520,51 @@ proc locationNamed*(root: XmlNode, name: string): XmlNode =
     if nodeText(childNamed(location, "name")).strip == name:
       return location
   nil
+
+proc loadIslandProgress(save: SaveDocument) =
+  ## Types the IslandFieldOffice GameLocation fields the port owns
+  ## (IslandFieldOffice.cs:42-88): the 11-piece donation list, the four
+  ## restored exhibits, the two survey plants and the daily failure latch.
+  ## The location node is optional and never fabricated on sync.
+  let location = locationNamed(save.root, FieldOfficeLocationName)
+  if location.isNil:
+    return
+  save.fieldOfficeNode = location
+  var progress = initIslandProgress()
+  let pieces = childNamed(location, "piecesDonated")
+  if not pieces.isNil:
+    # NetList<bool> may serialize its payload directly or under an
+    # <ArrayOfBoolean> wrapper; both are accepted.
+    var source = pieces
+    for child in pieces:
+      if child.kind == xnElement and child.tag.startsWith("ArrayOf"):
+        source = child
+        break
+    var index = 0
+    for item in source:
+      if item.kind != xnElement:
+        continue
+      if save_dom.parseBool(nodeText(item)):
+        progress.fossilPiecesDonated.incl index
+      inc index
+  if save_dom.parseBool(nodeText(childNamed(location,
+                                            "centerSkeletonRestored"))):
+    progress.fieldOfficeRestored.incl "skeleton"
+  if save_dom.parseBool(nodeText(childNamed(location, "snakeRestored"))):
+    progress.fieldOfficeRestored.incl "snake"
+  if save_dom.parseBool(nodeText(childNamed(location, "batRestored"))):
+    progress.fieldOfficeRestored.incl "bat"
+  if save_dom.parseBool(nodeText(childNamed(location, "frogRestored"))):
+    progress.fieldOfficeRestored.incl "frog"
+  progress.plantsRestoredLeft =
+    save_dom.parseBool(nodeText(childNamed(location, "plantsRestoredLeft")))
+  progress.plantsRestoredRight =
+    save_dom.parseBool(nodeText(childNamed(location, "plantsRestoredRight")))
+  progress.hasFailedSurveyToday =
+    save_dom.parseBool(nodeText(childNamed(location, "hasFailedSurveyToday")))
+  progress.surveyPurpleFlower = progress.plantsRestoredLeft
+  progress.surveyPurpleStarfish = progress.plantsRestoredRight
+  save.state.islandProgress = progress
 
 proc loadContainers(save: SaveDocument) =
   ## Types Chest Objects in the two locations the port can walk: FarmHouse and
@@ -1659,6 +1709,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
     for item in buriedNuts:
       if item.kind == xnElement and item.tag == "string":
         result.state.island.foundBuriedNuts.incl nodeText(item)
+  result.loadIslandProgress()
 
   result.parseInventory(result.state.farmer.maxItems)
   result.parseShippingBin()
@@ -1748,6 +1799,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   for key, value in result.state.farmer.playerStats:
     result.initialState.farmer.playerStats[key] = value
   result.initialState.island = cloneIslandState(result.state.island)
+  result.initialState.islandProgress =
+    cloneIslandProgress(result.state.islandProgress)
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -3433,6 +3486,60 @@ proc syncIslandState(save: SaveDocument) =
       node.add newItemText("string", key)
 
 
+proc writeBoolArray(node: XmlNode, values: seq[bool])
+
+proc syncIslandProgress(save: SaveDocument) =
+  ## Writes back only the IslandFieldOffice fields the typed IslandProgress
+  ## owns (IslandFieldOffice.cs:42-88). A save without the location keeps the
+  ## default progress and is never given a fabricated GameLocation.
+  if save.fieldOfficeNode.isNil:
+    return
+  let before = save.initialState.islandProgress
+  let now = save.state.islandProgress
+  if now == before:
+    return
+  let location = save.fieldOfficeNode
+  if now.fossilPiecesDonated != before.fossilPiecesDonated:
+    var piecesNode = childNamed(location, "piecesDonated")
+    if piecesNode.isNil:
+      piecesNode = newElement("piecesDonated")
+      location.add piecesNode
+    var values: seq[bool]
+    for i in 0 ..< TotalFossilPieces:
+      values.add i in now.fossilPiecesDonated
+    writeBoolArray(piecesNode, values)
+  let restored = [("skeleton", "centerSkeletonRestored"),
+                  ("snake", "snakeRestored"),
+                  ("bat", "batRestored"),
+                  ("frog", "frogRestored")]
+  for (key, tag) in restored:
+    let nowValue = key in now.fieldOfficeRestored
+    let beforeValue = key in before.fieldOfficeRestored
+    if nowValue != beforeValue:
+      var node = childNamed(location, tag)
+      if node.isNil:
+        node = newElement(tag)
+        location.add node
+      setElementText(node, $nowValue)
+  if now.plantsRestoredLeft != before.plantsRestoredLeft:
+    var node = childNamed(location, "plantsRestoredLeft")
+    if node.isNil:
+      node = newElement("plantsRestoredLeft")
+      location.add node
+    setElementText(node, $now.plantsRestoredLeft)
+  if now.plantsRestoredRight != before.plantsRestoredRight:
+    var node = childNamed(location, "plantsRestoredRight")
+    if node.isNil:
+      node = newElement("plantsRestoredRight")
+      location.add node
+    setElementText(node, $now.plantsRestoredRight)
+  if now.hasFailedSurveyToday != before.hasFailedSurveyToday:
+    var node = childNamed(location, "hasFailedSurveyToday")
+    if node.isNil:
+      node = newElement("hasFailedSurveyToday")
+      location.add node
+    setElementText(node, $now.hasFailedSurveyToday)
+
 proc writeBoolArray(node: XmlNode, values: seq[bool]) =  ## Rewrites the boolean payload under `node`, keeping an existing
   ## <ArrayOfBoolean> wrapper (only its children change).
   if node.isNil:
@@ -3649,6 +3756,7 @@ proc syncState(save: SaveDocument) =
        save.initialState.minePermanentChanges:
     save.syncMineChanges()
   save.syncIslandState()
+  save.syncIslandProgress()
   if save.state.deepestMineLevel != save.initialState.deepestMineLevel:
     discard setChildText(save.playerNode, "deepestMineLevel",
                          $save.state.deepestMineLevel)
