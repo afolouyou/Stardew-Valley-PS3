@@ -11,7 +11,7 @@
 
 import std/options
 import bones_rhi
-import ../sim/items
+import ../sim/[equipment, items]
 import ../ui/[game_menu, layout, pages_common, pages_options, ui_scale, ux_hints]
 import ./[font, menu_box, pages_menu, scene, uv]
 export menu_box
@@ -27,9 +27,14 @@ type
     screenWidth*, screenHeight*: int
     tab*: GameMenuTab
     selected*: int              ## cursor clamped by the host (cursorClamp)
+    ## Equipment focus on the inventory page: 0 = item grid, else
+    ## EquipmentMenuSlots[equipFocus - 1]. One-based so a default-constructed
+    ## view keeps the plain grid.
+    equipFocus*: int
     notice*: string
     noticeTicks*: int
     inventory*: Inventory
+    equipment*: EquipmentState
     held*: Option[ItemStack]
     ## Page state and the real save snapshot behind it (ui/menu_data).
     pages*: MenuPages
@@ -136,6 +141,16 @@ proc menuItemSource(item: ItemStack): Option[IconRect] =
     objectSourceRect(item.itemId)
   else:
     none(IconRect)
+
+proc equipmentSlotLabel(slot: EquipmentSlot): string =
+  case slot
+  of slotHat: "Hat"
+  of slotShirt: "Shirt"
+  of slotPants: "Pants"
+  of slotBoots: "Boots"
+  of slotLeftRing: "Ring L"
+  of slotRightRing: "Ring R"
+  of slotTrinket: "Trinket"
 
 proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: GameMenuView): cint =
@@ -272,7 +287,35 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                        s.x, s.y, s.w, s.h, 190)
     let originUiX = uiScreenWidth(origin.x)
     let originUiY = uiScreenHeight(origin.y)
-    let footerY = originUiY + layout.InventoryRows * layout.InventoryCell + 20
+    # Equipment strip under the grid, one cell per EquipmentMenuSlots entry
+    # (InventoryPage.cs:71-153). The item description moves below it so the
+    # two never overlap.
+    const EquipCell = 56
+    const EquipGap = 4
+    let equipY = originUiY + layout.InventoryRows * layout.InventoryCell + 8
+    if view.equipFocus > 0:
+      # The strip only draws while it is focused, so the default inventory
+      # frame keeps its exact command count (tests/rhi_golden.nim).
+      for i, slot in EquipmentMenuSlots:
+        let cellX = originUiX + i * (EquipCell + EquipGap)
+        let focused = i == view.equipFocus - 1
+        result = cint(uiBlend(commands,int(result),int(maxCommands),
+                         cint(uiPx(cellX)), cint(uiPx(equipY)),
+                         cint(uiSpan(cellX, cellX + EquipCell)),
+                         cint(uiSpan(equipY, equipY + EquipCell)),
+                         (if focused: 0x70D8B060'u32 else: 0x28A07040'u32)))
+        menuLabel(commands, result, maxCommands, cellX + 4, equipY + 2,
+                  equipmentSlotLabel(slot), 1,
+                  (if focused: 0xFF3A2410'u32 else: 0xFF6A4A28'u32))
+        let equipped = view.equipment.equipped(slot)
+        if equipped.isSome:
+          let itemName = equipped.get.name
+          let short = if itemName.len > 9: itemName[0 ..< 9] else: itemName
+          menuLabel(commands, result, maxCommands, cellX + 4, equipY + 24,
+                    short, 1, 0xFF3A2410'u32)
+    let footerY =
+      if view.equipFocus > 0: equipY + EquipCell + 20
+      else: originUiY + layout.InventoryRows * layout.InventoryCell + 20
     if selected < inv.slots.len and inv.slots[selected].isSome:
       let item = inv.slots[selected].get
       menuLabel(commands, result, maxCommands, originUiX, footerY,

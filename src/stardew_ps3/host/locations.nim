@@ -18,7 +18,9 @@ from ../content/data import objectById
 export locations_data
 import ../render/scene
 import ../render/texture
-import ../sim/[calendar, collision, combat, items, mines, model, monster, monster_data, resources, rng, types, weapon_data, world]
+import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
+               items, mines, model, monster, monster_data, resources, rng,
+               types, weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -714,8 +716,12 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
        monster.overlapsFarmer(farmerX, farmerY) and
        gPlayerInvulnerabilityMs <= 0:
       let raw = contactDamage(world.rng, monster.damageToFarmer)
-      let hit = farmerTakeDamage(world.rng, world.state.farmer.health, raw,
-                                 invulnerabilityMs = gPlayerInvulnerabilityMs)
+      let hit = farmerTakeDamage(
+        world.rng, world.state.farmer.health, raw,
+        defense = world.state.farmer.effectiveDefense(),
+        invulnerabilityMs = gPlayerInvulnerabilityMs,
+        bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                           "Book_Defense") != 0: 1 else: 0)
       if hit.damage > 0 and monster.kind == mkGreenSlime:
         discard slimeAppliesDebuff(world.rng)  # buff 13 is out of MVP
       if hit.died:
@@ -732,9 +738,12 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
     let projectile = gMineProjectiles[projectileIndex]
     if gPlayerInvulnerabilityMs <= 0 and
        projectileHitsFarmer(projectile, farmerX, farmerY):
-      let hit = farmerTakeDamage(world.rng, world.state.farmer.health,
-                                 max(1, projectile.damage),
-                                 invulnerabilityMs = gPlayerInvulnerabilityMs)
+      let hit = farmerTakeDamage(
+        world.rng, world.state.farmer.health, max(1, projectile.damage),
+        defense = world.state.farmer.effectiveDefense(),
+        invulnerabilityMs = gPlayerInvulnerabilityMs,
+        bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                           "Book_Defense") != 0: 1 else: 0)
       if hit.died:
         applyMineDeath(world)
       gMineProjectiles.delete(projectileIndex)
@@ -786,9 +795,29 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
       box.y < areaY + areaH and box.y + box.h > areaY
     if overlaps and monster.health > 0 and not monster.isInvincible:
       let center = monster.center
-      let hit = resolveWeaponHit(world.rng, weapon, monster.health,
-                                 monster.resilience, monster.missChance,
-                                 center.x, center.y, farmerX, farmerY, facing)
+      let farmer = world.state.farmer
+      let effects = farmer.farmerEffects()
+      let hit = resolveWeaponHit(
+        world.rng, weapon, monster.health,
+        monster.resilience, monster.missChance,
+        center.x, center.y, farmerX, farmerY, facing,
+        attack = farmer.effectiveAttack(),
+        luckLevel = farmer.effectiveLuckLevel(),
+        attackMultiplier = effects.attackMultiplier,
+        critChanceMultiplier = effects.criticalChanceMultiplier,
+        critPowerMultiplier = effects.criticalPowerMultiplier,
+        knockbackMultiplier = effects.knockbackMultiplier,
+        weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier)
+      if hit.critical and world.state.farmer.equipment.trinket.isSome:
+        # GameLocation.cs:4726-4731: a critical hit with IridiumSpur applies
+        # a Speed +1 buff for GeneralStat seconds.
+        let trinket = world.state.farmer.equipment.trinket.get
+        let duration = trinketCritSpeedBuffDurationMs(trinket)
+        if duration > 0:
+          discard world.state.farmer.buffs.applyBuff(Buff(
+            id: "iridiumspur", displayName: "Iridium Spur",
+            durationMs: duration, totalDurationMs: duration,
+            effects: BuffAttributes(speed: 1'f32), visible: true))
       monster.positionX += hit.knockbackX
       monster.positionY += hit.knockbackY
       monster.setInvincible(invulnerabilityMs(weapon.kind))

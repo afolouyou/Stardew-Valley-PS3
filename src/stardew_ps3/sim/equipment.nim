@@ -9,10 +9,23 @@
 ##   * Ring.AddEquipmentEffects (Ring.cs:150-330): the per-id switch, including
 ##     the CombinedRing case handled by the nested ring list;
 ##   * Hat has no AddEquipmentEffects at all (Hat.cs), it is cosmetic.
-## Trinkets (TrinketEffect) are not modelled: Data/Trinkets is not staged.
+## Trinkets are modelled from Data/Trinkets (trinkets.json) by item id: the
+## effect class names the passive kind, and the save's <generationSeed> drives
+## GeneralStat through the same Utility.CreateRandom stream vanilla uses
+## (TrinketEffect.cs:80-113). Only the passives with a real consumer in the
+## port are implemented; the rest keep their kind and are reported as such.
 
-import std/[options, strutils]
-import ./[buffs, items]
+import std/[math, options, strutils]
+import ./[buffs, items, rng]
+
+const
+  ## Typed tags the save layer copies from the retained item node. ItemStack
+  ## itself is a shared type (wave 6 froze its shape), so the two fields that
+  ## only equipment needs travel as context tags instead of new fields.
+  CombinedRingTag* = "combinedRing:"
+    ## One per ring nested under <combinedRings>, flattened recursively.
+  TrinketSeedTag* = "trinketSeed:"
+    ## Trinket.generationSeed (Trinket.cs:36-37).
 
 type
   EquipmentSlot* = enum
@@ -48,6 +61,14 @@ type
   EquipmentEffects* = object
     attributes*: BuffAttributes
     ringEffects*: set[RingEffect]
+    trinkets*: set[TrinketKind]
+
+  TrinketKind* = enum
+    ## Data/Trinkets' TrinketEffectClass, reduced to the behaviour the port can
+    ## consume. tkPassive is the plain TrinketEffect (ParrotEgg, IridiumSpur,
+    ## BasiliskPaw); tkCompanion is a cosmetic/follow pet.
+    tkNone, tkParrotEgg, tkIridiumSpur, tkFairyBox, tkMagicQuiver, tkIceRod,
+    tkFrogEgg, tkBasiliskPaw, tkMagicHairDye
 
 proc initEquipmentState*(): EquipmentState =
   EquipmentState()
@@ -153,6 +174,83 @@ proc ringEffectForId*(itemId: string): Option[RingEffect] =
   of "888": some(reGlowstone)
   else: none(RingEffect)
 
+proc trinketKindFor*(itemId: string): TrinketKind =
+  ## Data/Trinkets rows reduced by their TrinketEffectClass. The ids are the
+  ## keys of trinkets.json; the specialized classes map to their own kind and
+  ## every plain TrinketEffect is disambiguated by id.
+  case unqualified(itemId)
+  of "ParrotEgg": tkParrotEgg
+  of "IridiumSpur": tkIridiumSpur
+  of "FairyBox": tkFairyBox
+  of "MagicQuiver": tkMagicQuiver
+  of "IceRod": tkIceRod
+  of "FrogEgg": tkFrogEgg
+  of "BasiliskPaw": tkBasiliskPaw
+  of "MagicHairDye": tkMagicHairDye
+  else: tkNone
+
+proc trinketSeed*(item: ItemStack): int =
+  ## Trinket.generationSeed from the tag the save layer copies.
+  for tag in item.contextTags:
+    if tag.startsWith(TrinketSeedTag):
+      try:
+        return parseInt(tag[TrinketSeedTag.len .. ^1])
+      except ValueError:
+        return 0
+  0
+
+proc trinketGeneralStat*(kind: TrinketKind, generationSeed: int,
+                         totalMoneyEarned = 0): int =
+  ## TrinketEffect.GenerateRandomStats (TrinketEffect.cs:80-113), seeded with
+  ## Utility.CreateRandom(generationSeed) (TrinketEffect.cs:84).
+  var random = createRandom(float64(generationSeed))
+  case kind
+  of tkIridiumSpur:
+    # GeneralStat = random.Next(5, 11); the description shows the seconds.
+    random.nextInt(5, 11)
+  of tkParrotEgg:
+    # num = min(4, 1 + totalMoneyEarned / 750000); GeneralStat = Next(0, num).
+    let num = min(4, 1 + totalMoneyEarned div 750000)
+    random.nextInt(0, int32(num))
+  else:
+    0
+
+proc trinketGeneralStat*(item: ItemStack, totalMoneyEarned = 0): int =
+  trinketGeneralStat(trinketKindFor(item.itemId), trinketSeed(item),
+                     totalMoneyEarned)
+
+proc trinketCritSpeedBuffDurationMs*(item: ItemStack,
+                                     totalMoneyEarned = 0): int =
+  ## GameLocation.damageMonster's IridiumSpur branch (GameLocation.cs:4726):
+  ## a Speed +1 buff for GeneralStat * 1000 ms on a critical hit.
+  if trinketKindFor(item.itemId) != tkIridiumSpur:
+    return 0
+  trinketGeneralStat(item, totalMoneyEarned) * 1000
+
+proc trinketParrotExtraCoins*(random: var CompatRandom, item: ItemStack,
+                              totalMoneyEarned = 0): int =
+  ## TrinketEffect.OnDamageMonster for ParrotEgg (TrinketEffect.cs:77-84):
+  ## every roll <= (GeneralStat + 1) * 0.1 adds one GoldCoin drop. Consumes
+  ## the same draws, including the failing one.
+  if trinketKindFor(item.itemId) != tkParrotEgg:
+    return 0
+  let chance = float64(trinketGeneralStat(item, totalMoneyEarned) + 1) * 0.1
+  while random.nextDouble() <= chance:
+    inc result
+
+proc trinketFairyHeal*(random: var CompatRandom, damageSinceLastHeal,
+                       maxHealth: int, power = 1.0): int =
+  ## FairyBoxTrinketEffect.Update (FairyBoxTrinketEffect.cs:73-92):
+  ## min(damage^0.33, maxHealth / 10) * power, then +-25% jitter.
+  if damageSinceLastHeal < 0 or maxHealth <= 0:
+    return 0
+  var heal = int(min(pow(float64(damageSinceLastHeal), 0.33),
+                     float64(maxHealth) / 10.0))
+  heal = int(float64(heal) * power)
+  heal += random.nextInt(int32(float64(-heal) * 0.25),
+                         int32(float64(heal) * 0.25) + 1)
+  max(0, heal)
+
 proc addItemEffects*(effects: var EquipmentEffects, item: ItemStack) =
   ## Item.AddEquipmentEffects dispatch by the item's concrete type
   ## (Item.cs:546-552). Hats, shirts and pants override it with a no-op, boots
@@ -169,9 +267,22 @@ proc addItemEffects*(effects: var EquipmentEffects, item: ItemStack) =
       let flag = ringEffectForId(item.itemId)
       if flag.isSome:
         effects.ringEffects.incl flag.get
+      # CombinedRing.GetsEffectOfRing (CombinedRing.cs:44-52) recurses into
+      # every nested ring. The save layer flattens <combinedRings> into tags,
+      # so a doubly combined ring is already unwrapped here.
+      if unqualified(item.itemId) == "880":
+        for tag in item.contextTags:
+          if not tag.startsWith(CombinedRingTag):
+            continue
+          let nested = tag[CombinedRingTag.len .. ^1]
+          if nested == "880":
+            continue
+          effects.attributes.applyRingAttributes(nested)
+          let nestedFlag = ringEffectForId(nested)
+          if nestedFlag.isSome:
+            effects.ringEffects.incl nestedFlag.get
   of "Trinket":
-    # TrinketEffect is not modelled (Data/Trinkets absent from the dump).
-    discard
+    effects.trinkets.incl trinketKindFor(item.itemId)
   else:
     discard
 
@@ -189,7 +300,12 @@ proc addEquipmentEffects*(effects: var EquipmentEffects,
 proc equipmentEffects*(state: EquipmentState): EquipmentEffects =
   result = EquipmentEffects(attributes: BuffAttributes())
   result.ringEffects = {}
+  result.trinkets = {}
   result.addEquipmentEffects(state)
+
+proc hasTrinket*(state: EquipmentState, kind: TrinketKind): bool =
+  ## Whether the equipped gear includes a trinket of this kind.
+  kind in state.equipmentEffects().trinkets
 
 proc slotTag*(slot: EquipmentSlot): string =
   ## The save element name of each equipment slot (Farmer.cs net fields):
@@ -247,6 +363,27 @@ proc equipmentSlotFor*(state: EquipmentState,
       none(EquipmentSlot)
   else:
     none(EquipmentSlot)
+
+const EquipmentMenuSlots* = [
+  ## The order the inventory page draws the equipment icons in
+  ## (InventoryPage.cs:71-153): rings and boots on the left column, hat,
+  ## shirt and pants on the right, trinkets last.
+  slotLeftRing, slotRightRing, slotBoots, slotHat, slotShirt, slotPants,
+  slotTrinket]
+
+proc slotAccepts*(item: ItemStack, slot: EquipmentSlot): bool =
+  ## Whether the equipment icon takes this item. Both ring slots accept any
+  ## ring; every other slot is the item's fixed field.
+  if slot in {slotLeftRing, slotRightRing}:
+    return item.itemType == "Object" and
+      (item.category == -96 or isRingId(item.itemId))
+  item.itemType == (case slot
+    of slotHat: "Hat"
+    of slotShirt: "Shirt"
+    of slotPants: "Pants"
+    of slotBoots: "Boots"
+    of slotTrinket: "Trinket"
+    of slotLeftRing, slotRightRing: "")
 
 proc equipItem*(state: var EquipmentState,
                 item: ItemStack): Option[EquipmentSlot] =

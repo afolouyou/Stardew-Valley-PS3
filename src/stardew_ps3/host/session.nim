@@ -425,9 +425,11 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       screenHeight: s.screenHeight,
       tab: s.gameMenu.tab,
       selected: s.gameMenu.cursorClamp(inv),
+      equipFocus: s.gameMenu.equipCursor + 1,
       notice: s.gameMenu.notice,
       noticeTicks: s.gameMenu.noticeTicks,
       inventory: inv,
+      equipment: s.world.state.farmer.equipment,
       held: s.gameMenu.held,
       pages: s.gameMenu.pages,
       options: s.gameMenu.options,
@@ -3749,8 +3751,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       confirm: use, secondary: secondary,
       back: menu or openCraft,
       prevTab: prevSlot, nextTab: nextSlot)
-    case s.gameMenu.handle(s.world.state.farmer.inventory, menuInput,
-                           s.menuData)
+    case s.gameMenu.handle(s.world.state.farmer, menuInput, s.menuData)
     of gmaClose:
       s.playSfx(sfxCancel)
     of gmaCloseBlocked:

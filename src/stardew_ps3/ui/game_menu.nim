@@ -16,7 +16,7 @@ import std/options
 import ./[inventory, layout, nav, pages_animals, pages_collections,
          pages_common, pages_map, pages_options, pages_powers, pages_skills,
          pages_social]
-import ../sim/items
+import ../sim/[equipment, items, model]
 
 export pages_common
 
@@ -56,6 +56,11 @@ type
     open*: bool
     tab*: GameMenuTab
     cursor*: int
+    ## Equipment focus inside the inventory page: -1 selects the item grid,
+    ## 0..EquipmentMenuSlots.high one of the seven equipment icons. Vanilla
+    ## handles those as ClickableComponents next to the grid
+    ## (InventoryPage.cs:71-153).
+    equipCursor*: int
     held*: Option[ItemStack]
     ## Transient line shown inside the menu (e.g. the blocked-close refusal).
     ## Runtime only: never saved. The host sets the text and tick count.
@@ -84,6 +89,7 @@ proc openMenu*(state: var GameMenuState, tab = gmInventory) =
   state.open = true
   state.tab = tab
   state.cursor = 0
+  state.equipCursor = -1
   state.notice = ""
   state.noticeTicks = 0
   state.pages = MenuPages()
@@ -133,11 +139,14 @@ proc handleExitPage(state: var GameMenuState, input: GameMenuInput): GameMenuAct
     return if state.cursor == 0: gmaRequestTitle else: gmaRequestExit
   gmaNone
 
-proc handle*(state: var GameMenuState, inv: var Inventory,
+proc handle*(state: var GameMenuState, farmer: var FarmerState,
              input: GameMenuInput,
              data: MenuData = MenuData()): GameMenuAction =
-  ## One tick of menu input. Caller passes press edges only; the same helper
-  ## covers every tab so the tab strip and the pages stay consistent.
+  ## One tick of menu input with the live farmer. Caller passes press edges
+  ## only; the same helper covers every tab so the tab strip and the pages
+  ## stay consistent. On the inventory tab the equipment icons are focusable
+  ## after the 12x3 grid: Cross equips/unequips with the held stack, Circle
+  ## brings an equipped item back to the bag.
   if not state.open:
     return gmaNone
 
@@ -147,7 +156,11 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
       state.notice = ""
 
   if input.back:
-    if state.closeMenu(inv):
+    if state.tab == gmInventory and state.equipCursor >= 0:
+      # Back out of the equipment icons to the grid before closing the menu.
+      state.equipCursor = -1
+      return gmaChanged
+    if state.closeMenu(farmer.inventory):
       return gmaClose
     ## The held stack has no room in the bag. Vanilla keeps the menu open
     ## (GameMenu.readyToClose -> InventoryPage.readyToClose) and the port must
@@ -159,6 +172,7 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
     if target != state.tab:
       state.tab = target
       state.cursor = if target == gmExit: ExitRowCount - 1 else: 0
+      state.equipCursor = -1
       return gmaChanged
     return gmaNone
 
@@ -166,18 +180,61 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
   of gmExit:
     return state.handleExitPage(input)
   of gmInventory:
+    if state.equipCursor >= 0:
+      # Equipment icons (InventoryPage.cs:291-410): a horizontal strip in the
+      # port, so Left/Right move, Up returns to the grid and Cross swaps the
+      # held stack with the focused field.
+      if input.left or input.right:
+        let delta = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
+        let next = max(0, min(state.equipCursor + delta,
+                             EquipmentMenuSlots.high))
+        if next != state.equipCursor:
+          state.equipCursor = next
+          return gmaChanged
+        return gmaNone
+      if input.up:
+        state.equipCursor = -1
+        return gmaChanged
+      let slot = EquipmentMenuSlots[state.equipCursor]
+      if input.confirm:
+        if state.held.isSome:
+          let item = state.held.get
+          if not slotAccepts(item, slot):
+            return gmaNone
+          let displaced = farmer.equipment.equipped(slot)
+          farmer.equipment.setEquipped(slot, some(item))
+          state.held = displaced
+          return gmaChanged
+        let taken = farmer.equipment.unequipItem(slot)
+        if taken.isSome:
+          state.held = taken
+          return gmaChanged
+        return gmaNone
+      if input.secondary:
+        if state.held.isNone and
+           farmer.equipment.equipped(slot).isSome:
+          discard inventory.unequipToInventory(farmer, farmer.inventory, slot)
+          return gmaChanged
+        return gmaNone
+      return gmaNone
     if input.up or input.down or input.left or input.right:
+      let limit = farmer.inventory.slotLimit
+      if input.down and limit > 0 and
+         state.cursor div GridColumns == (limit - 1) div GridColumns:
+        # Down off the grid's last row focuses the equipment icons.
+        state.equipCursor = 0
+        return gmaChanged
       let dCol = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
       let dRow = (if input.down: 1 else: 0) - (if input.up: 1 else: 0)
       state.cursor = nav.moveGrid(state.cursor, GridColumns, GridRows,
                                   dCol, dRow, wrap = true)
-      state.cursor = state.cursorClamp(inv)
+      state.cursor = state.cursorClamp(farmer.inventory)
       return gmaChanged
     if input.confirm:
-      discard inventory.primaryClick(inv, state.held, state.cursor)
+      discard inventory.primaryClick(farmer.inventory, state.held, state.cursor)
       return gmaChanged
     if input.secondary:
-      discard inventory.secondaryClick(inv, state.held, state.cursor)
+      discard inventory.secondaryClick(farmer.inventory, state.held, state.cursor)
       return gmaChanged
     return gmaNone
   of gmSkills:
@@ -205,3 +262,13 @@ proc handle*(state: var GameMenuState, inv: var Inventory,
                                count - 1))
       return gmaChanged
     gmaNone
+
+proc handle*(state: var GameMenuState, inv: var Inventory,
+             input: GameMenuInput,
+             data: MenuData = MenuData()): GameMenuAction =
+  ## Inventory-only overload kept for callers without a farmer (page tests).
+  ## Equipment edits are applied to a temporary farmer and discarded, which
+  ## is exactly the old behaviour for this shape.
+  var farmer = FarmerState(inventory: inv)
+  result = state.handle(farmer, input, data)
+  inv = farmer.inventory

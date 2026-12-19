@@ -59,28 +59,45 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
                        monsterMissChance: float64,
                        monsterX, monsterY, playerX, playerY, facing: int,
                        attack = 0, luckLevel = 0,
-                       addedPrecision = 0.0): HitResult =
+                       addedPrecision = 0.0,
+                       attackMultiplier = 0.0'f32,
+                       critChanceMultiplier = 0.0'f32,
+                       critPowerMultiplier = 0.0'f32,
+                       knockbackMultiplier = 0.0'f32,
+                       weaponPrecisionMultiplier = 0.0'f32): HitResult =
   ## GameLocation.damageMonster followed by Monster.takeDamage. Draw order is
   ## the vanilla one: trajectory jitter, base damage, critical, then the
   ## monster's miss roll. The caller owns invulnerability and hitbox checks.
-  let trajectory = awayFromPlayerTrajectory(rng, monsterX, monsterY,
+  ## The multipliers come from BuffEffects through Farmer's gear/buffs
+  ## (MeleeWeapon.cs:1377: min/max * (1 + AttackMultiplier), critChance *
+  ## (1 + CriticalChanceMultiplier), critMultiplier * (1 +
+  ## CriticalPowerMultiplier), knockback * (1 + KnockbackMultiplier),
+  ## precision * (1 + WeaponPrecisionMultiplier)).
+  var trajectory = awayFromPlayerTrajectory(rng, monsterX, monsterY,
                                             playerX, playerY, facing)
+  if knockbackMultiplier > 0:
+    trajectory.x *= 1.0'f32 + knockbackMultiplier
+    trajectory.y *= 1.0'f32 + knockbackMultiplier
   result.trajectoryX = trajectory.x
   result.trajectoryY = trajectory.y
   result.appliedDamage = 0
 
-  var damage = int(rng.nextInt(int32(weapon.minDamage),
-                               int32(weapon.maxDamage + 1)))
+  let minDamage = int(float32(weapon.minDamage) * (1.0'f32 + attackMultiplier))
+  let maxDamage = int(float32(weapon.maxDamage) * (1.0'f32 + attackMultiplier))
+  var damage = int(rng.nextInt(int32(minDamage), int32(maxDamage + 1)))
   let effectiveCritChance =
-    weapon.critChance + float64(luckLevel) * (weapon.critChance / 40.0)
+    weapon.critChance * float64(1.0'f32 + critChanceMultiplier) +
+    float64(luckLevel) * (weapon.critChance / 40.0)
   result.critical = rng.nextDouble() < effectiveCritChance
   if result.critical:
-    damage = int(float64(damage) * weapon.critMultiplier)
+    damage = int(float64(damage) * weapon.critMultiplier *
+                 float64(1.0'f32 + critPowerMultiplier))
   damage = max(1, damage + attack * 3)
 
   var reduced = max(1, damage - monsterResilience)
+  let precision = addedPrecision * float64(1.0'f32 + weaponPrecisionMultiplier)
   if rng.nextDouble() < monsterMissChance -
-       monsterMissChance * addedPrecision:
+       monsterMissChance * precision:
     result.missed = true
     result.appliedDamage = -1
     return
@@ -91,16 +108,24 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
 
 proc farmerTakeDamage*(rng: var CompatRandom, health: var int,
                        rawDamage: int, defense = 0,
-                       invulnerabilityMs: var int): PlayerDamageResult =
-  ## Farmer.takeDamage (Farmer.cs:7312-7394) for the no-ring/no-buff MVP.
-  ## It adds the +-12.5% jitter, subtracts defense (minimum 1), clamps health
-  ## at 0 and starts the 1200 ms temporary invulnerability.
+                       invulnerabilityMs: var int,
+                       bookDefense = 0): PlayerDamageResult =
+  ## Farmer.takeDamage (Farmer.cs:7312-7394). It adds the +-12.5% jitter,
+  ## folds in buffs.Defense plus the Book_Defense stat, rolls vanilla's
+  ## high-defense reduction, clamps health at 0 and starts the 1200 ms
+  ## temporary invulnerability.
   if invulnerabilityMs > 0 or rawDamage <= 0:
     return
   var damage = rawDamage
   damage += int(rng.nextInt(int32(min(-1, -(damage div 8))),
                             int32(max(1, damage div 8))))
-  damage = max(1, damage - defense)
+  var effectiveDefense = defense + bookDefense
+  if float32(effectiveDefense) >= float32(damage) * 0.5'f32:
+    # Farmer.cs:7315-7318: defense >= half the damage gets a random 0-20%
+    # haircut. The Next(3) draw is part of the shared stream.
+    effectiveDefense -= int(float32(effectiveDefense) *
+                            float32(rng.nextInt(3)) / 10.0'f32)
+  damage = max(1, damage - effectiveDefense)
   health = max(0, health - damage)
   invulnerabilityMs = PlayerInvulnerabilityMs
   result.damage = damage

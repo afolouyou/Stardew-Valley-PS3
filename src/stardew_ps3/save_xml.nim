@@ -151,6 +151,22 @@ proc allocUid(save: SaveDocument): int =
   inc save.nextUid
   save.nextUid
 
+proc collectCombinedRings(node: XmlNode, tags: var seq[string]) =
+  ## CombinedRing.combinedRings (CombinedRing.cs:15) is a NetList of Ring
+  ## children. ItemStack has no field for them, so each nested ring id is
+  ## flattened into a context tag for sim/equipment; nested combined rings are
+  ## unwrapped too, exactly like CombineRings copies their contents
+  ## (CombinedRing.cs:75-79).
+  if node.isNil or node.kind != xnElement:
+    return
+  for child in node:
+    if child.kind != xnElement:
+      continue
+    let id = nodeText(childNamed(child, "itemId"))
+    if id.len > 0 and id != "880":
+      tags.add(CombinedRingTag & id)
+    collectCombinedRings(childNamed(child, "combinedRings"), tags)
+
 proc parseItemNode(save: SaveDocument, node: XmlNode,
                    register = true): Option[ItemStack] =
   if node.isNil or node.kind != xnElement:
@@ -189,6 +205,13 @@ proc parseItemNode(save: SaveDocument, node: XmlNode,
   item.preserve = nodeText(childNamed(node, "preserve")).strip
   item.defenseBonus = parseIntOr(childNamed(node, "defenseBonus"), 0)
   item.immunityBonus = parseIntOr(childNamed(node, "immunityBonus"), 0)
+  # Fields ItemStack does not type but equipment effects read: the rings
+  # nested in a CombinedRing and a trinket's generation seed.
+  item.contextTags = @[]
+  collectCombinedRings(childNamed(node, "combinedRings"), item.contextTags)
+  let generationSeed = childNamed(node, "generationSeed")
+  if not generationSeed.isNil:
+    item.contextTags.add TrinketSeedTag & nodeText(generationSeed).strip
   if register:
     save.itemNodes[item.uid] = node
   some(item)
