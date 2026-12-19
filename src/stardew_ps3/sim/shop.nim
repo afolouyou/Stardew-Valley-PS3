@@ -8,16 +8,15 @@
 ##
 ## Out of scope this stage (their backing systems do not exist yet):
 ##   * dynamic item queries such as RANDOM_ITEMS / ITEMS_SOLD_BY_PLAYER;
-##   * buy-back counters and synchronized multiplayer stock;
-##   * ActionsOnPurchase trigger scripts;
-##   * trade-item currency shops (every SeedShop row is cash-only).
+##   * synchronized multiplayer stock;
+##   * executing ActionsOnPurchase trigger scripts (the strings are carried on
+##     StockEntry and surfaced by the shop session for the host to log).
 ##
-## Phase 4b notes for this module (not implemented): purchases must charge the
-## shop's currency balance (ShopDef.currency 0/1/2/4, separate from gold), also
-## consume TradeItemAmount * quantity of tradeItemId (with the (O)858/(O)73
-## exceptions), and buyback lives only in the menu session - the resolver/
-## purchase layer must expose the sale price it paid (sellUnitPrice) so the UI
-## can offer the same stack back for that price until the menu closes.
+## Currencies (ShopDef.currency 0/1/2/4), trade items and buyback are modelled
+## here: chargeCurrency and consumeTradeItem mirror ShopMenu.chargePlayer and
+## HasTradeItem/ConsumeTradeItem, while addBuybackItem mirrors AddBuybackItem.
+## The menu session owns the per-open buyback list; the purchase layer charges
+## the shop's currency instead of always gold.
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data
@@ -56,8 +55,30 @@ type
     stock*: int              ## remaining units; HighValueStock means unlimited
     tradeItemId*: string     ## empty when the purchase is cash-only
     tradeItemAmount*: int    ## units of tradeItemId consumed per purchased unit
+    currency*: int           ## ShopDef.Currency: 0 gold, 1 festival, 2 club, 4 Qi
+    actionsOnPurchase*: seq[string]  ## trigger actions run after a purchase
     isRecipe*: bool
     outOfSeason*: bool       ## allowed only via Pierre's Missing Stock List
+
+  ShopWallet* = object
+    ## The balances ShopMenu.chargePlayer and HasTradeItem touch
+    ## (ShopMenu.cs:881-891, :1290-1309, :1518-1553). money and clubCoins live
+    ## on FarmerState, golden walnuts on IslandState; festivalScore and Qi gems
+    ## are runtime values the port has no typed save field for yet.
+    money*: int64
+    festivalScore*: int
+    clubCoins*: int
+    qiGems*: int
+    goldenWalnuts*: int
+    inventory*: Inventory
+
+  BuybackEntry* = object
+    ## One row of ShopMenu.buyBackItems plus its ItemStockInformation
+    ## (ShopMenu.cs:1173-1200): the template stack is always 1, `stock` is the
+    ## number the shop will buy back at `price` (the price it paid).
+    item*: ItemStack
+    price*: int
+    stock*: int
 
 const HighValueStock* = int.high
 
@@ -515,6 +536,8 @@ proc resolveShopStock*(shopId: string, shop: ShopDef,
       stock: stock,
       tradeItemId: def.tradeItemId,
       tradeItemAmount: def.tradeItemAmount,
+      currency: shop.currency,
+      actionsOnPurchase: def.actionsOnPurchase,
       isRecipe: def.isRecipe,
       outOfSeason: outOfSeason
     )
@@ -526,6 +549,110 @@ proc resolveShopStock*(shopId: string, content: ContentData,
   if not content.shops.hasKey(shopId):
     return @[]
   resolveShopStock(shopId, content.shops[shopId], content, env)
+
+proc walletFrom*(state: GameSave): ShopWallet =
+  ## Snapshot the balances the shop rules mutate. The caller writes the result
+  ## back with applyWallet when it owns the save (host/session).
+  ShopWallet(money: state.farmer.money,
+             clubCoins: state.farmer.clubCoins,
+             goldenWalnuts: state.island.goldenWalnuts,
+             inventory: state.farmer.inventory)
+
+proc applyWallet*(wallet: ShopWallet, state: var GameSave) =
+  ## Write back the fields that have a typed home in GameSave. festivalScore
+  ## and qiGems stay in the caller because the port has no save field yet.
+  state.farmer.money = wallet.money
+  state.farmer.clubCoins = wallet.clubCoins
+  state.island.goldenWalnuts = wallet.goldenWalnuts
+  state.farmer.inventory = wallet.inventory
+
+proc currencyAmount*(wallet: ShopWallet, currency: int): int64 =
+  ## ShopMenu.getPlayerCurrencyAmount (ShopMenu.cs:881-891).
+  case currency
+  of 0: wallet.money
+  of 1: int64(wallet.festivalScore)
+  of 2: int64(wallet.clubCoins)
+  of 4: int64(wallet.qiGems)
+  else: 0
+
+proc chargeCurrency*(wallet: var ShopWallet, currency: int, amount: int) =
+  ## ShopMenu.chargePlayer (ShopMenu.cs:1290-1309). Currency 3 (the movie
+  ## theater's ticket currency) is a no-op there and here.
+  case currency
+  of 0: wallet.money -= int64(amount)
+  of 1: wallet.festivalScore -= amount
+  of 2: wallet.clubCoins -= amount
+  of 4: wallet.qiGems -= amount
+  else: discard
+
+proc qualifyTradeId*(itemId: string): string =
+  ## ItemRegistry.QualifyItemId for the ids Data/Shops uses: an already
+  ## qualified id is kept, everything else is an Object.
+  if itemId.startsWith("("):
+    itemId
+  else:
+    "(O)" & itemId
+
+proc countId*(inventory: Inventory, qualified: string): int =
+  ## ItemList.ContainsId's count half: total units of one qualified id.
+  for slot in inventory.slots:
+    if slot.isSome and slot.get.qualifiedId == qualified:
+      result += slot.get.stack
+
+proc reduceId*(inventory: var Inventory, qualified: string, count: int) =
+  ## ItemList.ReduceId: remove `count` units across the matching slots.
+  var left = count
+  for i in 0 ..< inventory.slots.len:
+    if left <= 0:
+      break
+    if inventory.slots[i].isNone or
+       inventory.slots[i].get.qualifiedId != qualified:
+      continue
+    var item = inventory.slots[i].get
+    let taken = min(left, item.stack)
+    item.stack -= taken
+    left -= taken
+    inventory.slots[i] = if item.stack <= 0: none(ItemStack) else: some(item)
+
+proc hasTradeItem*(wallet: ShopWallet, itemId: string, count: int): bool =
+  ## ShopMenu.HasTradeItem (ShopMenu.cs:1518-1533): Qi gems and golden
+  ## walnuts are wallet balances, everything else comes from the bag.
+  let id = qualifyTradeId(itemId)
+  case id
+  of "(O)858": wallet.qiGems >= count
+  of "(O)73": wallet.goldenWalnuts >= count
+  else: countId(wallet.inventory, id) >= count
+
+proc consumeTradeItem*(wallet: var ShopWallet, itemId: string, count: int) =
+  ## ShopMenu.ConsumeTradeItem (ShopMenu.cs:1535-1553).
+  let id = qualifyTradeId(itemId)
+  case id
+  of "(O)858": wallet.qiGems = max(0, wallet.qiGems - count)
+  of "(O)73": wallet.goldenWalnuts = max(0, wallet.goldenWalnuts - count)
+  else: reduceId(wallet.inventory, id, count)
+
+proc addBuybackItem*(buyback: var seq[BuybackEntry], item: ItemStack,
+                     unitPrice, stack: int): int =
+  ## ShopMenu.AddBuybackItem (ShopMenu.cs:1173-1200): fill existing matching
+  ## buyback stacks first, then append new ones (each row's template has
+  ## Stack 1 and the real count lives in the stock). Returns the stack added.
+  result = stack
+  var left = stack
+  while left > 0:
+    var merged = false
+    for i in 0 ..< buyback.len:
+      if buyback[i].item.sameItem(item) and buyback[i].stock < MaxItemStack:
+        let moved = min(left, MaxItemStack - buyback[i].stock)
+        buyback[i].stock += moved
+        left -= moved
+        merged = true
+        break
+    if not merged:
+      var row = item
+      row.stack = 1
+      let moved = min(left, MaxItemStack)
+      buyback.add BuybackEntry(item: row, price: unitPrice, stock: moved)
+      left -= moved
 
 # --- transactions -----------------------------------------------------------
 
@@ -567,39 +694,56 @@ type
     outcome*: PurchaseOutcome
     held*: Option[ItemStack]
 
-proc validatePurchase(state: GameSave, entry: StockEntry,
+proc validatePurchase(wallet: ShopWallet, entry: StockEntry,
                       units: int): PurchaseOutcome =
-  ## Shared ShopMenu.tryToPurchaseItem guards (:1332-1356): visible stock, the
-  ## one-stack clamp and the currency balance. No mutation happens here.
+  ## Shared ShopMenu.tryToPurchaseItem guards (:1319-1356): visible stock, the
+  ## one-stack clamp, the currency balance and any trade item
+  ## (:1350, :1456). No mutation happens here.
   if units <= 0 or entry.stock <= 0:
     return purchaseOutOfStock
   if entry.isRecipe:
     # A recipe never enters the bag and only ever costs one unit.
     if units > 1:
       return purchaseOutOfStock
-    if state.farmer.money < int64(entry.price):
+    if currencyAmount(wallet, entry.currency) < int64(entry.price):
       return purchaseNoMoney
     return purchaseOk
   # Vanilla guarantees the menu never submits a request larger than visible
   # stock or one stack, so an over-request is invalid input: refuse cleanly.
   if units > entry.maximumStackSize() or units > entry.stock:
     return purchaseOutOfStock
-  if state.farmer.money < int64(entry.price) * int64(units):
+  if currencyAmount(wallet, entry.currency) < int64(entry.price) * int64(units):
     return purchaseNoMoney
+  if entry.tradeItemId.len > 0 and
+     not hasTradeItem(wallet, entry.tradeItemId, entry.tradeItemAmount * units):
+    return purchaseNotSellable
   result = purchaseOk
 
-proc chargePurchase(state: var GameSave, entry: var StockEntry, units: int) =
-  ## chargePlayer + HandleSynchedItemPurchase (:1364, :1398-1401). Recipes
-  ## learn Item.BaseName without touching the bag (Item.cs:598-605).
+proc validatePurchase(state: GameSave, entry: StockEntry,
+                      units: int): PurchaseOutcome =
+  validatePurchase(walletFrom(state), entry, units)
+
+proc chargePurchase(wallet: var ShopWallet, entry: var StockEntry,
+                    units: int) =
+  ## chargePlayer + ConsumeTradeItem + HandleSynchedItemPurchase
+  ## (:1364-1367, :1398-1401). Recipes learn Item.BaseName without touching
+  ## the bag (Item.cs:598-605).
+  chargeCurrency(wallet, entry.currency, entry.price * units)
+  if entry.tradeItemId.len > 0:
+    consumeTradeItem(wallet, entry.tradeItemId, entry.tradeItemAmount * units)
   if entry.isRecipe:
-    state.farmer.money -= int64(entry.price)
     if entry.stock != HighValueStock:
       entry.stock = max(0, entry.stock - 1)
-    state.farmer.knownRecipes.incl(entry.item.name)
     return
-  state.farmer.money -= int64(entry.price) * int64(units)
   if entry.stock != HighValueStock:
     entry.stock = max(0, entry.stock - units)
+
+proc chargePurchase(state: var GameSave, entry: var StockEntry, units: int) =
+  var wallet = walletFrom(state)
+  chargePurchase(wallet, entry, units)
+  applyWallet(wallet, state)
+  if entry.isRecipe:
+    state.farmer.knownRecipes.incl(entry.item.name)
 
 proc purchase*(state: var GameSave, entry: var StockEntry,
                units: int): PurchaseOutcome =
@@ -623,26 +767,38 @@ proc purchase*(state: var GameSave, entry: var StockEntry,
   chargePurchase(state, entry, units)
   result = purchaseOk
 
-proc purchaseToHand*(state: var GameSave, entry: var StockEntry,
-                      units: int): PurchaseResult =
-  ## 1.6 shop purchase: ShopMenu.tryToPurchaseItem charges gold and stock, then
-  ## leaves `heldItem = item.GetSalableInstance(); heldItem.Stack =
-  ## stockToBuy * item.Stack` in the player's hand (ShopMenu.cs:1352-1353,
-  ## :1364, :1398-1401). Nothing is written to the inventory, so a full bag is
-  ## not a refusal; the host later calls ui/shop_page.holdFromPurchase and the
-  ## held stack is deposited through collectOrDrop/InventoryMenu.
-  result.outcome = validatePurchase(state, entry, units)
+proc purchaseToHand*(wallet: var ShopWallet, entry: var StockEntry,
+                     units: int): PurchaseResult =
+  ## 1.6 shop purchase over an explicit wallet: ShopMenu.tryToPurchaseItem
+  ## charges the shop currency (and trade item), then leaves
+  ## `heldItem = item.GetSalableInstance(); heldItem.Stack = stockToBuy *
+  ## item.Stack` in the player's hand (ShopMenu.cs:1352-1353, :1364,
+  ## :1431-1458). Nothing is written to the inventory, so a full bag is not a
+  ## refusal; the host later merges the stack into the hand and deposits it
+  ## through collectOrDrop/InventoryMenu.
+  result.outcome = validatePurchase(wallet, entry, units)
   if result.outcome != purchaseOk:
     return
   if entry.isRecipe:
-    # Recipe branch (:1369-1374): LearnRecipe then heldItem = null.
-    chargePurchase(state, entry, units)
+    # Recipe branch (:1369-1374): LearnRecipe then heldItem = null. The caller
+    # owns the recipe set because ShopWallet has no farmer.
+    chargePurchase(wallet, entry, units)
     return
   var held = entry.item
   held.uid = 0
   held.stack = units * max(1, entry.item.stack)
-  chargePurchase(state, entry, units)
+  chargePurchase(wallet, entry, units)
   result.held = some(held)
+
+proc purchaseToHand*(state: var GameSave, entry: var StockEntry,
+                      units: int): PurchaseResult =
+  ## GameSave wrapper around the wallet purchase used by the host and the
+  ## older tests; it also learns recipe rows into FarmerState.
+  var wallet = walletFrom(state)
+  result = purchaseToHand(wallet, entry, units)
+  applyWallet(wallet, state)
+  if entry.isRecipe and result.outcome == purchaseOk:
+    state.farmer.knownRecipes.incl(entry.item.name)
 
 proc sellUnitPrice*(item: ItemStack): int =
   ## ShopMenu sell default: (int)(sellToStorePrice * sellPercentage) with

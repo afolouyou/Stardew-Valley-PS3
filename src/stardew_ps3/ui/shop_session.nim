@@ -8,7 +8,7 @@
 import std/[options, sets, strutils, tables]
 
 import ../content/data
-import ../sim/[shop, world]
+import ../sim/[items, shop, world]
 import ../render/menu_layout   # ShopVisibleRows: the stock window height
 import ./[layout, shop_page]
 
@@ -19,6 +19,7 @@ type
     seBought
     seSold
     seCollected
+    seDiscarded
     seClosed
     seRefused
 
@@ -30,6 +31,7 @@ type
     itemName*: string
     isRecipe*: bool
     outcome*: PurchaseOutcome  ## purchase result for seBought/seRefused
+    actions*: seq[string]     ## StockEntry.actionsOnPurchase, for the host
     note*: string              ## one-line log for the gate
 
   ShopSession* = object
@@ -42,6 +44,27 @@ type
     ownerPortrait*: string   ## portrait asset name, empty for pseudo owners
     welcome*: seq[string]    ## displayable Owners[].Dialogues lines
     closedMessage*: string   ## resolved ClosedMessage when the shop stays shut
+    currency*: int           ## ShopDef.Currency of the open shop
+    ## Buyback rows, appended after the stock rows (ShopMenu.buyBackItems,
+    ## ShopMenu.cs:1150-1200). Runtime only, like the vanilla menu.
+    buyback*: seq[BuybackEntry]
+    ## Balances with no typed FarmerState field yet; the host may seed them.
+    festivalScore*: int
+    qiGems*: int
+
+proc sessionWallet*(session: ShopSession, world: FarmWorld): ShopWallet =
+  ## The wallet ShopMenu.chargePlayer would see right now.
+  result = walletFrom(world.state)
+  result.festivalScore = session.festivalScore
+  result.qiGems = session.qiGems
+
+proc storeWallet*(session: var ShopSession, wallet: ShopWallet,
+                  world: FarmWorld) =
+  ## Write the wallet back: the save fields go through applyWallet and the two
+  ## runtime-only balances stay on the session.
+  applyWallet(wallet, world.state)
+  session.festivalScore = wallet.festivalScore
+  session.qiGems = wallet.qiGems
 
 proc shopEnv(world: FarmWorld): ShopConditionEnv =
   ## The live condition context: date, known recipes, achievements and mail
@@ -104,7 +127,8 @@ proc openShopSession*(session: var ShopSession, shopId: string,
     return false
   session.open = true
   session.shopId = shopId
-  session.page = ShopPageState()
+  session.currency = shop.currency
+  session.page = ShopPageState(safetyTimer: SafetyTimerTicks)
   true
 
 proc closeShopSession*(session: var ShopSession) =
@@ -113,15 +137,28 @@ proc closeShopSession*(session: var ShopSession) =
 proc shopContext*(session: ShopSession, world: FarmWorld,
                   modifier: ShopModifier): ShopContext =
   let inventory = world.state.farmer.inventory
-  result = ShopContext(stockLen: session.entries.len,
+  let wallet = session.sessionWallet(world)
+  result = ShopContext(stockLen: session.entries.len + session.buyback.len,
+                       buybackLen: session.buyback.len,
                        inventorySlots: inventory.slots.len,
-                       money: world.state.farmer.money,
+                       money: wallet.money,
                        modifier: modifier)
   if session.page.stockCursor >= 0 and
      session.page.stockCursor < session.entries.len:
     let entry = session.entries[session.page.stockCursor]
     result.focusedEntry = some(entry)
+    result.money = currencyAmount(wallet, entry.currency)
     result.buySpace = inventorySpaceFor(inventory, entry.item)
+  elif session.page.stockCursor >= session.entries.len and
+       session.page.stockCursor - session.entries.len < session.buyback.len:
+    # Buyback rows are ordinary forSale entries in vanilla: gold-priced
+    # templates appended after the stock (ShopMenu.cs:1194-1196).
+    let bb = session.buyback[session.page.stockCursor - session.entries.len]
+    result.focusedEntry = some(StockEntry(
+      entryId: "buyback", item: bb.item, price: bb.price, stock: bb.stock,
+      currency: session.currency))
+    result.money = currencyAmount(wallet, session.currency)
+    result.buySpace = inventorySpaceFor(inventory, bb.item)
   if session.page.inventoryCursor >= 0 and
      session.page.inventoryCursor < inventory.slots.len:
     let slot = inventory.slots[session.page.inventoryCursor]
@@ -134,44 +171,90 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
   ## applies it through sim/shop. Returns the event the host reacts to.
   let intent = tickShopPage(session.page, input,
                             session.shopContext(world, modifier))
+  var wallet = session.sessionWallet(world)
   case intent.kind
   of siBuy:
+    var entry: StockEntry
+    var fromBuyback = false
+    var buybackIndex = -1
     if intent.slot >= 0 and intent.slot < session.entries.len:
-      let entry = session.entries[intent.slot]
-      result.kind = seBought
-      result.units = intent.units
-      result.itemName = entry.item.name
-      result.isRecipe = entry.isRecipe
-      result.outcome = purchase(world.state, session.entries[intent.slot],
-                                intent.units)
-      if result.outcome != purchaseOk:
-        result.kind = seRefused
-      result.note = "buy " & $intent.units & "x " & entry.item.name &
-        " -> " & $result.outcome
+      entry = session.entries[intent.slot]
+    elif intent.slot >= session.entries.len and
+         intent.slot - session.entries.len < session.buyback.len:
+      buybackIndex = intent.slot - session.entries.len
+      let bb = session.buyback[buybackIndex]
+      entry = StockEntry(entryId: "buyback", item: bb.item, price: bb.price,
+                         stock: bb.stock, currency: session.currency)
+      fromBuyback = true
     else:
       result.kind = seRefused
       result.note = "buy refused"
+      return
+    result.units = intent.units
+    result.itemName = entry.item.name
+    result.isRecipe = entry.isRecipe
+    result.actions = entry.actionsOnPurchase
+    let bought = purchaseToHand(wallet, entry, intent.units)
+    result.outcome = bought.outcome
+    if not fromBuyback and intent.slot >= 0 and
+       intent.slot < session.entries.len:
+      session.entries[intent.slot] = entry
+    if bought.outcome == purchaseOk:
+      result.kind = seBought
+      if fromBuyback:
+        session.buyback[buybackIndex].stock -= intent.units
+        if session.buyback[buybackIndex].stock <= 0:
+          session.buyback.delete(buybackIndex)
+          session.page.stockCursor =
+            min(session.page.stockCursor,
+                session.entries.len + session.buyback.len - 1)
+      elif entry.isRecipe:
+        world.state.farmer.knownRecipes.incl(entry.item.name)
+      if bought.held.isSome:
+        # ShopMenu.cs:1352-1353: the purchase lives in the hand. Merge into an
+        # existing hand stack; if the remainder cannot fit, put it in the bag
+        # (CollectOrDrop) instead of dropping it.
+        let leftover = session.page.mergeHeld(bought.held.get)
+        if leftover.isSome and wallet.inventory.add(leftover.get) > 0:
+          discard
+    else:
+      result.kind = seRefused
+    result.note = "buy " & $intent.units & "x " & entry.item.name &
+      " -> " & $result.outcome
   of siSellAll, siSellOne:
     var units = 1
-    if intent.kind == siSellAll and intent.slot >= 0 and
-       intent.slot < world.state.farmer.inventory.slots.len:
-      let slot = world.state.farmer.inventory.slots[intent.slot]
-      if slot.isSome:
-        units = slot.get.stack
+    var soldItem: Option[ItemStack]
+    if intent.slot >= 0 and
+       intent.slot < wallet.inventory.slots.len:
+      soldItem = wallet.inventory.slots[intent.slot]
+    if intent.kind == siSellAll and soldItem.isSome:
+      units = soldItem.get.stack
     let sold = sellFromSlot(world.state, intent.slot, units)
+    if sold > 0 and soldItem.isSome:
+      # ShopMenu.cs:1058-1060: every sale enters the buyback list at the price
+      # it paid.
+      discard session.buyback.addBuybackItem(
+        soldItem.get, sellUnitPrice(soldItem.get), sold)
+    wallet = session.sessionWallet(world)
     result.kind = if sold > 0: seSold else: seRefused
     result.units = sold
     result.note = "sell " & $sold
   of siCollectOrDrop:
-    # Only report "collected" when the whole held stack actually fit; a full
-    # bag keeps it in hand and the host must say so instead of pretending.
-    if collectOrDrop(session.page, world.state.farmer.inventory):
-      result.kind = seCollected
-      result.note = "collect"
+    # Circle with a held stack: slot first (place/merge/swap), then any space.
+    if collectOrDrop(session.page, wallet.inventory, intent.slot):
+      result.kind = if session.page.held.isNone: seCollected else: seMoved
+      result.note = if session.page.held.isNone: "collect" else: "swap"
     else:
       result.kind = seRefused
       result.outcome = purchaseInventoryFull
       result.note = "inventory full"
+  of siDiscardHeld:
+    if session.page.held.isSome:
+      session.page.held = none(ItemStack)
+      result.kind = seDiscarded
+      result.note = "discard"
+    else:
+      result.kind = seRefused
   of siClose:
     session.open = false
     result.kind = seClosed
@@ -184,11 +267,13 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
     result.note = "refused"
   of siNone:
     discard
+  session.storeWallet(wallet, world)
   # Row pop/decay animation: rows ease toward the focused one while the
   # cursor moves. The pure helper lives in shop_page; the session owns the
   # per-frame call so both hosts animate identically.
   let visible = min(ShopVisibleRows,
-                    max(0, session.entries.len - session.page.stockScroll))
+                    max(0, session.entries.len + session.buyback.len -
+                           session.page.stockScroll))
   tickRowAnimation(session.page, visible,
                    if session.page.focus == sfStock:
                      session.page.stockCursor - session.page.stockScroll

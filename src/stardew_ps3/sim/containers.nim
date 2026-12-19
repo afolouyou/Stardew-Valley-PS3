@@ -6,10 +6,13 @@
 ##   Chest.capacity = 36                    (Chest.cs:34)
 ##   Chest.GetActualCapacity                (Chest.cs:891-906)
 ##   Chest.addItem                          (Chest.cs:869-887)
+##   ItemGrabMenu.FillOutStacks              (ItemGrabMenu.cs:1042-1120)
 ##   ItemGrabMenu.organizeItemsInList        (ItemGrabMenu.cs:1135-1185)
+##   Item.canBeTrashed                      (Item.cs:558-573)
+##   Utility.trashItem                      (Utility.cs:7706-7720)
 ##   Item.CompareTo                         (Item.cs:817-851)
 
-import std/[algorithm, options]
+import std/[algorithm, options, strutils]
 import ./items
 
 const
@@ -236,6 +239,73 @@ proc organize*(inv: var Inventory) =
   while next < inv.slots.len:
     inv.slots[next] = none(ItemStack)
     inc next
+
+proc fillOutStacks*(chest, player: var Inventory): int =
+  ## ItemGrabMenu.FillOutStacks (ItemGrabMenu.cs:1042-1120): merge each bag
+  ## stack into a matching chest stack, then put what is left into a free
+  ## chest slot. Unlike transferAll this never creates a new stack of a
+  ## different item, and it keeps the bag slot's order when the chest cannot
+  ## take anything. Returns how many bag slots changed.
+  for num in 0 ..< player.slots.len:
+    if player.slots[num].isNone:
+      continue
+    var item = player.slots[num].get
+    # Vanilla builds a lookup by qualified id and skips the item when no
+    # chest entry can actually stack with it (ItemGrabMenu.cs:1048-1075).
+    var stackable = false
+    for slot in chest.slots:
+      if slot.isSome and slot.get.sameItem(item) and
+         slot.get.stack < MaxItemStack:
+        stackable = true
+        break
+    if not stackable:
+      continue
+    var freeSlot = -1
+    for i, slot in chest.slots:
+      if slot.isNone:
+        if freeSlot == -1:
+          freeSlot = i
+      elif slot.get.sameItem(item) and slot.get.stack < MaxItemStack:
+        let moved = min(MaxItemStack - slot.get.stack, item.stack)
+        var merged = slot.get
+        merged.stack += moved
+        chest.slots[i] = some(merged)
+        item.stack -= moved
+        if item.stack == 0:
+          break
+    if item.stack == 0:
+      player.slots[num] = none(ItemStack)
+      inc result
+    elif freeSlot >= 0:
+      chest.slots[freeSlot] = some(item)
+      player.slots[num] = none(ItemStack)
+      inc result
+    else:
+      # Keep the remainder in the bag slot (vanilla leaves it there too).
+      player.slots[num] = some(item)
+
+proc canBeTrashed*(item: ItemStack): bool =
+  ## Item.canBeTrashed (Item.cs:558-573): tools cannot be trashed, but a
+  ## fishing rod/pan/slingshot can, a scythe (a MeleeWeapon) cannot, and
+  ## ordinary objects can. Special items are not modelled on ItemStack, so the
+  ## item-type rules are the whole check here.
+  case item.itemType
+  of "FishingRod", "Pan", "Slingshot":
+    true
+  of "MeleeWeapon":
+    item.name.toLowerAscii != "scythe"
+  of "Hoe", "Axe", "Pickaxe", "WateringCan", "Shears", "MilkPail", "Wand":
+    false
+  else:
+    true
+
+proc trashHeld*(held: var Option[ItemStack]): bool =
+  ## Delete key / trash can (ItemGrabMenu.cs:1280-1284): only the held stack
+  ## is trashed, and only when the item allows it. Returns whether it went.
+  if held.isNone or not canBeTrashed(held.get):
+    return false
+  held = none(ItemStack)
+  true
 
 proc transferAll*(source, dest: var Inventory): int =
   ## Moves every stack from source into dest with the normal add/merge rules

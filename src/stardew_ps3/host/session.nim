@@ -1414,10 +1414,16 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
   of seSold:
     s.playSfx(sfxCoin)
     s.setStatus("Sold " & $event.units & " item(s)")
+  of seCollected:
+    s.playSfx(sfxSelect)
+    s.setStatus("Item collected")
+  of seDiscarded:
+    s.playSfx(sfxCancel)
+    s.setStatus("Item discarded")
   of seRefused:
     s.playSfx(sfxCancel)
     case event.outcome
-    of purchaseNoMoney: s.setStatus("Not enough gold")
+    of purchaseNoMoney: s.setStatus("Not enough funds")
     of purchaseInventoryFull: s.setStatus("Inventory full")
     of purchaseOutOfStock: s.setStatus("Out of stock")
     of purchaseNotSellable: s.setStatus("Cannot buy this")
@@ -1425,8 +1431,13 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
   of seClosed:
     closeShopSession(s.shop)
     gView.bank[ShopPortraitSlot] = default(Texture)
-  of seMoved, seCollected, seNone:
+  of seMoved, seNone:
     discard
+  if event.actions.len > 0:
+    # ActionsOnPurchase (ShopMenu.cs:1406-1416) needs the trigger-action
+    # engine, which the port does not have; keep the strings visible so the
+    # host log shows what vanilla would have run instead of dropping them.
+    s.setStatus(s.status & "  [" & event.actions.join(", ") & "]")
 
 proc clampCraftCursor*(s: Session) =
   ## Same window arithmetic as the shop list; the pure helper works on any
@@ -6654,7 +6665,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     let action = handleGrab(s.grab, chestItems, playerItems, ItemGrabInput(
       up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
       confirm: use, secondary: secondary, organize: advanceDay,
-      takeAll: saveIt, back: menu or openCraft,
+      takeAll: saveIt, fillStacks: saveIt and prevSlot,
+      trash: advanceDay and secondary,
+      back: menu or openCraft,
       prevPage: prevSlot, nextPage: nextSlot))
     case s.grabCrabPot
     of -2:
@@ -6678,7 +6691,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.world.state.farmer.inventory = playerItems
     case action
     of gaChanged: s.playSfx(sfxSelect)
-    of gaOrganized, gaTookAll: s.playSfx(sfxShip)
+    of gaOrganized, gaTookAll, gaFilled: s.playSfx(sfxShip)
+    of gaTrashed: s.playSfx(sfxCancel)
     of gaClose:
       s.playSfx(sfxCancel)
       if not s.grab.open:
