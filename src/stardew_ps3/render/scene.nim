@@ -65,6 +65,15 @@ type
     tileX*, tileY*: int
     itemId*: string
 
+  AnimalDrawInfo* = object
+    ## One farm animal inside a Coop/Barn interior. Source cells are supplied
+    ## by the host from Data/FarmAnimals (SpriteWidth/SpriteHeight) and the
+    ## packed Animals atlas layout; scene only scales them 4x like vanilla
+    ## (FarmAnimal.cs:1359-1361).
+    tileX*, tileY*: int
+    srcX*, srcY*, srcW*, srcH*: int
+    flipX*: bool
+
   FarmView* = object
     quads*: seq[SceneQuad]
     bank*: TextureBank
@@ -85,6 +94,10 @@ type
     npcSlot*: int       ## Slot 7 when Town, -1 elsewhere. Holds
                         ## Characters_NPCs_atlas.rgba; unbound slots emit zero
                         ## quads, so missing art is non-fatal.
+    animalSlot*: int    ## Slot 7 while inside a Coop/Barn, -1 elsewhere. Shares
+                        ## FurnitureSlot on purpose: an animal house has no
+                        ## furniture. Bound lazily by the host; unbound slots
+                        ## emit zero quads.
     hasPants*: bool
     hasShirt*: bool
     hasHair*: bool
@@ -134,6 +147,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     if loadFarmTextures and not indoor: BuildingSlot else: -1
   result.craftablesSlot = if loadFarmTextures: CraftablesSlot else: -1
   result.wallSlot = -1
+  result.animalSlot = -1
   # Wave 2 NPC draw. Slot 7 is free only on non-farm outdoor maps (Town has
   # six map sheets at slots 1-6 and no crop/dirt/furniture/building textures),
   # so the atlas binds there and nowhere else. Missing file leaves width 0;
@@ -444,6 +458,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         npcs: openArray[NpcDrawInfo] = [],
                         machines: openArray[MachineDrawInfo] = [],
                         chests: openArray[ChestDrawInfo] = [],
+                        animals: openArray[AnimalDrawInfo] = [],
                         farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
@@ -476,6 +491,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     objectIndex: int
     machineIndex: int
     chestIndex: int
+    animalIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -570,6 +586,16 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       entries.add Entry(depth: depth, order: 2, dirtIndex: -1,
                         furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
                         objectIndex: -1, machineIndex: -1, chestIndex: i + 1)
+  # Farm animals in a Coop/Barn. FarmAnimal sorts with the character layer at
+  # its standing pixel (FarmAnimal.cs:1359-1361); NpcDepthBias keeps the same
+  # relation to crops and furniture as other characters.
+  if animals.len > 0 and view.animalSlot >= 0:
+    for i, animal in animals:
+      let footY = float(animal.tileY * 64 + 64)
+      entries.add Entry(depth: footY / DepthScale + NpcDepthBias,
+                        order: 2, dirtIndex: -1, furnitureIndex: -1,
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                        machineIndex: -1, animalIndex: i + 1)
   # Player sort point is StandingPixel.Y, the bounding-box centre
   # (Character.cs:346-355). No extra bias beyond the default 0 disambiguator.
   let playerY = float(farmerStandingPixelY(int(state.farmer.positionY)))
@@ -664,6 +690,19 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
         view.addSprite(ObjectsSlot, chest.tileX * 64 - camX,
                        chest.tileY * 64 - camY, 64, 64,
                        s.x, s.y, s.w, s.h)
+      continue
+    if entry.animalIndex > 0:
+      let animal = animals[entry.animalIndex - 1]
+      # 4x vanilla scale with the sprite's feet on the tile base
+      # (FarmAnimal.cs:1359-1361).
+      let drawW = animal.srcW * 4
+      let drawH = animal.srcH * 4
+      view.addSprite(view.animalSlot,
+                     animal.tileX * 64 - camX,
+                     animal.tileY * 64 + 64 - drawH - camY,
+                     drawW, drawH,
+                     animal.srcX, animal.srcY, animal.srcW, animal.srcH,
+                     flipX = animal.flipX)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
@@ -878,6 +917,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      npcs: openArray[NpcDrawInfo] = [],
                      machines: openArray[MachineDrawInfo] = [],
                      chests: openArray[ChestDrawInfo] = [],
+                     animals: openArray[AnimalDrawInfo] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
   view.quads.setLen(0)
@@ -895,7 +935,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
     view.drawTerrainFills(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
-                          chests, farmerWalkFrame)
+                          chests, animals, farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:

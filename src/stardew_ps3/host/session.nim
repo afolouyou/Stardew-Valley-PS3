@@ -34,6 +34,7 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   scene, shipping_view, shop_view, slots, texture, title_view,
                   uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
+               husbandry,
                community_center, containers, cooking, crab_pot, crafting,
                event_commands,
                event_script, farmer_stats, festival, festival_days, food,
@@ -198,6 +199,12 @@ type
     ## file keeps both animal menus closed).
     farmAnimals*: Table[string, FarmAnimalData]
     farmAnimalsLoaded*: bool
+    ## Index into state.buildings of the interior the farmer is standing in
+    ## (-1 outside). Set by the human-door action; the Coop/Barn maps are
+    ## shared, so the door is the only thing that identifies the house.
+    animalBuilding*: int
+    ## Whether the Animals atlas was bound into the interior's free slot.
+    animalAtlasBound*: bool
     ## Monotonic ids for animals and buildings created at runtime.
     nextAnimalSerial*: int
     nextBuildingSerial*: int
@@ -309,6 +316,7 @@ proc newSession*(): Session =
     title: initTitle(),
     machineFocus: -1,
     grabCrabPot: -1,
+    animalBuilding: -1,
     cooking: CookingData(recipes: initTable[string, CookingRecipeData]()))
 
 # --- status line ------------------------------------------------------------
@@ -1497,7 +1505,7 @@ proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
   ## stores building doors relative-to-tile in BuildingState from saves but
   ## absolute when placed; the BuildingData relative point + tile is correct
   ## for both, so it is read from the blueprint.
-  for building in s.world.state.buildings:
+  for buildingIndex, building in s.world.state.buildings:
     if building.daysOfConstructionLeft > 0:
       continue
     if not s.content.buildings.hasKey(building.buildingType):
@@ -1533,9 +1541,97 @@ proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
       return true
     gInteriorDoorX = doorX
     gInteriorDoorY = doorY + 1
+    s.animalBuilding = buildingIndex
+    s.animalAtlasBound = false
     beginWarp(destination.get, arrival.get.x, arrival.get.y, sfxDoorOpen)
     return true
   false
+
+proc openAnimalQueryMenu*(s: Session, buildingIndex, animalIndex: int)
+proc setMessage*(s: Session, message: string)
+proc loadFarmAnimals(s: Session)
+
+proc consumeHayItem(s: Session): bool =
+  ## Takes one (O)178 from the selected slot, the ActiveObject branch of
+  ## AnimalHouse.checkAction (AnimalHouse.cs:64-82).
+  let index = s.world.selectedSlot
+  if index < 0 or index >= s.world.state.farmer.inventory.slots.len:
+    return false
+  let slot = s.world.state.farmer.inventory.slots[index]
+  if slot.isNone or slot.get.itemId != "178":
+    return false
+  var item = slot.get
+  dec item.stack
+  if item.stack <= 0:
+    s.world.state.farmer.inventory.slots[index] = none(ItemStack)
+  else:
+    s.world.state.farmer.inventory.slots[index] = some(item)
+  true
+
+proc giveAnimalProduce(s: Session, itemId: string, quality: int): bool =
+  if itemId.len == 0:
+    return false
+  let leftover = s.world.state.farmer.inventory.add(
+    initItemStack("Object", itemId, 1, quality))
+  leftover == 0
+
+proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
+  ## In a Coop/Barn interior: hay on a Trough, the animal door, produce and
+  ## petting. Only the building whose human door was used is touched; the
+  ## shared Coop/Barn map does not identify the house by itself.
+  if not locationDef(gLocation).buildingInterior:
+    return false
+  if s.animalBuilding < 0 or s.animalBuilding >= s.world.state.buildings.len:
+    return false
+  s.loadFarmAnimals()
+  var building = addr s.world.state.buildings[s.animalBuilding]
+  if s.world.map.properties.hasKey("AutoFeed"):
+    building[].autoFeed = true
+  let trough = s.world.map.effectiveTileProperty(
+    "Back", tileX, tileY, "Trough").len > 0
+  let animalDoor = s.world.map.effectiveTileProperty(
+    "Back", tileX, tileY, "AnimalDoor").len > 0 or
+    s.world.map.effectiveTileProperty(
+      "Buildings", tileX, tileY, "AnimalDoor").len > 0
+  if trough:
+    let held = s.world.selectedItem
+    let holdingHay = held.isSome and held.get.itemId == "178"
+    if building[].placeHayAt(onTrough = true,
+                             holdingHay = holdingHay).kind == hkHay:
+      discard s.consumeHayItem()
+      s.setMessage("Hay placed in the trough")
+      return true
+  if animalDoor:
+    discard building[].toggleAnimalDoor()
+    s.setMessage(if building[].animalDoorOpen: "Animal door open"
+                 else: "Animal door closed")
+    return true
+  let collected = building[].collectAt(tileX, tileY)
+  if collected.kind in {hkCollect, hkFloor}:
+    if s.giveAnimalProduce(collected.itemId, collected.quality):
+      s.setMessage("Collected " & collected.itemId)
+    else:
+      s.setMessage("Inventory full")
+    return true
+  let animalIndex = building[].animalAt(tileX, tileY)
+  let drain =
+    if animalIndex >= 0:
+      s.farmAnimals.getOrDefault(
+        building[].animals[animalIndex].kind.typeName).happinessDrain
+    else: 0
+  let petted = building[].petAt(tileX, tileY, gClock.timeOfDay, drain)
+  case petted.kind
+  of hkPet:
+    s.setMessage("Friendship +" & $petted.friendshipGain)
+    return true
+  of hkPetAsleep:
+    s.setMessage("The animal is trying to sleep")
+    return true
+  of hkInfo:
+    s.openAnimalQueryMenu(s.animalBuilding, petted.animalIndex)
+    return true
+  else:
+    return false
 
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
@@ -1547,6 +1643,10 @@ proc tryMapAction*(s: Session, ): bool =
   # A farm building's human door owns the tile before any Buildings.Action
   # lookup (Building.checkAction, Building.cs:947-963).
   if s.tryBuildingDoor(target.x, target.y):
+    return true
+  # Coop/Barn interior: hay, animal door, produce and petting on the tile in
+  # front of the farmer (AnimalHouse.checkAction / FarmAnimal.pet).
+  if s.tryHusbandryAction(target.x, target.y):
     return true
   # FarmHouse kitchen: the stove (Kitchen action) opens cooking and the fridge
   # tile opens the same page on its storage side (FarmHouse.cs:694-704,
@@ -3723,8 +3823,6 @@ proc newAnimalId(s: Session): int =
   inc s.nextAnimalSerial
   highest + s.nextAnimalSerial
 
-proc openAnimalQueryMenu*(s: Session, buildingIndex, animalIndex: int)
-
 proc applyAnimalPurchase*(s: Session) =
   let shop = s.animalShop
   let kind = animalKindFor(shop.chosen)
@@ -4699,12 +4797,46 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          projectiles = gMineProjectiles)
   else:
     s.monsterAtlasBound = false
+    # Farm animals inside a Coop/Barn. Slot 7 is free there (no furniture is
+    # bound on a building interior) and holds the packed Animals atlas. The
+    # atlas is bound lazily once per visit; a missing file leaves the slot
+    # empty and the draw pass emits no animal quads.
+    var animalList: seq[AnimalDrawInfo] = @[]
+    if locationDef(gLocation).buildingInterior and
+       s.animalBuilding >= 0 and
+       s.animalBuilding < s.world.state.buildings.len:
+      let building = s.world.state.buildings[s.animalBuilding]
+      if building.animals.len > 0:
+        s.loadFarmAnimals()
+        gView.animalSlot = FurnitureSlot
+        if not s.animalAtlasBound:
+          s.animalAtlasBound = true
+          gView.bank[FurnitureSlot] = loadTexture(
+            s.assetRoot & "/textures/Animals_atlas.rgba")
+          if gView.bank[FurnitureSlot].width > 0 and
+             locationHooks.uploadSlot != nil:
+            locationHooks.uploadSlot(FurnitureSlot, gView.bank[FurnitureSlot])
+        for animal in building.animals:
+          var rowY = 0
+          var srcW = 0
+          var srcH = 0
+          for kind in AnimalKind.low .. AnimalKind.high:
+            let row = s.farmAnimals.getOrDefault(kind.typeName)
+            if kind == animal.kind:
+              srcW = row.spriteWidth
+              srcH = row.spriteHeight
+              break
+            rowY += max(0, row.spriteHeight)
+          if srcW > 0 and srcH > 0:
+            animalList.add AnimalDrawInfo(
+              tileX: animal.tileX, tileY: animal.tileY,
+              srcX: 0, srcY: rowY, srcW: srcW, srcH: srcH)
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
                          showFarmFeatures = gLocation == locationFarm,
                          showBuildings = gLocation == locationFarm,
                          showFurniture = gLocation == locationFarmHouse,
                          npcs = npcList, machines = machineList,
-                         chests = chestList,
+                         chests = chestList, animals = animalList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = s.world.festival.phase == fpInactive)
   for quad in gView.quads:
@@ -5195,12 +5327,48 @@ proc initSession*(s: Session): bool =
         false, false, world.state.date.year, s.content.buildings)
       if finished.len > 0:
         s.setStatus(finished.join(", ")))
+    # AnimalHouse.DayUpdate (AnimalHouse.cs:186-193): every animal in every
+    # Coop/Barn runs FarmAnimal.dayUpdate with its own CreateRandom stream
+    # (FarmAnimal.cs:1009), then AutoFeed tops the troughs up from the silo.
+    s.world.registerDayStartHandler(proc(world: FarmWorld) =
+      s.loadFarmAnimals()
+      var rows = initTable[string, AnimalData]()
+      for id, row in s.farmAnimals:
+        rows[id] = AnimalData(
+          daysToMature: row.daysToMature, daysToProduce: row.daysToProduce,
+          happinessDrain: row.happinessDrain,
+          friendshipForFasterProduce: row.friendshipForFasterProduce,
+          harvestType: (if row.harvestType == 1: htDropOvernight
+                        else: htCollect),
+          produceItemIds: row.produceItemIds,
+          deluxeProduceItemIds: row.deluxeProduceItemIds,
+          deluxeProduceMinimumFriendship: row.deluxeProduceMinimumFriendship,
+          eggItemIds: row.eggItemIds, incubationTime: row.incubationTime)
+      var siloHay = world.state.piecesOfHay
+      for building in world.state.buildings.mitems:
+        if building.animals.len == 0:
+          continue
+        discard building.dayUpdate(rows, world.state.daysPlayed, siloHay)
+      world.state.piecesOfHay = siloHay)
     # Fence.minutesElapsed runs from GameLocation.passTimeForObjects every ten
     # minutes (GameLocation.cs:13661-13676): fences decay by minutes/1440 and
     # the Gold Clock stops it (Fence.cs:516-532).
     s.world.registerTenMinuteHandler(proc(world: FarmWorld) =
       discard world.state.farm.fenceMinutesElapsed(
-        10, hasGoldenClock(world.state.buildings), gClock.timeOfDay))
+        10, hasGoldenClock(world.state.buildings), gClock.timeOfDay)
+      # Simple wandering while the farmer stands in a Coop/Barn interior. One
+      # cardinal step per animal per ten minutes at most; the port has no path
+      # animation, it only keeps the house from looking frozen.
+      if not locationDef(gLocation).buildingInterior or
+         s.animalBuilding < 0 or
+         s.animalBuilding >= world.state.buildings.len:
+        return
+      var rng = createRandom(float(gClock.timeOfDay),
+                             float(world.state.daysPlayed))
+      discard world.state.buildings[s.animalBuilding].wanderAnimals(
+        world.map.width, world.map.height,
+        proc(tileX, tileY: int): bool = isTilePassable(world.map, tileX, tileY),
+        rng, chance = 0.25))
     # Mine progress lives in the save (lowest level, per-level MineInfo); the
     # host floor state is seeded from it here and written back in saveNow.
     loadMineProgress(s.world.state)

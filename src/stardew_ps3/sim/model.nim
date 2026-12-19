@@ -189,6 +189,21 @@ type
     ## Typed view of the <animals> dictionary; the DOM layer preserves every
     ## unknown FarmAnimal field. Empty for buildings without an interior.
     animals*: seq[AnimalState]
+    ## Feed trough hay: the number of (O)178 objects on Trough tiles of the
+    ## interior (AnimalHouse.cs:195-225). Parsed from the indoors <objects>
+    ## and written back into the existing hay nodes.
+    hay*: int
+    ## The interior map's AutoFeed property (AnimalHouse.cs:186-193). Filled
+    ## by the host from the loaded Coop/Barn map.
+    autoFeed*: bool
+    ## Overnight produce dropped on the interior floor by dayUpdate
+    ## (FarmAnimal.cs:1082-1092). Live state: vanilla persists these as
+    ## GameLocation objects, which the port does not write yet.
+    floor*: seq[FloorItem]
+    ## Incubator egg currently warming in the house and its elapsed days
+    ## (AnimalHouse.cs:108-160, MachineData.IsIncubator). Live state.
+    incubatorEgg*: string
+    incubatorDays*: int
 
   FriendshipStatus* = enum
     ## Mirrors StardewValley.FriendshipStatus (Friendship.cs / the Status enum).
@@ -230,6 +245,10 @@ type
     date*: GameDate
     farmer*: FarmerState
     farm*: FarmState
+    ## GameLocation.piecesOfHay on the Farm: the shared silo store that
+    ## auto-feed and trough refills draw from (GameLocation.cs:193-194,
+    ## :16505-16528). Typed view of the <piecesOfHay> node.
+    piecesOfHay*: int
     ## Processing machines placed in the loaded location. The vanilla state is
     ## the three Object fields heldObject/readyForHarvest/minutesUntilReady
     ## (Object.cs:391-415); the save layer keeps them on the <Object> node at
