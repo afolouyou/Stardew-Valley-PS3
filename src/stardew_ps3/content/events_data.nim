@@ -61,6 +61,17 @@ type
     tileX*, tileY*: int
     goldenWalnuts*: int
     communityCenterDone*: bool
+    ## NetWorldState ids active anywhere (Preconditions.WorldState, "*").
+    worldStates*: HashSet[string]
+    ## Unmodified skill levels keyed by vanilla skill name (Preconditions.Skill,
+    ## e.g. "Farming").
+    skills*: Table[string, int]
+    jojaBundlesDone*: bool
+    spouseBed*: bool
+    ## Bridge to the real GameStateQuery engine for the "G" precondition. The
+    ## sim layer has no IO and the evaluator lives in the host, so the caller
+    ## supplies it; nil fails closed like an unknown query.
+    gameStateQuery*: proc (query: string): bool {.closure.}
 
   EventPrecondition* = object
     ## One slash-separated key entry after the event id: optional '!' plus the
@@ -172,6 +183,12 @@ proc parseIntArg(args: seq[string], index: int, fallback: int): int =
 proc seasonMatches(want: string, season: string): bool =
   want.toLowerAscii == season.toLowerAscii
 
+proc communityCenterDone(ctx: EventContext): bool =
+  ## Preconditions.CommunityCenterOrWarehouseDone (Preconditions.cs:155-170):
+  ## done when the finale events were seen, otherwise the flag.
+  ctx.communityCenterDone or ctx.eventsSeen.contains("191393") or
+    ctx.eventsSeen.contains("502261")
+
 proc anySeason(args: seq[string], season: string): bool =
   ## Preconditions.Season (Preconditions.cs:507-524): any listed season wins.
   for arg in args:
@@ -226,6 +243,15 @@ proc evaluatePrecondition*(pre: EventPrecondition, ctx: EventContext,
     value = pre.args.len > 0 and ctx.mailReceived.contains(pre.args[0])
   of "l", "NotLocalMail":
     value = pre.args.len > 0 and not ctx.mailReceived.contains(pre.args[0])
+  of "Hn", "HostMail":
+    ## Preconditions.cs:60-72: host mail. Single player: host == local.
+    value = pre.args.len > 0 and ctx.mailReceived.contains(pre.args[0])
+  of "Hl", "NotHostMail":
+    ## Preconditions.cs:75-90 (obsolete alias of !HostMail).
+    value = pre.args.len > 0 and not ctx.mailReceived.contains(pre.args[0])
+  of "*", "WorldState":
+    ## Preconditions.cs:93-105: any active world-state id.
+    value = pre.args.len > 0 and ctx.worldStates.contains(pre.args[0])
   of "*n", "HostOrLocalMail":
     ## Preconditions.cs:101-112: host mail then local mail. This port is
     ## single-player (host == local), and mailForTomorrow is NOT part of the
@@ -316,6 +342,23 @@ proc evaluatePrecondition*(pre: EventPrecondition, ctx: EventContext,
   of "H", "IsHost":
     ## Single player: the local farmer is always the host.
     value = true
+  of "G", "GameStateQuery":
+    ## Preconditions.cs:738-755: the rest of the entry is one query string.
+    if pre.args.len > 0 and ctx.gameStateQuery != nil:
+      value = ctx.gameStateQuery(pre.args.join(" "))
+  of "Skill":
+    ## Preconditions.cs:757-770: skill name then minimum unmodified level.
+    if pre.args.len > 1:
+      value = ctx.skills.getOrDefault(pre.args[0]) >= parseIntArg(pre.args, 1, 0)
+  of "J", "JojaBundlesDone":
+    ## Preconditions.cs:207-215.
+    value = ctx.jojaBundlesDone
+  of "B", "SpouseBed":
+    ## Preconditions.cs:531-540.
+    value = ctx.spouseBed
+  of "X", "NotCommunityCenterOrWarehouseDone":
+    ## Preconditions.cs:171-181 (obsolete alias of !C).
+    value = not communityCenterDone(ctx)
   of "h", "MissingPet":
     ## Preconditions.cs:35-49.
     value = not ctx.hasPet and
@@ -331,7 +374,7 @@ proc evaluatePrecondition*(pre: EventPrecondition, ctx: EventContext,
   of "N", "GoldenWalnuts":
     value = ctx.goldenWalnuts >= parseIntArg(pre.args, 0, 0)
   of "C", "CommunityCenterOrWarehouseDone":
-    value = ctx.communityCenterDone
+    value = communityCenterDone(ctx)
   of "s", "Shipped":
     ## Preconditions.cs:265-282: pairs item minShipped, all must pass.
     value = true

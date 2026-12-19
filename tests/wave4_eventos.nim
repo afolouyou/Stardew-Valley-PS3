@@ -70,13 +70,21 @@ suite "wave4 event VM actors and movement":
     check vm.isDone
     check vm.actors[vm.findActor("farmer")].actorTileX == 7
 
-  test "move with continueAfterMove advances while the actor walks":
+  test "move with continueAfterMove advances but still waits for the walk":
+    # Event.cs:108-130 advances CurrentCommand itself, but UpdateBeforeNextCommand
+    # (Event.cs:5240-5275) keeps blocking on actorPositionsAfterMove.
     var vm = freshVm("none/-1000 -1000/farmer 5 5 2/move farmer 1 0 1 true/message hi")
     let effects = vm.stepEvent(16)
     check vm.commandIndex == 4
-    check effects.len == 1
-    check effects[0].kind == efDialogue
+    check effects.len == 0
+    check vm.phase == epWaitingMove
     check vm.actors[vm.findActor("farmer")].hasTarget
+    var line = ""
+    for effect in vm.stepEvent(1000):
+      if effect.kind == efDialogue:
+        line = effect.text
+    check line == "hi"
+    check not vm.actors[vm.findActor("farmer")].hasTarget
 
   test "warp places an actor immediately and emits an effect":
     var vm = freshVm("none/-1000 -1000/farmer 5 5 2/warp farmer 9 3 1/null")
