@@ -24,7 +24,7 @@ import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
                    fish_data, forge_data, island_data, map, monster_data,
-                   museum_data, quests_data, special_orders_data, tv_data,
+                   museum_data, npc, quests_data, special_orders_data, tv_data,
                    warps, world_data, world_map_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
@@ -6070,6 +6070,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     let npcIndex = npcAtTile(s.npcHandle, s.world.map.name,
                              dialogueTarget.x, dialogueTarget.y)
     if npcIndex >= 0:
+      # Krobus (Sewer) and the Dwarf (Mine) open their shop instead of talking
+      # (NPC.cs:2848-2858). The counter-less ShadowShop would otherwise be
+      # unreachable; the check runs before gifts/dialogue exactly like vanilla.
+      let speakerName = npcInternalName(s.npcHandle, npcIndex)
+      let talkShopId = npcTalkShopId(speakerName, s.world.map.name)
+      if talkShopId.len > 0:
+        s.openShopMenu(talkShopId)
+        return
       # A gift for the villager in front owns the use button before the
       # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
       # giveGiftToNpc returns false when there is nothing to give, so the
@@ -7114,6 +7122,13 @@ proc initSession*(s: Session): bool =
     # not fatal - npcSpawnCharacters returns 0 and the world runs without NPCs,
     # matching the pre-Wave-2 behavior exactly.
     s.npcHandle = npcCreate()
+    let ccMap =
+      case communityCenterMap(s.world.state.communityCenter,
+                              s.world.state.farmer.mail)
+      of ccmJoja: "CommunityCenter_Joja"
+      of ccmRefurbished: "CommunityCenter_Refurbished"
+      of ccmRuins: "CommunityCenter_Ruins"
+    npcSetCommunityCenterLocation(s.npcHandle, ccMap)
     let npcLive = npcSpawnCharacters(s.npcHandle,
       s.assetRoot & "/data/characters.json",
       ord(s.world.state.date.season))
