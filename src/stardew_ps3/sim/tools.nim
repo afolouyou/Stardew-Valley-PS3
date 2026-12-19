@@ -13,6 +13,101 @@ import ../content/[data, map]
 import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
           placement, resources, terrain_features, types]
 
+proc facingOf(world: FarmWorld): Direction =
+  ## Farmer.facing (0 up, 1 right, 2 down, 3 left) as the collision enum.
+  case world.state.farmer.facing
+  of 0: Up
+  of 1: Right
+  of 2: Down
+  else: Left
+
+proc tilesAffected*(tileX, tileY, power: int,
+                    facing: Direction): seq[tuple[x, y: int]] =
+  ## Tool.tilesAffected (Tool.cs:913-1074): the charged-tool area of effect.
+  ## `power` is Farmer.toolPower (0 for an uncharged swing), so the method
+  ## starts by incrementing it. The list order matters because vanilla acts on
+  ## the tiles in it; the origin tile is always first.
+  let p = power + 1
+  result.add (tileX, tileY)
+  var center = (x: tileX, y: tileY)
+  template add(offsetX, offsetY: int) =
+    result.add (tileX + offsetX, tileY + offsetY)
+  case facing
+  of Up:
+    if p >= 6:
+      center = (tileX, tileY - 2)
+    else:
+      if p >= 2:
+        add(0, -1); add(0, -2)
+      if p >= 3:
+        add(0, -3); add(0, -4)
+      if p >= 4:
+        result.setLen(result.len - 2)
+        add(1, -2); add(1, -1); add(1, 0)
+        add(-1, -2); add(-1, -1); add(-1, 0)
+      if p >= 5:
+        let before = result.len
+        for i in countdown(before - 1, 0):
+          let tile = result[i]
+          result.add (tile.x, tile.y - 3)
+  of Right:
+    if p >= 6:
+      center = (tileX + 2, tileY)
+    else:
+      if p >= 2:
+        add(1, 0); add(2, 0)
+      if p >= 3:
+        add(3, 0); add(4, 0)
+      if p >= 4:
+        result.setLen(result.len - 2)
+        add(0, -1); add(1, -1); add(2, -1)
+        add(0, 1); add(1, 1); add(2, 1)
+      if p >= 5:
+        let before = result.len
+        for i in countdown(before - 1, 0):
+          let tile = result[i]
+          result.add (tile.x + 3, tile.y)
+  of Down:
+    if p >= 6:
+      center = (tileX, tileY + 2)
+    else:
+      if p >= 2:
+        add(0, 1); add(0, 2)
+      if p >= 3:
+        add(0, 3); add(0, 4)
+      if p >= 4:
+        result.setLen(result.len - 2)
+        add(1, 2); add(1, 1); add(1, 0)
+        add(-1, 2); add(-1, 1); add(-1, 0)
+      if p >= 5:
+        let before = result.len
+        for i in countdown(before - 1, 0):
+          let tile = result[i]
+          result.add (tile.x, tile.y + 3)
+  of Left:
+    if p >= 6:
+      center = (tileX - 2, tileY)
+    else:
+      if p >= 2:
+        add(-1, 0); add(-2, 0)
+      if p >= 3:
+        add(-3, 0); add(-4, 0)
+      if p >= 4:
+        result.setLen(result.len - 2)
+        add(0, -1); add(-1, -1); add(-2, -1)
+        add(0, 1); add(-1, 1); add(-2, 1)
+      if p >= 5:
+        let before = result.len
+        for i in countdown(before - 1, 0):
+          let tile = result[i]
+          result.add (tile.x - 3, tile.y)
+  if p >= 6:
+    # Iridium charge: a 5x5 square centred two tiles ahead (Tool.cs:1062-1072).
+    result.setLen(0)
+    for i in center.x - 2 .. center.x + 2:
+      for j in center.y - 2 .. center.y + 2:
+        result.add (i, j)
+
 ## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
 ## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
 const HoeBaseCost* = 2          ## (float)(2 * power), power=0 -> 2 (Hoe.cs:58)
@@ -26,44 +121,65 @@ proc hoeStaminaCost(farmingLevel: int): int =
   let raw = float(HoeBaseCost) - float(farmingLevel) * SkillDiscountPerLevel
   if raw <= 0.0: 0 else: int(raw)
 
-proc waterCanStaminaCost(farmingLevel: int): int =
-  ## WateringCan.DoFunction: who.Stamina -= (float)(2 * (power + 1)) -
-  ## (float)who.FarmingLevel * 0.1f with power == 0 today
-  ## (WateringCan.cs:169). Same floor-toward-zero conversion.
-  let raw = float(WaterCanBaseCost) - float(farmingLevel) * SkillDiscountPerLevel
+proc waterCanStaminaCost(farmingLevel, power: int): int =
+  ## WateringCan.DoFunction reassigns power to who.toolPower before the
+  ## subtraction: (float)(2 * (power + 1)) - (float)who.FarmingLevel * 0.1f
+  ## (WateringCan.cs:152, :169). Same floor-toward-zero conversion.
+  let raw = float(2 * (power + 1)) - float(farmingLevel) * SkillDiscountPerLevel
   if raw <= 0.0: 0 else: int(raw)
 
-proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
+proc tillOneTile(world: FarmWorld, tx, ty: int): tuple[tilled: bool,
+                                                       message: string] =
+  ## One Hoe.DoFunction tile (Hoe.cs:62-140): no dirt, no object, dry passable
+  ## Diggable ground.
+  if not world.map.isTileOnMap(tx, ty):
+    return (false, "Out of bounds")
+  if world.state.farm.dirtIndexAt(tx, ty) >= 0:
+    return (false, "Already tilled")
+  if world.state.farm.objectIndexAt(tx, ty) >= 0:
+    # Hoe.DoFunction only tills when the tile has no object; weeds/stones/twigs
+    # must be cleared first (Hoe.cs:62-140, GameLocation.objects check).
+    return (false, "Something is in the way")
+  if world.map.hasTileProperty("Back", tx, ty, "Water"):
+    return (false, "Can't till water")
+  if world.map.hasTileProperty("Buildings", tx, ty, "Action") or
+     not world.isTilePassable(tx, ty):
+    return (false, "Can't till here")
+  if not world.map.hasTileProperty("Back", tx, ty, "Diggable"):
+    return (false, "Can't till here")
+  discard world.state.farm.ensureDirt(tx, ty)
+  (true, "Tilled")
+
+proc useHoe*(world: FarmWorld, tx, ty: int, power = 0,
+             facing = Down): ActionResult =
+  ## Hoe.DoFunction (Hoe.cs:52-140) over every tile in Tool.tilesAffected.
+  ## Stamina is spent once per swing: 2 * powerArg - FarmingLevel * 0.1 with
+  ## powerArg = 1 from Farmer.useTool (Farmer.cs:6809), independent of charge.
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
   if not world.map.isTileOnMap(tx, ty):
     result.message = "Out of bounds"
     return
-  if world.state.farm.dirtIndexAt(tx, ty) >= 0:
-    result.message = "Already tilled"
+  var tilled = 0
+  var originMessage = ""
+  for index, tile in tilesAffected(tx, ty, power, facing):
+    let attempt = world.tillOneTile(tile.x, tile.y)
+    if index == 0:
+      originMessage = attempt.message
+    if attempt.tilled:
+      inc tilled
+  if tilled == 0:
+    result.message = originMessage
     return
-  if world.state.farm.objectIndexAt(tx, ty) >= 0:
-    # Hoe.DoFunction only tills when the tile has no object; weeds/stones/twigs
-    # must be cleared first (Hoe.cs:62-140, GameLocation.objects check).
-    result.message = "Something is in the way"
-    return
-  if world.map.hasTileProperty("Back", tx, ty, "Water"):
-    result.message = "Can't till water"
-    return
-  if world.map.hasTileProperty("Buildings", tx, ty, "Action") or
-     not world.isTilePassable(tx, ty):
-    result.message = "Can't till here"
-    return
-  if not world.map.hasTileProperty("Back", tx, ty, "Diggable"):
-    result.message = "Can't till here"
-    return
-  discard world.state.farm.ensureDirt(tx, ty)
   let cost = hoeStaminaCost(world.state.farmer.farmingLevel)
   spendStamina(world.state.farmer.stamina, cost)
   result.kind = actionHoed
-  result.message = "Tilled"
+  result.message = if tilled == 1: "Tilled" else: "Tilled " & $tilled & " tiles"
 
 proc useWateringCan*(world: FarmWorld, item: var ItemStack,
-                    tx, ty: int): ActionResult =
+                    tx, ty: int, power = 0, facing = Down): ActionResult =
+  ## WateringCan.DoFunction (WateringCan.cs:149-190): refill is tested on the
+  ## origin tile only; otherwise every affected HoeDirt gets watered and the
+  ## can loses (power + 1) units, not one per tile.
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
   if not world.map.isTileOnMap(tx, ty):
     result.message = "Out of bounds"
@@ -76,14 +192,19 @@ proc useWateringCan*(world: FarmWorld, item: var ItemStack,
   if item.waterLeft <= 0 and not item.isBottomless:
     result.message = "Watering can is empty"
     return
-  let index = world.state.farm.dirtIndexAt(tx, ty)
-  if index < 0:
+  var watered = 0
+  for tile in tilesAffected(tx, ty, power, facing):
+    let index = world.state.farm.dirtIndexAt(tile.x, tile.y)
+    if index < 0:
+      continue
+    world.state.farm.terrain[index].state = DirtWatered
+    inc watered
+  if watered == 0:
     result.message = "Nothing to water"
     return
-  world.state.farm.terrain[index].state = DirtWatered
   if not item.isBottomless:
-    dec item.waterLeft
-  let cost = waterCanStaminaCost(world.state.farmer.farmingLevel)
+    item.waterLeft = max(0, item.waterLeft - (power + 1))
+  let cost = waterCanStaminaCost(world.state.farmer.farmingLevel, power)
   spendStamina(world.state.farmer.stamina, cost)
   result.kind = actionWatered
   result.message = "Watered"
@@ -523,13 +644,32 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
     # order documents that the two branches are mutually exclusive.
     result =
       if item.itemType == "Hoe" or item.itemId.endsWith("Hoe"):
-        world.useHoe(tx, ty)
+        # Farmer.toolPower is the held charge, not the upgrade level; the port
+        # has no charge timer yet, so a press is power 0 (Tool.cs:913-915).
+        world.useHoe(tx, ty, 0, facingOf(world))
       elif item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
-        world.useWateringCan(item, tx, ty)
+        world.useWateringCan(item, tx, ty, 0, facingOf(world))
       elif item.itemType == "Pickaxe" or item.itemId.endsWith("Pickaxe"):
         world.usePickaxe(item, tx, ty)
       elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):
         world.useAxe(tx, ty)
+      elif item.itemType == "Pan" or item.itemId.endsWith("Pan"):
+        # The host owns the ore pan point; outside it there is nothing to pan.
+        ActionResult(kind: actionNone, tileX: tx, tileY: ty,
+                     message: "There is nothing to pan here")
+      elif item.itemType == "MilkPail" or item.itemId.endsWith("MilkPail"):
+        # Milk and shears are animal interactions; the host's husbandry
+        # branch (Coop/Barn interior) owns them.
+        ActionResult(kind: actionNone, tileX: tx, tileY: ty,
+                     message: "Use this on a farm animal")
+      elif item.itemType == "Shears" or item.itemId.endsWith("Shears"):
+        ActionResult(kind: actionNone, tileX: tx, tileY: ty,
+                     message: "Use this on a farm animal")
+      elif item.itemType == "Wand" or item.itemId.endsWith("ReturnScepter"):
+        # The host performs the FarmHouse warp (Wand.DoFunction,
+        # Wand.cs:26-70); the simulation only reports the intent.
+        ActionResult(kind: actionNone, tileX: tx, tileY: ty,
+                     message: "Returning home")
       elif item.itemType == "MeleeWeapon" and
            (item.itemId == "(W)47" or item.itemId == "(W)53" or
             item.itemId == "(W)66" or item.itemId == "47" or

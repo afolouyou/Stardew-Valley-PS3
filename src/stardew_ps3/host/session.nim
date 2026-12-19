@@ -36,7 +36,7 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
-               husbandry,
+               husbandry, milk_shears, panning, return_scepter,
                community_center, containers, cooking, crab_pot, crafting,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
@@ -222,6 +222,12 @@ type
     animalBuilding*: int
     ## Whether the Animals atlas was bound into the interior's free slot.
     animalAtlasBound*: bool
+    ## Ore pan point for the current location and the TimesPanned stat used by
+    ## Pan.getPanItems' RNG seed (Pan.cs:110). Runtime only: vanilla does not
+    ## serialize orePanPoint, and TimesPanned lives in the player stats DOM
+    ## the port does not type yet, so it restarts at 0.
+    orePanPoint*: Option[tuple[x, y: int]]
+    timesPanned*: int
     ## Monotonic ids for animals and buildings created at runtime.
     nextAnimalSerial*: int
     nextBuildingSerial*: int
@@ -1738,6 +1744,52 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
   var building = addr s.world.state.buildings[s.animalBuilding]
   if s.world.map.properties.hasKey("AutoFeed"):
     building[].autoFeed = true
+  # Milk Pail / Shears (MilkPail.cs:51-140, Shears.cs:78-117): a held harvest
+  # tool acts on the animal in the 64x64 tool rect before petting or produce
+  # collection. HarvestTool and DaysToMature come from Data/FarmAnimals.
+  let held = s.world.selectedItem
+  if held.isSome and (held.get.itemType == "MilkPail" or
+                      held.get.itemId.endsWith("MilkPail") or
+                      held.get.itemType == "Shears" or
+                      held.get.itemId.endsWith("Shears")):
+    let toolName =
+      if held.get.itemType == "MilkPail" or held.get.itemId.endsWith("MilkPail"):
+        MilkPailName
+      else:
+        ShearsName
+    var harvestTools = initTable[AnimalKind, string]()
+    var daysToMature = initTable[AnimalKind, int]()
+    for kind in AnimalKind:
+      let row = s.farmAnimals.getOrDefault(kind.typeName)
+      harvestTools[kind] = row.harvestTool
+      daysToMature[kind] = row.daysToMature
+    let animalIndex = building[].bestHarvestableAnimal(
+      tileX, tileY, toolName, harvestTools, daysToMature)
+    if animalIndex < 0:
+      return false
+    let animal = building[].animals[animalIndex]
+    let canAccept = s.world.state.farmer.inventory.canAddAll(
+      [initItemStack("Object", animal.currentProduce, 1, animal.produceQuality)])
+    let harvest = building[].useAnimalTool(tileX, tileY, toolName, harvestTools,
+                                       daysToMature, canAccept)
+    s.world.state.farmer.stamina =
+      max(0, s.world.state.farmer.stamina - harvest.staminaCost)
+    case harvest.kind
+    of atoHarvested:
+      let leftover = s.world.state.farmer.inventory.add(
+        initItemStack("Object", harvest.itemId, harvest.stack, harvest.quality))
+      if leftover == 0:
+        s.setMessage("Collected " & harvest.itemId)
+        s.playSfx(sfxCoin)
+      else:
+        s.setMessage("Inventory full")
+    of atoInventoryFull:
+      s.setMessage("Inventory full")
+    of atoWrongTool, atoBaby, atoNoProduce:
+      s.setMessage(harvest.message)
+    of atoNothing:
+      return false
+    return true
   let trough = s.world.map.effectiveTileProperty(
     "Back", tileX, tileY, "Trough").len > 0
   let animalDoor = s.world.map.effectiveTileProperty(
@@ -1807,6 +1859,50 @@ proc tryIslandInteraction*(s: Session, tx, ty: int): bool =
           s.playSfx(sfxCoin)
         return true
   false
+
+proc tryReturnScepter*(s: Session): bool =
+  ## Wand.DoFunction (Wand.cs:26-84): the Return Scepter warps to the Farm's
+  ## FarmHouse front-door spot after its fade. The port starts the same black
+  ## fade through the location layer. Guarded by bathing clothes / bridge
+  ## (Wand.cs:35); the port has neither state yet, so both are false.
+  let held = s.world.selectedItem
+  if held.isNone:
+    return false
+  let item = held.get
+  if not (item.itemType == "Wand" or item.itemId.endsWith("ReturnScepter")):
+    return false
+  if not canUseWand(bathingClothes = false, onBridge = false):
+    return false
+  let destination = wandDestination(s.world)
+  if destination.isNone:
+    return false
+  beginWarp(locationFarm, destination.get.x, destination.get.y, sfxBigSelect)
+  true
+
+proc tryPanAction*(s: Session, tileX, tileY: int): bool =
+  ## Pan.DoFunction (Pan.cs:64-100): a held Pan over the ore pan point yields
+  ## loot, clears the point and may spawn the next one. The port keeps the
+  ## point in Session because GameLocation.orePanPoint is runtime state.
+  let held = s.world.selectedItem
+  if held.isNone or not (held.get.itemType == "Pan" or
+                         held.get.itemId.endsWith("Pan")):
+    return false
+  if s.orePanPoint.isNone:
+    return false
+  let spot = s.orePanPoint.get
+  if not panSpotInReach(spot.x, spot.y, tileX, tileY):
+    return false
+  inc s.timesPanned
+  var rng = createRandom(1.0)
+  let loot = panLoot(spot.x, spot.y, s.world.state.daysPlayed, s.timesPanned,
+                     s.world.state.farmer.luckLevel, s.world.state.dailyLuck,
+                     upgradeLevel = 1, rng = rng)
+  for item in loot.items:
+    discard s.world.state.farmer.inventory.add(item)
+  s.orePanPoint = none(tuple[x, y: int])
+  s.setMessage("Panned " & $loot.items.len & " item(s)")
+  s.playSfx(sfxCoin)
+  true
 
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
@@ -5590,6 +5686,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif gLocation == locationMine and
          s.breakMineAndLoot(dialogueTarget.x, dialogueTarget.y):
       discard
+    elif s.tryPanAction(dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif s.tryReturnScepter():
+      discard
     elif s.tryMapAction():
       discard
     elif doorAhead(s.world):
@@ -6468,6 +6568,46 @@ proc initSession*(s: Session): bool =
         world.map.width, world.map.height,
         proc(tileX, tileY: int): bool = isTilePassable(world.map, tileX, tileY),
         rng, chance = 0.25))
+    # GameLocation.performOrePanTenMinuteUpdate (GameLocation.cs:13766-13793):
+    # outdoor locations roll a pan point on open water next to land once the
+    # Fish Tank bundle is done, and an existing point fades with 10% chance.
+    # Vanilla shares this Random with the fish-splash update; that update is
+    # not ported (fishing scope), so the stream starts at the pan draws here.
+    s.world.registerTenMinuteHandler(proc(world: FarmWorld) =
+      if locationDef(gLocation).interior:
+        return
+      var mapRng = createDaySaveRandom(uint32(world.state.daysPlayed),
+        world.state.uniqueIdForThisGame, float(gClock.timeOfDay),
+        float(world.map.width))
+      let hasFishTank = world.state.farmer.mail.hasOrWillReceiveMail(
+        "ccFishTank")
+      let isOpenWater = proc(x, y: int): bool =
+        world.map.isTileOnMap(x, y) and
+        world.map.hasTileProperty("Back", x, y, "Water") and
+        not world.map.hasTileProperty("Buildings", x, y, "Bridge")
+      let distanceToLand = proc(x, y: int): int =
+        for radius in 1 .. 4:
+          for dx in -radius .. radius:
+            for dy in -radius .. radius:
+              if max(abs(dx), abs(dy)) != radius:
+                continue
+              let nx = x + dx
+              let ny = y + dy
+              if world.map.isTileOnMap(nx, ny) and
+                 not world.map.hasTileProperty("Back", nx, ny, "Water"):
+                return radius
+        5
+      let hasBuildings = proc(x, y: int): bool =
+        world.map.hasTileProperty("Buildings", x, y, "Action")
+      let rolled = performOrePanTenMinuteUpdate(
+        hasFishTank, isBeach = false, current = s.orePanPoint,
+        mapWidth = world.map.width, mapHeight = world.map.height,
+        isOpenWater = isOpenWater, distanceToLand = distanceToLand,
+        hasBuildings = hasBuildings, playerOnMap = true, rng = mapRng)
+      if rolled.changed:
+        s.orePanPoint = rolled.point
+        if rolled.playSlosh:
+          s.playSfx(sfxWater))
     # Mine progress lives in the save (lowest level, per-level MineInfo); the
     # host floor state is seeded from it here and written back in saveNow.
     loadMineProgress(s.world.state)
