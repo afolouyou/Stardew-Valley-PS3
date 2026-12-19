@@ -11,10 +11,9 @@ const
   AssetRoot = "build/ps3/run/assets"
   MapsDir = AssetRoot & "/maps"
   DataDir = AssetRoot & "/data"
-  ## Festival temporary maps named by Data/Festivals but not staged in this
-  ## checkout. Town-Christmas2 is the year-2 Feast of the Winter Star map.
-  ## Reported to the asset owner rather than silently guessed at.
-  DocumentedMissingMaps = ["Town-Christmas2"]
+  ## Wave-7 ARQG staged Town-Christmas2 with the rest of the festival maps, so
+  ## every temporary map named by Data/Festivals now exists in the checkout.
+  DocumentedMissingMaps: seq[string] = @[]
 
 proc stagedMaps(): HashSet[string] =
   result = initHashSet[string]()
