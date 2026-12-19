@@ -43,6 +43,7 @@ proc minigameTitle*(kind: MinigameKind): string =
   of mgkDarts: "Darts"
   of mgkTargetGame: "Slingshot Range"
   of mgkMineCart: "Junimo Kart"
+  of mgkPrairieKing: "Journey of the Prairie King"
 
 proc layoutActions*(actions: openArray[MinigameAction];
                     screenWidth, screenHeight: int): seq[MinigameButtonLayout] =
@@ -74,3 +75,5 @@ proc hintLine*(kind: MinigameKind): string =
   of mgkDarts: "DPAD aim   hold CROSS to charge, release to throw"
   of mgkTargetGame: "DPAD aim   CROSS shoot"
   of mgkMineCart: "CROSS jump   CIRCLE quit"
+  of mgkPrairieKing:
+    "DPAD move   hold CROSS to shoot   SQUARE powerup   CIRCLE quit"

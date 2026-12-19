@@ -9,7 +9,7 @@
 ## No sprites are sampled, so this view never rebinds a texture slot: it only
 ## needs FontSlot, which beginText uploads.
 
-import std/math
+import std/[math, tables]
 import bones_rhi
 import text
 import ../sim/minigames
@@ -21,6 +21,7 @@ from ../sim/minigames/target import TargetSpawnRight, TargetWidth,
   TargetBonus, TargetDeluxe, TargetFarLane, TargetMiddleLane, TargetNearLane,
   TargetSuperNearLane, TargetBehindLane
 import ../sim/minigames/minecart
+import ../sim/minigames/prairieking
 import ../ui/[minigame_ui, ui_scale]
 import ./font
 
@@ -511,6 +512,191 @@ proc drawMineCart(commands: ptr RhiCmd; index, maxCommands: cint;
     result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
                     originY + sp(90), text, InkGold, textScale)
 
+proc pkTileColor(tile: int): uint32 =
+  ## Flat placeholder colours per map legend value (no Cursors atlas slice is
+  ## bound here; see the module header of sim/minigames/prairieking.nim).
+  case tile
+  of 0, 1: 0xFF3A2A1A'u32
+  of 2: 0xFF6A4A2A'u32
+  of 3: 0xFF5A7A3A'u32
+  of 4: 0xFF3A5A2A'u32
+  of 5: 0xFF6A6A6A'u32
+  of 6: 0xFF4A4A4A'u32
+  of 7: 0xFF141414'u32
+  of 8, 9: 0xFF505058'u32
+  of 10: 0xFF808080'u32
+  else: 0xFF444444'u32
+
+proc pkMonsterColor(kind: int): uint32 =
+  case kind
+  of 0: 0xFF60C040'u32   # slime
+  of 1: 0xFF9050C0'u32   # bat
+  of 2: 0xFFD0C090'u32   # mummy/orc
+  of 3: 0xFFB07040'u32   # ogre
+  of 4: 0xFFE04030'u32   # demon
+  of 5: 0xFF40C0C0'u32   # snake
+  of 6: 0xFFC0C040'u32   # spiky
+  of -1: 0xFF806030'u32  # outlaw
+  of -2: 0xFF802030'u32  # dracula
+  else: 0xFFAAAAAA'u32
+
+proc pkPowerupColor(which: int): uint32 =
+  case which
+  of PkCoin1, PkCoin5: 0xFFFFD24A'u32
+  of PkPowerupSpread: 0xFF6FA8FF'u32
+  of PkPowerupRapidFire: 0xFFFF8030'u32
+  of PkPowerupNuke: 0xFFFF4A4A'u32
+  of PkPowerupZombie: 0xFF80C040'u32
+  of PkPowerupSpeed: 0xFF40E0E0'u32
+  of PkPowerupShotgun: 0xFFE0A040'u32
+  of PkPowerupLife: 0xFFFF6080'u32
+  of PkPowerupTeleport: 0xFFC080FF'u32
+  of PkPowerupSheriff: 0xFFFFE060'u32
+  else: 0xFFE0E0E0'u32
+
+proc pkItemName(which: int): string =
+  case which
+  of PkPowerupSpread: "SPREAD"
+  of PkPowerupRapidFire: "RAPID"
+  of PkPowerupNuke: "NUKE"
+  of PkPowerupZombie: "ZOMBIE"
+  of PkPowerupSpeed: "SPEED"
+  of PkPowerupShotgun: "SHOTGUN"
+  of PkPowerupLife: "LIFE"
+  of PkPowerupTeleport: "TELEPORT"
+  of PkPowerupSheriff: "SHERIFF"
+  of PkPowerupLog: "LOG"
+  of PkPowerupSkull: "SKULL"
+  else: "?"
+
+proc drawPrairieKing(commands: ptr RhiCmd; index, maxCommands: cint;
+                     s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## Journey of the Prairie King. The vanilla draws LooseSprites/Cursors
+  ## sprites on a 768x768 pixel arena (AbigailGame.cs:4461-4758); the port
+  ## draws the same arena with flat fills and the UI font because no
+  ## AbigailGame atlas is staged. HUD text reuses the shared font.
+  let g = s.prairie
+  let scale = max(1, min(screenWidth div PkFieldSize,
+                         screenHeight div PkFieldSize))
+  let originX = (screenWidth - PkFieldSize * scale) div 2
+  let originY = (screenHeight - PkFieldSize * scale) div 2
+
+  template px(v: int): int = originX + v * scale
+  template py(v: int): int = originY + v * scale
+
+  result = index
+  result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                  screenHeight, 0xFF120A06'u32)
+  result = mcRect(commands, result, maxCommands, originX, originY,
+                  PkFieldSize * scale, PkFieldSize * scale, 0xFF1A140C'u32)
+
+  # Arena tiles.
+  for x in 0 ..< PkMapWidth:
+    for y in 0 ..< PkMapHeight:
+      result = mcRect(commands, result, maxCommands,
+                      px(x * PkTileSize), py(y * PkTileSize),
+                      PkTileSize * scale, PkTileSize * scale,
+                      pkTileColor(g.map[x][y]))
+
+  # Powerups on the ground.
+  for pw in g.powerups:
+    result = mcRect(commands, result, maxCommands,
+                    px(pw.position.x + 12), py(pw.position.y + 12),
+                    24 * scale, 24 * scale, pkPowerupColor(pw.which))
+
+  # Monsters.
+  for m in g.monsters:
+    let color = pkMonsterColor(m.kind)
+    result = mcRect(commands, result, maxCommands,
+                    px(m.position.x + 6), py(m.position.y + 6),
+                    (PkTileSize - 12) * scale, (PkTileSize - 12) * scale, color)
+    result = mcRect(commands, result, maxCommands,
+                    px(m.position.x + 12), py(m.position.y + 12),
+                    (PkTileSize - 24) * scale, (PkTileSize - 24) * scale,
+                    0xFF200000'u32 or (color and 0x00FFFFFF'u32))
+
+  # Bullets.
+  for b in g.bullets:
+    result = mcRect(commands, result, maxCommands, px(b.position.x),
+                    py(b.position.y), max(1, 6 * scale), max(1, 6 * scale),
+                    InkGold)
+  for b in g.enemyBullets:
+    result = mcRect(commands, result, maxCommands, px(b.position.x),
+                    py(b.position.y), max(1, 8 * scale), max(1, 8 * scale),
+                    InkRed)
+
+  # Player: body plus hat.
+  let playerX = px(int(g.playerX))
+  let playerY = py(int(g.playerY))
+  result = mcRect(commands, result, maxCommands, playerX + 12 * scale,
+                  playerY + 18 * scale, 24 * scale, 24 * scale, 0xFFE8C090'u32)
+  result = mcRect(commands, result, maxCommands, playerX + 10 * scale,
+                  playerY + 8 * scale, 28 * scale, 12 * scale, 0xFF8A4A20'u32)
+
+  # HUD.
+  let hudScale = max(1, scale)
+  result = mcText(commands, result, maxCommands, originX + 8,
+                  originY + 4, "LIVES " & $max(0, g.lives), InkWhite, hudScale)
+  result = mcText(commands, result, maxCommands, originX + 8,
+                  originY + 20, "COINS " & $g.coins, InkGold, hudScale)
+  result = mcText(commands, result, maxCommands, originX + 8,
+                  originY + 36, "WAVE " & $(g.whichWave + 1), InkWhite, hudScale)
+  result = mcText(commands, result, maxCommands, originX + 8,
+                  originY + 52,
+                  "TIME " & $(max(0, g.waveTimer) div 1000), InkDim, hudScale)
+  result = mcText(commands, result, maxCommands,
+                  originX + PkFieldSize * scale - 200, originY + 4,
+                  "HI " & $s.prairieHighScore, InkGold, hudScale)
+  if g.hasHeldItem:
+    result = mcText(commands, result, maxCommands,
+                    originX + 8, originY + PkFieldSize * scale - 24,
+                    "ITEM " & pkItemName(g.heldItem.which), InkWhite, hudScale)
+  var buffX = originX + 120
+  for k, v in g.activePowerups:
+    result = mcRect(commands, result, maxCommands, buffX, originY + 4,
+                    8, 8, pkPowerupColor(k))
+    result = mcText(commands, result, maxCommands, buffX + 10, originY,
+                    $(v div 1000) & "s", InkDim, hudScale)
+    buffX += 70
+
+  # Boss health bar.
+  for m in g.monsters:
+    if m.boss and m.fullHealth > 0:
+      let w = PkFieldSize * scale
+      result = mcRect(commands, result, maxCommands, originX,
+                      originY + PkFieldSize * scale - 10, w, 8,
+                      0xFF301010'u32)
+      result = mcRect(commands, result, maxCommands, originX,
+                      originY + PkFieldSize * scale - 10,
+                      w * m.health div m.fullHealth, 8, 0xFFBC334A'u32)
+
+  if g.onStartMenu:
+    result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                    screenHeight, 0xA0000000'u32)
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      screenHeight div 2 - 40, "JOURNEY OF THE PRAIRIE KING",
+                      InkGold, 2)
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      screenHeight div 2 + 8, "PRESS CROSS",
+                      InkWhite, 1)
+  elif g.gameOver:
+    result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                    screenHeight, 0xB0000000'u32)
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      screenHeight div 2 - 80, "GAME OVER", InkRed, 3)
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      screenHeight div 2 - 20, "COINS " & $g.coins,
+                      InkGold, 2)
+    let options = ["RETRY", "QUIT"]
+    for i, option in options:
+      result = centered(commands, result, maxCommands, screenWidth div 2,
+                        screenHeight div 2 + 40 + i * 40, option,
+                        if i == g.gameOverOption: InkGold else: InkDim, 2)
+  elif g.waitingForPlayerToMoveDownAMap and not g.scrollingMap:
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      originY + PkFieldSize * scale - 40,
+                      "WALK DOWN TO CONTINUE", InkGold, 1)
+
 proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
                    s: MinigameSession; screenWidth, screenHeight: int): cint =
   ## Entry point: one opaque full screen per game (IMinigame.draw).
@@ -532,3 +718,6 @@ proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
   of mgkMineCart:
     result = drawMineCart(commands, result, maxCommands, s, screenWidth,
                           screenHeight)
+  of mgkPrairieKing:
+    result = drawPrairieKing(commands, result, maxCommands, s, screenWidth,
+                             screenHeight)

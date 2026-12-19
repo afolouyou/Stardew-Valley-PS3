@@ -25,6 +25,7 @@ type
     mgkDarts = "Darts"
     mgkTargetGame = "TargetGame"
     mgkMineCart = "MineCart"
+    mgkPrairieKing = "PrairieKing"
 
   MinigameInput* = object
     ## Edge-triggered pad state, already folded by the host: menus act on

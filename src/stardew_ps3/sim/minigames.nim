@@ -12,7 +12,7 @@
 ## Leaf module: imports ../rng and the game modules, never render or platform.
 
 import ./rng
-import ./minigames/[core, slots, calicojack, darts, target, minecart]
+import ./minigames/[core, slots, calicojack, darts, target, minecart, prairieking]
 export core
 
 type
@@ -32,6 +32,10 @@ type
     darts*: DartsGame
     target*: TargetGame
     minecart*: MineCartGame
+    prairie*: PrairieKingGame
+    ## Best coin total seen across Prairie King runs. Vanilla's `score` field
+    ## is never incremented in 1.6.15, so coins are the arcade high score.
+    prairieHighScore*: int
     message*: string
     ## Internal Calico Jack counters, mirroring Club's statics.
     calicoTimesPlayed*: int
@@ -65,6 +69,8 @@ proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
     result.target = initTargetGame(result.rng)
   of mgkMineCart:
     result.minecart = initMineCart(result.rng)
+  of mgkPrairieKing:
+    result.prairie = initPrairieKing(result.rng)
 
 proc availableActions*(s: MinigameSession): seq[MinigameAction] =
   ## The rows the current screen offers, in draw order.
@@ -87,7 +93,7 @@ proc availableActions*(s: MinigameSession): seq[MinigameAction] =
       rows
     else:
       @[]
-  of mgkDarts, mgkTargetGame, mgkMineCart:
+  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing:
     @[]
 
 proc moveCursor*(count, cursor: int; delta: int): int =
@@ -123,7 +129,7 @@ proc performAction*(s: var MinigameSession; action: MinigameAction;
       s.calicoTimesPlayed = s.calico.timesPlayed
     of maQuit: quit(s.calico, ev)
     else: discard
-  of mgkDarts, mgkTargetGame, mgkMineCart:
+  of mgkDarts, mgkTargetGame, mgkMineCart, mgkPrairieKing:
     discard
 
 proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
@@ -161,6 +167,10 @@ proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
     tickTarget(s.target, dtMs, input, result)
   of mgkMineCart:
     tickMineCart(s.minecart, dtMs, input, result)
+  of mgkPrairieKing:
+    tickPrairieKing(s.prairie, dtMs, input, result)
+    s.prairieHighScore = max(s.prairieHighScore, s.prairie.coins)
+    s.prairie.highScore = s.prairieHighScore
 
   s.clubCoins = max(0, s.clubCoins + result.coinsDelta)
   s.tokens += result.tokensDelta
