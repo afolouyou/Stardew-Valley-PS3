@@ -87,8 +87,9 @@ proc useSeed*(world: FarmWorld, item: var ItemStack,
 proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   tools.useHarvest(world, tx, ty)
 
-proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
-  tools.useSelectedItem(world, tx, ty)
+proc useSelectedItem*(world: FarmWorld, tx, ty: int,
+                      power = 0): ActionResult =
+  tools.useSelectedItem(world, tx, ty, power)
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
   interaction.shippingBinAt(world, tx, ty)
@@ -181,10 +182,33 @@ proc step*(world: FarmWorld, input: PlayerInput,
     result = world.fishingStep(input)
     world.notice = result.message
     return result
+  # Tool charge (Farmer.toolHold / toolPower, Game1.cs:13030-13050). A held
+  # press with a chargeable tool starts the timer instead of acting, movement
+  # stops while charging (Farmer.CanMove = false), and the release performs the
+  # action with the accumulated power. A plain tap (useHeld false) keeps the
+  # immediate power-0 behavior every existing call site relies on.
+  if world.toolCharging:
+    if input.useHeld:
+      world.toolChargeMs += int(dt * 1000.0)
+      return ActionResult(kind: actionNone)
+    let cap = world.selectedItem.map(maxToolPower).get(0)
+    let power = min(cap, world.toolChargeMs div ToolChargeTierMs)
+    world.toolCharging = false
+    world.toolChargeMs = 0
+    let target = frontTile(int(world.state.farmer.positionX),
+                           int(world.state.farmer.positionY),
+                           world.facing)
+    result = world.useSelectedItem(target.x, target.y, power)
+    world.notice = result.message
+    return
   if input.use:
     let target = frontTile(int(world.state.farmer.positionX),
                            int(world.state.farmer.positionY),
                            world.facing)
+    if input.useHeld and world.selectedItem.map(maxToolPower).get(0) > 0:
+      world.toolCharging = true
+      world.toolChargeMs = 0
+      return ActionResult(kind: actionNone)
     result = world.useSelectedItem(target.x, target.y)
     world.notice = result.message
     return

@@ -11,7 +11,7 @@
 ## log/pump callbacks come from host/services so this file never imports the
 ## PS3 ABI. Sim modules never import this file.
 
-import std/[options, os, strutils, tables]
+import std/[options, os, sets, strutils, tables]
 import ../content/[locations_data, map, mine_data, warps]
 from ../content/data import objectById
 # LocationKind and its table are part of this module's public surface.
@@ -720,12 +720,22 @@ proc breakMineStoneAt*(world: FarmWorld, x, y: int): MineBreakResult =
   ## (counter, ladder roll) is sim/mines.breakStoneAt.
   if not gMineFloorActive:
     return
-  result = gMineFloor.breakStoneAt(x, y, uint32(world.state.daysPlayed),
-                                   world.state.uniqueIdForThisGame, 0,
-                                   world.state.dailyLuck, noMonsters = true)
+  var professions: seq[int]
+  for profession in world.state.farmer.professions:
+    professions.add profession
+  result = gMineFloor.breakStoneAt(
+    x, y, uint32(world.state.daysPlayed), world.state.uniqueIdForThisGame,
+    world.state.farmer.effectiveLuckLevel(), world.state.dailyLuck,
+    # checkStoneForItems adds 0.04 while EnemyCount == 0 (:3627-3630); the
+    # floor's live monster list is the port's EnemyCount.
+    noMonsters = gMineMonsters.len == 0,
+    miningLevel = world.state.farmer.miningLevel,
+    professions = professions)
   if result.broke:
     if result.ladderSpawned:
       notifyStatus("The stone cracked - a ladder appeared")
+    elif result.loot.len > 0:
+      notifyStatus("Broke a stone (" & $gMineFloor.stonesLeft & " left)")
     else:
       notifyStatus("Broke a stone (" & $gMineFloor.stonesLeft & " left)")
 

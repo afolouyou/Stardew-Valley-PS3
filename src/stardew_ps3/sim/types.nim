@@ -26,6 +26,12 @@ type
     ## (GameLocation.cs:3786). Runtime-only; it lives here, not in GameSave, so
     ## save equality and the byte-preserving XML round-trip stay untouched.
     hasMoved*: bool
+    ## Farmer tool charge (Farmer.toolPower / toolHold, Farmer.cs:436-438,
+    ## :6932-6995; Game1.cs:13030-13050). Runtime-only like hasMoved: the
+    ## charge is never saved. `toolChargeMs` accumulates while the use button
+    ## is held; each 600 ms tier raises the power used on release.
+    toolChargeMs*: int
+    toolCharging*: bool
     ## Farmer.passedOut (runtime-only, never saved). passOut sets it after the
     ## forced day advance so the caller can react to the collapse; the next
     ## advanceToNextDay starts by clearing it, mirroring NewDay's reset
