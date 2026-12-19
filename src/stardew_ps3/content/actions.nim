@@ -22,6 +22,11 @@ type
     mapActionEnterSewer
     ## WizardHouse hatch down to the basement (GameLocation.cs:10014-10027).
     mapActionWizardHatch
+    ## JojaMart's membership counter (JojaMart.checkAction, JojaMart.cs:61-141).
+    mapActionJoinJoja
+    ## JojaMart's shop counter (GameLocation.performAction "JojaShop",
+    ## GameLocation.cs:9251-9253).
+    mapActionJojaShop
     mapActionUnsupported
 
   MapAction* = object
@@ -133,6 +138,14 @@ proc parseMapAction*(value: string): MapAction =
   of "WizardHatch":
     # GameLocation.cs:10014-10027: 1000 friendship points with the Wizard.
     result.kind = mapActionWizardHatch
+  of "JoinJoja":
+    # JojaMart.checkAction matches the Buildings Action property
+    # (JojaMart.cs:63); the dialogue branch is JojaMart.cs:64-141.
+    result.kind = mapActionJoinJoja
+  of "JojaShop":
+    # GameLocation.performAction opens Data/Shops "Joja"
+    # (GameLocation.cs:9251-9253).
+    result.kind = mapActionJojaShop
   of "MagicWarp":
     # MagicWarp <location> <x> <y> [mail] in both Action and TouchAction
     # (GameLocation.cs:3670-3685).
