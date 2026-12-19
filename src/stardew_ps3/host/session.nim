@@ -30,12 +30,13 @@ import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   cooking_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view, item_grab_view, letter_view as letter_render,
-                  mine_view, menu_draw, menu_view, quest_view, scene,
-                  shipping_view, shop_view, slots, texture, title_view, uv]
+                  mine_view, menu_draw, menu_view, minigame_view, quest_view,
+                  scene, shipping_view, shop_view, slots, texture, title_view,
+                  uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crafting, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               items, mines, mine_loot, machines,
+               items, mines, mine_loot, machines, minigames,
                model, movement, music_director, npc_facade, progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
@@ -272,6 +273,9 @@ type
     ## the table every frame.
     eventScanLocation*: string
     eventScanTime*: int
+    ## Minigame (IMinigame) currently owning the screen. Opened by the debug
+    ## entry point today; the casino/fair map actions can reuse startMinigame.
+    minigame*: MinigameSession
 
 proc newSession*(): Session =
   ## Same initial values the globals had at module init.
@@ -904,6 +908,38 @@ proc returnToTitle*(s: Session): bool =
 proc playSfx*(s: Session, sfx: Sfx) =
   if sfx != sfxNone:
     audioPlayCue(sfx)
+
+proc minigameSfx(name: string): Sfx =
+  ## Maps the vanilla cue names the pure minigame layer requests onto the
+  ## small Sfx table the port has extracted. Unmapped cues are dropped, so a
+  ## missing asset never blocks the game.
+  case name
+  of "bigSelect": sfxBigSelect
+  of "bigDeSelect": sfxCancel
+  of "smallSelect", "shiny4", "shwip", "SinWave", "cast", "whistle": sfxSelect
+  of "Cowboy_gunshot": sfxGunshot
+  of "coin", "money", "reward", "newArtifact", "moneyDial", "jackpot": sfxCoin
+  of "breathout", "fishEscape", "slimedead": sfxCancel
+  of "parrot", "yoba", "batScreech", "breakingGlass", "potterySmash",
+     "slingshot", "FishHit": sfxPickup
+  else: sfxNone
+
+proc openMinigame*(s: Session; kind: MinigameKind; coins = 500): bool =
+  ## Opens one minigame with a deterministic seed derived from the save and
+  ## the tick counter. `coins` seeds the runtime casino wallet until the save
+  ## model grows a clubCoins field.
+  if s.world.isNil:
+    return false
+  let seed = createRandom(float64(s.world.state.daysPlayed),
+                          float64(s.world.state.uniqueIdForThisGame div 2),
+                          float64(s.tickCount))
+  s.minigame = startMinigame(
+    kind, seed, coins, s.world.state.dailyLuck,
+    s.world.state.farmer.luckLevel,
+    timesPlayed = 1 + s.tickCount,
+    daysPlayed = s.world.state.daysPlayed,
+    uniqueId = int32(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF'u64))
+  true
 
 proc playSfxAt*(s: Session, sfx: Sfx, tileX, tileY: float) =
   ## Positional variant: the distance factor comes from sim/sound.nim. The
@@ -3864,6 +3900,21 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
         discard
     return
 
+  if s.minigame.open:
+    # IMinigame owns the pad and freezes the world while it runs (vanilla
+    # currentMinigame is a full-screen modal). The pure layer returns the
+    # cues; the host only plays them.
+    let input = MinigameInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, cancel: menu or openCraft, secondary: secondary,
+      confirmHeld: useHeld,
+      heldUp: up, heldDown: down, heldLeft: left, heldRight: right)
+    let events = tickMinigame(s.minigame, input,
+                              int(FixedStepSeconds * 1000.0))
+    for sound in events.sounds:
+      s.playSfx(minigameSfx(sound.name))
+    return
+
   if gDialogueNpcIndex >= 0:
     # The dialogue modal owns the pad. Only Cross advances or dismisses it;
     # movement, tool-use and slot switching never leak through underneath.
@@ -4352,6 +4403,19 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                                cint(0), cint(0), cint(s.screenWidth),
                                cint(s.screenHeight), uint32(titleShade) shl 24))
     return cint(titleCount)
+  if s.minigame.open:
+    # An active minigame is an opaque full screen (IMinigame.draw): no world,
+    # HUD or other modal is built underneath it.
+    var mgCount = int(drawMinigame(commands, cint(0), maxCommands, s.minigame,
+                                   s.screenWidth, s.screenHeight))
+    mgCount = int(drawNotice(commands, cint(mgCount), maxCommands,
+                             s.status, s.minigame.message,
+                             s.screenWidth, s.screenHeight))
+    if gFade > 0:
+      mgCount = int(uiBlend(commands, mgCount, int(maxCommands), cint(0),
+                            cint(0), cint(s.screenWidth),
+                            cint(s.screenHeight), uint32(gFade) shl 24))
+    return cint(mgCount)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var count = 0
   table[0] = RhiCmd(kind: RhiKindFillRect, x: 0, y: 0,
@@ -4916,7 +4980,8 @@ proc initSession*(s: Session): bool =
     clockHooks.setStatus = proc(message: string) = s.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
       s.titleActive or s.shop.open or s.craftOpen or s.cookPage.open or
-        s.gameMenu.open or machineUxBlocksTime(s.machineUx)
+        s.gameMenu.open or s.minigame.open or
+        machineUxBlocksTime(s.machineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.
@@ -5040,6 +5105,17 @@ proc initSession*(s: Session): bool =
         if building.animals.len > 0:
           s.openAnimalQueryMenu(bi, 0)
           break
+    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame"]:
+      # Pad-driven full-screen games: skip the splash/title and open directly.
+      s.introActive = false
+      s.titleActive = false
+      let kind = case debugStart
+        of "slots": mgkSlots
+        of "calicojack": mgkCalicoJack
+        of "darts": mgkDarts
+        else: mgkTargetGame
+      discard s.openMinigame(kind, 500)
+      platformLog(("minigame: " & $kind).cstring)
     return true
     true
   except CatchableError as error:

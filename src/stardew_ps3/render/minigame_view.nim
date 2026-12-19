@@ -1,0 +1,348 @@
+## Minigame presentation: background, play field, text and button chrome.
+##
+## Every game here is drawn with solid fills and the shared UI font because the
+## Minigames atlases are not extracted yet. What each screen will need from the
+## asset pipeline is listed in the `Asset needs` comment of its proc; the
+## vanilla source rectangles are cited there so the ARQG pass can add them
+## without redesigning the layout.
+##
+## No sprites are sampled, so this view never rebinds a texture slot: it only
+## needs FontSlot, which beginText uploads.
+
+import std/math
+import bones_rhi
+import text
+import ../sim/minigames
+from ../sim/minigames/darts import DartBoardCenter, DartSectors,
+  isPerfectVictory, dpAiming, dpCharging, dpFiring, dpShowScore, dpScoring,
+  dpGameOver
+from ../sim/minigames/calicojack import CalicoCard, dealerTotal, playerTotal
+from ../sim/minigames/target import TargetSpawnRight, TargetWidth,
+  TargetBonus, TargetDeluxe, TargetFarLane, TargetMiddleLane, TargetNearLane,
+  TargetSuperNearLane, TargetBehindLane
+import ../ui/[minigame_ui, ui_scale]
+import ./font
+
+const
+  InkWhite = 0xFFFFFFFF'u32
+  InkGold = 0xFFFFD24A'u32
+  InkRed = 0xFFFF4A4A'u32
+  InkGreen = 0xFF5FD35F'u32
+  InkBlue = 0xFF6FA8FF'u32
+  InkDim = 0xFFB0B0B0'u32
+
+proc fill(commands: ptr RhiCmd; index, maxCommands: cint; x, y, w, h: int;
+          argb: uint32): cint =
+  ## bones_rhi.uiFill with the project's edge-snapping rule.
+  if index >= maxCommands:
+    return index
+  cint(uiFill(commands, int(index), int(maxCommands),
+              cint(uiPx(x)), cint(uiPx(y)), cint(uiSpan(x, x + w)),
+              cint(uiSpan(y, y + h)), argb))
+
+proc label(commands: ptr RhiCmd; index, maxCommands: cint; x, y: int;
+           s: string; tint = InkWhite; scale = 1; kind = fontSmall): cint =
+  textCmds(commands, index, maxCommands, kind, cint(x), cint(y), s,
+           cint(scale), tint)
+
+proc textWidthUi(s: string; scale = 1; kind = fontSmall): int =
+  rhiTextWidth(fontOf(kind), s, scale, 1, 1)
+
+proc centered(commands: ptr RhiCmd; index, maxCommands: cint; centerX, y: int;
+              s: string; tint = InkWhite; scale = 1;
+              kind = fontSmall): cint =
+  label(commands, index, maxCommands,
+        centerX - textWidthUi(s, scale, kind) div 2, y, s, tint, scale, kind)
+
+proc panel(commands: ptr RhiCmd; index, maxCommands: cint; x, y, w, h: int;
+           body, border: uint32; thickness = 2): cint =
+  ## A bordered box: border ring then the body inset by the ring.
+  result = fill(commands, index, maxCommands, x, y, w, h, border)
+  result = fill(commands, result, maxCommands, x + thickness, y + thickness,
+                w - thickness * 2, h - thickness * 2, body)
+
+proc drawButtons(commands: ptr RhiCmd; index, maxCommands: cint;
+                 actions: openArray[MinigameAction]; selected: int;
+                 screenWidth, screenHeight: int): cint =
+  ## One column of buttons; the selected row gets the gold frame.
+  result = index
+  let layout = layoutActions(actions, screenWidth, screenHeight)
+  for i, button in layout:
+    let isSelected = i == selected
+    result = panel(commands, result, maxCommands, button.x, button.y,
+                   button.w, button.h,
+                   if isSelected: 0xFF3A2C10'u32 else: 0xFF1A1A1A'u32,
+                   if isSelected: InkGold else: 0xFF808080'u32)
+    result = centered(commands, result, maxCommands,
+                      button.x + button.w div 2,
+                      button.y + button.h div 2 - 10,
+                      button.label,
+                      if isSelected: InkGold else: InkWhite)
+
+proc symbolColor(symbol: int): uint32 =
+  ## A stable colour per slot symbol; the real art is springobjects ids
+  ## (Slots.cs:339-353), already listed by sim/minigames/slots.iconIndex.
+  case symbol mod 8
+  of 0: 0xFFE8C547'u32
+  of 1: 0xFFE05A5A'u32
+  of 2: 0xFF5AD0E0'u32
+  of 3: 0xFF7AE05A'u32
+  of 4: 0xFFC05AE0'u32
+  of 5: 0xFFE09A5A'u32
+  of 6: 0xFF5A7AE0'u32
+  else: 0xFFF0F0F0'u32
+
+proc drawSlotSymbol(commands: ptr RhiCmd; index, maxCommands: cint;
+                    x, y, size, symbol: int): cint =
+  result = panel(commands, index, maxCommands, x, y, size, size,
+                 symbolColor(symbol), 0xFFFFFFFF'u32)
+  result = centered(commands, result, maxCommands, x + size div 2,
+                    y + size div 2 - 10, $symbol, 0xFF101010'u32)
+
+proc drawSlots(commands: ptr RhiCmd; index, maxCommands: cint;
+               s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## Slots.draw (Slots.cs:355-484). Asset needs: the casino background strip
+  ## (mouseCursors 441,424,66,13), reel frames (306,320,16,16) and the
+  ## springobjects icons (Slots.getIconIndex).
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0xFF260007'u32)
+  result = centered(commands, result, maxCommands, screenWidth div 2, 24,
+                    "SLOTS", InkGold, 2)
+  let reelSize = 64
+  let baseX = screenWidth div 2 - 112 - reelSize div 2
+  for i in 0 .. 2:
+    let x = baseX + i * 104
+    let y = screenHeight div 2 - 160
+    result = panel(commands, result, maxCommands, x - 8, y - 8,
+                   reelSize + 16, reelSize + 16, 0xFF141010'u32,
+                   0xFF8A6A2A'u32)
+    let phase = s.slots.reels[i] - trunc(s.slots.reels[i] / 8.0) * 8.0
+    let symbol = (int(phase) + 8) mod 8
+    result = drawSlotSymbol(commands, result, maxCommands, x, y, reelSize, symbol)
+  result = label(commands, result, maxCommands, 40, 72,
+                 "COINS " & $s.clubCoins, InkGold, 2)
+  result = label(commands, result, maxCommands, 40, 120,
+                 "BET " & $s.slots.currentBet, InkWhite, 1)
+  if s.slots.showResult:
+    result = label(commands, result, maxCommands, 40, 152,
+                   "+" & $(int(float32(s.slots.currentBet) *
+                              float32(s.slots.payoutModifier))), InkGreen, 2)
+  ## Payout table on the right (:413-476).
+  let tableX = screenWidth - 320
+  result = panel(commands, result, maxCommands, tableX, 64, 280, 520,
+                 0xFF1A1010'u32, 0xFF8A6A2A'u32)
+  let multipliers = [5, 30, 80, 120, 200, 500, 1000, 2500]
+  for j in 0 .. 7:
+    let y = 80 + j * 56
+    result = drawSlotSymbol(commands, result, maxCommands, tableX + 16, y, 40,
+                            j)
+    result = label(commands, result, maxCommands, tableX + 80, y + 10,
+                   "x" & $multipliers[j], InkWhite)
+  let actions = availableActions(s)
+  result = drawButtons(commands, result, maxCommands, actions, s.cursor,
+                       screenWidth, screenHeight)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight - 28, hintLine(mgkSlots), InkDim)
+
+proc cardText(c: CalicoCard): string =
+  if c.state != 0:
+    "?"
+  elif c.value == 999:
+    "BAT"
+  else:
+    $c.value
+
+proc drawCards(commands: ptr RhiCmd; index, maxCommands: cint;
+               cards: openArray[CalicoCard]; x0, y: int): cint =
+  ## Cards as tall boxes; a face-down/transitioning card shows "?". Asset
+  ## needs: mouseCursors card frames (384/399,396,15,15) and the bat icon
+  ## (objectSpriteSheet 16,592,16,16) for the dealer's luck card.
+  result = index
+  var x = x0
+  for card in cards:
+    let h = 144
+    result = panel(commands, result, maxCommands, x, y, 96, h,
+                   0xFFF6F0E0'u32, 0xFF303030'u32)
+    result = centered(commands, result, maxCommands, x + 48, y + 52,
+                      cardText(card), 0xFF202020'u32, 2)
+    x += 112
+
+proc drawCalico(commands: ptr RhiCmd; index, maxCommands: cint;
+                s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## CalicoJack.draw (CalicoJack.cs:391-508). Asset needs: card chrome and
+  ## the coin icon (mouseCursors 211,373,9,10).
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight,
+                if s.calico.highStakes: 0xFF820052'u32 else: 0xFF004400'u32)
+  result = centered(commands, result, maxCommands, screenWidth div 2, 20,
+                    "CALICO JACK", InkGold, 2)
+  result = label(commands, result, maxCommands, screenWidth - 280, 28,
+                 "COINS " & $s.clubCoins, InkGold, 2)
+  result = drawCards(commands, result, maxCommands, s.calico.dealerCards,
+                     160, 96)
+  result = label(commands, result, maxCommands, 160, 72,
+                 "DEALER " & $s.calico.dealerTotal(), InkWhite)
+  result = drawCards(commands, result, maxCommands, s.calico.playerCards,
+                     160, screenHeight - 320)
+  result = label(commands, result, maxCommands, 160, screenHeight - 344,
+                 "YOU " & $s.calico.playerTotal(), InkWhite)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight div 2 - 80, "BET " & $s.calico.currentBet,
+                    InkWhite, 2)
+  if s.calico.showingResults:
+    result = centered(commands, result, maxCommands, screenWidth div 2, 200,
+                      s.calico.endTitle, InkGold, 2)
+    result = centered(commands, result, maxCommands, screenWidth div 2, 240,
+                      s.calico.endMessage, InkWhite)
+    result = centered(commands, result, maxCommands, screenWidth div 2, 288,
+                      (if s.calico.playerWon: "+" else: "-") &
+                      $s.calico.currentBet, InkGreen, 2)
+  let actions = availableActions(s)
+  result = drawButtons(commands, result, maxCommands, actions, s.cursor,
+                       screenWidth, screenHeight)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight - 28, hintLine(mgkCalicoJack), InkDim)
+
+proc drawDarts(commands: ptr RhiCmd; index, maxCommands: cint;
+               s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## Darts.draw (Darts.cs:557-640). The real board is one texture
+  ## (Minigames/Darts, 320x320 plus the aim and dart cells); until it is
+  ## extracted the rings are concentric boxes, which keeps every radius
+  ## (46/55/79/88, Darts.cs:418-468) visible at the same scale.
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0xFF1A2430'u32)
+  let cx = screenWidth div 2
+  let cy = screenHeight div 2 + 20
+  let zoom = 2
+  ## Outer to inner, matching the scoring radii.
+  const rings = [(88, 0xFF202020'u32), (79, 0xFFE8E0C0'u32),
+                 (55, 0xFF202020'u32), (46, 0xFFE8E0C0'u32),
+                 (12, 0xFFE04040'u32), (5, 0xFF40C040'u32)]
+  for ring in rings:
+    let r = ring[0] * zoom
+    result = fill(commands, result, maxCommands, cx - r, cy - r, r * 2, r * 2,
+                  ring[1])
+  ## Sector numbers around the rim, in the vanilla clockwise order.
+  for i in 0 .. 19:
+    let sector = DartSectors[i]
+    let angle = (float64(i) * 18.0 - 81.0 + 9.0) * PI / 180.0
+    let rx = cx + int(cos(angle) * float64(100 * zoom))
+    let ry = cy + int(sin(angle) * float64(100 * zoom))
+    result = centered(commands, result, maxCommands, rx, ry - 8, $sector,
+                      InkWhite)
+  ## Aim reticle.
+  if s.darts.phase in {dpAiming, dpCharging}:
+    let ax = cx + int((s.darts.aimX - DartBoardCenter) * float64(zoom))
+    let ay = cy + int((s.darts.aimY - DartBoardCenter) * float64(zoom))
+    let radius = int(sqrt(s.darts.chargeTime) * 32.0 * float64(zoom))
+    result = panel(commands, result, maxCommands, ax - radius, ay - radius,
+                   radius * 2, radius * 2, 0x00000000'u32, InkGold, 1)
+  result = centered(commands, result, maxCommands, cx, 24,
+                    "POINTS TO GO: " & $max(0, s.darts.points), InkGold, 2)
+  result = label(commands, result, maxCommands, 40, 24,
+                 "DARTS " & $s.darts.dartCount, InkWhite)
+  result = label(commands, result, maxCommands, 40, 56,
+                 "THROWS " & $s.darts.throwsCount, InkWhite)
+  if s.darts.phase in {dpShowScore, dpScoring}:
+    result = centered(commands, result, maxCommands, cx, 64,
+                      s.darts.lastHitString, InkBlue, 2)
+  if s.darts.phase == dpGameOver:
+    result = fill(commands, result, maxCommands, 0, 0, screenWidth,
+                  screenHeight, 0xB0000000'u32)
+    result = centered(commands, result, maxCommands, cx, cy - 40,
+                      s.darts.gameOverString, InkGold, 2)
+    result = centered(commands, result, maxCommands, cx, cy + 8,
+                      (if isPerfectVictory(s.darts): "PERFECT! " else: "") &
+                      $s.darts.throwsCount & " throws", InkWhite)
+  result = centered(commands, result, maxCommands, cx, screenHeight - 28,
+                    hintLine(mgkDarts), InkDim)
+
+proc drawTarget(commands: ptr RhiCmd; index, maxCommands: cint;
+                s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## TargetGame.draw (TargetGame.cs:469-568). Asset needs: the fair tent map
+  ## (Maps/TargetGame) and the target cells (mouseCursors 289,1184,14,14 per
+  ## type). The port draws the lanes and moving targets on a flat field.
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0xFF35502A'u32)
+  let fieldX = (screenWidth - TargetSpawnRight) div 2
+  const lanes = [TargetFarLane, TargetMiddleLane, TargetNearLane,
+                 TargetSuperNearLane, TargetBehindLane]
+  for lane in lanes:
+    let y = 100 + lane div 2
+    result = fill(commands, result, maxCommands, fieldX, y,
+                  TargetSpawnRight, 2, 0x40FFFFFF'u32)
+  for target in s.target.targets:
+    if not target.spawned:
+      continue
+    let x = fieldX + target.positionX
+    let y = 100 + target.positionY div 2
+    let color = case target.targetType
+      of TargetBonus: InkBlue
+      of TargetDeluxe: InkGold
+      else: 0xFFE8E8E8'u32
+    result = panel(commands, result, maxCommands, x, y - TargetWidth div 2,
+                   TargetWidth, TargetWidth, color, 0xFF202020'u32)
+    result = centered(commands, result, maxCommands, x + TargetWidth div 2,
+                      y - 10, $target.targetType, 0xFF202020'u32, 2)
+  ## Cursor crosshair.
+  result = fill(commands, result, maxCommands, fieldX + s.target.cursorX - 12,
+                100 + s.target.cursorY div 2, 24, 2, InkRed)
+  result = fill(commands, result, maxCommands, fieldX + s.target.cursorX - 1,
+                100 + s.target.cursorY div 2 - 11, 2, 24, InkRed)
+  result = label(commands, result, maxCommands, 24, 24,
+                 "SCORE " & $s.target.score, InkGold, 2)
+  result = label(commands, result, maxCommands, 24, 64,
+                 "TIME " & $(max(0, s.target.gameEndTimer) div 1000), InkWhite)
+  if s.target.shotsFired > 1:
+    result = label(commands, result, maxCommands, 24, 96,
+                   "ACC " & $s.target.accuracy & "%", InkWhite)
+  if s.target.showResultsTimer >= 0:
+    result = fill(commands, result, maxCommands, 0, 0, screenWidth,
+                  screenHeight, 0xB0000000'u32)
+    var y = 220
+    result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                      "SCORE " & $s.target.score, InkGold, 2)
+    y += 56
+    if s.target.showResultsTimer <= 14000:
+      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                        "ACCURACY " & $s.target.accuracy & "%  (" &
+                        $s.target.successShots & "/" &
+                        $(s.target.shotsFired - 1) & ")", InkWhite)
+      y += 48
+    if s.target.showResultsTimer <= 11000:
+      if s.target.modifierBonus > 1.0:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "BONUS x" & $s.target.modifierBonus, InkGreen)
+      else:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "NO ACCURACY BONUS", InkRed)
+      y += 48
+    if s.target.showResultsTimer <= 9000:
+      if s.target.starTokensWon > 0:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "+" & $s.target.starTokensWon & " STAR TOKENS",
+                          InkBlue, 2)
+      else:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "NO STAR TOKENS", InkRed)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight - 28, hintLine(mgkTargetGame), InkDim)
+
+proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
+                   s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## Entry point: one opaque full screen per game (IMinigame.draw).
+  discard beginText(fontSmall)
+  result = count
+  case s.kind
+  of mgkSlots:
+    result = drawSlots(commands, result, maxCommands, s, screenWidth,
+                       screenHeight)
+  of mgkCalicoJack:
+    result = drawCalico(commands, result, maxCommands, s, screenWidth,
+                        screenHeight)
+  of mgkDarts:
+    result = drawDarts(commands, result, maxCommands, s, screenWidth,
+                       screenHeight)
+  of mgkTargetGame:
+    result = drawTarget(commands, result, maxCommands, s, screenWidth,
+                        screenHeight)
