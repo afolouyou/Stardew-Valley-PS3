@@ -6762,16 +6762,26 @@ suite "NPC atlas two-column layout":
     check atlasOrigin(roster, 1) == (0, 64)
     check atlasOrigin(roster, 2) == (64, 0)
 
-  assetTest "staged 30-NPC atlas is one sheet inside the RSX limit",
+  assetTest "staged 48-NPC atlas is one sheet inside the RSX limit",
             "build/ps3/run/assets/data/characters.json":
     let path = "build/ps3/run/assets/data/characters.json"
     check fileExists(path)
     let chars = loadCharactersJson(parseJson(readFile(path)))
-    check chars.len == 30
+    # Wave-11 NPC-FIX packs the full 1.6 roster: 41 characters with sheets
+    # (including 16x24 Krobus/Dwarf padded to the 16x32 quad) and 7
+    # sheet-less actors (atlasX = -1).
+    check chars.len == 48
+    var packed = 0
+    var unpacked = 0
     var maxY = 0
     var columns: array[4, bool]
     for i, c in chars:
+      if c.atlasX < 0:
+        inc unpacked
+        check c.atlasY < 0
+        continue
       check c.hasExplicitAtlas
+      inc packed
       # 256-wide sheet: four 64px columns at 0/64/128/192.
       check c.atlasX in [0, 64, 128, 192]
       check c.atlasX + 64 <= 256
@@ -6783,14 +6793,20 @@ suite "NPC atlas two-column layout":
         maxY = bottom
       let (ox, oy) = atlasOrigin(chars, i)
       check ox == c.atlasX and oy == c.atlasY
+    check packed == 41
+    check unpacked == 7
     var columnCount = 0
     for used in columns:
       if used: inc columnCount
-    check columnCount >= 3
-    check maxY <= 4096
-    # Same-column rectangles must not overlap.
+    check columnCount == 4
+    check maxY == 2944
+    # Same-column rectangles must not overlap (packed characters only).
     for i in 0 ..< chars.len:
+      if chars[i].atlasX < 0:
+        continue
       for j in 0 ..< i:
+        if chars[j].atlasX < 0:
+          continue
         let a = chars[i]
         let b = chars[j]
         if a.atlasX == b.atlasX:

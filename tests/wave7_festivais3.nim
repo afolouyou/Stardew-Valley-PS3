@@ -161,11 +161,10 @@ suite "festival maps: PS3 cost and Set-Up rosters":
         check actor.tileY >= 0 and actor.tileY < gameMap.height
 
   test "festival actor indices resolve against Data/Characters":
-    # assetdump only dumps characters whose HomeRegion is Town, so a Set-Up
-    # actor whose vanilla index belongs to a visitor has no name and is
-    # skipped by the draw/talk paths. Indices 30, 31, 33 and 34 are that
-    # documented gap (Spirit's Eve adds 31/33); anything new here means the
-    # roster or a map changed.
+    # Wave-11 NPC-FIX exports the full 1.6 roster (48 characters), so the
+    # visitor indices 30/31/33/34 that used to be unresolved (Spirit's Eve
+    # adds 31/33) now resolve to Wizard/Sandy/Krobus/Dwarf. No Set-Up actor
+    # should be left without a Data/Characters entry.
     let charsPath = DataDir & "/characters.json"
     let maps = stagedMaps()
     if not fileExists(charsPath):
@@ -186,7 +185,4 @@ suite "festival maps: PS3 cost and Set-Up rosters":
         for actor in actors:
           if actor.actorIndex notin known:
             unresolved.incl actor.actorIndex
-      var documented = initHashSet[int]()
-      for index in [30, 31, 33, 34]:
-        documented.incl index
-      check unresolved == documented
+      check unresolved.len == 0
