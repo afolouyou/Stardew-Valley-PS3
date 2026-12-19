@@ -903,6 +903,65 @@ internal static class Program
         WriteData<List<ModFarmType>>(content, output, "Data/AdditionalFarms", "additional_farms.json");
         WriteData<WeddingData>(content, output, "Data/Weddings", "weddings.json");
 
+        // Wave 10: the four remaining non-localized Data assets. Each name and
+        // type is the exact pair DataLoader.cs loads:
+        //   Data/AdditionalLanguages  List<ModLanguage>            (DataLoader.cs:61-65)
+        //   Data/animationDescriptions Dictionary<string,string>   (DataLoader.cs:75-79)
+        //   Data/AudioChanges         Dictionary<string, AudioCueData> (DataLoader.cs:89-93)
+        //   Data/ExtraDialogue        Dictionary<string,string>   (dialogue tokens
+        //                             such as Data\ExtraDialogue:Robin_Instant,
+        //                             CarpenterMenu.cs:1224)
+        WriteData<List<ModLanguage>>(content, output, "Data/AdditionalLanguages", "additional_languages.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/animationDescriptions", "animation_descriptions.json");
+        WriteData<Dictionary<string, AudioCueData>>(content, output, "Data/AudioChanges", "audio_changes.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/ExtraDialogue", "extra_dialogue.json");
+
+        // Strings/<name> are Dictionary<string,string> tables addressed by the
+        // [LocalizedText Strings\<name>:Key] token (TokenParser.cs:126-156).
+        // data/strings.json stays byte-for-byte as it was (the runtime reads
+        // it); the complete non-localized set is written to the new
+        // data/strings_all.json with the same nested Asset\Path -> Key shape
+        // loadStrings already understands. Localized variants
+        // (<name>.<culture>.xnb) are skipped.
+        {
+            var allStrings = new JsonObject();
+            string stringsRoot = Path.Combine(contentRoot, "Strings");
+            int stringTables = 0;
+            if (Directory.Exists(stringsRoot))
+            {
+                foreach (string file in Directory.EnumerateFiles(stringsRoot, "*.xnb", SearchOption.AllDirectories)
+                             .OrderBy(f => f, StringComparer.Ordinal))
+                {
+                    if (IsLocalizedAssetName(Path.GetFileNameWithoutExtension(file)))
+                        continue;
+                    string asset = Path.GetRelativePath(contentRoot, file);
+                    asset = asset.Substring(0, asset.Length - ".xnb".Length).Replace('\\', '/');
+                    try
+                    {
+                        var table = content.Load<Dictionary<string, string>>(asset);
+                        allStrings[asset.Replace('/', '\\')] =
+                            JsonSerializer.SerializeToNode(table, Indented);
+                        stringTables++;
+                    }
+                    catch (InvalidCastException)
+                    {
+                        // Strings/credits is List<string> (AboutMenu.cs:40).
+                        var lines = content.Load<List<string>>(asset);
+                        allStrings[asset.Replace('/', '\\')] =
+                            JsonSerializer.SerializeToNode(lines, Indented);
+                        stringTables++;
+                    }
+                    catch (ContentLoadException ex)
+                    {
+                        Console.WriteLine($"strings {asset}: {ex.Message}");
+                    }
+                }
+            }
+            File.WriteAllText(Path.Combine(output, "data", "strings_all.json"),
+                allStrings.ToJsonString(Indented));
+            Console.WriteLine($"strings: {stringTables} tables -> data/strings_all.json");
+        }
+
         // Keep this list in sync with content/locations_data.nim LocationDefs:
         // every registered location needs its converted map here, and each
         // map's sheets are added to the texture list below automatically.
@@ -999,6 +1058,7 @@ internal static class Program
             "Town-Theater", "Town-TheaterCC", "Town-TheaterCC-Halloween2",
             "Town-TrashGone", "Town-DogHouse"
         };
+        var processedMaps = new HashSet<string>(mapNames, StringComparer.OrdinalIgnoreCase);
         foreach (string name in mapNames)
             WriteMap(content, output, name, textureNames);
         // Real mine floors are plain Maps/Mines/<level> assets (1-60 and the
@@ -1014,7 +1074,50 @@ internal static class Program
                 .Where(level => level >= 1 && level <= 120)
                 .OrderBy(level => level);
             foreach (int level in mineLevels)
+            {
+                processedMaps.Add("Mines/" + level);
                 WriteMap(content, output, "Mines/" + level, textureNames);
+            }
+        }
+
+        // Wave 10: everything else under Content/Maps. The curated list above
+        // covers the runtime's registered locations; this pass catches the
+        // remaining authored maps (farm buildings, bath house, club, desert,
+        // witch hut, summit, movie theater, shed, slime hutch...) and the
+        // tile-sheet-only files that share the directory. Each file is tried
+        // as a Map first; if that fails it is queued as a texture so a sheet
+        // is never silently skipped. Localized variants are ignored.
+        {
+            string mapsRoot = Path.Combine(contentRoot, "Maps");
+            int extraMaps = 0;
+            int extraTextures = 0;
+            foreach (string file in Directory.EnumerateFiles(mapsRoot, "*.xnb", SearchOption.AllDirectories)
+                         .OrderBy(f => f, StringComparer.Ordinal))
+            {
+                if (IsLocalizedAssetName(Path.GetFileNameWithoutExtension(file)))
+                    continue;
+                string name = Path.GetRelativePath(mapsRoot, file);
+                name = name.Substring(0, name.Length - ".xnb".Length).Replace('\\', '/');
+                if (!processedMaps.Add(name))
+                    continue;
+                try
+                {
+                    WriteMap(content, output, name, textureNames);
+                    extraMaps++;
+                    continue;
+                }
+                catch (Exception ex) when (ex is ContentLoadException ||
+                                           ex is InvalidDataException ||
+                                           ex is InvalidOperationException ||
+                                           ex is ArgumentException ||
+                                           ex is NullReferenceException)
+                {
+                    // Not an xTile map; fall through to the texture pass.
+                }
+                if (textureNames.Add("Maps/" + name))
+                    extraTextures++;
+            }
+            Console.WriteLine($"extra maps: {extraMaps} maps, {extraTextures} sheets -> maps/");
         }
 
         // Heart/festival events live one asset per location under
@@ -1144,6 +1247,28 @@ internal static class Program
             foreach (string file in Directory.EnumerateFiles(portraitsRoot, "*.xnb"))
                 textureNames.Add("Portraits/" + Path.GetFileNameWithoutExtension(file));
         }
+        // Wave 10: every remaining non-localized texture in the directories
+        // the runtime draws from. Characters holds NPC/kid/farmer/seasonal
+        // sprite sheets next to its Dialogue and schedules data (skipped here);
+        // LooseSprites and Effects are pure sheets. Names already collected by
+        // the data/map passes stay untouched because textureNames is a set.
+        foreach (string directory in new[] { "Characters", "LooseSprites", "Effects" })
+        {
+            string root = Path.Combine(contentRoot, directory);
+            if (!Directory.Exists(root))
+                continue;
+            foreach (string file in Directory.EnumerateFiles(root, "*.xnb", SearchOption.AllDirectories))
+            {
+                if (IsLocalizedAssetName(Path.GetFileNameWithoutExtension(file)))
+                    continue;
+                string name = Path.GetRelativePath(contentRoot, file);
+                name = name.Substring(0, name.Length - ".xnb".Length).Replace('\\', '/');
+                if (name.StartsWith("Characters/Dialogue/", StringComparison.OrdinalIgnoreCase) ||
+                    name.StartsWith("Characters/schedules/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                textureNames.Add(name);
+            }
+        }
         var loadedTextures = new Dictionary<string, DecodedTexture>(StringComparer.OrdinalIgnoreCase);
         foreach (string textureName in textureNames.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
@@ -1170,7 +1295,21 @@ internal static class Program
                 Console.WriteLine($"texture missing: {textureName}");
                 continue;
             }
-            var texture = LoadTexture(source);
+            DecodedTexture texture;
+            try
+            {
+                texture = LoadTexture(source);
+            }
+            catch (Exception ex) when (ex is InvalidDataException ||
+                                       ex is NotSupportedException ||
+                                       ex is ArgumentException)
+            {
+                // A Maps file that is neither an xTile map nor a plain RGBA
+                // texture (e.g. the TargetGame/FishingGame data blobs) lands
+                // here; report it instead of aborting the whole extraction.
+                Console.WriteLine($"texture failed: {textureName} ({ex.Message})");
+                continue;
+            }
             loadedTextures[textureName] = texture;
             string baseName = textureName.Replace('\\', '_').Replace('/', '_');
             WriteTexture(texture, Path.Combine(output, "textures", baseName));
@@ -2299,6 +2438,22 @@ internal static class Program
         {
             Console.WriteLine($"{asset} missing; skipped {fileName} ({ex.Message})");
         }
+    }
+
+    /// <summary>
+    /// Localized content files are named &lt;name&gt;.&lt;culture&gt;.xnb with a
+    /// two-letter language and region ("Abigail.de-DE", "town.ja-JP"). Only
+    /// that suffix marks a translation; a dot inside a real asset name
+    /// ("ShadowRemoveMG3.8.0") must not be mistaken for one.
+    /// </summary>
+    private static bool IsLocalizedAssetName(string nameWithoutExtension)
+    {
+        int dot = nameWithoutExtension.LastIndexOf('.');
+        if (dot < 0 || nameWithoutExtension.Length - dot != 6)
+            return false;
+        string culture = nameWithoutExtension.Substring(dot + 1);
+        return char.IsLower(culture[0]) && char.IsLower(culture[1]) &&
+               culture[2] == '-' && char.IsUpper(culture[3]) && char.IsUpper(culture[4]);
     }
 
     private static Dictionary<string, string> DumpProperties(IPropertyCollection properties)
