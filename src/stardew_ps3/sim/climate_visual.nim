@@ -28,6 +28,10 @@ const
   MaxDebris* = 64        ## populateDebrisWeatherArray's upper bound (:7282).
   DebrisAnimationInterval* = 100
   DebrisGlobalWind* = -0.25
+  MaxPendingEffects* = 8
+    ## DelayedAction queue cap for the effects this lane schedules (a small
+    ## flash and its thunder). Vanilla's queue is unbounded, but two entries
+    ## per strike and one strike per ten-minute step never exceed this.
 
 type
   SkyKind* = enum
@@ -58,6 +62,23 @@ type
     animationDirection*: int
     animationIntervalOffset*: int
     dx*, dy*: float32
+    blowing*: bool         ## WeatherDebris.blowing: a spring/summer gust.
+
+  LightningStrike* = enum
+    ## Utility.performLightningUpdate's outcome (Utility.cs:3427-3507): the
+    ## first roll is the big flash (with the farm's bolt effects), the `else
+    ## if` second roll is the small flash.
+    lsNone, lsSmall, lsBig
+
+  PendingEffectKind* = enum
+    ## The DelayedAction behaviors the climate schedules.
+    peSmallFlash          ## ApplyScreenFlash (DelayedAction.cs:359-368)
+    peThunderSmall        ## playSoundAfterDelay("thunder_small")
+
+  PendingEffect* = object
+    kind*: PendingEffectKind
+    delayMs*: int
+    intensity*: float32
 
   ClimateState* = object
     ## Everything the climate pass keeps between frames.
@@ -77,14 +98,24 @@ type
     ## ten-minute step instead of once per frame.
     lastStrikeTime*: int
     randState*: uint32
+    ## Last strike outcome, so the host can tell a small flash (delayed
+    ## thunder) from a big one (immediate thunder).
+    lastStrike*: LightningStrike
+    ## DelayedAction queue (screen flash / thunder) drained by updateClimate.
+    pending*: array[MaxPendingEffects, PendingEffect]
+    pendingCount*: int
+    ## Cues fired by this frame's pending effects, drained by the host.
+    sounds*: array[MaxPendingEffects, ClimateSound]
+    soundCount*: int
 
   ClimateSound* = enum
     ## Sound requests the pure layer can raise; the host maps them to the
-    ## staged Sfx table (sfxRainSound exists, thunder has no staged cue).
+    ## staged Sfx table (sfxRainSound and sfxThunderSmall exist).
     csNone
     csRainStart
     csRainStop
     csThunder
+    csThunderSmall
 
 proc initClimate*(state: var ClimateState, seed: uint32 = 0x51ED270B'u32) =
   state = ClimateState(randState: (if seed == 0: 0x51ED270B'u32 else: seed),
@@ -108,6 +139,54 @@ proc nextInt(state: var ClimateState, n: int): int =
 proc nextIntRange(state: var ClimateState, lo, hi: int): int =
   ## [lo, hi)
   lo + state.nextInt(max(0, hi - lo))
+
+proc pushPending(state: var ClimateState, kind: PendingEffectKind,
+                 delayMs: int, intensity: float32 = 0.0) =
+  ## DelayedAction's constructor enqueues one entry with a millisecond
+  ## countdown (DelayedAction.cs:38-48). Full queue drops the entry instead of
+  ## growing: the visual effect must never allocate or fail.
+  if state.pendingCount >= MaxPendingEffects:
+    return
+  state.pending[state.pendingCount] = PendingEffect(
+    kind: kind, delayMs: max(0, delayMs), intensity: intensity)
+  inc state.pendingCount
+
+proc pushSound(state: var ClimateState, sound: ClimateSound) =
+  ## Queue a cue for the host to play. Fixed array for the same reason.
+  if sound == csNone or state.soundCount >= MaxPendingEffects:
+    return
+  state.sounds[state.soundCount] = sound
+  inc state.soundCount
+
+proc popSound*(state: var ClimateState): ClimateSound =
+  ## Drain one queued cue (the host loops until csNone).
+  if state.soundCount == 0:
+    return csNone
+  result = state.sounds[0]
+  for i in 1 ..< state.soundCount:
+    state.sounds[i - 1] = state.sounds[i]
+  dec state.soundCount
+
+proc updatePendingEffects(state: var ClimateState, elapsedMs: int) =
+  ## DelayedAction.update (DelayedAction.cs:59-93): decrement every timer by
+  ## the frame's elapsed time and invoke the ones that reached zero. Invoked
+  ## entries are removed while preserving the order of the rest.
+  var i = 0
+  while i < state.pendingCount:
+    state.pending[i].delayMs -= elapsedMs
+    if state.pending[i].delayMs > 0:
+      inc i
+      continue
+    let effect = state.pending[i]
+    case effect.kind
+    of peSmallFlash:
+      # ApplyScreenFlash: Game1.flashAlpha = intensity (DelayedAction.cs:359).
+      state.flash = min(1.0, effect.intensity)
+    of peThunderSmall:
+      state.pushSound(csThunderSmall)
+    for j in i + 1 ..< state.pendingCount:
+      state.pending[j - 1] = state.pending[j]
+    dec state.pendingCount
 
 proc skyKindFor*(greenRain, snowing, lightning, raining, debris: bool): SkyKind =
   ## Precedence: green rain overrides everything (Game1.isGreenRain also sets
@@ -159,15 +238,19 @@ proc initParticles(state: var ClimateState, sky: SkyKind, season: Season,
   state.snowPhaseX = state.nextFloat() * 64.0
   state.snowPhaseY = state.nextFloat() * 64.0
 
-proc updateDebris(state: var ClimateState, viewportW, viewportH: int) =
-  ## WeatherDebris.update (WeatherDebris.cs:76-141) for the particles the port
-  ## spawns: position drift with global wind, wrap-around and the 100 ms
-  ## animation strip. Blowing (random gusts) is left out: it needs the
-  ## Game1.random draws the port deliberately keeps out of visuals.
+proc updateDebris(state: var ClimateState, season: Season, viewportW,
+                  viewportH: int) =
+  ## WeatherDebris.update (WeatherDebris.cs:76-160) for the particles the port
+  ## spawns: gravity, global wind, spring/summer gusts, wrap-around and the
+  ## 100 ms animation strip. Vanilla draws the random branches from
+  ## Game1.random; the port uses its private xorshift so a visual effect never
+  ## shifts the gameplay stream (documented divergence, same distribution).
   for i in 0 ..< state.debrisCount:
     var p = state.debris[i]
     p.x += p.dx + DebrisGlobalWind
     p.y += p.dy + 0.5
+    if p.dy < 0.0 and not p.blowing:
+      p.dy += 0.01
     if p.x < -80.0:
       p.x = float32(viewportW)
       p.y = float32(state.nextInt(max(1, viewportH - 64)))
@@ -179,6 +262,12 @@ proc updateDebris(state: var ClimateState, viewportW, viewportH: int) =
     elif p.y < -64.0:
       p.y = float32(viewportH)
       p.x = float32(state.nextInt(max(1, viewportW)))
+    if p.blowing:
+      p.dy -= 0.01
+      if state.nextFloat() < 0.006 or p.dy < -2.0:
+        p.blowing = false
+    elif season in {Spring, Summer} and state.nextFloat() < 0.001:
+      p.blowing = true
     p.animationTimer -= 16
     if p.animationTimer <= 0:
       p.animationTimer = DebrisAnimationInterval + p.animationIntervalOffset
@@ -186,22 +275,28 @@ proc updateDebris(state: var ClimateState, viewportW, viewportH: int) =
       if p.animationDirection == 0:
         p.animationDirection = (if p.animationIndex >= 9: -1 else: 1)
       if p.animationIndex > 10:
-        p.animationIndex = 0
+        if state.nextFloat() < 0.82:
+          dec p.animationIndex
+          p.animationDirection = 0
+          p.dx += 0.1
+          p.dy -= 0.2
+        else:
+          p.animationIndex = 0
       elif p.animationIndex == 4 and p.animationDirection == -1:
         inc p.animationIndex
         p.animationDirection = 0
+        p.dx -= 0.1
+        p.dy -= 0.1
     state.debris[i] = p
 
 proc updateRain(state: var ClimateState, elapsedMs: int, viewportW,
-                viewportH, cameraDX, cameraDY: int) =
-  ## Game1.updateWeather's rain loop (Game1.cs:6588-6634) plus the camera
-  ## compensation from updateRaindropPosition (Game1.cs:7112-7135). The
-  ## per-drop vector uses C# integer arithmetic (`i * 8 / rainDrops.Length`),
-  ## which is why it goes through `div` here.
+                viewportH: int) =
+  ## Game1.updateWeather's rain loop (Game1.cs:6588-6634). The per-drop vector
+  ## uses C# integer arithmetic (`i * 8 / rainDrops.Length`), which is why it
+  ## goes through `div` here. Camera scrolling is a separate pass
+  ## (updateRaindropPosition, Game1.cs:7114-7145), exactly like vanilla.
   for i in 0 ..< MaxRainDrops:
     var drop = state.rain[i]
-    drop.x -= float32(cameraDX)
-    drop.y -= float32(cameraDY)
     if drop.frame == 0:
       drop.accumulator += elapsedMs
       if drop.accumulator < 70:
@@ -214,8 +309,6 @@ proc updateRain(state: var ClimateState, elapsedMs: int, viewportW,
         inc drop.frame
       if drop.y > float32(viewportH + 64):
         drop.y = -64.0
-      if drop.x < -64.0:
-        drop.x = float32(viewportW)
     else:
       drop.accumulator += elapsedMs
       if drop.accumulator > 70:
@@ -224,6 +317,26 @@ proc updateRain(state: var ClimateState, elapsedMs: int, viewportW,
         if drop.frame == 0:
           drop.x = state.nextFloat() * float32(max(1, viewportW))
           drop.y = state.nextFloat() * float32(max(1, viewportH))
+    state.rain[i] = drop
+
+proc updateRaindropPosition*(state: var ClimateState, viewportW, viewportH,
+                             cameraDX, cameraDY: int) =
+  ## Game1.updateRaindropPosition (Game1.cs:7114-7145): drops live in viewport
+  ## space, so scrolling moves them by the negated camera delta and wraps on
+  ## all four edges. Runs every frame while it rains here, even with a still
+  ## camera: the wraps are what keep drops on screen as they drift.
+  for i in 0 ..< MaxRainDrops:
+    var drop = state.rain[i]
+    drop.x -= float32(cameraDX)
+    drop.y -= float32(cameraDY)
+    if drop.y > float32(viewportH + 64):
+      drop.y = -64.0
+    elif drop.x < -64.0:
+      drop.x = float32(viewportW)
+    elif drop.y < -64.0:
+      drop.y = float32(viewportH)
+    elif drop.x > float32(viewportW + 64):
+      drop.x = -64.0
     state.rain[i] = drop
 
 proc updateClimate*(state: var ClimateState, sky: SkyKind, season: Season,
@@ -246,29 +359,67 @@ proc updateClimate*(state: var ClimateState, sky: SkyKind, season: Season,
   state.snowPhaseX = floormod(state.snowPhaseX - float32(cameraDX), 64.0)
   state.snowPhaseY = floormod(state.snowPhaseY - float32(cameraDY), 64.0)
   if sky in {skyRain, skyStorm, skyGreenRain}:
-    state.updateRain(elapsedMs, viewportW, viewportH, cameraDX, cameraDY)
+    # updateWeather first, then updateRaindropPosition (Game1.cs:6508 and
+    # :14802), so the camera pass sees this frame's drop positions.
+    state.updateRain(elapsedMs, viewportW, viewportH)
+    state.updateRaindropPosition(viewportW, viewportH, cameraDX, cameraDY)
   if sky == skyDebris:
-    state.updateDebris(viewportW, viewportH)
+    state.updateDebris(season, viewportW, viewportH)
   if state.flash > 0.0:
     # Game1.cs:14196: one tenth per drawn frame.
     state.flash = max(0.0, state.flash - 0.1)
+  # DelayedAction.update runs after the flash decay so a flash that fires this
+  # frame is not immediately halved.
+  state.updatePendingEffects(elapsedMs)
+
+proc rollLightningStrike*(state: var ClimateState, uniqueId: uint64,
+                          daysPlayed: int, timeOfDay: int,
+                          averageDailyLuck: float64,
+                          averageLuckLevel: float64 = 0.0): LightningStrike =
+  ## Utility.performLightningUpdate (Utility.cs:3427-3507):
+  ##   var random = CreateRandom(uniqueIDForThisGame, DaysPlayed, time_of_day)
+  ##   if random.NextDouble() < 0.125 + AverageDailyLuck + AverageLuckLevel/100:
+  ##       big flash
+  ##   else if random.NextDouble() < 0.1:
+  ##       small flash
+  ## The big flash sets flashAlpha = 0.5 + NextDouble() and plays "thunder"
+  ## immediately (Farm.cs:1616-1619). The small flash sets the same alpha, then
+  ## optionally queues a second screen flash (0.3..1.3 after 500..1000 ms) and
+  ## "thunder_small" after 500..1500 ms (Farm.cs:1605-1613). The second roll is
+  ## consumed only when the first fails, exactly like the C# else-if, so the
+  ## stream stays aligned with vanilla.
+  ##
+  ## Farm-side effects (lightning rods, trees, crops) are outside this lane;
+  ## this is the visual/audio roll only. Vanilla draws the flash alpha from
+  ## Game1.random; the port keeps the deterministic local stream so a strike
+  ## is reproducible in tests.
+  var rng = createRandom(float64(uniqueId), float64(daysPlayed),
+                         float64(timeOfDay))
+  let chance = 0.125 + averageDailyLuck + averageLuckLevel / 100.0
+  if rng.nextDouble() < chance:
+    state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
+    result = lsBig
+  elif rng.nextDouble() < 0.1:
+    state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
+    if rng.nextBool():
+      # screenFlashAfterDelay(0.3 + NextDouble(), Next(500, 1000))
+      state.pushPending(peSmallFlash, int(rng.nextInt(500'i32, 1000'i32)),
+                        float32(0.3 + rng.nextDouble()))
+    # playSoundAfterDelay("thunder_small", Next(500, 1500))
+    state.pushPending(peThunderSmall, int(rng.nextInt(500'i32, 1500'i32)))
+    result = lsSmall
+  else:
+    result = lsNone
+  state.lastStrike = result
 
 proc strikeLightning*(state: var ClimateState, uniqueId: uint64,
                       daysPlayed: int, timeOfDay: int,
                       averageDailyLuck: float64,
                       averageLuckLevel: float64 = 0.0): bool =
-  ## Utility.performLightningUpdate's roll (Utility.cs:3429-3430):
-  ##   CreateRandom(uniqueIDForThisGame, DaysPlayed, time_of_day)
-  ##   NextDouble() < 0.125 + AverageDailyLuck() + AverageLuckLevel() / 100
-  ## On a hit, Farm.cs:1608/1618 set flashAlpha = 0.5 + NextDouble(), drawn as
-  ## a white screen wash (Game1.cs:14188-14196). The strike's farm effects
-  ## (crops, trees, lightning rod) are outside this lane; this is visual only.
-  var rng = createRandom(float64(uniqueId), float64(daysPlayed),
-                         float64(timeOfDay))
-  let chance = 0.125 + averageDailyLuck + averageLuckLevel / 100.0
-  result = rng.nextDouble() < chance
-  if result:
-    state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
+  ## Bool wrapper kept for the existing callers: true when either flash fired.
+  let strike = rollLightningStrike(state, uniqueId, daysPlayed, timeOfDay,
+                                   averageDailyLuck, averageLuckLevel)
+  strike != lsNone
 
 proc climateSoundEvent*(previous, current: SkyKind, outdoors: bool): ClimateSound =
   ## Pure transition request for the audio hook. Rain ambience only outdoors,
