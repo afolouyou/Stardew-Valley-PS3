@@ -116,16 +116,17 @@ suite "npc character data loading":
     ## this pins the pipeline end to end.
     let root = parseJson(charactersJson)
     let chars = loadCharactersJson(root)
-    check chars.len == 30
+    # Wave-11 NPC-FIX exports the full 1.6 roster (48 characters, including
+    # visitors and non-Town residents).
+    check chars.len == 48
     let pierre = byName(chars, "Pierre")
     # Data/Characters carries "[LocalizedText Strings\NPCNames:Pierre]"; the
     # port resolves it at display time, so that is what the test pins.
     check pierre.displayName.startsWith("[LocalizedText")
     check displayNameFor(pierre) == "Pierre"
     check pierre.homeLocation == "Town"
-    # assetdump does not extract the home tile yet: it writes 0,0 for every
-    # character. Keep the assertion on the real output so the gap is visible;
-    # change it when the pipeline starts emitting Data/Characters home tiles.
+    # defaultTileX/Y come from the legacy fields and remain 0,0 in the dump;
+    # the real home tiles are emitted separately in home[].
     check pierre.defaultTileX == 0
     check pierre.defaultTileY == 0
     check not pierre.datable
