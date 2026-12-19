@@ -518,6 +518,17 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     # origin exactly like crops.
     if view.bank[ObjectsSlot].width > 0:
       for i, obj in state.farm.objects:
+        # Fences and gates draw from TileSheets/fences, which has no texture
+        # slot yet (RHI_CONTRACT §8); drawing their item icon on the objects
+        # sheet would be wrong, so they stay unrendered but simulated.
+        if obj.kind == pkFence or obj.kind == pkGate:
+          continue
+        # Big-craftable torches live on TileSheets/craftables, not the
+        # objects sheet (Torch.cs / Object.draw's bigCraftable branch).
+        if obj.kind == pkTorch and obj.bigCraftable and
+           (view.craftablesSlot < 0 or
+            view.bank[view.craftablesSlot].width < 16):
+          continue
         let footY = float(obj.tileY * 64 + 32)
         entries.add Entry(depth: footY / DepthScale, order: 1,
                           dirtIndex: -1, furnitureIndex: -1,
@@ -656,6 +667,22 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
+      if obj.kind == pkTorch and obj.bigCraftable:
+        # Same 16x32 big-craftable cell the machine path uses, drawn at 4x
+        # with the sprite foot at the tile base (Object.cs:5500-5501).
+        let texW = view.bank[view.craftablesSlot].width
+        let texH = view.bank[view.craftablesSlot].height
+        let torchSprite =
+          try: parseInt(obj.spriteIndex)
+          except ValueError: 0
+        let frame = MachineFrame(spriteIndex: torchSprite, offset: 0)
+        let (srcX, srcY) = machineSourceRect(frame, texW)
+        if srcX + BigCraftableCellWidth <= texW and
+           srcY + BigCraftableCellHeight <= texH:
+          view.addSprite(view.craftablesSlot, obj.tileX * 64 - camX,
+                         obj.tileY * 64 - 64 - camY, 64, 128, srcX, srcY,
+                         BigCraftableCellWidth, BigCraftableCellHeight)
+        continue
       let source = objectSourceRect(obj.spriteIndex)
       if source.isNone:
         continue

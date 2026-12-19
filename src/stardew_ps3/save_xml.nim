@@ -6,7 +6,7 @@
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
-                 items, mines, model, resources, special_orders,
+                 items, mines, model, placement, resources, special_orders,
                  terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
@@ -607,6 +607,35 @@ proc loadFarmObjects(save: SaveDocument) =
       # Litter must not spawn over a placed machine; the existing unmodelled-
       # object skip is the right guard until machines get their own collision.
       save.state.farm.otherObjectTiles.incl (tileX, tileY)
+      continue
+    # Simple placeables (sprinklers, torches, fences, gates) are ordinary
+    # Object dictionary entries too (Object.cs:6194-7065, Fence.cs:14-136).
+    # Type them so tool removal, day upkeep and the shipping/bin save sync can
+    # see them; their retained node keeps every unknown field.
+    let placedId = nodeText(childNamed(objectNode, "itemId"))
+    let placedKind = placeableKindForId(placedId)
+    if placedKind != pkLitter:
+      let fenceHealth =
+        float(parseFloat64Or(childNamed(objectNode, "health"), 0.0))
+      save.state.farm.objects.add MapObjectState(
+        tileX: tileX,
+        tileY: tileY,
+        itemId: placedId,
+        spriteIndex: nodeText(childNamed(objectNode, "parentSheetIndex")),
+        name: nodeText(childNamed(objectNode, "name")),
+        category: parseIntOr(childNamed(objectNode, "category"), 0),
+        price: parseIntOr(childNamed(objectNode, "price"), 0),
+        health: parseIntOr(childNamed(objectNode, "minutesUntilReady"), 0),
+        flipped: save_dom.parseBool(nodeText(childNamed(objectNode, "flipped"))),
+        kind: placedKind,
+        bigCraftable:
+          save_dom.parseBool(nodeText(childNamed(objectNode, "bigCraftable"))),
+        isOn: save_dom.parseBool(nodeText(childNamed(objectNode, "isOn"))),
+        gateOpen: parseIntOr(childNamed(objectNode, "gatePosition"), 0) != 0,
+        fenceHealth: fenceHealth,
+        fenceMaxHealth: float(parseFloat64Or(
+          childNamed(objectNode, "maxHealth"), fenceHealth)))
+      save.objectNodes[(tileX, tileY)] = item
       continue
     if parseIntOr(childNamed(objectNode, "category"), 0) != LitterCategory:
       # Spawned forage (Farm.DayUpdate's Forest Farm loop, Farm.cs:465-490)
@@ -2446,6 +2475,14 @@ proc syncFarmObjects(save: SaveDocument) =
       # for a hand-written fixture that omitted a field.
       discard setChildText(valueNode, "minutesUntilReady", $obj.health)
       discard setChildText(valueNode, "flipped", $obj.flipped)
+      if obj.kind == pkGate:
+        discard setChildText(valueNode, "gatePosition",
+          $(if obj.gateOpen: GateOpenedPosition else: GateClosedPosition))
+      if obj.kind == pkFence or obj.kind == pkGate:
+        discard setChildText(valueNode, "health", $obj.fenceHealth)
+        discard setChildText(valueNode, "maxHealth", $obj.fenceMaxHealth)
+      if obj.kind == pkTorch:
+        discard setChildText(valueNode, "isOn", $obj.isOn)
   for tile in removals:
     let node = save.objectNodes[tile]
     save.objectNodes.del(tile)

@@ -38,13 +38,14 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                items, mines, mine_loot, machines, minigames,
-               model, movement, music_director, npc_facade, progression,
+               model, movement, music_director, npc_facade, placement,
+               progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
               letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
-              shipping_summary, shop_helpers, shop_page, shop_session,
+              shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
 const
@@ -410,9 +411,10 @@ proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
 
 proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
                        maxCommands: cint): cint =
-  ## Host adapter for the Chest ItemGrabMenu: the pure menu state and the
-  ## source/bag inventories go to render/item_grab_view, which owns geometry.
-  ## The source is a saved Chest, a placed Crab Pot or a loose reward list.
+  ## Host adapter for the Chest/CrabPot/Shipping Bin ItemGrabMenu: the pure
+  ## menu state and the source/bag inventories go to render/item_grab_view,
+  ## which owns geometry. grabCrabPot selects the source: -2 loose treasure
+  ## rewards, >=0 placed crab pot, -1 chest or (chestIndex < 0) shipping bin.
   if not s.grab.open:
     return count
   var chestTitle = s.grabTitle
@@ -423,11 +425,17 @@ proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
     if chestTitle.len == 0:
       chestTitle = "Treasure"
   of -1:
-    if s.grab.chestIndex < 0 or s.grab.chestIndex >= s.world.state.chests.len:
-      return count
-    let chest = s.world.state.chests[s.grab.chestIndex]
-    chestItems = chest.items
-    chestTitle = if chest.name.len > 0: chest.name else: "Chest"
+    if s.grab.chestIndex < 0:
+      chestItems = binToInventory(s.world.state.shippingBin)
+      if chestTitle.len == 0:
+        chestTitle = "Shipping Bin"
+    else:
+      if s.grab.chestIndex >= s.world.state.chests.len:
+        return count
+      let chest = s.world.state.chests[s.grab.chestIndex]
+      chestItems = chest.items
+      if chestTitle.len == 0:
+        chestTitle = if chest.name.len > 0: chest.name else: "Chest"
   else:
     if s.grabCrabPot >= s.world.state.crabPots.len:
       return count
@@ -3362,11 +3370,45 @@ proc tryPlaceHeldObject*(s: Session, x, y: int): bool =
       return true
     s.showActionNotice("Stand facing the wall or floor")
     return true
+  # Sprinklers, torches, fences, gates and machines are Object dictionary
+  # entries too (Object.placementAction, Object.cs:6194-7065).
+  var placeable = item
+  let placement = placeAt(s.world, placeable, x, y)
+  if placement.handled:
+    if placement.placed:
+      s.dropHeldOne()
+      s.playSfx(sfxShip)
+    s.showActionNotice(placement.message)
+    return true
   false
 
 proc tryObjectAction*(s: Session, x, y: int): bool =
-  ## Chests, crab pots and placed decor in front of the farmer, before the map
-  ## Action lookup (GameLocation.checkAction checks objects first).
+  ## Crab pots, placed decor (gates/torches), shipping bin and chests in front
+  ## of the farmer, before the map Action lookup (GameLocation.checkAction
+  ## checks objects first).
+  let heldItem = s.world.selectedItem
+  let holdingTool = heldItem.isSome and
+                    heldItem.get.itemType in ["Axe", "Pickaxe"]
+  if not holdingTool:
+    # Gate and big-torch action (Fence.checkForAction, Fence.cs:348-380;
+    # Torch.checkForAction, Torch.cs:78-116). A held axe/pickaxe falls through
+    # to the tool path so it can remove them.
+    let gate = s.world.toggleGateAt(x, y)
+    if gate.handled:
+      s.showActionNotice(gate.message)
+      s.playSfx(sfxSelect)
+      return true
+    let torch = s.world.toggleTorchAt(x, y)
+    if torch.handled:
+      s.showActionNotice(torch.message)
+      s.playSfx(sfxSelect)
+      return true
+  if s.world.shippingBinAt(x, y):
+    # The shipping bin is an ItemGrabMenu in vanilla; a negative index tells
+    # the grab menu to edit GameSave.shippingBin instead of a Chest.
+    s.grab.openGrab(-1)
+    s.playSfx(sfxSelect)
+    return true
   let crabPot = s.crabPotIndexAt(x, y)
   if crabPot >= 0:
     # CrabPot.checkForAction (CrabPot.cs:243-343): bait goes in first, a ready
@@ -4088,18 +4130,25 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # The ItemGrabMenu owns the pad. Cross moves a stack, the secondary button
     # one item, Square takes everything, Triangle sorts, L1/R1 switch grids
     # and Circle/Start closes after returning the held stack.
-    if s.grabCrabPot == -1 and (s.grab.chestIndex < 0 or
-                                s.grab.chestIndex >= s.world.state.chests.len):
-      s.grab.closeGrab()
-      return
-    if s.grabCrabPot >= 0 and s.grabCrabPot >= s.world.state.crabPots.len:
-      s.grab.closeGrab()
-      return
+    var isBin = false
     var chestItems: Inventory
     case s.grabCrabPot
-    of -2: chestItems = s.grabLoose
-    of -1: chestItems = s.world.state.chests[s.grab.chestIndex].items
-    else: chestItems = s.world.state.crabPots[s.grabCrabPot].items
+    of -2:
+      chestItems = s.grabLoose
+    of -1:
+      if s.grab.chestIndex < 0:
+        isBin = true
+        chestItems = binToInventory(s.world.state.shippingBin)
+      else:
+        if s.grab.chestIndex >= s.world.state.chests.len:
+          s.grab.closeGrab()
+          return
+        chestItems = s.world.state.chests[s.grab.chestIndex].items
+    else:
+      if s.grabCrabPot >= s.world.state.crabPots.len:
+        s.grab.closeGrab()
+        return
+      chestItems = s.world.state.crabPots[s.grabCrabPot].items
     var playerItems = s.world.state.farmer.inventory
     let action = handleGrab(s.grab, chestItems, playerItems, ItemGrabInput(
       up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
@@ -4117,7 +4166,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
           s.grab.open = true
           s.grab.notice = "No room for the reward"
     of -1:
-      s.world.state.chests[s.grab.chestIndex].items = chestItems
+      if isBin:
+        s.world.state.shippingBin = inventoryToBin(chestItems)
+      else:
+        s.world.state.chests[s.grab.chestIndex].items = chestItems
     else:
       s.world.state.crabPots[s.grabCrabPot].items = chestItems
       if s.world.state.crabPots[s.grabCrabPot].items.isEmpty:
@@ -5143,6 +5195,12 @@ proc initSession*(s: Session): bool =
         false, false, world.state.date.year, s.content.buildings)
       if finished.len > 0:
         s.setStatus(finished.join(", ")))
+    # Fence.minutesElapsed runs from GameLocation.passTimeForObjects every ten
+    # minutes (GameLocation.cs:13661-13676): fences decay by minutes/1440 and
+    # the Gold Clock stops it (Fence.cs:516-532).
+    s.world.registerTenMinuteHandler(proc(world: FarmWorld) =
+      discard world.state.farm.fenceMinutesElapsed(
+        10, hasGoldenClock(world.state.buildings), gClock.timeOfDay))
     # Mine progress lives in the save (lowest level, per-level MineInfo); the
     # host floor state is seeded from it here and written back in saveNow.
     loadMineProgress(s.world.state)
