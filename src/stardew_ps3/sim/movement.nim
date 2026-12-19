@@ -29,7 +29,7 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   ## Wave 2 adds the NPC branch via an injected predicate so this module never
   ## imports npc_facade (which pulls std/json + std/tables transitively through
   ## content/npc). A nil blocker means "no NPCs block", the pre-Wave-2 behavior.
-  if not world.map.isTilePassable(tx, ty):
+  if not world.map.isTilePassable(tx, ty, world.swimming):
     return false
   if not isBuildingPassable(world.state.buildings, tx, ty):
     return false
@@ -108,16 +108,18 @@ const
                                 ## (Farmer.cs:2694, :2710).
   RunSpeed* = 5                 ## Farmer.runningSpeed (Farmer.cs:99, :2701-2706).
 
-proc effectiveSpeed(input: PlayerInput): int =
+proc effectiveSpeed(input: PlayerInput, canRun = true): int =
   ## Farmer.Update sets base.speed to 5 while the run button is held and autoRun
   ## is off, otherwise 2 (Farmer.cs:2694-2710). The port keeps speed on the save
   ## for compatibility but resolves the live value from input here so walk/run
   ## behave like vanilla without mutating persisted state every tick.
-  if input.running: RunSpeed else: WalkSpeed
+  ## Bathing clothes force a walk (Farmer.cs:9063 canOnlyWalk).
+  if input.running and canRun: RunSpeed else: WalkSpeed
 
 proc movementDistance*(input: PlayerInput, dt: float64,
                       speedBonus = 0.0'f32,
-                      frozen = false): float64 =
+                      frozen = false,
+                      canRun = true): float64 =
   ## Vanilla formula: max(1, (speed + addedSpeed) * 0.066 * elapsedMs), scaled
   ## by 0.707 when more than one direction is held (Farmer.cs:8071-8077).
   ## `speedBonus` is Farmer.addedSpeed (buffs + speed books); `frozen` is buff
@@ -131,7 +133,7 @@ proc movementDistance*(input: PlayerInput, dt: float64,
   if upHeld or downHeld: inc axisCount
   if rightHeld or leftHeld: inc axisCount
   let elapsedMs = dt * 1000.0
-  let speed = float64(effectiveSpeed(input)) + float64(speedBonus)
+  let speed = float64(effectiveSpeed(input, canRun)) + float64(speedBonus)
   result = max(1.0, speed * MovementMultiplier * elapsedMs)
   if axisCount > 1:
     result *= DiagonalFactor
@@ -167,7 +169,8 @@ proc updateMovement*(world: FarmWorld, input: PlayerInput,
   # getMovementSpeed yields a single value that every per-axis step reuses
   # (Farmer.cs:8544-8551 passes the same movementSpeed to each
   # MovePositionImpl).
-  let distance = movementDistance(input, dt, speedBonus, frozen)
+  let distance = movementDistance(input, dt, speedBonus, frozen,
+                                  canRun = not world.bathingClothes)
   # Farmer.MovePosition (Farmer.cs:8544-8551) calls MovePositionImpl for every
   # held direction in chain order up,down,right,left; its || short-circuit
   # fires only on a warp return, which this port's stepping never produces, so

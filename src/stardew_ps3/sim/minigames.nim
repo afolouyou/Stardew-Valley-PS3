@@ -52,7 +52,8 @@ proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
                     dailyLuck = 0.0; luckLevel = 0;
                     timesPlayed = 1; daysPlayed = 1;
                     uniqueId = 1'i32; wager = 100;
-                    specialEventVariable2 = false): MinigameSession =
+                    specialEventVariable2 = false;
+                    highStakes = false): MinigameSession =
   ## Opens one game with a fresh state, like assigning Game1.currentMinigame.
   result.open = true
   result.kind = kind
@@ -68,6 +69,7 @@ proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
     result.slots = initSlots(result.rng, dailyLuck, luckLevel)
   of mgkCalicoJack:
     result.calico = initCalicoJack(timesPlayed, daysPlayed, uniqueId,
+                                   highStakes = highStakes,
                                    dailyLuck = dailyLuck,
                                    luckLevel = luckLevel)
   of mgkDarts:

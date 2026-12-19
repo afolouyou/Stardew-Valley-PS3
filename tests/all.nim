@@ -9,6 +9,7 @@ import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 import ./wave13_weather_fx
 import ./wave12_buffs_mastery
+import ./wave13_casino_bath
 import ./wave12_npc_schedules
 import ./wave12_locations
 import ./wave12_dialogue

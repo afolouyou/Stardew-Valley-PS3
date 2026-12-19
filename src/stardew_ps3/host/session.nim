@@ -39,7 +39,8 @@ import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv, volcano_view]
-import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
+import ../sim/[animals, bathhouse, buffs, calendar, carpenter, casino, cinema,
+               climate_visual,
                collision,
                husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
@@ -1294,7 +1295,7 @@ proc minigameSfx(name: string): Sfx =
   else: sfxNone
 
 proc openMinigame*(s: Session; kind: MinigameKind; coins = 500;
-                   wager = 100): bool =
+                   wager = 100; highStakes = false): bool =
   ## Opens one minigame with a deterministic seed derived from the save and
   ## the tick counter. `coins` seeds the runtime casino wallet until the save
   ## model grows a clubCoins field.
@@ -1309,7 +1310,8 @@ proc openMinigame*(s: Session; kind: MinigameKind; coins = 500;
     timesPlayed = 1 + s.tickCount,
     daysPlayed = s.world.state.daysPlayed,
     uniqueId = int32(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF'u64),
-    wager = wager)
+    wager = wager,
+    highStakes = highStakes)
   # Restore the persisted casino wallet and Prairie King progress
   # (Farmer.clubCoins / <JOTPKProgress>). A zero wallet keeps the caller's
   # seed so the debug entry points stay playable.
@@ -2489,6 +2491,84 @@ proc tryMapActionAt*(s: Session,
       s.showActionNotice("The mastery cave door is sealed (" &
                          $masteries & "/5 masteries).")
     return true
+  of mapActionClubSlots:
+    # GameLocation.cs:9929-9931: Slots() with the real Qi-coin wallet.
+    if s.openMinigame(mgkSlots, coins = s.world.state.farmer.clubCoins):
+      s.playSfx(sfxSelect)
+    return true
+  of mapActionClubShop:
+    # GameLocation.cs:9932-9934: Utility.TryOpenShopMenu("Casino"). The shop's
+    # Currency 2 is the club-coin wallet the shop session already resolves.
+    s.openShopMenu("Casino")
+    s.playSfx(sfxSelect)
+    return true
+  of mapActionClubCards:
+    # GameLocation.cs:9935-9954 / :12468-12487: normal table needs 100 Qi
+    # coins, the "ClubCards 1000" high-stakes table needs 1000.
+    let high = action.targetName == "1000"
+    let farmer = s.world.state.farmer
+    if canPlayCalico(farmer.clubCoins, high):
+      discard s.openMinigame(mgkCalicoJack, coins = farmer.clubCoins,
+                             highStakes = high)
+      s.playSfx(sfxSelect)
+    else:
+      s.showActionNotice("You need " & $calicoStake(high) &
+                         " Qi coins to play" &
+                         (if high: " the high-stakes table." else: "."))
+    return true
+  of mapActionBuyQiCoins:
+    # GameLocation.cs:9303-9305 / :12267-12278: 100 Qi coins for 1000g.
+    var money = s.world.state.farmer.money
+    var coins = s.world.state.farmer.clubCoins
+    if buyClubCoins(money, coins):
+      s.world.state.farmer.money = money
+      s.world.state.farmer.clubCoins = coins
+      s.playSfx(sfxCoin)
+      s.showActionNotice("Bought 100 Qi coins (" &
+                         $s.world.state.farmer.clubCoins & " total).")
+    else:
+      s.showActionNotice("You need 1000g for 100 Qi coins.")
+    return true
+  of mapActionQiCoins:
+    # GameLocation.cs:9955-9964: balance line, or the 10-coin starter for
+    # 1000g when the wallet is empty (:12488-12498).
+    if s.world.state.farmer.clubCoins > 0:
+      s.showActionNotice(clubCoinLine(s.world.state.farmer.clubCoins))
+    else:
+      var money = s.world.state.farmer.money
+      var coins = s.world.state.farmer.clubCoins
+      if buyClubCoins(money, coins, StarterCoinCount, StarterCoinPrice):
+        s.world.state.farmer.money = money
+        s.world.state.farmer.clubCoins = coins
+        s.playSfx(sfxCoin)
+        s.showActionNotice("Bought " & $StarterCoinCount & " Qi coins.")
+      else:
+        s.showActionNotice("You need 1000g for the starter Qi coins.")
+    return true
+  of mapActionClubSeller:
+    # GameLocation.cs:9969-9975 / :12254-12266: a rare item for 1,000,000g.
+    # The item is a big craftable the port has no placement path for, so the
+    # money is deliberately not charged until the reward can be delivered.
+    s.showActionNotice("The club seller wants 1,000,000g for a rare item " &
+                       "(not available yet).")
+    return true
+  of mapActionClubComputer:
+    # GameLocation.cs:9965-9968: FarmerFile page.
+    let farmer = s.world.state.farmer
+    s.showActionNotice(farmer.name & " - " & $farmer.money & "g, " &
+                       $farmer.clubCoins & " Qi coins, day " &
+                       $s.world.state.daysPlayed)
+    return true
+  of mapActionMessage:
+    # Message "key": Strings/Locations line. The full Locations table is not
+    # staged, so the key is shown verbatim instead of inventing prose.
+    if action.targetName.len > 0:
+      s.showActionNotice(action.targetName.replace("_", " "))
+    return true
+  of mapActionPoolEntrance, mapActionChangeIntoSwimsuit,
+     mapActionChangeOutOfSwimsuit, mapActionMensLocker, mapActionWomensLocker:
+    # TouchAction-only tiles; a Buildings.Action never produces these.
+    return false
   of mapActionSkullDoor:
     # GameLocation.cs:9388-9408. hasSkullKey is mail "HasSkullKey"
     # (Farmer.cs:1404); the Desert Festival bypass is not modelled.
@@ -2847,6 +2927,40 @@ proc tryTouchAction*(s: Session, ) =
       # Desert.cs:410-427: ride back to the valley. busLeftToValley warps to
       # BusStop 22,10 (Desert.cs:452-457); the prompt is skipped.
       beginWarp(locationBusStop, 22, 10, sfxDoorClose)
+      return
+    if action.kind == mapActionPoolEntrance:
+      # GameLocation.cs:3817-3843: dive in / climb out of the pool. The touch
+      # tile owns the toggle; swimming then allows water tiles and runs the
+      # idle stamina/health recovery (Farmer.cs:7844-7888).
+      let swimming = toggleSwimming(s.world.swimming, s.world.swimTimerMs)
+      s.world.state.farmer.positionY += (if swimming: 16.0'f32 else: 0.0'f32)
+      s.playSfx(sfxWater)
+      s.showActionNotice(if swimming: "You slip into the warm water."
+                         else: "You climb out of the pool.")
+      return
+    if action.kind == mapActionChangeIntoSwimsuit:
+      # GameLocation.cs:4010-4015 -> Farmer.changeIntoSwimsuit (:4226-4232).
+      s.world.bathingClothes = true
+      s.world.swimming = false
+      s.playSfx(sfxSelect)
+      s.showActionNotice("You change into a swimsuit.")
+      return
+    if action.kind == mapActionChangeOutOfSwimsuit:
+      # GameLocation.cs:4016-4021 -> Farmer.changeOutOfSwimSuit (:4234-4244).
+      s.world.bathingClothes = false
+      s.world.swimming = false
+      s.playSfx(sfxSelect)
+      s.showActionNotice("You change back into your clothes.")
+      return
+    if action.kind == mapActionMensLocker or action.kind == mapActionWomensLocker:
+      # GameLocation.cs:3806-3816 / :4002-4009: the wrong-gender tile shoves
+      # the farmer back and shows a line; the right one is silent.
+      let wantsMale = action.kind == mapActionMensLocker
+      if (not s.world.state.farmer.female) != wantsMale:
+        s.world.state.farmer.positionY += 4.0'f32
+        s.showActionNotice(if wantsMale:
+                             "This is the men's locker room."
+                           else: "This is the women's locker room.")
       return
     if action.kind == mapActionWarp or action.kind == mapActionMagicWarp:
       if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and
@@ -7196,6 +7310,19 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
                                      right: right, running: s.autoRun,
                                      useHeld: useHeld))
     s.updateFootsteps(oldX, oldY)
+    if s.world.swimming:
+      # Farmer.cs:7844-7888: idle in the pool restores 1 stamina and 1 health
+      # per 100 ms; moving resets the timer to 800 ms with no recovery.
+      let moved = s.world.state.farmer.positionX != oldX or
+                  s.world.state.farmer.positionY != oldY
+      let gains = tickSwimming(s.world.state.farmer.stamina,
+                               s.world.state.farmer.health,
+                               s.world.state.farmer.maxStamina,
+                               s.world.state.farmer.maxHealth,
+                               s.world.swimTimerMs, moved,
+                               int(FixedStepSeconds * 1000.0))
+      if gains.staminaGain > 0 or gains.healthGain > 0:
+        s.noticeTicks = 60
 
   s.advanceWalkAnimation(up, down, left, right)
 
