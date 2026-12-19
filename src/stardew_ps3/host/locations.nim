@@ -51,6 +51,8 @@ type
     sfxBirds         # SpringBirds: outdoor daytime ambience
     sfxCrickets      # crickets: summer night ambience
     sfxRainSound     # rainsound: outdoor rain ambience
+    sfxSandyStep     # sandyStep: Dirt terrain / indoor dust
+    sfxThudStep      # thudStep: indoors or a tile with no Type property
 
   WarpEntry* = object
     sourceX, sourceY*: int

@@ -13,6 +13,7 @@
 ## exposes the same surface as no-ops, so the game boots silent.
 
 import ../host/locations
+import ../sim/sound
 
 when defined(sdvNoAudio):
   proc audioBoot*(root: string): bool =
@@ -22,6 +23,7 @@ when defined(sdvNoAudio):
   proc audioPlayCue*(sfx: Sfx) = discard
   proc audioPlayCueAt*(sfx: Sfx, volume: float) = discard
   proc audioCueIndex*(sfx: Sfx): int = ord(sfx)
+  proc attenuatedCueIndex*(sfx: Sfx): int = -1
   proc audioMusic*(name: string) = discard
   proc audioUpdate*() = discard
   proc audioSetMasterVolume*(volume: float) = discard
@@ -38,6 +40,24 @@ else:
 
   export bones_audio
 
+  const
+    AttenuatedBase = 32
+      ## First free cue id for the half-gain duplicates. The Sfx enum ends well
+      ## below it and bones_audio allows 0..63 (BA_MAX_CUES), so this stays
+      ## inside the table with room to spare.
+    PositionalCues = [sfxGrassStep, sfxStoneStep, sfxWoodStep, sfxSandyStep,
+                      sfxThudStep, sfxCoin, sfxPickup, sfxHoe]
+      ## Cues the game plays positionally. Only these get a duplicate, which
+      ## keeps the extra predecoded PCM buffers small.
+
+  proc attenuatedCueIndex*(sfx: Sfx): int =
+    ## The half-gain duplicate registered for a positional cue, or -1 when the
+    ## cue has none (then a quiet play falls back to the full cue).
+    for i, candidate in PositionalCues:
+      if candidate == sfx:
+        return AttenuatedBase + i
+    -1
+
   proc audioBoot*(root: string): bool =
     ## Start the device, register every Sfx cue and restore the volumes the old
     ## PS3 bridge used to start with (master 0.85, sfx 0.90, music 0.55).
@@ -50,6 +70,12 @@ else:
         continue
       let definition = AudioCueDefs[sfx]
       discard audioCue(ord(sfx), definition.gain, definition.files)
+    # Half-gain duplicates for positional cues: the ABI has no per-voice gain,
+    # so distance picks between two fixed registrations instead.
+    for i, sfx in PositionalCues:
+      let definition = AudioCueDefs[sfx]
+      discard audioCue(AttenuatedBase + i, definition.gain * 0.5'f32,
+                       definition.files)
     audioSetMasterVolume(0.85)
     audioSetSfxVolume(0.90)
     audioSetMusicVolume(0.55)
@@ -62,13 +88,18 @@ else:
 
   proc audioPlayCueAt*(sfx: Sfx, volume: float) =
     ## Positional play. bones_audio's ABI only exposes `ba_play(int cue)`
-    ## (bindings/audio.h), with no per-voice gain, so the distance factor can
-    ## only gate silence today: a sound beyond 12 tiles is dropped instead of
-    ## played at the wrong volume. Once the backend grows `ba_play_at(cue,
-    ## gain)` this is the one place that forwards `volume`.
-    if volume <= 0.0:
-      return
-    audioPlay(ord(sfx))
+    ## (bindings/audio.h), with no per-voice gain, so the distance factor picks
+    ## between the cue's two registrations (full and half gain) instead of a
+    ## continuous volume. Once the backend grows `ba_play_at(cue, gain)` this
+    ## is the one place that forwards `volume` directly.
+    case attenuationBucket(volume)
+    of 1:
+      audioPlay(ord(sfx))
+    of 0:
+      let index = attenuatedCueIndex(sfx)
+      audioPlay(if index >= 0: index else: ord(sfx))
+    else:
+      discard
 
   proc audioCueIndex*(sfx: Sfx): int =
     ## The cue id a Sfx maps to: its enum ordinal, shared by the C table, the

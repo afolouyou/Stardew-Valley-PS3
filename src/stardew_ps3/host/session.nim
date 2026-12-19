@@ -907,7 +907,9 @@ proc updateAmbient*(s: Session) =
     musicVolume: audioGetMusicVolume(),
     eventUp: false,
     isTown: gLocation == locationTown,
-    isBeach: false,
+    # Beach guards the summer cricket roll (GameLocation.cs:4235); it used to
+    # be hardcoded false, so crickets could play on the beach.
+    isBeach: gLocation == locationBeach,
     temporaryLocation: false)
   case updateAmbience(input, s.world.rng)
   of ambientNone: discard
@@ -1616,6 +1618,31 @@ proc advanceWalkAnimation*(s: Session, up, down, left, right: bool) =
     s.walkTicks = 0
     s.walkPhase = (s.walkPhase + 1) mod WalkPhaseFrames.len
 
+proc footstepSfx(s: Session): Sfx =
+  ## The step cue for the farmer's current tile. FarmerSprite.cs:905-925 reads
+  ## the Buildings layer's Type first and the Back layer as a fallback, and
+  ## treats mines/caves as terrain-aware even though they are interiors.
+  ## Winter's snowyStep and water's waterSlosh have no extracted WAV yet, so
+  ## they fall back to the closest staged cue (documented in docs/AUDIO.md).
+  let farmer = s.world.state.farmer
+  let tileX = int(farmer.positionX) div 64
+  let tileY = int(farmer.positionY) div 64
+  var terrain = s.world.map.effectiveTileProperty("Buildings", tileX, tileY,
+                                                  "Type")
+  if terrain.len == 0:
+    terrain = s.world.map.effectiveTileProperty("Back", tileX, tileY, "Type")
+  let terrainAware = isOutdoor(s.musicPlace(gLocation)) or
+                     gLocation == locationMine or gLocation == locationFarmCave
+  case footstepSurface(terrain, terrainAware,
+                       s.world.state.date.season == Winter, false)
+  of fsThud: sfxThudStep
+  of fsSandy: sfxSandyStep
+  of fsStone: sfxStoneStep
+  of fsGrass: sfxGrassStep
+  of fsSnow: sfxGrassStep
+  of fsWood: sfxWoodStep
+  of fsWaterSlosh: sfxThudStep
+
 proc updateFootsteps*(s: Session, oldX, oldY: float32) =
   ## Integrate actual movement instead of counting ticks.  The test harness
   ## sends repeated short arrow taps, so a tick-counted step would reset during
@@ -1627,13 +1654,7 @@ proc updateFootsteps*(s: Session, oldX, oldY: float32) =
     # One completed walk step feeds Game1.stats.StepsTaken, the cumulative
     # component of tomorrow's weather seed (_newDayAfterFade, Game1.cs:7854).
     inc s.world.state.farmer.stepsTaken
-    case gLocation
-    of locationFarmHouse, locationSeedShop:
-      s.playSfx(sfxWoodStep)
-    of locationTown, locationFarmCave:
-      s.playSfx(sfxStoneStep)
-    else:
-      s.playSfx(sfxGrassStep)
+    s.playSfx(s.footstepSfx())
 
 
 proc presentLocationView*(s: Session, view: var FarmView) =
@@ -1838,6 +1859,8 @@ proc eventSfx(name: string): Sfx =
   of "grassystep": sfxGrassStep
   of "woodystep": sfxWoodStep
   of "stonestep": sfxStoneStep
+  of "sandystep": sfxSandyStep
+  of "thudstep": sfxThudStep
   of "cowboy_gunshot": sfxGunshot
   of "mouseclick": sfxMouseClick
   of "duck": sfxDuck
@@ -2960,17 +2983,20 @@ proc addMineLoot(s: Session, loot: seq[MineLoot]) =
     case entry.kind
     of mlkMoney:
       s.world.state.farmer.money += int64(entry.count)
+      s.playSfx(sfxCoin)
     of mlkWeapon:
       var item = initItemStack("MeleeWeapon", entry.itemId, max(1, entry.count))
       if s.world.content.weapons.hasKey(entry.itemId):
         item.name = s.world.content.weapons[entry.itemId].name
       discard s.world.state.farmer.inventory.add(item)
+      s.playSfx(sfxPickup)
     of mlkObject:
       var item = initItemStack("Object", entry.itemId, max(1, entry.count))
       let data = s.world.content.objectById(entry.itemId)
       if data.isSome:
         item.applyObjectData(data.get)
       discard s.world.state.farmer.inventory.add(item)
+      s.playSfx(sfxPickup)
 
 proc breakMineAndLoot(s: Session, x, y: int): bool =
   ## Pickaxe on a mine tile: a stone uses the normal ladder path, a barrel
@@ -4024,7 +4050,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     gDialogueNpcIndex = -1
     if gLocation == locationMine and gMineFloorActive and
        s.attackMineMonstersWithQuests(dialogueTarget.x, dialogueTarget.y):
-      s.playSfx(sfxHoe)
+      # Positional: the swing lands on the monster's tile, not on the farmer.
+      s.playSfxAt(sfxHoe, float(dialogueTarget.x), float(dialogueTarget.y))
     elif gLocation == locationMine and
        handleMineAction(s.world, dialogueTarget.x, dialogueTarget.y):
       discard

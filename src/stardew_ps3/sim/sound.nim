@@ -9,12 +9,19 @@
 ## (Utility.cs:7655-7662), so the viewport helper clamps the source to the
 ## viewport rectangle and divides the pixel distance by 64.
 
-import std/math
+import std/[math, strutils]
 
 const
   MaxSoundDistanceTiles* = 12.0
     ## SoundsHelper.MaxDistanceFromScreen (SoundsHelper.cs:16-17), in tiles.
   PixelsPerTile* = 64.0
+
+  PositionalFullGain* = 0.66
+    ## Above this the source is close enough to play the cue at its registered
+    ## gain. The one attenuated variant sits between the two thresholds.
+  PositionalAudibleGain* = 0.10
+    ## Below this the source is dropped. The linear falloff reaches it at
+    ## ~10.8 of 12 tiles, so only the far fringe goes silent.
 
 proc volumeForDistance*(distanceTiles: float): float =
   ## The linear falloff after the location/position checks: 1 at the listener,
@@ -49,3 +56,40 @@ proc distanceFromViewport*(tileX, tileY: float,
   let clampedX = clamp(tileX, left, right)
   let clampedY = clamp(tileY, top, bottom)
   tileDistance(tileX, tileY, clampedX, clampedY)
+
+type
+  FootstepSurface* = enum
+    ## The step cues vanilla can choose. Two of them (snow, water slosh) have
+    ## no extracted WAV yet; the host substitutes the closest staged cue and
+    ## the missing assets are listed in docs/AUDIO.md.
+    fsThud, fsSandy, fsStone, fsGrass, fsSnow, fsWood, fsWaterSlosh
+
+proc footstepSurface*(terrainType: string, outdoors, winter,
+                      water: bool): FootstepSurface =
+  ## The farmer's step cue: FarmerSprite.cs:905-925 decides indoors vs the
+  ## terrain-aware branch, then switches on the tile's `Type` property
+  ## (Buildings layer first, Back as fallback, at the call site). GameLocation
+  ## .playTerrainSound (GameLocation.cs:7578-7605) uses the same vocabulary.
+  ## Water only matters when there is no Type property.
+  if not outdoors:
+    return fsThud
+  case terrainType.toLowerAscii
+  of "dirt": fsSandy
+  of "stone": fsStone
+  of "grass": (if winter: fsSnow else: fsGrass)
+  of "wood": fsWood
+  else: (if water: fsWaterSlosh else: fsThud)
+
+proc attenuationBucket*(volume: float): int =
+  ## How a positional source maps onto the cue table bones_audio exposes:
+  ## 1 = the registered cue, 0 = its half-gain duplicate, -1 = inaudible.
+  ## The ABI has no per-voice gain (bindings/audio.h), so this is the closest
+  ## fallback without changing the external backend: a second registration of
+  ## the same clips at half gain, selected by distance.
+  if volume <= 0.0:
+    return -1
+  if volume >= PositionalFullGain:
+    return 1
+  if volume >= PositionalAudibleGain:
+    return 0
+  -1

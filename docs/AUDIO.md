@@ -79,6 +79,16 @@ effects-only extraction.
 | Farm/Bus Stop footsteps | `grassyStep` | 14 |
 | FarmHouse footsteps | `woodyStep` | 15 |
 | Town footsteps | `stoneStep` | 16 |
+| Dirt footsteps | `sandyStep` | 17 |
+| Indoor / unknown terrain footsteps | `thudStep` | 18 |
+
+The farmer's step cue is terrain-aware (FarmerSprite.cs:905-925): the
+Buildings layer's `Type` property wins over Back, mines and caves count as
+terrain-aware interiors, and a location that is indoors and not a mine/cave
+always plays `thudStep`. Dirt plays `sandyStep`, Stone `stoneStep`, Grass
+`grassyStep` (winter requests `snowyStep`), Wood `woodyStep`. `snowyStep`,
+`waterSlosh` and the winter town theme are not extracted yet; winter grass and
+water fall back to `grassyStep`/`thudStep`.
 
 ### Music and ambience
 
@@ -89,14 +99,19 @@ The extractor writes 17 MP3s under `build/audio/music`:
   `LocationContexts.Default.Music` list.
 - `springtown`: the Town default music, used outside winter.
 - `spring_day_ambient`, `summer_day_ambient`, `fall_day_ambient`,
-  `winter_day_ambient`: the vanilla outdoor day loops. The port currently
-  uses `winter_day_ambient` for winter Town, where vanilla suppresses
-  `springtown`.
+  `winter_day_ambient`: the vanilla outdoor day loops.
+- `rain`, `spring_night_ambient`: the rain track and the night loop. Vanilla
+  reuses `spring_night_ambient` for summer and fall and requests `none` in
+  winter (GameLocation.cs:3363-3393); the extractor still lists
+  `summer_night_ambient`/`fall_night_ambient`/`winter_night_ambient` so a
+  missing cue is reported instead of silently substituted.
 
-The Farm and Bus Stop pick a seasonal track using `(day - 1) % 3`, matching
-the order in the vanilla default music list. The FarmHouse has no music.
-Vanilla uses the monthly non-rainy-day count for that index; the MVP
-approximates it with the day of month because weather is not implemented yet.
+`sim/music_director.nim` owns the decision table (place, season, time, rain)
+and the 0.01-per-update fade envelope from `UpdateRequestedMusicTrack`
+(Game1.cs:6852-6926); the host only applies the returned frame. The FarmHouse
+has no music. Festival music is not extracted: during a festival the event
+script's `playMusic` command drives the track through `Session.eventMusic`,
+which is the only festival-music path today.
 
 ## Staging and building
 
@@ -184,11 +199,32 @@ is a deliberate, documented exception to the project's "no SPU use" rule,
 made because MP3 decode on the game thread is the remaining stutter risk.
 There will be a build-time or runtime fallback to the PPU path.
 
+## Positional audio
+
+`sim/sound.nim` mirrors `SoundsHelper.GetVolumeForDistance`: a sound from
+another location is inaudible, a sound without a position plays at full
+volume, and a positioned sound fades linearly to silence at 12 tiles. There is
+no stereo pan in vanilla, only this volume factor.
+
+`bones_audio`'s ABI has no per-voice gain (`bindings/audio.h` only exposes
+`ba_play(int cue)`). The fallback registers a half-gain duplicate of the
+positional cues (`grassyStep`, `stoneStep`, `woodyStep`, `sandyStep`,
+`thudStep`, `coin`, `pickUpItem`, `hoeHit`) at cue ids 32 and up, so distance
+selects the full cue, the half-gain cue, or silence. A continuous gain needs
+`ba_play_at(cue, gain)` (or pan) in the external `bones_audio` checkout; the
+port cannot add it without changing that repository. `platform/audio.nim`
+is the single place that would forward it.
+
 ## Current limitations
 
-- No time-of-day music transitions (Town's vanilla theme stops at 20:00).
-- No weather/rain music or layered night ambience yet.
-- No music fade between tracks; changes are immediate.
+- No weather particles/rain ambience layering beyond the `rain` music track:
+  the one-shot `rainsound` cue is driven by the vanilla random ambience roll.
+- No festival music extracted; festival tracks rely on event scripts.
+- No mine music, beach/woods ambience, or indoor ambience loops (fire,
+  crackle) extracted yet.
+- `snowyStep`, `waterSlosh`, `axchop`, `hammer`, monster hit/death and weapon
+  swing cues are missing from the staged bank; the host substitutes
+  `grassyStep`/`thudStep`/`hoeHit` where it must make a sound.
 - The cellAudio backend and music decoder have been validated in RPCS3 with
   the port. They have not yet run on a physical PS3.
 - Extracted WAV/MP3 files are local-only and are intentionally excluded from
