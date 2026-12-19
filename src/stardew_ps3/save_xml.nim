@@ -4019,3 +4019,161 @@ proc toXml*(save: SaveDocument): string =
   save.dirty = true
   result = save.prolog
   result.add save.root, 0, 0, false
+
+# --- New Game profile -------------------------------------------------------
+#
+# CharacterCustomization.cs builds a brand-new SaveGame. The port has no
+# second save fixture, so a new game is authored from the packaged seed save
+# (assets/save_seed.xml, installed as save_default.xml) and then reset to the
+# 1.6 starting rules: Spring 1 year 1, 500g, zero skills, no quests or mail.
+# Only fields the port owns are rewritten; the rest of the seed DOM (map
+# furniture, location data) is kept so the document stays loadable.
+
+type
+  NewGameProfile* = object
+    ## Everything the customization form decides. Strings mirror the values
+    ## vanilla stores in the save (<Gender> is "Male"/"Female").
+    farmerName*: string
+    farmName*: string
+    favoriteThing*: string
+    gender*: string          ## "Male" | "Female"
+    farmType*: int           ## whichFarm id (CharacterCustomization.cs:1589)
+    petType*: string         ## "Cat" | "Dog"
+    petBreed*: int
+    difficultyModifier*: float64
+    seed*: uint64            ## uniqueIDForThisGame
+    skin*: int
+    hair*: int
+    shirt*: int
+    pants*: int
+
+const
+  NewGameMoney* = 500'i64
+  NewGameStamina* = 270
+  NewGameHealth* = 100
+
+proc resetStatsDaysPlayed(save: SaveDocument) =
+  ## Game1.stats.DaysPlayed lives in <stats><Values><item><key>daysPlayed
+  ## </key><value><unsignedInt>. Spring 1 of year 1 is 0 (Game1.cs:7796).
+  let stats = childNamed(save.playerNode, "stats")
+  if stats.isNil:
+    return
+  let values = childNamed(stats, "Values")
+  if values.isNil:
+    return
+  for item in values:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    if nodeText(firstDescendant(childNamed(item, "key"), "string")).strip ==
+         "daysPlayed":
+      let value = childNamed(item, "value")
+      if not value.isNil:
+        for child in value:
+          if child.kind == xnElement:
+            setNodeText(child, "0")
+
+proc putText(parent: XmlNode, tag, value: string) =
+  ## Exact replacement for a leaf field. setChildText only edits the first
+  ## text child; the seed save has entities such as Scott&apos;s split into
+  ## more than one text node, which left a stale suffix behind.
+  let node = childNamed(parent, tag)
+  if node.isNil:
+    return
+  var index = 0
+  while index < node.len:
+    if node[index].kind == xnText:
+      node.delete(index)
+    else:
+      inc index
+  node.add newText(value)
+
+proc putGrandText(parent: XmlNode, childTag, tag, value: string) =
+  putText(childNamed(parent, childTag), tag, value)
+
+proc applyNewGameProfile*(xml: string, profile: NewGameProfile): string =
+  ## Parse the seed save, write the customization choices and the 1.6 start
+  ## defaults, and return the serialized document. Raises XmlError (through
+  ## loadSaveXml) when the template is malformed.
+  var save = loadSaveXml(xml)
+  let player = save.playerNode
+  if player.isNil:
+    return xml
+
+  # Identity and appearance (Farmer.cs fields written by the customization).
+  putText(player, "name", profile.farmerName)
+  putText(player, "farmName", profile.farmName)
+  putText(player, "favoriteThing", profile.favoriteThing)
+  putText(player, "Gender", profile.gender)
+  putText(player, "skin", $profile.skin)
+  putText(player, "hair", $profile.hair)
+  putText(player, "shirt", $profile.shirt)
+  putText(player, "pants", $profile.pants)
+  putText(player, "whichPetType", profile.petType)
+  putText(player, "whichPetBreed", $profile.petBreed)
+  putText(player, "difficultyModifier", $profile.difficultyModifier)
+  putText(save.root, "whichFarm", $profile.farmType)
+
+  # Money and vitals.
+  save.state.farmer.money = NewGameMoney
+  putText(player, "money", $NewGameMoney)
+  putText(player, "stamina", $NewGameStamina)
+  putText(player, "maxStamina", $NewGameStamina)
+  putText(player, "health", $NewGameHealth)
+  putText(player, "maxHealth", $NewGameHealth)
+
+  # Calendar: Spring 1, year 1. <currentSeason> is the lowercase enum name.
+  save.state.date = initGameDate(1, Spring, 1)
+  putText(save.root, "currentSeason", "spring")
+  putText(save.root, "dayOfMonth", "1")
+  putText(save.root, "year", "1")
+  putText(player, "dayOfMonthForSaveGame", "1")
+  putText(player, "seasonForSaveGame", "0")
+  putText(player, "yearForSaveGame", "1")
+  save.resetStatsDaysPlayed()
+
+  # Skills: level 0, zero XP, no professions or pending level-ups.
+  for tag in ["farmingLevel", "fishingLevel", "foragingLevel",
+              "miningLevel", "combatLevel", "luckLevel"]:
+    putText(player, tag, "0")
+  let xp = childNamed(player, "experiencePoints")
+  if not xp.isNil:
+    for node in xp:
+      if node.kind == xnElement and node.tag == "int":
+        setNodeText(node, "0")
+  clearChildren(childNamed(player, "professions"))
+  clearChildren(childNamed(player, "newLevels"))
+
+  # Fresh-game social and progression state: no quests, mail, friendships,
+  # achievements, recipes or event history. The nodes stay (the loader treats
+  # an empty list as "none") so the DOM keeps its vanilla shape.
+  for tag in ["questLog", "mailReceived", "mailForTomorrow", "mailbox",
+              "achievements", "eventsSeen", "secretNotesSeen", "songsHeard",
+              "specialItems", "specialBigCraftables", "cookingRecipes",
+              "craftingRecipes", "friendshipData"]:
+    clearChildren(childNamed(player, tag))
+  clearChildren(childNamed(save.root, "eventsSeen"))
+
+  # Farm start: the FarmHouse bed tile, the same fallback initSession uses
+  # when a save has no sleep point. Position is in pixels (tile * 64).
+  putText(player, "homeLocation", "FarmHouse")
+  putText(player, "lastSleepLocation", "FarmHouse")
+  putGrandText(player, "lastSleepPoint", "X", "9")
+  putGrandText(player, "lastSleepPoint", "Y", "9")
+  putGrandText(player, "Position", "X", "576")
+  putGrandText(player, "Position", "Y", "576")
+
+  # Mine progress back to the lobby.
+  putText(save.root, "mine_lowestLevelReached", "0")
+  putText(player, "deepestMineLevel", "0")
+
+  # World id: every RNG stream hangs off this value.
+  save.uniqueIDForThisGame = profile.seed
+  putText(save.root, "uniqueIDForThisGame", $profile.seed)
+  save.state.uniqueIdForThisGame = profile.seed
+  putText(save.root, "gameVersion", "1.6.15")
+
+  # The DOM was edited directly, so toXml's byte-preserving fast path (state
+  # == initialState) must not win. Serialize the retained tree explicitly.
+  save.dirty = true
+  result = save.prolog
+  result.add save.root, 0, 0, false

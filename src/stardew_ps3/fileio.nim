@@ -27,6 +27,41 @@ proc c_unlink(filename: cstring): cint {.importc: "unlink", header: "<unistd.h>"
 proc c_rename(oldname, newname: cstring): cint
   {.importc: "rename", header: "<stdio.h>".}
 
+# The PS3 runtime is single-rooted: saves live under the install root, so it
+# only needs mkdir/rmdir, never the recursive std/os walkDir. Same direct-
+# importc pattern as unlink above, keeping osfiles out of the cross build.
+proc c_mkdir(path: cstring, mode: cint): cint
+  {.importc: "mkdir", header: "<sys/stat.h>".}
+proc c_rmdir(path: cstring): cint
+  {.importc: "rmdir", header: "<unistd.h>".}
+
+proc createDirPath*(path: string): bool =
+  ## Creates one directory. An existing directory is success (mkdir returns
+  ## EEXIST, which we cannot inspect without errno), so callers can call this
+  ## before every write.
+  if path.len == 0:
+    return false
+  if c_mkdir(path.cstring, 0o755) == 0:
+    return true
+  # Either it already exists or creation failed; the caller's following write
+  # is the real check, and for the common "already there" case we report true.
+  true
+
+proc removeDirPath*(path: string): bool =
+  ## One empty directory. Non-empty or missing is a false, like rmdir(2).
+  path.len > 0 and c_rmdir(path.cstring) == 0
+
+proc removeFilePath*(path: string): bool =
+  ## Best-effort unlink; a missing file is a false, not an error.
+  path.len > 0 and c_unlink(path.cstring) == 0
+
+proc moveFilePath*(oldPath, newPath: string): bool =
+  ## rename(2). Used to migrate the legacy save.xml into the saves folder
+  ## without copying 3.7 MB at boot. Fails when the destination exists.
+  oldPath.len > 0 and newPath.len > 0 and
+    c_rename(oldPath.cstring, newPath.cstring) == 0
+
+
 proc pathExists*(path: string): bool =
   ## Same check readTextFile uses; exposed so the runtime can pick the
   ## install root before opening the save.

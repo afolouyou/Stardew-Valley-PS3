@@ -20,6 +20,7 @@ import bones_rhi
 import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
+import ../save_store
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
@@ -29,9 +30,10 @@ import ../content/[actions, achievements_data, animal_data, building_data,
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
-                  cooking_view, cutscene_view, dialogue_view, fishing_view,
-                  font, forge_view, hud_view, intro_view, item_grab_view,
-                  levelup_view,
+                  cooking_view, customize_view, cutscene_view, dialogue_view,
+                  fishing_view, font, forge_view, hud_view, intro_view,
+                  item_grab_view,
+                  levelup_view, loadgame_view,
                   letter_view as letter_render, mine_view, menu_draw,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
@@ -48,10 +50,12 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                quests, rng, shop, skills, sound, tailoring, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
-              levelup_ui, letter_view as letter_ui, machine_adapter,
-              machine_ui, menu_data, museum_ui, pages_map, pages_options,
+              levelup_ui, letter_view as letter_ui, load_game_ui,
+              machine_adapter, machine_ui, menu_data, museum_ui, new_game_ui,
+              pages_map, pages_options,
               question_ui, quest_log,
-              shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
+              shipping_bin, shipping_summary, shop_helpers, shop_page,
+              shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
 const
@@ -251,6 +255,15 @@ type
     titleFade*: int
     titleMusicSwapped*: bool
     titleShownButtons*: int
+    ## New Game / Load Game pages opened from the title stack.
+    customize*: NewGameState
+    loadMenu*: LoadMenuState
+    ## Numeric save slot backing savePath; 0 means the legacy single save.xml
+    ## (migrated into a slot on the first save).
+    saveSlot*: int
+    ## True when a caller chose savePath explicitly (load/reload), so boot's
+    ## "resume the active slot" rule must not override it.
+    explicitSavePath*: bool
     introClickIdx*: int
     ## Splash easter egg roll, deliberately separate from the save/game RNG.
     introRng*: CompatRandom
@@ -377,6 +390,8 @@ proc newSession*(): Session =
     intro: initIntro(),
     introActive: true,
     title: initTitle(),
+    customize: initNewGame(),
+    loadMenu: initLoadMenu(),
     machineFocus: -1,
     grabCrabPot: -1,
     animalBuilding: -1,
@@ -2440,11 +2455,36 @@ proc installHostCallbacks*(s: Session, ) =
     textWidth: proc(text: string, scale: int): int =
       textWidth(fontSprite, text, vanillaScale(fontSprite, scale))))
 
+proc currentSaveMeta(s: Session): SaveSlotMeta
+
 proc saveNow*(s: Session, ) =
   if s.saveDocument.isNil or s.world.isNil:
     return
   storeMineProgress(s.world.state)
   s.saveDocument.setGameState(s.world.state)
+  # A legacy single save.xml is adopted into the first free slot on the first
+  # save (rename, not a 3.7 MB copy), so the saves folder becomes the source
+  # of truth without writing at boot - the installed app home may not be
+  # writable before the first frame.
+  if s.saveSlot == 0:
+    let free = findFreeSlot(s.installRoot)
+    if free > 0:
+      let summary = s.saveDocument.summary
+      let moved = migrateLegacySave(s.installRoot, s.savePath, SaveSlotMeta(
+        slot: free, farmerName: summary.farmerName,
+        farmName: s.world.state.farmer.farmName, season: summary.season,
+        day: summary.dayOfMonth, year: summary.year, money: summary.money,
+        gameVersion: PortGameVersion, uniqueId: summary.uniqueIDForThisGame))
+      if moved > 0:
+        s.saveSlot = moved
+        s.savePath = slotSavePath(s.installRoot, moved)
+    if s.saveSlot == 0:
+      # No legacy file (for example the packaged seed was adopted in memory):
+      # still adopt a slot so the next save lands in the folder layout.
+      let fallback = findFreeSlot(s.installRoot)
+      if fallback > 0 and ensureSlotDir(s.installRoot, fallback):
+        s.saveSlot = fallback
+        s.savePath = slotSavePath(s.installRoot, fallback)
   # Hardware freeze probe: stamp the write so a suspend that invalidates the
   # app_home mount shows up as "saveNow start" with no matching end.
   platformLog("saveNow start")
@@ -2454,6 +2494,9 @@ proc saveNow*(s: Session, ) =
   if saved:
     # Bytes + path let the next session compare against the save on disk.
     platformLog("save ok: " & $xml.len & " bytes -> " & s.savePath)
+    if s.saveSlot > 0:
+      discard writeSlotMeta(s.installRoot, s.saveSlot, s.currentSaveMeta())
+      discard writeActiveSlot(s.installRoot, s.saveSlot)
     s.setStatus("Saved")
   else:
     # writeTextFile only returns a bool, so record the surrounding evidence:
@@ -5350,6 +5393,165 @@ proc tickLevelUp(s: Session, upPressed, downPressed, leftPressed,
     discard
   true
 
+# --- title submenus: New Game and Load Game ---------------------------------
+#
+# The pure pages live in ui/new_game_ui and ui/load_game_ui; this is the pad
+# routing plus the filesystem hand-off (save_store). CharacterCustomization.cs
+# and LoadGameMenu.cs are the vanilla references, TitleMenu.cs:1204-1230 the
+# entry points.
+
+proc slotInfo(installRoot: string, slot: int): SaveSlotInfo =
+  let meta = readSlotMeta(installRoot, slot)
+  SaveSlotInfo(slot: slot, path: slotSavePath(installRoot, slot),
+               farmerName: meta.farmerName, farmName: meta.farmName,
+               season: meta.season, day: meta.day, year: meta.year,
+               money: meta.money, gameVersion: meta.gameVersion,
+               valid: true,
+               tooNew: isNewerVersion(meta.gameVersion, PortGameVersion))
+
+proc collectSaveSlots*(s: Session): seq[SaveSlotInfo] =
+  ## Every occupied slot, plus the un-migrated legacy save.xml as slot 0.
+  for slot in listSaveSlots(s.installRoot):
+    result.add slotInfo(s.installRoot, slot)
+  let legacyPath = s.installRoot & "/save.xml"
+  if pathExists(legacyPath) and legacyPath != s.savePath:
+    # Un-migrated pre-multi-save file. Its metadata would need a full parse,
+    # so the row is a placeholder; loading it parses it for real.
+    result.insert(SaveSlotInfo(slot: 0, path: legacyPath, valid: true,
+      farmerName: "Legacy save"), 0)
+  elif s.saveSlot == 0 and pathExists(legacyPath) and not s.saveDocument.isNil:
+    let summary = s.saveDocument.summary
+    result.insert(SaveSlotInfo(slot: 0, path: legacyPath, valid: true,
+      farmerName: summary.farmerName,
+      farmName: s.saveDocument.state.farmer.farmName, season: summary.season,
+      day: summary.dayOfMonth, year: summary.year, money: summary.money,
+      gameVersion: summary.gameVersion), 0)
+
+proc currentSaveMeta(s: Session): SaveSlotMeta =
+  ## Listing metadata for the live document. Called after setGameState so the
+  ## summary already reflects the world's state.
+  let summary = s.saveDocument.summary
+  SaveSlotMeta(slot: s.saveSlot, farmerName: summary.farmerName,
+               farmName: s.world.state.farmer.farmName,
+               season: summary.season, day: summary.dayOfMonth,
+               year: summary.year, money: summary.money,
+               gameVersion: PortGameVersion,
+               uniqueId: summary.uniqueIDForThisGame)
+
+proc deleteSelectedSave*(s: Session) =
+  ## Square + Yes on the Load page. Slot folders go through save_store, the
+  ## legacy single file through fileio; the in-memory world is untouched.
+  let info = s.loadMenu.selected()
+  if info.slot >= 1:
+    if deleteSaveSlot(s.installRoot, info.slot):
+      s.loadMenu.removeSelected()
+      if s.saveSlot == info.slot:
+        s.saveSlot = 0
+      s.setStatus("Save deleted")
+    else:
+      s.loadMenu.notice = "Could not delete save"
+  else:
+    if removeFilePath(info.path):
+      s.loadMenu.removeSelected()
+      s.setStatus("Save deleted")
+    else:
+      s.loadMenu.notice = "Could not delete save"
+
+# Implemented after initSession (they need it); declared here because tick
+# drives them.
+proc loadSaveFromPath*(s: Session, path: string): bool
+proc startNewGame*(s: Session): bool
+
+proc releaseTitleAtlases*(s: Session) =
+  ## CPU-side title sheets; the RSX slots are reused by the world upload.
+  gView.bank[TitleSlot] = default(Texture)
+  gView.bank[CloudsSlot] = default(Texture)
+  s.titleBound = false
+
+proc tickTitleSubmenu(s: Session, up, down, left, right, use, menu,
+                      secondary: bool): bool =
+  ## One input sample while a title submenu is open. Returns true when the
+  ## submenu consumed the pad (the caller returns either way).
+  if s.title.mode == tmCustomize:
+    if s.customize.mode == ngmForm:
+      if up: s.customize.moveRow(-1)
+      elif down: s.customize.moveRow(1)
+      elif left: s.customize.adjustValue(-1)
+      elif right: s.customize.adjustValue(1)
+    else:
+      if up: s.customize.moveKey(-1, 0)
+      elif down: s.customize.moveKey(1, 0)
+      elif left: s.customize.moveKey(0, -1)
+      elif right: s.customize.moveKey(0, 1)
+    if use:
+      if s.customize.mode == ngmKeyboard:
+        s.customize.pressKey()
+        s.playSfx(sfxSelect)
+      else:
+        case s.customize.confirm()
+        of ngActStart:
+          if not s.startNewGame():
+            s.customize.notice = "Could not create the save"
+          else:
+            s.playSfx(sfxBigSelect)
+        of ngActNone:
+          if s.customize.mode == ngmKeyboard:
+            s.playSfx(sfxSelect)
+          else:
+            s.playSfx(sfxSelect)
+        of ngActBack:
+          discard
+    elif menu:
+      if s.customize.cancel() == ngActBack:
+        s.title.titleBackToMain()
+        s.playSfx(sfxCancel)
+    return true
+  if s.title.mode == tmLoad:
+    if s.loadMenu.confirmDelete:
+      if left or right or up or down:
+        s.loadMenu.toggleConfirm()
+    else:
+      if up: s.loadMenu.moveCursor(-1)
+      elif down: s.loadMenu.moveCursor(1)
+    if use:
+      case s.loadMenu.activate()
+      of laPlay:
+        let info = s.loadMenu.selected()
+        s.saveSlot = info.slot
+        if s.loadSaveFromPath(info.path):
+          s.loadMenu.closeLoadMenu()
+          s.title.closeTitle()
+          s.titleActive = false
+          s.titlePending = tpendNone
+          s.titleFade = 0
+          s.refreshMusic()
+          gFade = 255
+          gFadeDirection = -1
+          s.setStatus("Loaded " & info.farmerName)
+          s.playSfx(sfxBigSelect)
+        else:
+          s.loadMenu.notice = "Could not load save"
+          s.playSfx(sfxCancel)
+      of laDelete:
+        s.deleteSelectedSave()
+        s.playSfx(sfxBigSelect)
+      of laBack:
+        s.title.titleBackToMain()
+      of laNone:
+        if s.loadMenu.notice.len > 0:
+          s.playSfx(sfxCancel)
+      return true
+    elif secondary:
+      s.loadMenu.requestDelete()
+      s.playSfx(sfxSelect)
+    elif menu:
+      if s.loadMenu.cancel() == laBack:
+        s.title.titleBackToMain()
+      s.playSfx(sfxCancel)
+    return true
+  false
+
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -5433,6 +5635,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       if use or menu or openCraft:
         s.title.skipTitleEntrance()
       return
+    if s.title.mode != tmMain:
+      # CharacterCustomization / LoadGameMenu own the pad until they close.
+      discard s.tickTitleSubmenu(upPressed, downPressed, leftPressed,
+                                 rightPressed, use, menu, secondary)
+      return
     if s.titlePending != tpendNone:
       # P0.2/P1.3: hold the pad while the screen darkens; act at full black.
       s.titleFade = min(255, s.titleFade +
@@ -5453,18 +5660,19 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     if use or menu:
       case s.title.activate()
       of taNew:
-        # Vanilla New Game runs GrandpaStory, then Intro (TitleMenu.cs:1334,
-        # GrandpaStory.cs:110). The port has no character creation menu, so the
-        # chain plays over the already-loaded save.
-        s.titleActive = false
-        s.cutsceneChainIntro = true
-        discard s.openCutscene(ckGrandpaStory)
+        # CharacterCustomization first (TitleMenu.cs:1204-1230); it builds the
+        # save and then chains GrandpaStory into the bus Intro
+        # (TitleMenu.cs:1334, GrandpaStory.cs:110).
+        s.customize.openNewGame()
+        s.title.openTitleMode(tmCustomize)
+        s.playSfx(sfxSelect)
       of taCoop:
         s.world.notice = "Not available in this build"
         s.noticeTicks = 150
         s.playSfx(sfxCancel)
       of taLoad:
-        s.titlePending = tpendLoad
+        s.loadMenu.openLoadMenu(s.collectSaveSlots())
+        s.title.openTitleMode(tmLoad)
         s.playSfx(sfxSelect)
       of taExit:
         s.playSfx(sfxBigSelect)
@@ -6174,6 +6382,16 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       whiteAlpha: s.title.entranceWhiteAlpha(),
       cloudPhaseMs: s.title.entranceCloudPhaseMs())
     var titleCount = int(drawTitle(commands, cint(0), maxCommands, titleView))
+    if s.title.mode == tmCustomize:
+      titleCount = int(drawCustomize(commands, cint(titleCount), maxCommands,
+        CustomizeView(screenWidth: s.screenWidth,
+                      screenHeight: s.screenHeight,
+                      state: s.customize)))
+    elif s.title.mode == tmLoad:
+      titleCount = int(drawLoadGame(commands, cint(titleCount), maxCommands,
+        LoadGameView(screenWidth: s.screenWidth,
+                     screenHeight: s.screenHeight,
+                     state: s.loadMenu)))
     titleCount = int(drawNotice(commands, cint(titleCount), maxCommands,
                                 s.status, s.world.notice,
                                 s.screenWidth, s.screenHeight))
@@ -6592,6 +6810,15 @@ proc initSession*(s: Session): bool =
   try:
     platformLog("reading save")
     platformPump()
+    # Multi-save layout: resume the last active slot when one exists. The
+    # host still sets savePath to <root>/save.xml, which stays the legacy
+    # fallback for installs that never migrated.
+    if s.saveSlot == 0 and not s.explicitSavePath:
+      let slots = listSaveSlots(s.installRoot)
+      if slots.len > 0:
+        let active = readActiveSlot(s.installRoot)
+        s.saveSlot = if active in slots: active else: slots[0]
+        s.savePath = slotSavePath(s.installRoot, s.saveSlot)
     platformLog("save read start")
     var saveXml = readTextFile(s.savePath)
     if saveXml.len == 0:
@@ -7137,6 +7364,22 @@ proc initSession*(s: Session): bool =
         else: mgkTargetGame
       discard s.openMinigame(kind, 500)
       platformLog(("minigame: " & $kind).cstring)
+    if debugStart in ["customize", "newgameui", "loadgame", "loadmenu"]:
+      # Title submenu smoke affordance: skip splash/title entrance and open
+      # CharacterCustomization or LoadGameMenu with the pad already live.
+      s.introActive = false
+      s.title.openTitle()
+      s.title.skipTitleEntrance()
+      s.titleActive = true
+      s.titleBound = s.bindTitleAtlases()
+      if debugStart in ["customize", "newgameui"]:
+        s.customize.openNewGame()
+        s.title.openTitleMode(tmCustomize)
+      else:
+        s.loadMenu.openLoadMenu(s.collectSaveSlots())
+        s.title.openTitleMode(tmLoad)
+      s.titleAmbient()
+      platformLog("debug title submenu")
     if debugStart in ["introcutscene", "busintro", "grandpastory", "grandpa",
                       "boatjourney", "boattrip", "boat", "boatspring",
                       "boatsummer", "boatfall", "boatwinter"]:
@@ -7176,6 +7419,114 @@ proc initSession*(s: Session): bool =
     s.error = "defect: " & error.msg
     s.errorStage = 4
     false
+
+# --- loading a save at runtime ----------------------------------------------
+#
+# initSession is the one boot path for both hosts; a Load Game or a newly
+# created save reuses it instead of duplicating the world construction. The
+# old runtime is dropped first so its document/world can be collected before
+# the new one is built (peak memory stays close to one session).
+
+proc loadSaveFromPath*(s: Session, path: string): bool =
+  if path.len == 0 or not pathExists(path):
+    return false
+  if int(s.npcHandle) != -1:
+    npcDestroy(s.npcHandle)
+    s.npcHandle = NpcHandle(-1)
+  if s.cutscene.open:
+    s.releaseCutsceneArt()
+    closeCutscene(s.cutscene)
+  s.gameMenu.open = false
+  s.shop.open = false
+  s.craftOpen = false
+  s.cookPage.open = false
+  s.forge.open = false
+  s.minigame.open = false
+  s.question.open = false
+  # Title sheets sit in the slots the world uploads next; drop them before
+  # initSession rebinds the texture bank.
+  s.releaseTitleAtlases()
+  s.world = nil
+  s.saveDocument = nil
+  s.savePath = path
+  s.explicitSavePath = true
+  if s.saveSlot > 0:
+    discard writeActiveSlot(s.installRoot, s.saveSlot)
+  s.introActive = false
+  s.titleActive = false
+  s.titlePending = tpendNone
+  s.titleFade = 0
+  s.musicStarted = false
+  s.initSession()
+
+proc startNewGame*(s: Session): bool =
+  ## CharacterCustomization -> a fresh slot -> GrandpaStory/Intro. Returns
+  ## false (with a notice kept by the caller) when the slot or the write
+  ## failed, so the form stays open instead of dropping the player into the
+  ## seed world.
+  # Preserve a pre-multi-save file as its own slot before the new game claims
+  # one, so New Game never overwrites the only existing save.
+  if s.saveSlot == 0 and pathExists(s.savePath) and not s.saveDocument.isNil:
+    let summary = s.saveDocument.summary
+    discard migrateLegacySave(s.installRoot, s.savePath, SaveSlotMeta(
+      slot: 1, farmerName: summary.farmerName,
+      farmName: s.world.state.farmer.farmName, season: summary.season,
+      day: summary.dayOfMonth, year: summary.year, money: summary.money,
+      gameVersion: PortGameVersion, uniqueId: summary.uniqueIDForThisGame))
+  let slot = findFreeSlot(s.installRoot)
+  if slot == 0:
+    return false
+  var templateXml = readTextFile(s.defaultSavePath)
+  if templateXml.len == 0 and not s.saveDocument.isNil:
+    templateXml = s.saveDocument.originalXml
+  if templateXml.len == 0:
+    return false
+  var seed = s.customize.seedValue()
+  if seed == 0:
+    # AdvancedGameOptions.cs:201-224 allows an empty seed (vanilla rolls a
+    # random one). The port derives it from the names instead so a host test
+    # and a repeat of the same choices reproduce the save exactly.
+    var h = 1'u64
+    for ch in s.customize.name & "|" & s.customize.farmName:
+      h = h * 131'u64 + uint64(ord(ch))
+    seed = h
+  let profile = NewGameProfile(
+    farmerName: s.customize.name,
+    farmName: s.customize.farmName,
+    favoriteThing: s.customize.favorite,
+    gender: (if s.customize.gender == 0: "Male" else: "Female"),
+    farmType: ord(s.customize.farmType),
+    petType: $s.customize.pet,
+    petBreed: 0,
+    difficultyModifier: s.customize.difficultyModifier(),
+    seed: seed,
+    skin: s.customize.skin,
+    hair: s.customize.hair,
+    shirt: -1,
+    pants: -1)
+  let xml = applyNewGameProfile(templateXml, profile)
+  if not ensureSlotDir(s.installRoot, slot):
+    return false
+  let path = slotSavePath(s.installRoot, slot)
+  if not writeTextFile(path, xml):
+    return false
+  s.saveSlot = slot
+  discard writeSlotMeta(s.installRoot, slot, SaveSlotMeta(
+    slot: slot, farmerName: profile.farmerName, farmName: profile.farmName,
+    season: "spring", day: 1, year: 1, money: NewGameMoney,
+    gameVersion: PortGameVersion, uniqueId: seed))
+  discard writeActiveSlot(s.installRoot, slot)
+  if not s.loadSaveFromPath(path):
+    return false
+  s.title.closeTitle()
+  s.titleActive = false
+  gFade = 255
+  gFadeDirection = -1
+  s.cutsceneChainIntro = true
+  if not s.openCutscene(ckGrandpaStory):
+    s.cutsceneChainIntro = false
+  s.refreshMusic()
+  true
 
 # --- the tick routing ---------------------------------------------------------
 
