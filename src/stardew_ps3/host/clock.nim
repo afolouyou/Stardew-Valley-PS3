@@ -10,7 +10,7 @@
 ## import this file.
 
 import std/[options, tables]
-import ../sim/[calendar, climate_visual, event_script, fatigue, festival,
+import ../sim/[calendar, climate_visual, event_script, fatigue, festival, volcano,
                lighting, npc_facade, rng, types, weather, world]
 import ../ui/[shipping_summary, sleep_prompt]
 import ./locations
@@ -324,6 +324,11 @@ proc performSleep*() =
   # CalculateMinutesUntilMorning for the overnight machine pass.
   if world.sleep(gClock.timeOfDay):
     gClock.resetForNewDay()
+    # Caldera.DayUpdate (Caldera.cs:103-110): a visit today queues the volcano
+    # shortcut mail for tomorrow. Runs after the day pass, like the vanilla
+    # DayUpdate of the new day.
+    calderaDayUpdate(world.state.farmer.mail, gCalderaVisited)
+    gCalderaVisited = false
     syncGreenRainFlag(consumedForecast)
     saveNowHook()
     statusHook("Slept - " & seasonTitle(world.state.date))

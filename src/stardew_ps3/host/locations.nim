@@ -18,6 +18,7 @@ from ../content/data import objectById
 export locations_data
 import ../render/scene
 import ../render/texture
+import ../render/volcano_view
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
                items, mines, model, monster, monster_data, projectiles_player,
                resources, rng, skills, skull_cavern, slingshot,
@@ -177,6 +178,21 @@ var
   gTrinketRuntimeKey* = ""
   gMineMonsterRng*: CompatRandom
   gPlayerInvulnerabilityMs* = 0
+  ## Volcano Dungeon floor (wave 12). The ten levels are generated maps built
+  ## by render/volcano_view; this is the live floor state, never serialized.
+  gVolcanoActive* = false
+  gVolcanoLevel* = -1
+  gVolcanoFloor*: VolcanoFloor
+  gVolcanoMap*: GameMap
+  gVolcanoLayout*: VolcanoLayout
+  ## Per-visit volcano interactions: cooled lava tiles live in the floor state,
+  ## these are the broken objects/opened chests so the map does not respawn
+  ## them on the next frame.
+  gVolcanoBrokenObjects*: HashSet[VolcanoPoint]
+  gVolcanoOpenedChests*: HashSet[VolcanoPoint]
+  ## Caldera.visited (Caldera.cs:39-46): set on entering, consumed by
+  ## DayUpdate to queue volcanoShortcutUnlocked for tomorrow.
+  gCalderaVisited* = false
   ## Which houseUpgradeLevel the currently loaded FarmHouse map belongs to.
   ## -1 means no FarmHouse map has been chosen yet; used to reload when the
   ## level changes (debug switch) and to apply the level-3 cellar override.
@@ -233,6 +249,163 @@ proc applyCellarOverride(map: var GameMap) =
   applyMapOverride(map, loadMap(path))
   hostLog("FarmHouse_Cellar override applied")
 
+proc notifyStatus(message: string)
+
+proc isVolcanoLocation*(location: LocationKind): bool =
+  ## The ten generated Volcano Dungeon floors (`VolcanoDungeon0..9`).
+  location >= locationVolcanoDungeon0 and location <= locationVolcanoDungeon9
+
+proc volcanoLevelOf*(location: LocationKind): int =
+  ord(location) - ord(locationVolcanoDungeon0)
+
+proc volcanoLocationForLevel*(level: int): LocationKind =
+  LocationKind(ord(locationVolcanoDungeon0) + clamp(level, 0,
+    VolcanoLevelCount - 1))
+
+proc enterVolcanoLevel*(world: FarmWorld, level: int) =
+  ## VolcanoDungeon.GenerateContents for one floor: decode the layout cell,
+  ## stamp set pieces and the well/dwarf shop, then run the pure generator.
+  ## Called from useLocation before the map is handed to the world, so
+  ## collision, rendering and warps all read the same generated map.
+  let location = volcanoLocationForLevel(level)
+  let seed = generationSeed(uint32(world.state.daysPlayed),
+                            world.state.uniqueIdForThisGame, level)
+  let luckLevel = float64(world.state.farmer.effectiveLuckLevel())
+  let shortcut = world.state.farmer.mail.hasOrWillReceiveMail(
+    MailVolcanoShortcutUnlocked)
+  let layoutIndex = rollLayout(level, seed, luckLevel,
+                               world.state.dailyLuck, [], -1, shortcut)
+  let flip = layoutFlipX(seed, layoutIndex)
+  let texture = loadTexture(AssetRoot &
+    "/textures/VolcanoLayouts_Layouts.rgba")
+  var layout =
+    if texture.width > 0:
+      decodeVolcanoLayout(texture, layoutIndex, flip)
+    else:
+      # Missing staged layout: a plain walled room keeps the floor walkable
+      # instead of crashing, and the log makes the missing asset loud.
+      hostLog("volcano: VolcanoLayouts_Layouts.rgba missing, using empty room")
+      var colors = newSeq[Rgb](VolcanoCell * VolcanoCell)
+      for y in 0 ..< VolcanoCell:
+        for x in 0 ..< VolcanoCell:
+          let border = x == 0 or y == 0 or x == VolcanoCell - 1 or
+                       y == VolcanoCell - 1
+          colors[y * VolcanoCell + x] =
+            if border: (r: 0, g: 0, b: 0)
+            else: (r: 255, g: 255, b: 255)
+      colors[50 * VolcanoCell + 6] = (r: 0, g: 255, b: 0)
+      colors[10 * VolcanoCell + 50] = (r: 255, g: 0, b: 0)
+      decodeLayout(VolcanoCell, VolcanoCell, colors)
+
+  var templateMap = loadMap(AssetRoot & "/maps/Mines/VolcanoTemplate.json")
+  var sheetProperties =
+    if templateMap.tileSheets.len > 0: templateMap.tileSheets[0].tileProperties
+    else: newSeq[Table[string, string]]()
+  var info = VolcanoMapInfo()
+  info.grid = newVolcanoGrid()
+  var pieceRng = initCompatRandom(seed xor 0x51A7)
+  for index, area in layout.setPieceAreas:
+    discard stampSetPiece(AssetRoot, layout, info, area, index, pieceRng,
+                          sheetProperties)
+  if level == VolcanoWellLevel:
+    # :376-390: well at (25,29), dwarf shop at (34,29) plus the counter tile.
+    overlayMap(info, loadMap(AssetRoot & "/maps/Mines/Volcano_Well.json"),
+               25, 29, sheetProperties)
+    overlayMap(info, loadMap(AssetRoot & "/maps/Mines/Volcano_DwarfShop.json"),
+               34, 29, sheetProperties)
+  elif level == 0:
+    # :588: entrance pool at (22,43).
+    overlayMap(info, loadMap(AssetRoot & "/maps/Mines/Volcano_Well.json"),
+               22, 43, sheetProperties)
+  info.startTile = layout.startPosition
+  info.endTile = layout.endPosition
+
+  gVolcanoFloor = generateVolcanoContents(
+    layout, level, seed, luckLevel, world.state.dailyLuck,
+    activeLayouts = [], previousLayout = -1, shortcutUnlocked = shortcut,
+    chestTiles = info.chestTiles)
+  var volcanoWarps: seq[VolcanoMapWarp]
+  templateMap.tileSheets[0].tileProperties = sheetProperties
+  var map = buildVolcanoMap(templateMap, layout, info, level, volcanoWarps)
+  if level == VolcanoWellLevel:
+    if map.layerIndex.hasKey("Buildings"):
+      let layerIndex = map.layerIndex["Buildings"]
+      map.layers[layerIndex].tiles[30 * VolcanoCell + 36] =
+        encodeTile(0, 77)   # volcano shop counter (:385)
+  gMaps[location] = map
+  gWarps[location] = warps.parseWarps(map)
+  gVolcanoActive = true
+  gVolcanoLevel = level
+  gVolcanoMap = map
+  gVolcanoLayout = layout
+  gVolcanoBrokenObjects = initHashSet[VolcanoPoint]()
+  gVolcanoOpenedChests = initHashSet[VolcanoPoint]()
+  hostLog("volcano: enter level " & $level & " (layout " & $layoutIndex &
+          ", " & $gVolcanoFloor.entities.objects.len & " objects, " &
+          $gVolcanoFloor.entities.monsters.len & " monsters, " &
+          $gVolcanoFloor.chests.len & " chests, " &
+          $volcanoWarps.len & " warps)")
+
+proc volcanoChestAt*(x, y: int): int =
+  ## Index in gVolcanoFloor.chests for the chest at a tile, or -1.
+  if not gVolcanoActive:
+    return -1
+  for i, chest in gVolcanoFloor.chests:
+    if chest.x == x and chest.y == y and
+       (x: x, y: y) notin gVolcanoOpenedChests:
+      return i
+  -1
+
+proc volcanoLavaAt*(world: FarmWorld, x, y: int): bool =
+  ## A live lava tile: decoded layout pixel is lava and it is not cooled yet.
+  if not gVolcanoActive:
+    return false
+  gVolcanoLayout.pixelKindAt(x, y) == vpLava and
+    not gVolcanoFloor.state.isCooledLava(x, y)
+
+proc volcanoUseWateringCan*(world: FarmWorld, tileX, tileY: int,
+                            waterLeft: var int, maxWater: int): bool =
+  ## WateringCan.DoFunction on a volcano floor (:2004-2011,
+  ## CanRefillWateringCanOnTile :624-635). Returns true when the can handled
+  ## the tile (refilled at the well/pool, or cooled lava), so the caller can
+  ## skip the ordinary farm watering path.
+  if not gVolcanoActive:
+    return false
+  if canRefillWateringCan(gVolcanoLevel, tileX, tileY):
+    waterLeft = maxWater
+    notifyStatus("Refilled")
+    return true
+  if volcanoLavaAt(world, tileX, tileY):
+    coolLava(gVolcanoFloor.state, tileX, tileY)
+    gVolcanoMap.layers[gVolcanoMap.layerIndex["Buildings"]].tiles[
+      tileY * VolcanoCell + tileX] = EmptyTileCode
+    if gVolcanoMap.layerIndex.hasKey("Buildings"):
+      gVolcanoMap.layers[gVolcanoMap.layerIndex["Buildings"]].tileProperties.del(
+        tileY * VolcanoCell + tileX)
+    notifyStatus("Lava cooled")
+    return true
+  false
+
+proc volcanoToolAction*(world: FarmWorld, x, y: int): bool =
+  ## The Volcano tools that have a real action: the watering can on the well
+  ## pool and on lava. Vanilla dispatches this through WateringCan.DoFunction
+  ## -> VolcanoDungeon.performToolAction (:2004-2011); the port's farm
+  ## watering path owns HoeDirt, so the volcano branch has to run first.
+  if not gVolcanoActive:
+    return false
+  let slot = world.state.farmer.currentToolIndex
+  if slot < 0 or slot >= world.state.farmer.inventory.slots.len:
+    return false
+  if world.state.farmer.inventory.slots[slot].isNone:
+    return false
+  var item = world.state.farmer.inventory.slots[slot].get
+  if item.itemId.toLowerAscii != "wateringcan":
+    return false
+  if volcanoUseWateringCan(world, x, y, item.waterLeft, item.wateringCanMax()):
+    world.state.farmer.inventory.slots[slot] = some(item)
+    return true
+  false
+
 proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
   ## Parse a location's map the first time it is needed. The boot only loads
   ## the start location and the Farm; every interior and every other outdoor
@@ -243,6 +416,13 @@ proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
   ## houseUpgradeLevel (FarmHouse.cs:1801-1806), so a changed level reloads
   ## the map and, at level 3, merges the cellar override. Any other location
   ## ignores houseUpgrade.
+  if isVolcanoLocation(location):
+    # Generated floors have no map file of their own; useLocation calls
+    # enterVolcanoLevel, which builds the real 64x64 map. This only keeps the
+    # width == 0 sentinel honest for callers that ask first.
+    if gMaps[location].width == 0:
+      gMaps[location] = loadMap(AssetRoot & "/maps/Mines/VolcanoTemplate.json")
+    return
   let def = locationDef(location)
   let house = location == locationFarmHouse and houseUpgrade >= 0
   let needsLoad = gMaps[location].width == 0 or
@@ -302,14 +482,23 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   gMineFloorActive = false
   gMineMonsters.setLen(0)
   gMineState.mineLevel = 0
+  # Same for the Volcano floor: a real map switch leaves it. enterVolcanoLevel
+  # below rebuilds it for the target level.
+  gVolcanoActive = false
+  gVolcanoLevel = -1
+  gVolcanoFloor = default(VolcanoFloor)
+  gVolcanoMap = default(GameMap)
   gLocation = location
   hostPump()
   hostLog("location " & locationName(location))
+  if isVolcanoLocation(location):
+    enterVolcanoLevel(world, volcanoLevelOf(location))
   world.map = mapFor(location)
   # Caldera.resetLocalState (Caldera.cs:43-52): first visit queues the
   # reachedCaldera mail flag for tomorrow. Pure rule lives in sim/volcano.
   if location == locationCaldera:
     calderaOnEnter(world.state.farmer.mail)
+    gCalderaVisited = true
   # GameLocation.loadObjects only runs from the map constructor, never when a
   # location is restored from XML (GameLocation.cs:1549-1566). The port mirrors
   # that with objectsLoaded: a save with a Farm node keeps exactly the litter
@@ -319,7 +508,10 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
       world.map, world.state.date.season, world.rng)
     world.state.farm.objectsLoaded = true
     hostLog("farm litter spawned: " & $world.state.farm.objects.len)
-  let fallback = defaultSpawn(location)
+  var fallback = defaultSpawn(location)
+  if isVolcanoLocation(location) and gVolcanoFloor.entry.isSome:
+    let entry = gVolcanoFloor.entry.get
+    fallback = (entry.x * 64, entry.y * 64)
   let spawn = safeSpawn(world.map, spawnX, spawnY,
                         fallback.x, fallback.y)
   world.state.farmer.positionX = float32(spawn.x)
@@ -529,7 +721,10 @@ proc switchLocation*(world: FarmWorld) =
       locationIslandBridgeBroken, locationIslandBridgeRepaired,
       locationIslandTrader, locationIslandObelisk, locationIslandFarmCave,
       locationDesert, locationSkullCave, locationSkullCaveAltar,
-      locationCaldera]
+      locationCaldera, locationVolcanoDungeon0, locationVolcanoDungeon1,
+      locationVolcanoDungeon2, locationVolcanoDungeon3, locationVolcanoDungeon4,
+      locationVolcanoDungeon5, locationVolcanoDungeon6, locationVolcanoDungeon7,
+      locationVolcanoDungeon8, locationVolcanoDungeon9]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
