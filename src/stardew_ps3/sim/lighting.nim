@@ -96,12 +96,14 @@ proc eveningColor*(season: Season): LightRgb =
   if season == Winter: LightRgb(r: 245, g: 225, b: 170)
   else: LightRgb(r: 255, g: 255, b: 0)
 
-proc clockPseudoTime*(timeOfDay: int): float =
-  ## `(float)(timeOfDay - timeOfDay % 100) + (float)(timeOfDay % 100 / 10) *
-  ## 16.66f` shared by both dusk branches (Game1.cs:6058, :6064). Integer
-  ## division for the minutes part matters: 18:30 -> 1800 + 3 * 16.66.
-  float(timeOfDay - timeOfDay mod 100) +
-    float(timeOfDay mod 100 div 10) * 16.66
+proc clockPseudoTime*(timeOfDay: int): int =
+  ## `int num = (int)((float)(timeOfDay - timeOfDay % 100) + (float)(timeOfDay
+  ## % 100 / 10) * 16.66f)` shared by both dusk branches (Game1.cs:6058, :6064).
+  ## Integer division for the minutes part matters: 18:30 -> 1800 + 3 * 16.66,
+  ## and vanilla truncates the whole expression to int before using it, so the
+  ## fractional .98 of 1849.98 is discarded here too.
+  int(float(timeOfDay - timeOfDay mod 100) +
+      float(timeOfDay mod 100 div 10) * 16.66)
 
 proc outdoorLight*(timeOfDay: int, gameTimeIntervalMs, realMsPerTenMinutes: float,
                    season: Season, isRaining: bool,

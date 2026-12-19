@@ -573,7 +573,8 @@ proc makeHarvestItem(content: ContentData, itemId: string, stack, quality: int):
 proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
                   farmingLevel, daysPlayed: int,
                   uniqueIdForThisGame: uint64,
-                  scythe = false, luckLevel = 0, dailyLuck = 0.0): HarvestResult =
+                  scythe = false, luckLevel = 0, dailyLuck = 0.0,
+                  foragingLevel = 0, botanist = false): HarvestResult =
   ## The ordinary-object branch of Crop.harvest (Crop.cs:484-748).
   ##
   ## The yield/quality RNG is per tile, not the world stream:
@@ -588,6 +589,33 @@ proc harvestCrop*(dirt: var HoeDirtState, content: ContentData,
   if dirt.crop.isNone:
     return
   var crop = dirt.crop.get
+  # Crop.harvest's first guard (Crop.cs:485-492): a dead crop never yields.
+  if crop.dead:
+    return
+  if crop.forageCrop:
+    # Forage crops ignore the growth phase entirely (Crop.cs:493-553): the
+    # "1" variant drops a (O)399 with a foraging-quality roll, the "2" variant
+    # only shakes the soil. The harvest always consumes the crop.
+    if crop.whichForageCrop == "2":
+      return
+    if crop.whichForageCrop != "1":
+      return
+    var quality = 0
+    var forageRng = createDaySaveRandom(uint32(daysPlayed),
+                                        uniqueIdForThisGame,
+                                        float64(dirt.tileX) * 1000.0,
+                                        float64(dirt.tileY) * 2000.0)
+    # Botanist (profession 16) short-circuits both draws (Crop.cs:513-525).
+    if botanist:
+      quality = 4
+    elif forageRng.nextDouble() < float64(foragingLevel) / 30.0:
+      quality = 2
+    elif forageRng.nextDouble() < float64(foragingLevel) / 15.0:
+      quality = 1
+    result.items.add makeHarvestItem(content, "399", 1, quality)
+    dirt.crop = none(CropState)
+    result.removed = true
+    return
   if not crop.canHarvest:
     return
 
