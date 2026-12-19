@@ -305,9 +305,12 @@ type
     eventChoice*: int
     ## Track the running script asked for; driveMusic yields to it.
     eventMusic*: string
-    ## Data/Events rows and the event ids already played this session.
+    ## Data/Events rows. Farmer.eventsSeen is the persistent id set; the
+    ## per-visit set below mirrors Game1.eventsSeenSinceLastLocationChange
+    ## (Game1.cs:663), cleared whenever the location changes (:6401).
     eventsData*: EventsData
-    eventsSeen*: HashSet[string]
+    eventsSeenSinceLastLocationChange*: HashSet[string]
+    eventSinceLocation*: LocationKind
     eventsLoaded*: bool
     ## Last location/time the trigger scan ran for, so idle ticks do not rescan
     ## the table every frame.
@@ -2323,8 +2326,10 @@ proc buildEventContext(s: Session): EventContext =
     result.mailReceived.incl mail
   for mail in s.world.state.farmer.mail.forTomorrow:
     result.mailForTomorrow.incl mail
-  for eventId in s.eventsSeen:
+  for eventId in s.world.state.farmer.eventsSeen:
     result.eventsSeen.incl eventId
+  for eventId in s.eventsSeenSinceLastLocationChange:
+    result.eventsSeenSinceLastLocationChange.incl eventId
   for slot in s.world.state.farmer.inventory.slots:
     if slot.isSome:
       let item = slot.get
@@ -2536,6 +2541,14 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
     of efQuest:
       s.setStatus((if effect.flipped: "Quest removed: " else: "Quest: ") &
                   effect.text)
+    of efEventSeen:
+      ## EventSeen toggles Farmer.eventsSeen (Event.cs:3684-3689); flipped
+      ## means the optional bool argument was false.
+      if effect.text.len > 0:
+        if effect.flipped:
+          s.world.state.farmer.eventsSeen.excl effect.text
+        else:
+          s.world.state.farmer.eventsSeen.incl effect.text
     of efFestivalSequenceEnd:
       # Event.festivalUpdate swaps the minigame script for afterEggHunt /
       # afterIceFishing when the timer expires (Event.cs:11100-11216). Keep
@@ -2593,7 +2606,7 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
        efTextAboveHead, efItemAboveHead, efAction, efAddObject, efRemoveObject,
        efAddProp, efRemoveTile, efChangeMapTile, efGlow, efStopGlowing, efShake,
        efAmbientLight, efBgColor, efScreenFlash, efJump, efWorldState,
-       efEventSeen, efQuestionAnswered, efGainSkill, efAddCookingRecipe,
+       efQuestionAnswered, efGainSkill, efAddCookingRecipe,
        efAddCraftingRecipe, efSpecialOrder, efAwardFestivalPrize, efCutscene,
        efCave, efUpdateMinigame, efStartJittering, efStopJittering,
        efAddLantern, efRustyKey, efSwimming, efStopSwimming, efTutorialMenu,
@@ -3106,7 +3119,11 @@ proc startLocalEvent(s: Session): bool =
   s.eventLine = ""
   s.eventChoices = @[]
   s.eventTempMapActive = false
-  s.eventsSeen.incl row.eventId
+  ## Event ids are recorded when the event ends, not when it starts:
+  ## Event.exitEvent (Event.cs:4746-4754) adds to Farmer.eventsSeen only when
+  ## markEventSeen is still true, and always to the per-visit set. Keeping the
+  ## id here lets finishLocalEvent do exactly that.
+  s.eventVm.eventId = row.eventId
   s.setStatus("Event: " & row.eventId)
   true
 
@@ -3114,6 +3131,14 @@ proc finishLocalEvent(s: Session) =
   if s.eventTempMapActive:
     useLocation(s.world, s.eventOriginLocation, s.eventOriginX, s.eventOriginY)
     s.eventTempMapActive = false
+  ## Event.exitEvent (Event.cs:4746-4754): a valid id goes into the saved
+  ## eventsSeen set unless the script cleared markEventSeen (eventSeen command,
+  ## Event.cs:3684-3689), and always into the per-visit set.
+  let eventId = s.eventVm.eventId
+  if eventId.len > 0 and eventId != "-1":
+    if s.eventVm.markEventSeen:
+      s.world.state.farmer.eventsSeen.incl eventId
+    s.eventsSeenSinceLastLocationChange.incl eventId
   s.eventActive = false
   s.eventMusic = ""
   s.eventLine = ""
@@ -3388,7 +3413,7 @@ proc museumClaim(s: Session): bool =
   for rewardAction in def.rewardActions:
     let parts = rewardAction.splitWhitespace()
     if parts.len >= 3 and parts[0] == "MarkEventSeen":
-      s.eventsSeen.incl parts[^1]
+      s.world.state.farmer.eventsSeen.incl parts[^1]
   s.museumMenu.notice = "Collected: " & s.museumRewardLabel(def)
   s.museumMenu.noticeTicks = 180
   s.playSfx(sfxCoin)
@@ -4956,6 +4981,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
   s.prevHeldDown = down
   s.prevHeldLeft = left
   s.prevHeldRight = right
+
+  # Game1.OnLocationChanged clears the per-visit event set on every warp
+  # (Game1.cs:6401). Comparing against the location seen last tick catches
+  # leaving and returning to the same place, which a name change alone would
+  # miss.
+  if s.eventSinceLocation != gLocation:
+    s.eventsSeenSinceLastLocationChange.clear()
+    s.eventSinceLocation = gLocation
 
   if s.statusTicks > 0:
     dec s.statusTicks

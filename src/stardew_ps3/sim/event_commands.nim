@@ -231,6 +231,14 @@ type
     exitTileX*, exitTileY*: int
     exitFreezeMs*: int
     skipped*: bool
+    ## The Data/Events id this VM is running, and whether Event.exitEvent
+    ## should add it to Farmer.eventsSeen (Event.cs:3929-3931, :4746-4754).
+    ## The eventSeen command (Event.cs:3684-3689) can clear the flag.
+    eventId*: string
+    markEventSeen*: bool
+    ## Event.specialEventVariable1, toggled by answering a "forkN" question
+    ## (Event.answerDialogue, Event.cs:12810-12817).
+    specialEventVariable1*: bool
     mailReceived*: seq[string]
     worldStates*: seq[string]
     conversationTopics*: seq[string]
@@ -441,6 +449,7 @@ proc initEventVm*(rawScript: string,
     isFestival: isFestival,
     festivalId: festivalId,
     actorLayer: actorLayer,
+    markEventSeen: true,
     viewportFrozen: true)
   let parts = splitQuoteAware(rawScript)
   result.commands = @[]
@@ -1407,8 +1416,16 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecEventSeen:
-    vm.pushEffect EventEffect(kind: efEventSeen,
-                              text: (if command.args.len > 1: command.args[1] else: ""))
+    ## Event.DefaultCommands.EventSeen (Event.cs:3684-3689): toggles the id in
+    ## eventsSeen and clears markEventSeen when it names this event, so
+    ## exitEvent does not add it back.
+    let target = if command.args.len > 1: command.args[1] else: ""
+    let seen = if command.args.len > 2: command.args[2].toLowerAscii != "false"
+               else: true
+    vm.pushEffect EventEffect(kind: efEventSeen, text: target,
+                              flipped: not seen)
+    if target.len > 0 and target == vm.eventId:
+      vm.markEventSeen = false
     inc vm.commandIndex
     return true
 
@@ -1665,11 +1682,42 @@ proc closeDialogue*(vm: var EventVm) =
     vm.phase = epRunning
 
 proc answerQuestion*(vm: var EventVm, choice: int) =
-  ## A question answer closes the dialogue and advances the command.
-  if vm.phase == epWaitingQuestion:
-    vm.questionUp = false
-    inc vm.commandIndex
-    vm.phase = epRunning
+  ## Event.answerDialogue (Event.cs:12810-12830) plus the dialogue close that
+  ## advances the command. "forkN" questions toggle specialEventVariable1, and
+  ## quickQuestion splices the chosen answer's logic commands (separated by
+  ## '\' instead of '/') right after the question.
+  if vm.phase != epWaitingQuestion:
+    return
+  let index = vm.commandIndex
+  if index < vm.commands.len:
+    let command = vm.commands[index]
+    if command.kind == ecQuickQuestion:
+      let rawStart = command.raw.find(' ')
+      let payload = if rawStart >= 0: command.raw[rawStart + 1 .. ^1] else: ""
+      let groups = payload.split("(break)")
+      if groups.len > 1 + choice:
+        var inserted: seq[EventCommand] = @[]
+        for piece in groups[1 + choice].split('\\'):
+          let text = piece.strip
+          if text.len > 0:
+            inserted.add parseEventCommand(text)
+        if inserted.len > 0:
+          var merged: seq[EventCommand] = @[]
+          for i in 0 .. index:
+            merged.add vm.commands[i]
+          for cmd in inserted:
+            merged.add cmd
+          for i in index + 1 ..< vm.commands.len:
+            merged.add vm.commands[i]
+          vm.commands = merged
+    elif command.kind == ecQuestion and command.args.len > 1 and
+         command.args[1].startsWith("fork"):
+      let forkNumber = parseIntOr(command.args[1][4 .. ^1], -1)
+      if choice == forkNumber:
+        vm.specialEventVariable1 = not vm.specialEventVariable1
+  vm.questionUp = false
+  inc vm.commandIndex
+  vm.phase = epRunning
 
 proc supplyScript*(vm: var EventVm, rawScript: string) =
   ## Host answer to a fork/switchEvent request: ReplaceAllCommands parses the
