@@ -271,6 +271,24 @@ proc defaultSpawn*(location: LocationKind): tuple[x, y: int] =
   let def = locationDef(location)
   (def.spawnX, def.spawnY)
 
+proc bindCinemaOverlays(location: LocationKind) =
+  ## Movie theater art on top of the map bank. The interiors only claim map
+  ## sheets at slots 1..2, so Movies (posters + screen frames) and Concessions
+  ## sit at 3/4 (render/slots). Uploaded and released one at a time like every
+  ## other sheet, so the heap peak stays one texture.
+  if location != locationMovieTheater and
+     location != locationMovieTheaterScreen:
+    return
+  gView.bank[MoviesSlot] =
+    loadTexture(AssetRoot & "/textures/LooseSprites_Movies.rgba")
+  if not locationHooks.uploadSlot.isNil:
+    locationHooks.uploadSlot(MoviesSlot, gView.bank[MoviesSlot])
+  if location == locationMovieTheater:
+    gView.bank[ConcessionsSlot] =
+      loadTexture(AssetRoot & "/textures/LooseSprites_Concessions.rgba")
+    if not locationHooks.uploadSlot.isNil:
+      locationHooks.uploadSlot(ConcessionsSlot, gView.bank[ConcessionsSlot])
+
 proc presentView(view: var FarmView) =
   if not locationHooks.presentView.isNil:
     locationHooks.presentView(view)
@@ -341,6 +359,7 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
                        season = (if indoor: ""
                                  else: seasonName(world.state.date.season)),
                        onSlot = locationHooks.uploadSlot)
+  bindCinemaOverlays(location)
   if gView.error.len > 0:
     gError = gView.error
   presentView(gView)
@@ -409,6 +428,7 @@ proc rebindSeasonalView*(world: FarmWorld, initial: bool) =
                        onSlot = locationHooks.uploadSlot)
   if gView.error.len > 0:
     gError = gView.error
+  bindCinemaOverlays(gLocation)
   presentView(gView)
   refreshMusicHook()
 

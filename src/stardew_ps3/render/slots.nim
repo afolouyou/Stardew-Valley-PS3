@@ -44,6 +44,12 @@ const
                        ## Mutually exclusive with NpcSlot: the mine floor has no
                        ## NPCs, and useLocation rebinds the bank on every map
                        ## switch, so the NPC atlas is restored on exit.
+  ## Movie theater overlays (wave 12). The theater interiors only claim map
+  ## sheets at 1..2, so 3 and 4 are free there; both are released with the map
+  ## bank on the next warp (RHI_CONTRACT §8.3 R5).
+  ConcessionsSlot* = 3 ## LooseSprites/Concessions in the theater lobby.
+  MoviesSlot* = 4     ## LooseSprites/Movies: posters (lobby) and screen frames
+                       ## (auditorium), MovieTheater.cs:672-690.
   ObjectsSlot* = 8     ## Maps/springobjects item icons.
   CursorsSlot* = 9     ## LooseSprites/Cursors: HUD, menus and the 1.6 strip.
   CraftablesSlot* = 10 ## TileSheets/craftables.

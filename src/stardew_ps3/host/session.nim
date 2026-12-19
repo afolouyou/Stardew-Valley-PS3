@@ -52,6 +52,7 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
                volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
+import ../sim/minigames/cranegame
 import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
               machine_adapter, machine_ui, menu_data, museum_ui, new_game_ui,
@@ -181,8 +182,8 @@ type
     ## Town museum door. Runtime only; the donations live in the save.
     museumMenu*: MuseumMenuState
     ## Movie theater panel (ui/cinema_ui) plus the pure visit state
-    ## (sim/cinema). Runtime only; nothing here is saved yet (the save DOM
-    ## keeps vanilla's lastSeenMovieWeek/theaterBuildDate untouched).
+    ## (sim/cinema). The visit is runtime only; lastSeenMovieWeek and
+    ## theaterBuildDate are typed on the farmer and saved.
     cinemaData*: CinemaData
     cinemaMenu*: CinemaMenuState
     cinemaVisit*: CinemaVisit
@@ -191,6 +192,13 @@ type
     ## Temporary Town-Theater map for the `cinema` debug start; false when the
     ## regular Town map is in use.
     cinemaVenueActive*: bool
+    ## Auditorium playback (sim/cinema.ScreeningState). Playing while the
+    ## MovieTheaterScreen map is active; the frame is drawn from
+    ## LooseSprites/Movies.
+    cinemaScreening*: ScreeningState
+    ## Crane machine round in the lobby (sim/minigames/cranegame).
+    craneGame*: CraneGame
+    craneActive*: bool
     ## Data/Bundles definitions, keyed by bundle index. Empty when the dump
     ## has no bundles.json.
     bundles*: Table[int, BundleDef]
@@ -2156,6 +2164,51 @@ proc cinemaTodayMovieId(s: Session): string
 proc cinemaTheaterBuilt(s: Session): GameDate
 proc cinemaMovieTitle(s: Session, id: string): string
 
+proc openCraneGame*(s: Session) =
+  ## CraneGame entry (MovieTheater.cs:1897-1925): 500g, then the minigame.
+  if s.craneActive:
+    return
+  if not canPlay(s.world.state.farmer.money):
+    s.cinemaMenu.openCinemaMenu()
+    s.cinemaMenu.setNotice("The crane costs " & $CraneCostGc & "g.")
+    return
+  s.world.state.farmer.money -= CraneCostGc
+  let movie = s.cinemaData.movieData(s.cinemaVisit.movieId)
+  s.craneGame = initCraneGame(
+    createRandom(float(s.world.state.uniqueIdForThisGame),
+                 float(cinemaTotalDays(s.world.state.date)), 7.0),
+    movie, s.cinemaVisit.movieId)
+  s.craneActive = true
+  s.cinemaMenu.openCinemaMenu()
+
+proc craneTick(s: Session, left, right, use, back: bool): bool =
+  ## Pad handling for the crane round. Kept in the panel: it is a modal
+  ## overlay like the museum, not a world location.
+  if not s.craneActive:
+    return false
+  if back:
+    s.craneActive = false
+    s.cinemaMenu.closeCinemaMenu()
+    return true
+  if left:
+    moveClaw(s.craneGame, -1)
+  elif right:
+    moveClaw(s.craneGame, 1)
+  if use:
+    if s.craneGame.phase == cpIdle:
+      dropClaw(s.craneGame)
+    else:
+      tickCrane(s.craneGame)
+  elif s.craneGame.phase notin {cpIdle, cpDone}:
+    tickCrane(s.craneGame)
+  if s.craneGame.isDone():
+    for itemId in s.craneGame.wonItemIds():
+      discard s.world.state.farmer.inventory.add(
+        ItemStack(itemId: itemId, stack: 1))
+    s.craneGame.phase = cpIdle
+    s.craneGame.won.setLen(0)
+  true
+
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -2196,24 +2249,53 @@ proc tryMapAction*(s: Session, ): bool =
     s.openAnimalShopMenu()
     s.playSfx(sfxSelect)
     return true
-  # Movie theater tiles (Town-Theater Buildings layer, staged map). The
-  # theater interior is not ported, so the actions open the console panel
-  # instead of warping: Theater_Entrance spends a ticket, Theater_BoxOffice
-  # sells one (GameLocation.cs:10100-10147) and the posters preview the movie.
-  if action.name in ["Theater_Entrance", "Theater_BoxOffice",
-                     "Theater_Poster", "Theater_PosterComingSoon"]:
-    if action.name == "Theater_Poster" or
-       action.name == "Theater_PosterComingSoon":
-      let movieId =
-        if action.name == "Theater_Poster": s.cinemaTodayMovieId()
-        else: upcomingMovieForDate(s.cinemaData, s.world.state.date,
-                                   s.cinemaTheaterBuilt(),
-                                   int(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF))
-      s.showActionNotice("Now showing: " & s.cinemaMovieTitle(movieId))
+  # Movie theater tiles. The Town-Theater exterior (Buildings layer) has the
+  # entrance/box office/posters; the MovieTheater interior has the doors, the
+  # concession stand, the crane and the exit.
+  #   GameLocation.cs:10100-10147  Theater_Entrance / Theater_BoxOffice
+  #   MovieTheater.cs:1836-1908     Theater_Doors / Concessions / CraneGame
+  case action.name
+  of "Theater_Entrance":
+    # One movie per week, 9:00-21:00 (GameLocation.cs:10100-10113). The
+    # ticket check lives in the lobby panel ("Watch the movie").
+    if hasSeenMovieThisWeek(s.world.state.farmer.lastSeenMovieWeek,
+                            cinemaTotalWeeks(s.world.state.date)):
+      s.showActionNotice("You've already seen a movie this week.")
+    elif not theaterOpen(gClock.timeOfDay):
+      s.showActionNotice("The theater is closed (9:00 - 21:00).")
     else:
-      s.cinemaMenu.openCinemaMenu()
+      beginWarp(locationMovieTheater, 10 * 64, 5 * 64, sfxDoorOpen)
     s.playSfx(sfxSelect)
     return true
+  of "Theater_BoxOffice":
+    s.cinemaMenu.openCinemaMenu()
+    s.playSfx(sfxSelect)
+    return true
+  of "Theater_Doors":
+    # The lobby/menus; the screening is started from the panel.
+    s.cinemaMenu.openCinemaMenu()
+    s.playSfx(sfxSelect)
+    return true
+  of "Concessions":
+    s.cinemaMenu.openCinemaMenu()
+    s.cinemaMenu.page = cipConcessions
+    s.playSfx(sfxSelect)
+    return true
+  of "CraneGame":
+    s.openCraneGame()
+    s.playSfx(sfxSelect)
+    return true
+  of "Theater_Poster", "Theater_PosterComingSoon":
+    let movieId =
+      if action.name == "Theater_Poster": s.cinemaTodayMovieId()
+      else: upcomingMovieForDate(s.cinemaData, s.world.state.date,
+                                 s.cinemaTheaterBuilt(),
+                                 int(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF))
+    s.showActionNotice("Now showing: " & s.cinemaMovieTitle(movieId))
+    s.playSfx(sfxSelect)
+    return true
+  else:
+    discard
   # Parrot perches are vanilla entities, not Action tiles: facing the perch
   # tile and pressing use buys the next unbought upgrade
   # (ParrotUpgradePerch.cs:627-637, :801-807). Several perches share a tile, so
@@ -2722,6 +2804,18 @@ proc tryTouchAction*(s: Session, ) =
     gLastTouchTileY = standing.y
     let value = s.world.map.effectiveTileProperty("Back", standing.x,
                                                   standing.y, "TouchAction")
+    if value.startsWith("Theater_Exit"):
+      # MovieTheater map Back tiles 381/382 carry "Theater_Exit 95 51": step
+      # out to the Town theater door. In the cinema debug venue the exterior
+      # is the temporary Town-Theater map, so reload that instead of dropping
+      # into the regular Town.
+      if s.cinemaVenueActive:
+        let venuePath = s.assetRoot & "/maps/Town-Theater.json"
+        if fileExists(venuePath):
+          useFestivalMap(s.world, loadMap(venuePath), 95 * 64, 52 * 64)
+      else:
+        beginWarp(locationTown, 95, 51, sfxDoorClose)
+      return
     let action = parseTouchAction(value)
     if action.kind == mapActionLeaveIsland:
       # IslandSouth dock (IslandSouth.cs:749-760): the departure event returns
@@ -4264,10 +4358,14 @@ proc cinemaMovieTitle(s: Session, id: string): string =
   id
 
 proc cinemaTheaterBuilt(s: Session): GameDate =
-  ## TheaterBuildDate is not typed in the port's save model yet, so the
-  ## relative-year math starts at year 1 (documented deviation). The field
-  ## survives the DOM round-trip untouched.
-  initGameDate(1, Spring, 1)
+  ## theaterBuildDate is WorldDate.TotalDays (Farmer.cs:1494-1503 proxies the
+  ## team field, FarmerTeam.cs:210). Only the year matters to the movie
+  ## rotation, so derive it from the 112-day year. -1 (unbuilt) keeps year 1.
+  let total = s.world.state.farmer.theaterBuildDate
+  if total <= 0:
+    initGameDate(1, Spring, 1)
+  else:
+    initGameDate((total - 1) div (DaysPerSeason * 4) + 1, Spring, 1)
 
 proc cinemaTodayMovieId(s: Session): string =
   movieForDate(s.cinemaData, s.world.state.date, s.cinemaTheaterBuilt(),
@@ -4279,6 +4377,17 @@ proc cinemaGuestNames(s: Session): seq[string] =
   result.sort()
 
 proc cinemaRows(s: Session): seq[string] =
+  if s.craneActive:
+    result.add "Crane machine - " & $CraneCostGc & "g paid"
+    result.add "Claw column: " & $(s.craneGame.clawCell + 1) & "/" &
+      $CraneArenaCells
+    result.add "State: " & $s.craneGame.phase
+    if s.craneGame.held.isSome:
+      result.add "Holding: " & s.craneGame.held.get.itemId
+    for prize in s.craneGame.won:
+      result.add "Won: " & prize.itemId
+    result.add "Left/Right: move, Use: drop, Back: leave"
+    return
   case s.cinemaMenu.page
   of cipLobby:
     result.add "Buy a movie ticket (" & $MovieTicketPrice & "g)"
@@ -4349,6 +4458,8 @@ proc cinemaTick(s: Session, up, down, left, right, use, prevSlot,
   ## One tick of the movie theater panel. Returns true while it owns the pad.
   if not s.cinemaMenu.open:
     return false
+  if s.craneActive:
+    return s.craneTick(left, right, use, back)
   if s.cinemaMenu.page == cipConcessions and
      s.cinemaConcessionIds.len == 0 and s.cinemaVisit.guest.len > 0:
     # Same deterministic day seed the vanilla shop uses; the guest's list is
@@ -4432,17 +4543,47 @@ proc cinemaTick(s: Session, up, down, left, right, use, prevSlot,
                            plan.concessionFriendship)
         s.world.state.friendships[plan.npcName] = state
       s.cinemaVisit.sceneIndex = 0
-      s.cinemaMenu.page = cipScreening
-      s.cinemaMenu.cursor = 0
-      s.cinemaMenu.scroll = 0
+      # Switch to the auditorium map and play the movie's scenes there
+      # (MovieTheaterScreeningEvent.cs:100 changeToTemporaryMap). The panel
+      # closes; the screening owns the pad on MovieTheaterScreen.
+      startScreening(s.cinemaScreening, s.cinemaVisit.movieId)
+      s.cinemaMenu.closeCinemaMenu()
+      # Row 6 is the open aisle directly in front of the screen, so the fixed
+      # world-space frame at (268,92) stays in the camera view (the vanilla
+      # event moves the camera; the port has no camera override).
+      beginWarp(locationMovieTheaterScreen, 7 * 64, 6 * 64)
       s.playSfx(sfxSelect)
   of cmaAdvance:
     s.playSfx(sfxSelect)
   of cmaCrane:
-    # The crane minigame (CraneGame.cs) is not ported; the movie's prize
-    # catalogue is exposed by sim/cinema.cranePrizeItemIds.
-    s.cinemaMenu.setNotice("The crane game is not available in this build.")
+    s.openCraneGame()
   s.cinemaMenu.tickNotice()
+  true
+
+proc cinemaScreenTick(s: Session, use, back: bool): bool =
+  ## Pad handling while the screening plays on MovieTheaterScreen. Returns
+  ## true while it owns the pad. The vanilla screening is an Event; here each
+  ## scene shows its frame and waits for the action button.
+  if gLocation != locationMovieTheaterScreen:
+    # Walking out through the screen map's own warp abandons the session;
+    # otherwise a stale spPlaying would keep hiding the HUD in the lobby.
+    s.cinemaScreening.phase = spIdle
+    return false
+  if s.cinemaScreening.phase == spIdle:
+    return false
+  if s.cinemaScreening.phase == spPlaying and (use or back):
+    if use:
+      advanceScene(s.cinemaScreening, s.cinemaData)
+    else:
+      s.cinemaScreening.phase = spFinished
+    s.playSfx(sfxSelect)
+  if s.cinemaScreening.phase == spFinished:
+    # FarmerTeam.cs:936 records the week when the movie ends; then back to
+    # the lobby (the screen map warp target is MovieTheater 10 4).
+    s.world.state.farmer.lastSeenMovieWeek =
+      cinemaTotalWeeks(s.world.state.date)
+    s.cinemaScreening.phase = spIdle
+    beginWarp(locationMovieTheater, 10 * 64, 5 * 64)
   true
 
 proc drawCinemaPanel(s: Session, commands: ptr RhiCmd, count,
@@ -6723,6 +6864,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Screening on the auditorium map owns the pad while it plays.
+  if s.cinemaScreenTick(use, menu or openCraft):
+    advanceClockAndTickNpcs()
+    return
   # Movie theater panel opened from the Town-Theater tile actions. It owns the
   # pad while open, like the museum panel below.
   if s.cinemaTick(upPressed, downPressed, leftPressed, rightPressed,
@@ -7240,6 +7385,20 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          children = childList, pets = petList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = false)
+    # Movie frame over the auditorium screen. Same world-space rect the
+    # screening event uses (Event.cs:7937-7948): (268, 92) at 4x, 90x61 cell.
+    if gLocation == locationMovieTheaterScreen and
+       s.cinemaScreening.phase != spIdle:
+      let movie = s.cinemaData.movieData(s.cinemaScreening.movieId)
+      let image = s.cinemaScreening.currentImage(s.cinemaData)
+      if movie.isSome and image >= 0:
+        let src = screenSourceRect(movie.get, image)
+        gView.addSprite(MoviesSlot,
+                        MovieScreenX - gView.cameraX,
+                        MovieScreenY - gView.cameraY,
+                        MovieScreenCellW * MovieScreenScale,
+                        MovieScreenCellH * MovieScreenScale,
+                        src.x, src.y, src.w, src.h)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -7403,7 +7562,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   # the item atlas would use). The exit confirmation below is the only chrome.
   # The cinema panel is a modal overlay too: its 820-wide panel would sit under
   # the clock/money column, so the HUD is skipped while it is open.
-  if s.world.festival.phase == fpInactive and not s.cinemaMenu.open:
+  # The screening hides the HUD like the vanilla event (Event.cs fade/viewport
+  # commands), and the cinema panel is modal, so both suppress the clock row.
+  if s.world.festival.phase == fpInactive and not s.cinemaMenu.open and
+     s.cinemaScreening.phase == spIdle:
     count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
     let buffEntries = buffHudEntries(s.world.state.farmer.buffs)
     count = int(drawBuffHud(commands, cint(count), maxCommands,
@@ -8005,8 +8167,8 @@ proc initSession*(s: Session): bool =
       # Town-Theater is the Town variant with the theater built (same map
       # family as Town.json). It is loaded as a temporary map exactly like a
       # festival map, so gLocation stays Town and every Town system keeps
-      # working. The interior (MovieTheater.json) and screen map are not
-      # staged in this checkout, so the cinema itself is the text panel.
+      # working. Spawn at the theater door (the Theater_Exit target is 95 51)
+      # facing up; pressing use enters the real MovieTheater interior.
       let venuePath = s.assetRoot & "/maps/Town-Theater.json"
       if fileExists(venuePath):
         let venue = loadMap(venuePath)
@@ -8014,11 +8176,11 @@ proc initSession*(s: Session): bool =
                               defaultSpawn(locationTown).x,
                               defaultSpawn(locationTown).y)
         useFestivalMap(s.world, venue, spawn.x, spawn.y)
+        s.world.state.farmer.facing = 0
         s.cinemaVenueActive = true
         platformLog("cinema venue: Town-Theater")
       else:
         platformLog("cinema venue: Town-Theater map missing")
-      s.cinemaMenu.openCinemaMenu()
     platformLog("view built")
     if s.introActive:
       # The intro owns the first frames; load its atlas into the spare slot and
