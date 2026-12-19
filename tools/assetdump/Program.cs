@@ -65,6 +65,7 @@ internal static class Program
     {
         string? gameDir = Environment.GetEnvironmentVariable("STARDEW_GAME_DIR");
         string? output = null;
+        var textureOnly = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -75,8 +76,11 @@ internal static class Program
                 case "--out" when i + 1 < args.Length:
                     output = args[++i];
                     break;
+                case "--texture" when i + 1 < args.Length:
+                    textureOnly.Add(args[++i]);
+                    break;
                 default:
-                    Console.Error.WriteLine("usage: assetdump [--game-dir DIR] [--out DIR]");
+                    Console.Error.WriteLine("usage: assetdump [--game-dir DIR] [--out DIR] [--texture NAME]...");
                     return 2;
             }
         }
@@ -99,6 +103,40 @@ internal static class Program
         }
 
         var content = new ContentManager(new NullServiceProvider(), contentRoot);
+        if (textureOnly.Count > 0)
+        {
+            // Targeted extraction: load just the named texture assets and stop.
+            // Used to stage sheets that the regular passes do not reference,
+            // such as VolcanoLayouts/Layouts.
+            foreach (string textureName in textureOnly)
+            {
+                string source = Path.Combine(contentRoot,
+                    textureName.Replace('\\', '/') + ".xnb");
+                if (!File.Exists(source))
+                {
+                    string? directory = Path.GetDirectoryName(source);
+                    string? fileName = Path.GetFileName(source);
+                    if (directory != null && fileName != null && Directory.Exists(directory))
+                    {
+                        string? match = Directory.EnumerateFiles(directory)
+                            .FirstOrDefault(candidate => string.Equals(
+                                Path.GetFileName(candidate), fileName,
+                                StringComparison.OrdinalIgnoreCase));
+                        if (match != null) source = match;
+                    }
+                }
+                if (!File.Exists(source))
+                {
+                    Console.Error.WriteLine($"texture missing: {textureName}");
+                    return 1;
+                }
+                DecodedTexture texture = LoadTexture(source);
+                string baseName = textureName.Replace('\\', '_').Replace('/', '_');
+                WriteTexture(texture, Path.Combine(output, "textures", baseName));
+                Console.WriteLine($"texture {textureName}: {texture.Width}x{texture.Height}");
+            }
+            return 0;
+        }
         var textureNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var crops = content.Load<Dictionary<string, CropData>>("Data/Crops");

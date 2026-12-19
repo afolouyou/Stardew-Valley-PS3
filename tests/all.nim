@@ -79,6 +79,7 @@ import ./wave10_interacoes
 import ./wave9_ferramentas
 import ./wave10_polish
 import ./wave10_volcano
+import ./wave12_volcano
 import ./wave10_novojogo
 import ./wave11_sim_fidelity
 import ./wave11_saves

@@ -38,7 +38,7 @@ import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
                   letter_view as letter_render, mine_view, menu_draw,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
-                  texture, title_view, uv]
+                  texture, title_view, uv, volcano_view]
 import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                collision,
                husbandry, milk_shears, panning, return_scepter, children,
@@ -5051,6 +5051,56 @@ proc breakMineAndLoot(s: Session, x, y: int): bool =
     return true
   false
 
+proc volcanoLootItem(qualifiedId: string): ItemStack =
+  ## Volcano chest loot uses vanilla's qualified spellings ("(O)848",
+  ## "(B)854", "(W)57", "(H)76"); split the type letter off.
+  if qualifiedId.len > 3 and qualifiedId[0] == '(':
+    let kind = qualifiedId[1]
+    let id = qualifiedId[3 .. ^1]
+    case kind
+    of 'B': initItemStack("BigCraftable", id, 1)
+    of 'W': initItemStack("MeleeWeapon", id, 1)
+    of 'H': initItemStack("Hat", id, 1)
+    else: initItemStack("Object", id, 1)
+  else:
+    initItemStack("Object", qualifiedId, 1)
+
+proc tryVolcanoAction(s: Session, x, y: int): bool =
+  ## Use-button actions on a generated Volcano floor: open a chest, press a
+  ## dwarf-gate switch, or use the level-5 shop counter. Mirrors the mine's
+  ## host glue; the rules (loot tables, gate state, shop gate) are sim/volcano.
+  if not gVolcanoActive:
+    return false
+  let chestIndex = volcanoChestAt(x, y)
+  if chestIndex >= 0:
+    for qualified in gVolcanoFloor.chests[chestIndex].items:
+      discard s.addItemToInventory(volcanoLootItem(qualified))
+    gVolcanoOpenedChests.incl (x: x, y: y)
+    s.playSfx(sfxPickup)
+    s.setStatus("Found something in the chest")
+    return true
+  let shop = volcanoShopForTile(buildingTileIndexAt(x, y),
+    "HasDwarvishTranslationGuide" in s.world.state.farmer.mail.received)
+  if shop.isSome:
+    s.openShopMenu(shop.get)
+    return true
+  for gate in gVolcanoFloor.gates.mitems:
+    if gate.pressDwarfSwitch((x: x, y: y)):
+      s.playSfx(sfxSelect)
+      s.setStatus(if gate.opened: "The gate opened" else: "A switch clicked")
+      if gate.opened and gVolcanoMap.layerIndex.hasKey("Buildings"):
+        # DwarfGate.ApplyTiles (:225-235): the opened gate removes the
+        # Buildings tile the player walks through.
+        let layerIndex = gVolcanoMap.layerIndex["Buildings"]
+        let tileX = gate.position.x
+        let tileY = gate.position.y + 1
+        if tileX >= 0 and tileY >= 0 and tileX < VolcanoCell and
+           tileY < VolcanoCell:
+          gVolcanoMap.layers[layerIndex].tiles[tileY * VolcanoCell + tileX] =
+            EmptyTileCode
+      return true
+  false
+
 proc chestIndexAt*(s: Session, x, y: int): int =
   ## Index in GameSave.chests of the Chest on this tile of the current
   ## location, or -1. Chests live in the location's <objects> dictionary, so
@@ -6997,6 +7047,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # CalculateMinutesUntilMorning pass the normal sleep uses; it is coherent
     # because this button advances from whatever time the day is currently at.
     s.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
+    calderaDayUpdate(s.world.state.farmer.mail, gCalderaVisited)
+    gCalderaVisited = false
     gClock.resetForNewDay()
     s.saveNow()
     s.startNextLevelUp()
@@ -7097,6 +7149,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif s.tryObjectAction(dialogueTarget.x, dialogueTarget.y):
       discard
     elif s.tryIslandInteraction(dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif gVolcanoActive and s.tryVolcanoAction(dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif gVolcanoActive and
+         volcanoToolAction(s.world, dialogueTarget.x, dialogueTarget.y):
       discard
     elif gLocation == locationFarmHouse and s.world.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue
@@ -7368,7 +7425,12 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     if chest.location == currentLocation:
       chestList.add ChestDrawInfo(tileX: chest.tileX, tileY: chest.tileY,
                                   itemId: chest.itemId)
-  if gMineFloorActive:
+  if gVolcanoActive:
+    # Generated Volcano floor: the same map-slot draw path as the mine, with
+    # lava blob tiles on Buildings and simple markers for entities.
+    gView.buildVolcanoScene(gVolcanoMap, gVolcanoFloor, s.world.state.farmer,
+                            s.screenWidth, s.screenHeight)
+  elif gMineFloorActive:
     # Generated mina floor: the mine map layers plus stones/ores/ladder and
     # real monster sprites. Slot 7 is re-bound to the packed monster atlas
     # here (the floor has no NPCs); useLocation restores the NPC atlas when

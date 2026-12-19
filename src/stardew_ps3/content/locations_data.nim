@@ -150,6 +150,20 @@ type
     # Town theater door (GameLocation.cs:10100-10147).
     locationMovieTheater
     locationMovieTheaterScreen
+    # Wave 12: generated Volcano Dungeon floors 0..9. Appended so every
+    # existing ordinal stays stable. The maps are procedural (render/
+    # volcano_view builds them from VolcanoLayouts/Layouts); mapFile is only
+    # an identity/debug key here.
+    locationVolcanoDungeon0
+    locationVolcanoDungeon1
+    locationVolcanoDungeon2
+    locationVolcanoDungeon3
+    locationVolcanoDungeon4
+    locationVolcanoDungeon5
+    locationVolcanoDungeon6
+    locationVolcanoDungeon7
+    locationVolcanoDungeon8
+    locationVolcanoDungeon9
 
   LocationDef* = object
     id*: LocationKind
@@ -159,6 +173,7 @@ type
     seasonalSheets*: bool  ## tile sheets have spring/summer/fall/winter variants
     spawnX*, spawnY*: int  ## defaultSpawn fallback, in pixels
     debugStart*: bool      ## debug_start.txt may name this location
+    debugName*: string     ## debug_start.txt spelling override (default: mapFile)
     lazyLoad*: bool        ## map stays unloaded until the first use (heap)
     buildingInterior*: bool ## Coop/Barn interior reached from a farm building
                             ## door (Building.cs:1799-1816)
@@ -692,6 +707,61 @@ const
     LocationDef(id: locationMovieTheaterScreen, name: "MovieTheaterScreen",
                 mapFile: "MovieTheaterScreen.json", interior: true,
                 seasonalSheets: false, spawnX: 7 * 64, spawnY: 6 * 64,
+                debugStart: true, lazyLoad: true),
+    # --- wave 12: Volcano Dungeon floors -------------------------------------
+    # Generated floors; host/locations builds each map from the layout
+    # texture. The spawn is the entrance stair tile VolcanoDungeon0's start
+    # marker lands on in the default layout; safeSpawn falls back to the
+    # decoded start marker when a layout differs.
+    LocationDef(id: locationVolcanoDungeon0, name: "VolcanoDungeon0",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon0",
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 48 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon1, name: "VolcanoDungeon1",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon1",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon2, name: "VolcanoDungeon2",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon2",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon3, name: "VolcanoDungeon3",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon3",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon4, name: "VolcanoDungeon4",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon4",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon5, name: "VolcanoDungeon5",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon5",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon6, name: "VolcanoDungeon6",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon6",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon7, name: "VolcanoDungeon7",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon7",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon8, name: "VolcanoDungeon8",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon8",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationVolcanoDungeon9, name: "VolcanoDungeon9",
+                mapFile: "Mines/VolcanoTemplate.json", interior: true,
+                debugName: "volcanodungeon9",
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
                 debugStart: true, lazyLoad: true)
   ]
 
@@ -723,8 +793,10 @@ proc houseEntrySpawn*(upgradeLevel: int): tuple[x, y: int] =
   else: (27 * 64, 30 * 64)
 
 proc debugKey*(def: LocationDef): string =
-  ## debug_start.txt spelling: the map file without .json, lowercased
-  ## ("FarmCave.json" -> "farmcave", "BusStop.json" -> "busstop").
+  ## debug_start.txt spelling: debugName when set, else the map file without
+  ## .json, lowercased ("FarmCave.json" -> "farmcave").
+  if def.debugName.len > 0:
+    return def.debugName
   var name = def.mapFile
   if name.endsWith(".json"):
     name.setLen(name.len - 5)
@@ -735,7 +807,10 @@ const IslandAliases* = [
   ## keep their historical names so the enum ordinals and wave-6 tests stay
   ## untouched.
   ("IslandSouth", locationIslandS),
-  ("IslandHut", locationIslandHut)
+  ("IslandHut", locationIslandHut),
+  # Island_N warps to "VolcanoEntrance"; GameLocation.cs:2152-2155 rewrites
+  # that target to VolcanoDungeon0 at the warp's own target tile.
+  ("VolcanoEntrance", locationVolcanoDungeon0)
 ]
 
 proc locationForName*(name: string): Option[LocationKind] =

@@ -937,7 +937,8 @@ proc generateVolcanoContents*(layout: VolcanoLayout, level: int, seed: int32,
                               previousLayout = -1,
                               shortcutUnlocked = false,
                               monsterBuff = false,
-                              goldenCoconutCracked = true): VolcanoFloor =
+                              goldenCoconutCracked = true,
+                              chestTiles: seq[VolcanoPoint] = @[]): VolcanoFloor =
   ## Runs the pure phases of GenerateContents/GenerateLevel/GenerateEntities
   ## in vanilla order (layout -> dirt -> lava -> entities -> gates -> chests)
   ## on a decoded layout. Wall stamping and tile writes are presentation and
@@ -975,18 +976,29 @@ proc generateVolcanoContents*(layout: VolcanoLayout, level: int, seed: int32,
     result.gates.add createDwarfGate(rng, -1, (x: 40, y: 48),
                                      layout.switchPositions, false)
 
-  # Chests: the real set-piece maps encode chest positions. With only the
-  # layout mask we place one chest at the centre of every set piece at least
-  # 8x8, using SpawnChest's own rare/loot rules.
-  for area in layout.setPieceAreas:
-    if area.w < 8 or area.h < 8:
-      continue
-    let x = area.x + area.w div 2
-    let y = area.y + area.h div 2
-    if layout.pixelKindAt(x, y) != vpFloor:
-      continue
-    var chest = spawnVolcanoChest(rng, level, averageLuckLevel,
-                                 averageDailyLuck, goldenCoconutCracked)
-    chest.x = x
-    chest.y = y
-    result.chests.add chest
+  # Chests: the real set-piece maps encode chest positions. When the host
+  # stamped them from the Paths markers (chestTiles) those exact tiles win;
+  # otherwise fall back to the centre of every set piece at least 8x8, using
+  # SpawnChest's own rare/loot rules.
+  if chestTiles.len > 0:
+    for point in chestTiles:
+      if layout.pixelKindAt(point.x, point.y) != vpFloor:
+        continue
+      var chest = spawnVolcanoChest(rng, level, averageLuckLevel,
+                                   averageDailyLuck, goldenCoconutCracked)
+      chest.x = point.x
+      chest.y = point.y
+      result.chests.add chest
+  else:
+    for area in layout.setPieceAreas:
+      if area.w < 8 or area.h < 8:
+        continue
+      let x = area.x + area.w div 2
+      let y = area.y + area.h div 2
+      if layout.pixelKindAt(x, y) != vpFloor:
+        continue
+      var chest = spawnVolcanoChest(rng, level, averageLuckLevel,
+                                   averageDailyLuck, goldenCoconutCracked)
+      chest.x = x
+      chest.y = y
+      result.chests.add chest
