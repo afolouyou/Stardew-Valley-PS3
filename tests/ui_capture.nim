@@ -13,7 +13,7 @@
 ## Screens: title, HUD over the Farm, GameMenu (Inventory tab), crafting
 ## overlay, shop page, dialogue box and shipping summary. Each capture is
 ## 1280x720 by default; --size WxH switches resolution and applies the host's
-## UI scale policy (ui/ui_scale: 100% at 720 lines, 150% at 1080 lines).
+## Auto policy (ui/ui_scale: 100%, vanilla's default, at every height).
 ##
 ## The captures are the game's own command streams (drawTitle, drawHud,
 ## drawGameMenu, drawCraftMenu, drawShopPage) against the real staged atlases,

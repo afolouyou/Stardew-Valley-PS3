@@ -62,8 +62,8 @@ proc checkOnScreen(cmds: seq[RhiCmd], width, height: int) =
 suite "wave6 hud: text stays on screen at every UI scale":
   test "clock date and time are drawn inside 1080p":
     installFixtureFonts()
-    setUiScaleForScreenHeight(1080)
-    defer: setUiScaleForScreenHeight(720)
+    setUiScale(3, 2)
+    defer: setUiScale(1, 1)
     var state = hudState()
     state.screenWidth = 1920
     state.screenHeight = 1080
@@ -94,8 +94,8 @@ suite "wave6 hud: text stays on screen at every UI scale":
 
   test "mine health readout is drawn inside 1080p":
     installFixtureFonts()
-    setUiScaleForScreenHeight(1080)
-    defer: setUiScaleForScreenHeight(720)
+    setUiScale(3, 2)
+    defer: setUiScale(1, 1)
     var state = hudState()
     state.screenWidth = 1920
     state.screenHeight = 1080
@@ -111,8 +111,8 @@ suite "wave6 hud: text stays on screen at every UI scale":
 suite "wave6 hud: buff rows":
   test "buff marker and label share one UI space at 1080p":
     installFixtureFonts()
-    setUiScaleForScreenHeight(1080)
-    defer: setUiScaleForScreenHeight(720)
+    setUiScale(3, 2)
+    defer: setUiScale(1, 1)
     let entries = @[
       BuffHudEntry(label: "Coffee", secondsLeft: 90, isDebuff: false),
       BuffHudEntry(label: "Slowed", secondsLeft: -1, isDebuff: true)]

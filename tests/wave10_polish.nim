@@ -37,8 +37,10 @@ suite "wave10 polish: minigame buttons stay in UI space":
       check button.x == 1280 div 2 - MinigameButtonW div 2
     check layout[1].y == layout[0].y + MinigameButtonH + MinigameButtonGap
 
-  test "1080p maps to the same UI layout":
-    setUiScaleForScreenHeight(1080)
+  test "1920 at the explicit 150% maps to the same UI layout":
+    # Auto is 100% (vanilla's default), so a 1920-wide screen at 150% is the
+    # case that still has a 1280x720 UI space.
+    setUiScale(3, 2)
     defer: setUiScale(1, 1)
     let layout = layoutActions([maSpin10, maDone],
                                uiScreenWidth(1920), uiScreenHeight(1080))
@@ -53,8 +55,13 @@ suite "wave10 polish: minigame buttons stay in UI space":
 
 suite "wave10 polish: hotbar anchors":
   test "backdrop and cells stay on the bottom edge at 720p and 1080p":
-    for height in [720, 1080]:
-      setUiScaleForScreenHeight(height)
+    # Auto (100%) and the explicit 150% both keep the widgets anchored to the
+    # real bottom edge; only their size changes.
+    for mode in [(height: 720, num: 1, den: 1),
+                 (height: 1080, num: 1, den: 1),
+                 (height: 1080, num: 3, den: 2)]:
+      setUiScale(mode.num, mode.den)
+      let height = mode.height
       let width = height * 16 div 9
       let (bx, by, bw, bh) = hotbarBackdropRect(width, height)
       check bx == width div 2 + uiPx(HotbarBackdropXOffset)
@@ -73,9 +80,9 @@ suite "wave10 polish: hotbar anchors":
     setUiScale(1, 1)
 
 suite "wave10 polish: field pixels map to UI text origins":
-  test "toUi is the inverse of uiPx at 720p and 1080p":
-    for height in [720, 1080]:
-      setUiScaleForScreenHeight(height)
+  test "toUi is the inverse of uiPx at 100% and 150%":
+    for scale in [(num: 1, den: 1), (num: 3, den: 2)]:
+      setUiScale(scale.num, scale.den)
       for value in [0, 1, 7, 40, 100, 256, 384, 512, 720, 768, 1000]:
         check toUi(uiPx(value)) == value
     setUiScale(1, 1)

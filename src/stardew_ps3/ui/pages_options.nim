@@ -68,7 +68,7 @@ proc optionRows*(o: MenuOptions): seq[OptionRow] =
               detail: "Volume of tools, footsteps and menu cues."),
     OptionRow(id: optUiScale, label: "UI Scale", kind: okChoice,
               valueText: uiScaleLabel(o.uiScaleMode),
-              detail: "Auto follows the video mode: 100% at 720p, 150% at 1080p."),
+              detail: "Auto is vanilla's default 100%; 150% enlarges the UI."),
     OptionRow(id: optAutoRun, label: "Auto Run", kind: okToggle,
               valueText: (if o.autoRun: "On" else: "Off"),
               detail: "Hold nothing to run; walks at run speed while moving.")]

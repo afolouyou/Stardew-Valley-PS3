@@ -16,8 +16,11 @@ moving.
 
 ## 2. Fidelity
 
-- `uicap --measure` holds every screen within 2% between 720p and 1080p (the
-  current baseline is 100% green).
+- At Auto (100%, vanilla's default) every UI element keeps its 720p pixel
+  size at 1080p and edge-anchored widgets pin to the real 1920x1080 edges.
+  With the explicit 150% choice, `uicap --measure` holds every screen within
+  2% between 720p and 1080p (the old baseline, still green when 150% is
+  forced).
 - UI geometry and colours match the decompiled constants and the retail
   references; deviations that remain are documented with their reason.
 - Behaviour matches the decompiled rules wherever the port implements one.

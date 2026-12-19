@@ -20,6 +20,7 @@ import bones_rhi
 import ../fileio
 import ../platform/[audio, services]
 import ./services as host_services
+import ./options_store
 import ../save_store
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
@@ -293,6 +294,11 @@ type
     machinePrompt*: string
     ## Vanilla clock HUD cache (DayTimeMoneyBox).
     hudCache*: HudClockCache
+    ## Persisted preferences loaded at boot but not yet pushed into the
+    ## engine. The first fixed step applies them, after the PS3 audio
+    ## backend has booted (platform/ps3/main.c calls sdv_audio_boot after
+    ## sdv_init), so audioBoot's default volumes cannot overwrite them.
+    bootOptionsPending*: bool
     ## Climate presentation state: weather particles, lightning flash and
     ## snow drift, plus the quads built from it every frame (reused so the
     ## draw path allocates nothing).
@@ -1187,6 +1193,16 @@ proc refreshMenuData*(s: Session) =
           tileX: npcTileX(s.npcHandle, i),
           tileY: npcTileY(s.npcHandle, i))
 
+proc applyUiScale*(s: Session) =
+  ## Applies the Options page UI Scale choice. Auto is 100% (vanilla's
+  ## default); 150% stays an explicit choice.
+  case s.gameMenu.options.uiScaleMode
+  of 1: setUiScale(1, 1)
+  of 2: setUiScale(3, 2)
+  else: setUiScaleForScreenHeight(s.screenHeight)
+  # HUD geometry is cached per scale; a scale change must rebuild it.
+  s.hudCache.valid = false
+
 proc applyMenuOptions*(s: Session) =
   ## Pushes the GameMenu Options page into the engine. The page is pure state;
   ## this is the only place that touches bones_audio or ui_scale.
@@ -1196,11 +1212,23 @@ proc applyMenuOptions*(s: Session) =
   audioSetSfxVolume(float(o.sfxVolume) / 100.0)
   s.musicBaseVolume = float(o.musicVolume) / 100.0
   s.musicAppliedLevel = -1
-  case o.uiScaleMode
-  of 1: setUiScale(1, 1)
-  of 2: setUiScale(3, 2)
-  else: setUiScaleForScreenHeight(s.screenHeight)
+  s.applyUiScale()
   s.autoRun = o.autoRun
+  # Any explicit apply (boot, --ui-scale, Options page) satisfies the
+  # deferred boot apply, so a later override cannot be undone by the first
+  # fixed step.
+  s.bootOptionsPending = false
+
+proc loadMenuOptions*(s: Session) =
+  ## Boot hook: restore the persisted Options page state before the first
+  ## frame. Applying is deferred to the first fixed step (bootOptionsPending)
+  ## because the audio backend boots after sdv_init on the PS3.
+  s.gameMenu.options = loadOptions(s.installRoot, s.gameMenu.options)
+  s.bootOptionsPending = true
+
+proc saveMenuOptions*(s: Session): bool =
+  ## Persists the current Options page state. Small file, atomic write.
+  saveOptions(s.installRoot, s.gameMenu.options)
 
 proc returnToTitle*(s: Session): bool =
   ## ExitPage "Exit to Title": hand the pad back to the title screen. Refuses
@@ -6188,6 +6216,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       s.playSfx(sfxCancel)
     of gmaOptionChanged:
       s.applyMenuOptions()
+      # Persist immediately: the page is the only writer and a user who
+      # changes a slider then powers off must keep it next boot. The file is
+      # a few dozen bytes, written atomically by fileio.
+      discard s.saveMenuOptions()
       s.playSfx(sfxToolSwap)
     of gmaRequestExit:
       s.exitRequested = true
@@ -7238,6 +7270,10 @@ proc initSession*(s: Session): bool =
   ## The host has already set the paths, the screen size and the platform
   ## services. Kept as one proc so both hosts boot through the same code.
   try:
+    # Player preferences (UI scale, volumes, auto-run) live in the install
+    # root next to the save. Load them before the first frame; a missing or
+    # corrupt file keeps the compiled defaults.
+    s.loadMenuOptions()
     platformLog("reading save")
     platformPump()
     # Multi-save layout: resume the last active slot when one exists. The
@@ -8007,6 +8043,11 @@ proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
                    craftTab, secondary, audioModifier: cint) =
   if s.world.isNil:
     return
+  if s.bootOptionsPending:
+    # First fixed step: the audio backend is up on both hosts now, so the
+    # restored volumes survive audioBoot's defaults. The scale was already
+    # loaded, this re-applies it together with the rest in one place.
+    s.applyMenuOptions()
   if s.introActive:
     # The splash runs on the fixed step; Cross or Start ends it early
     # (TitleMenu.cs skip is a mouse click in vanilla, pad skip is a port
