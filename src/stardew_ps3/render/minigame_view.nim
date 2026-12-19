@@ -53,6 +53,20 @@ proc label(commands: ptr RhiCmd; index, maxCommands: cint; x, y: int;
 proc textWidthUi(s: string; scale = 1; kind = fontSmall): int =
   rhiTextWidth(fontOf(kind), s, scale, 1, 1)
 
+proc toUi*(v: int): int =
+  ## Real screen pixels -> 720p UI space, the inverse of uiPx at the same edge.
+  ## The minigame fields are drawn in real pixels while every text pass goes
+  ## through textCmds (UI space), so a HUD origin derived from the field must
+  ## cross this boundary exactly once or 1080p draws it 1.5x too far out.
+  if uiScaleNum == uiScaleDen: v
+  else: v * uiScaleDen div uiScaleNum
+
+proc lineStep(scale = 1; gap = MinigameLineGap): int =
+  ## Pitch between two stacked HUD lines in 720p UI space. The small font's
+  ## line is 28 px, so a fixed 16 px pitch used to overlap every row; deriving
+  ## it from the font keeps the rows legible at any text scale.
+  lineAdvance(scale, fontLineHeight(fontSmall), gap)
+
 proc centered(commands: ptr RhiCmd; index, maxCommands: cint; centerX, y: int;
               s: string; tint = InkWhite; scale = 1;
               kind = fontSmall): cint =
@@ -71,7 +85,10 @@ proc drawButtons(commands: ptr RhiCmd; index, maxCommands: cint;
                  screenWidth, screenHeight: int): cint =
   ## One column of buttons; the selected row gets the gold frame.
   result = index
-  let layout = layoutActions(actions, screenWidth, screenHeight)
+  ## The button boxes are 720p UI space (ui/minigame_ui), so the layout gets
+  ## the UI-space viewport, not the real one.
+  let layout = layoutActions(actions, uiScreenWidth(screenWidth),
+                             uiScreenHeight(screenHeight))
   for i, button in layout:
     let isSelected = i == selected
     result = panel(commands, result, maxCommands, button.x, button.y,
@@ -99,6 +116,8 @@ proc symbolColor(symbol: int): uint32 =
 
 proc drawSlotSymbol(commands: ptr RhiCmd; index, maxCommands: cint;
                     x, y, size, symbol: int): cint =
+  ## x/y/size are 720p UI space like the rest of the panel screens; fill()
+  ## maps them to the screen through ui_scale.
   result = panel(commands, index, maxCommands, x, y, size, size,
                  symbolColor(symbol), 0xFFFFFFFF'u32)
   result = centered(commands, result, maxCommands, x + size div 2,
@@ -111,43 +130,48 @@ proc drawSlots(commands: ptr RhiCmd; index, maxCommands: cint;
   ## springobjects icons (Slots.getIconIndex).
   result = fill(commands, index, maxCommands, 0, 0, screenWidth,
                 screenHeight, 0xFF260007'u32)
-  result = centered(commands, result, maxCommands, screenWidth div 2, 24,
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  result = centered(commands, result, maxCommands, uiW div 2, 24,
                     "SLOTS", InkGold, 2)
   let reelSize = 64
-  let baseX = screenWidth div 2 - 112 - reelSize div 2
+  let baseX = uiW div 2 - 112 - reelSize div 2
   for i in 0 .. 2:
     let x = baseX + i * 104
-    let y = screenHeight div 2 - 160
+    let y = uiH div 2 - 160
     result = panel(commands, result, maxCommands, x - 8, y - 8,
                    reelSize + 16, reelSize + 16, 0xFF141010'u32,
                    0xFF8A6A2A'u32)
     let phase = s.slots.reels[i] - trunc(s.slots.reels[i] / 8.0) * 8.0
     let symbol = (int(phase) + 8) mod 8
     result = drawSlotSymbol(commands, result, maxCommands, x, y, reelSize, symbol)
-  result = label(commands, result, maxCommands, 40, 72,
+  var leftY = 72
+  result = label(commands, result, maxCommands, 40, leftY,
                  "COINS " & $s.clubCoins, InkGold, 2)
-  result = label(commands, result, maxCommands, 40, 120,
+  leftY += lineStep(2)
+  result = label(commands, result, maxCommands, 40, leftY,
                  "BET " & $s.slots.currentBet, InkWhite, 1)
+  leftY += lineStep(1)
   if s.slots.showResult:
-    result = label(commands, result, maxCommands, 40, 152,
+    result = label(commands, result, maxCommands, 40, leftY,
                    "+" & $(int(float32(s.slots.currentBet) *
                               float32(s.slots.payoutModifier))), InkGreen, 2)
   ## Payout table on the right (:413-476).
-  let tableX = screenWidth - 320
+  let tableX = uiW - 320
   result = panel(commands, result, maxCommands, tableX, 64, 280, 520,
                  0xFF1A1010'u32, 0xFF8A6A2A'u32)
   let multipliers = [5, 30, 80, 120, 200, 500, 1000, 2500]
   for j in 0 .. 7:
     let y = 80 + j * 56
-    result = drawSlotSymbol(commands, result, maxCommands, tableX + 16, y, 40,
-                            j)
+    result = drawSlotSymbol(commands, result, maxCommands, tableX + 16,
+                            y, 40, j)
     result = label(commands, result, maxCommands, tableX + 80, y + 10,
                    "x" & $multipliers[j], InkWhite)
   let actions = availableActions(s)
   result = drawButtons(commands, result, maxCommands, actions, s.cursor,
                        screenWidth, screenHeight)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight - 28, hintLine(mgkSlots), InkDim)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiH - 28, hintLine(mgkSlots), InkDim)
 
 proc cardText(c: CalicoCard): string =
   if c.state != 0:
@@ -179,34 +203,37 @@ proc drawCalico(commands: ptr RhiCmd; index, maxCommands: cint;
   result = fill(commands, index, maxCommands, 0, 0, screenWidth,
                 screenHeight,
                 if s.calico.highStakes: 0xFF820052'u32 else: 0xFF004400'u32)
-  result = centered(commands, result, maxCommands, screenWidth div 2, 20,
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  result = centered(commands, result, maxCommands, uiW div 2, 20,
                     "CALICO JACK", InkGold, 2)
-  result = label(commands, result, maxCommands, screenWidth - 280, 28,
+  result = label(commands, result, maxCommands, uiW - 280, 28,
                  "COINS " & $s.clubCoins, InkGold, 2)
   result = drawCards(commands, result, maxCommands, s.calico.dealerCards,
                      160, 96)
-  result = label(commands, result, maxCommands, 160, 72,
+  result = label(commands, result, maxCommands, 160, 96 - lineStep(1),
                  "DEALER " & $s.calico.dealerTotal(), InkWhite)
   result = drawCards(commands, result, maxCommands, s.calico.playerCards,
-                     160, screenHeight - 320)
-  result = label(commands, result, maxCommands, 160, screenHeight - 344,
+                     160, uiH - 320)
+  result = label(commands, result, maxCommands, 160,
+                 uiH - 320 - lineStep(1),
                  "YOU " & $s.calico.playerTotal(), InkWhite)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight div 2 - 80, "BET " & $s.calico.currentBet,
-                    InkWhite, 2)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiH div 2 - 80,
+                    "BET " & $s.calico.currentBet, InkWhite, 2)
   if s.calico.showingResults:
-    result = centered(commands, result, maxCommands, screenWidth div 2, 200,
+    result = centered(commands, result, maxCommands, uiW div 2, 200,
                       s.calico.endTitle, InkGold, 2)
-    result = centered(commands, result, maxCommands, screenWidth div 2, 240,
+    result = centered(commands, result, maxCommands, uiW div 2, 240,
                       s.calico.endMessage, InkWhite)
-    result = centered(commands, result, maxCommands, screenWidth div 2, 288,
+    result = centered(commands, result, maxCommands, uiW div 2, 288,
                       (if s.calico.playerWon: "+" else: "-") &
                       $s.calico.currentBet, InkGreen, 2)
   let actions = availableActions(s)
   result = drawButtons(commands, result, maxCommands, actions, s.cursor,
                        screenWidth, screenHeight)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight - 28, hintLine(mgkCalicoJack), InkDim)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiH - 28, hintLine(mgkCalicoJack), InkDim)
 
 proc drawDarts(commands: ptr RhiCmd; index, maxCommands: cint;
                s: MinigameSession; screenWidth, screenHeight: int): cint =
@@ -216,8 +243,8 @@ proc drawDarts(commands: ptr RhiCmd; index, maxCommands: cint;
   ## (46/55/79/88, Darts.cs:418-468) visible at the same scale.
   result = fill(commands, index, maxCommands, 0, 0, screenWidth,
                 screenHeight, 0xFF1A2430'u32)
-  let cx = screenWidth div 2
-  let cy = screenHeight div 2 + 20
+  let cx = uiScreenWidth(screenWidth) div 2
+  let cy = uiScreenHeight(screenHeight) div 2 + 20
   let zoom = 2
   ## Outer to inner, matching the scoring radii.
   const rings = [(88, 0xFF202020'u32), (79, 0xFFE8E0C0'u32),
@@ -246,20 +273,22 @@ proc drawDarts(commands: ptr RhiCmd; index, maxCommands: cint;
                     "POINTS TO GO: " & $max(0, s.darts.points), InkGold, 2)
   result = label(commands, result, maxCommands, 40, 24,
                  "DARTS " & $s.darts.dartCount, InkWhite)
-  result = label(commands, result, maxCommands, 40, 56,
+  result = label(commands, result, maxCommands, 40, 24 + lineStep(1),
                  "THROWS " & $s.darts.throwsCount, InkWhite)
   if s.darts.phase in {dpShowScore, dpScoring}:
-    result = centered(commands, result, maxCommands, cx, 64,
-                      s.darts.lastHitString, InkBlue, 2)
+    result = centered(commands, result, maxCommands, cx,
+                      24 + lineStep(2), s.darts.lastHitString, InkBlue, 2)
   if s.darts.phase == dpGameOver:
     result = fill(commands, result, maxCommands, 0, 0, screenWidth,
                   screenHeight, 0xB0000000'u32)
-    result = centered(commands, result, maxCommands, cx, cy - 40,
-                      s.darts.gameOverString, InkGold, 2)
-    result = centered(commands, result, maxCommands, cx, cy + 8,
+    result = centered(commands, result, maxCommands, cx,
+                      cy - 40, s.darts.gameOverString, InkGold, 2)
+    result = centered(commands, result, maxCommands, cx,
+                      cy + 8,
                       (if isPerfectVictory(s.darts): "PERFECT! " else: "") &
                       $s.darts.throwsCount & " throws", InkWhite)
-  result = centered(commands, result, maxCommands, cx, screenHeight - 28,
+  result = centered(commands, result, maxCommands, uiScreenWidth(screenWidth) div 2,
+                    uiScreenHeight(screenHeight) - 28,
                     hintLine(mgkDarts), InkDim)
 
 proc drawTarget(commands: ptr RhiCmd; index, maxCommands: cint;
@@ -269,7 +298,8 @@ proc drawTarget(commands: ptr RhiCmd; index, maxCommands: cint;
   ## type). The port draws the lanes and moving targets on a flat field.
   result = fill(commands, index, maxCommands, 0, 0, screenWidth,
                 screenHeight, 0xFF35502A'u32)
-  let fieldX = (screenWidth - TargetSpawnRight) div 2
+  let uiW = uiScreenWidth(screenWidth)
+  let fieldX = (uiW - TargetSpawnRight) div 2
   const lanes = [TargetFarLane, TargetMiddleLane, TargetNearLane,
                  TargetSuperNearLane, TargetBehindLane]
   for lane in lanes:
@@ -296,42 +326,44 @@ proc drawTarget(commands: ptr RhiCmd; index, maxCommands: cint;
                 100 + s.target.cursorY div 2 - 11, 2, 24, InkRed)
   result = label(commands, result, maxCommands, 24, 24,
                  "SCORE " & $s.target.score, InkGold, 2)
-  result = label(commands, result, maxCommands, 24, 64,
+  result = label(commands, result, maxCommands, 24, 24 + lineStep(2),
                  "TIME " & $(max(0, s.target.gameEndTimer) div 1000), InkWhite)
   if s.target.shotsFired > 1:
-    result = label(commands, result, maxCommands, 24, 96,
+    result = label(commands, result, maxCommands, 24,
+                   24 + lineStep(2) + lineStep(1),
                    "ACC " & $s.target.accuracy & "%", InkWhite)
   if s.target.showResultsTimer >= 0:
     result = fill(commands, result, maxCommands, 0, 0, screenWidth,
                   screenHeight, 0xB0000000'u32)
     var y = 220
-    result = centered(commands, result, maxCommands, screenWidth div 2, y,
+    result = centered(commands, result, maxCommands, uiW div 2, y,
                       "SCORE " & $s.target.score, InkGold, 2)
     y += 56
     if s.target.showResultsTimer <= 14000:
-      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+      result = centered(commands, result, maxCommands, uiW div 2, y,
                         "ACCURACY " & $s.target.accuracy & "%  (" &
                         $s.target.successShots & "/" &
                         $(s.target.shotsFired - 1) & ")", InkWhite)
       y += 48
     if s.target.showResultsTimer <= 11000:
       if s.target.modifierBonus > 1.0:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "BONUS x" & $s.target.modifierBonus, InkGreen)
       else:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "NO ACCURACY BONUS", InkRed)
       y += 48
     if s.target.showResultsTimer <= 9000:
       if s.target.starTokensWon > 0:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "+" & $s.target.starTokensWon & " STAR TOKENS",
                           InkBlue, 2)
       else:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "NO STAR TOKENS", InkRed)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight - 28, hintLine(mgkTargetGame), InkDim)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiScreenHeight(screenHeight) - 28,
+                    hintLine(mgkTargetGame), InkDim)
 
 proc mineThemeColor(theme: int): uint32 =
   ## Background tint per area (setUpTheme's backBGTint, MineCart.cs:5695-6002).
@@ -358,6 +390,8 @@ proc mcRect(commands: ptr RhiCmd; idx, maxCommands: cint;
 
 proc mcText(commands: ptr RhiCmd; idx, maxCommands: cint;
             x, y: int; text: string; tint: uint32; textScale: int): cint =
+  ## Text in 720p UI space (textCmds applies the UI scale); callers convert
+  ## the real-pixel field origin with toUi first.
   textCmds(commands, idx, maxCommands, fontSmall, cint(x), cint(y), text,
            cint(textScale), tint)
 
@@ -459,16 +493,22 @@ proc drawMineCart(commands: ptr RhiCmd; index, maxCommands: cint;
     result = mcRect(commands, result, maxCommands, x - sp(3), y - sp(16),
                     sp(6), sp(6), 0xFF70E070'u32)
 
-  # HUD (:6228-6354).
-  result = mcText(commands, result, maxCommands, originX + sp(4),
-                  originY + sp(4), "LIVES " & $max(0, g.livesLeft), InkWhite,
-                  textScale)
-  result = mcText(commands, result, maxCommands, originX + sp(4),
-                  originY + sp(16), "SCORE " & $g.score, InkGold, textScale)
+  # HUD (:6228-6354). Text is UI space; the field is real pixels, so the
+  # origin and every field-derived y cross the scale boundary once here.
+  let uiX = toUi(originX)
+  let uiFieldTop = toUi(max(0, originY))
+  let hudScale = max(1, min(textScale, 2))
+  let step = lineStep(hudScale)
+  var hudY = uiFieldTop + 4
+  result = mcText(commands, result, maxCommands, uiX + 4, hudY,
+                  "LIVES " & $max(0, g.livesLeft), InkWhite, hudScale)
+  hudY += step
+  result = mcText(commands, result, maxCommands, uiX + 4, hudY,
+                  "SCORE " & $g.score, InkGold, hudScale)
+  hudY += step
   if g.mode == MineProgressMode:
-    result = mcText(commands, result, maxCommands, originX + sp(4),
-                    originY + sp(28), "COINS " & $g.coinCount, InkWhite,
-                    textScale)
+    result = mcText(commands, result, maxCommands, uiX + 4, hudY,
+                    "COINS " & $g.coinCount, InkWhite, hudScale)
   let barX = originX + sp(120)
   let barY = originY + sp(6)
   let barW = sp(240)
@@ -491,29 +531,30 @@ proc drawMineCart(commands: ptr RhiCmd; index, maxCommands: cint;
                     sp(10), sp(10),
                     if collected: 0xFF60C060'u32 else: 0xFF505050'u32)
 
+  let uiW = uiScreenWidth(screenWidth)
   if g.respawnCounter > 0:
     let text = "RESPAWN " & $((g.respawnCounter + 999) div 1000)
-    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
-    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
-                    originY + sp(96), text, InkRed, textScale)
+    let w = textWidthUi(text, hudScale)
+    result = mcText(commands, result, maxCommands, (uiW - w) div 2,
+                    uiFieldTop + step * 3, text, InkRed, hudScale)
   if g.gameOver:
     result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
                     screenHeight, 0xB0000000'u32)
     let text = "GAME OVER"
-    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
-    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
-                    originY + sp(90), text, InkGold, textScale)
+    let w = textWidthUi(text, hudScale)
+    result = mcText(commands, result, maxCommands, (uiW - w) div 2,
+                    uiFieldTop + step * 3, text, InkGold, hudScale)
     let scoreText = "SCORE " & $g.score
-    let w2 = rhiTextWidth(fontOf(fontSmall), scoreText, textScale, 1, 1)
-    result = mcText(commands, result, maxCommands, (screenWidth - w2) div 2,
-                    originY + sp(120), scoreText, InkWhite, textScale)
+    let w2 = textWidthUi(scoreText, hudScale)
+    result = mcText(commands, result, maxCommands, (uiW - w2) div 2,
+                    uiFieldTop + step * 4, scoreText, InkWhite, hudScale)
   if g.finished and not g.gameOver:
     result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
                     screenHeight, 0xB0000000'u32)
     let text = "JUNIMO KART"
-    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
-    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
-                    originY + sp(90), text, InkGold, textScale)
+    let w = textWidthUi(text, hudScale)
+    result = mcText(commands, result, maxCommands, (uiW - w) div 2,
+                    uiFieldTop + step * 3, text, InkGold, hudScale)
 
 proc pkTileColor(tile: int): uint32 =
   ## Flat placeholder colours per map legend value (no Cursors atlas slice is
@@ -636,31 +677,47 @@ proc drawPrairieKing(commands: ptr RhiCmd; index, maxCommands: cint;
   result = mcRect(commands, result, maxCommands, playerX + 10 * scale,
                   playerY + 8 * scale, 28 * scale, 12 * scale, 0xFF8A4A20'u32)
 
-  # HUD.
-  let hudScale = max(1, scale)
-  result = mcText(commands, result, maxCommands, originX + 8,
-                  originY + 4, "LIVES " & $max(0, g.lives), InkWhite, hudScale)
-  result = mcText(commands, result, maxCommands, originX + 8,
-                  originY + 20, "COINS " & $g.coins, InkGold, hudScale)
-  result = mcText(commands, result, maxCommands, originX + 8,
-                  originY + 36, "WAVE " & $(g.whichWave + 1), InkWhite, hudScale)
-  result = mcText(commands, result, maxCommands, originX + 8,
-                  originY + 52,
+  # HUD. The arena is real pixels, the text is 720p UI space: convert the
+  # field edges once, then stack lines by the font's line height so no two
+  # rows overlap (the old fixed 16 px pitch was shorter than the 28 px line).
+  let uiX = toUi(originX)
+  let uiRight = toUi(originX + PkFieldSize * scale)
+  let uiTop = toUi(max(0, originY))
+  let uiBottom = min(uiScreenHeight(screenHeight),
+                     toUi(originY + PkFieldSize * scale))
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  let hudScale = max(1, min(scale, 2))
+  let step = lineStep(hudScale)
+  var hudY = uiTop + 4
+  result = mcText(commands, result, maxCommands, uiX + 8, hudY,
+                  "LIVES " & $max(0, g.lives), InkWhite, hudScale)
+  hudY += step
+  result = mcText(commands, result, maxCommands, uiX + 8, hudY,
+                  "COINS " & $g.coins, InkGold, hudScale)
+  hudY += step
+  result = mcText(commands, result, maxCommands, uiX + 8, hudY,
+                  "WAVE " & $(g.whichWave + 1), InkWhite, hudScale)
+  hudY += step
+  result = mcText(commands, result, maxCommands, uiX + 8, hudY,
                   "TIME " & $(max(0, g.waveTimer) div 1000), InkDim, hudScale)
+  let hiText = "HI " & $s.prairieHighScore
   result = mcText(commands, result, maxCommands,
-                  originX + PkFieldSize * scale - 200, originY + 4,
-                  "HI " & $s.prairieHighScore, InkGold, hudScale)
+                  uiRight - textWidthUi(hiText, hudScale) - 8, uiTop + 4,
+                  hiText, InkGold, hudScale)
+  var buffY = uiTop + 4 + step
+  for k, v in g.activePowerups:
+    let buffText = pkItemName(k) & " " & $(v div 1000) & "s"
+    let buffX = uiRight - textWidthUi(buffText, hudScale) - 8
+    result = mcRect(commands, result, maxCommands, buffX - 12, buffY + 4,
+                    8, 8, pkPowerupColor(k))
+    result = mcText(commands, result, maxCommands, buffX, buffY,
+                    buffText, InkDim, hudScale)
+    buffY += step
   if g.hasHeldItem:
     result = mcText(commands, result, maxCommands,
-                    originX + 8, originY + PkFieldSize * scale - 24,
+                    uiX + 8, uiBottom - step - 8,
                     "ITEM " & pkItemName(g.heldItem.which), InkWhite, hudScale)
-  var buffX = originX + 120
-  for k, v in g.activePowerups:
-    result = mcRect(commands, result, maxCommands, buffX, originY + 4,
-                    8, 8, pkPowerupColor(k))
-    result = mcText(commands, result, maxCommands, buffX + 10, originY,
-                    $(v div 1000) & "s", InkDim, hudScale)
-    buffX += 70
 
   # Boss health bar.
   for m in g.monsters:
@@ -676,28 +733,28 @@ proc drawPrairieKing(commands: ptr RhiCmd; index, maxCommands: cint;
   if g.onStartMenu:
     result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
                     screenHeight, 0xA0000000'u32)
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      screenHeight div 2 - 40, "JOURNEY OF THE PRAIRIE KING",
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiH div 2 - 40, "JOURNEY OF THE PRAIRIE KING",
                       InkGold, 2)
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      screenHeight div 2 + 8, "PRESS CROSS",
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiH div 2 + 8, "PRESS CROSS",
                       InkWhite, 1)
   elif g.gameOver:
     result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
                     screenHeight, 0xB0000000'u32)
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      screenHeight div 2 - 80, "GAME OVER", InkRed, 3)
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      screenHeight div 2 - 20, "COINS " & $g.coins,
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiH div 2 - 80, "GAME OVER", InkRed, 3)
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiH div 2 - 20, "COINS " & $g.coins,
                       InkGold, 2)
     let options = ["RETRY", "QUIT"]
     for i, option in options:
-      result = centered(commands, result, maxCommands, screenWidth div 2,
-                        screenHeight div 2 + 40 + i * 40, option,
+      result = centered(commands, result, maxCommands, uiW div 2,
+                        uiH div 2 + 40 + i * lineStep(2), option,
                         if i == g.gameOverOption: InkGold else: InkDim, 2)
   elif g.waitingForPlayerToMoveDownAMap and not g.scrollingMap:
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      originY + PkFieldSize * scale - 40,
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiBottom - lineStep(1) - 8,
                       "WALK DOWN TO CONTINUE", InkGold, 1)
 
 proc drawWheelSpin(commands: ptr RhiCmd; index, maxCommands: cint;

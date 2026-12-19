@@ -865,7 +865,7 @@ proc hotbarCellRect*(viewportWidth, viewportHeight, index: int):
    viewportHeight - uiPx(HotbarCellYOffset),
    uiPx(HotbarSlotSize), uiPx(HotbarSlotSize))
 
-proc drawHotbar(view: var FarmView, state: GameSave, viewportWidth,
+proc drawHotbar*(view: var FarmView, state: GameSave, viewportWidth,
                 viewportHeight: int) =
   if state.farmer.inventory.slots.len <= 0:
     return
