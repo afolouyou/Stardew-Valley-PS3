@@ -46,6 +46,11 @@ type
     ## Data/Objects ContextTags (ItemContextTagManager.cs:45-98). Machine
     ## triggers match against these plus the category-derived tags.
     contextTags*: seq[string]
+    ## ColoredObject color, as the canonical name of its `color_*` context tag
+    ## (ItemContextTagManager.GetColorFromTags, :391-475). Empty for ordinary
+    ## items. Runtime metadata only: the save keeps the original <color> node in
+    ## the DOM, this field is what machine CopyColor copies.
+    color*: string
 
   Inventory* = object
     slots*: seq[Option[ItemStack]]

@@ -24,6 +24,7 @@ import ./wave9_cutscenes
 import ./wave8_pecuaria
 import ./wave8_combate4
 import ./wave8_maquinas2
+import ./wave12_machines
 import ./wave8_mundo
 import ./wave9_habilidades
 import ./wave10_profissoes
