@@ -95,8 +95,9 @@ proc sdvInit*(width, height: cint): cint {.exportc: "sdv_init", cdecl.} =
     if width > 0 and height > 0:
       gSession.screenWidth = int(width)
       gSession.screenHeight = int(height)
-      # The UI is authored at 720p; 1080-line modes draw it at 150%. One call
-      # sets the scale every ui_* coordinate goes through (ui/ui_scale.nim).
+      # Auto is vanilla's 100% default at every video mode; the persisted
+      # Options choice (150%) is applied on the first fixed step. This call
+      # seeds the scale point every ui_* coordinate goes through.
       setUiScaleForScreenHeight(gSession.screenHeight)
     if gSession.initSession():
       return 1

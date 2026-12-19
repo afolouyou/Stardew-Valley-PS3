@@ -62,7 +62,7 @@ proc usage() =
   stderr.writeLine "  --render-frames/--window need the Vulkan build (buildlinuxvk)"
   stderr.writeLine "  --title starts on the title screen (window mode); New enters the world, Exit quits"
   stderr.writeLine "  --fishing opens the BobberBar minigame; --fishing-hold N holds Cross for N frames (offscreen PPM evidence)"
-  stderr.writeLine "  --ui-scale overrides the Options UI Scale choice for this run (default auto: 100% at 720p, 150% at 1080p)"
+  stderr.writeLine "  --ui-scale overrides the Options UI Scale choice for this run (auto = vanilla's 100% default; 150 enlarges the UI)"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -560,9 +560,10 @@ when isMainModule:
   elif args.sizeW != DefaultHostWidth or args.sizeH != DefaultHostHeight:
     echo "size: --size applies to --window runs only; staying ",
          hostWidth, "x", hostHeight
-  # The UI is authored at 720p; the video mode's HEIGHT picks the scale
-  # (ui/ui_scale.nim: 100% at 720 lines, 150% at 1080). Logged once so a
-  # capture that looks different can be blamed on layout vs scale.
+  # Auto is vanilla's 100% default at every video mode (ui/ui_scale.nim);
+  # an explicit 150% choice comes later from the Options page/--ui-scale.
+  # Logged once so a capture that looks different can be blamed on layout
+  # vs scale.
   setUiScaleForScreenHeight(hostHeight)
   echo "ui scale ", uiScaleNum * 100 div uiScaleDen, "% (", hostHeight, " lines)"
 
@@ -623,11 +624,13 @@ when isMainModule:
   game.titleActive = false
   # --ui-scale overrides the Options page choice for this run; the page itself
   # (Return -> Options tab -> UI Scale) still changes uiScaleMode live.
-  if args.uiScale == "100":
+  if args.uiScale == "auto":
+    game.gameMenu.options.uiScaleMode = 0
+  elif args.uiScale == "100":
     game.gameMenu.options.uiScaleMode = 1
   elif args.uiScale == "150":
     game.gameMenu.options.uiScaleMode = 2
-  if args.uiScale.len > 0 and args.uiScale != "auto":
+  if args.uiScale.len > 0:
     game.applyMenuOptions()
     echo "ui scale ", uiScaleNum * 100 div uiScaleDen, "% (", hostHeight,
          " lines, --ui-scale ", args.uiScale, ")"
@@ -753,8 +756,9 @@ when isMainModule:
               if applySurfaceResize(vkSurface, display, windowId):
                 game.screenWidth = hostWidth
                 game.screenHeight = hostHeight
-                setUiScaleForScreenHeight(hostHeight)
-                game.hudCache.valid = false
+                # Respect the Options choice (Auto/100/150) on resize; the
+                # scale apply also invalidates the HUD cache.
+                game.applyUiScale()
               else:
                 echo "window: resize to ", sdvSdlWidth(), "x",
                      sdvSdlHeight(), " rejected"
@@ -769,8 +773,9 @@ when isMainModule:
               if applySurfaceResize(0'u64, display, windowId):
                 game.screenWidth = hostWidth
                 game.screenHeight = hostHeight
-                setUiScaleForScreenHeight(hostHeight)
-                game.hudCache.valid = false
+                # Respect the Options choice (Auto/100/150) on resize; the
+                # scale apply also invalidates the HUD cache.
+                game.applyUiScale()
               else:
                 echo "window: resize to ", winW, "x", winH, " rejected"
 

@@ -63,9 +63,10 @@ specs live in `.opencode/plan/EXPANSION_*.md` and the gap audit in
   volumes. Positional maths exists (`sim/sound.nim:19`, helper at
   `session.nim:575-585`) but the backend has no per-voice gain and no gameplay
   cue calls the positioned helper yet.
-- **UI and presentation.** 720p-authored UI scaled to 1080p in one place
-  (`ui/ui_scale.nim:71`; PS3 call at `src/ps3_main.nim:98-99`, desktop at
-  `src/linux_main.nim:554-557`, `nimble uicap` for captures), nine-slice vanilla
+- **UI and presentation.** 720p-authored UI mapped to the video mode in one
+  place (`ui/ui_scale.nim`; Auto is vanilla's 100% default, with an explicit
+  150% option; PS3 call at `src/ps3_main.nim:98-99`, desktop at
+  `src/linux_main.nim`, `nimble uicap` for captures), nine-slice vanilla
   menu chrome (`render/menu_box.nim:56`), HUD, inventory/hotbar, crafting,
   dialogue, shipping summary, sleep prompt, shop page against `ShopMenu.cs`
   (portrait, currency, scrolling, welcome lines) and the opening/title screen.

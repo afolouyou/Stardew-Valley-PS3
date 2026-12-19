@@ -251,8 +251,8 @@ suite "rhi golden: hud clock and stamina":
   test "at 1080 the volume panel contains its text":
     # Regression: lineY started at uiPx(VolumeTextY) and then added unscaled
     # line heights, so textCmds scaled an already-scaled origin.
-    setUiScaleForScreenHeight(1080)
-    defer: setUiScaleForScreenHeight(720)
+    setUiScale(3, 2)
+    defer: setUiScale(1, 1)
     var state = hudState()
     state.screenWidth = 1920
     state.screenHeight = 1080
@@ -282,8 +282,8 @@ suite "rhi golden: hud clock and stamina":
     # Regression: the box was laid out with the real screen size while the
     # glyphs were mapped again by textCmds, so at 150% the text left the box
     # and the bottom of the screen (the box looked empty on device).
-    setUiScaleForScreenHeight(1080)
-    defer: setUiScaleForScreenHeight(720)
+    setUiScale(3, 2)
+    defer: setUiScale(1, 1)
     var buffer = newSceneBuffer()
     let count = int(drawNotice(addr buffer[0], 0, cint(buffer.len),
                                "Saved", "", 1920, 1080))

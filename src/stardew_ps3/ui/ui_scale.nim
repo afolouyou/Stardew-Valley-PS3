@@ -2,8 +2,9 @@
 ##
 ## The UI is authored in 720p reference pixels (1280x720). Every destination
 ## coordinate that reaches the command buffer is mapped to the screen through
-## the functions here, so a 1080p build multiplies the whole UI composition by
-## 1.5 in exactly one place instead of re-tuning hundreds of literals.
+## the functions here, so an explicit 150% choice scales the whole UI
+## composition in exactly one place instead of re-tuning hundreds of literals.
+## Auto is 100%, vanilla's default (see uiScaleForScreenHeight).
 ##
 ## THE RULE (documented here because it is what keeps the atlas from
 ## shimmering):
@@ -60,16 +61,25 @@ proc uiScreenHeight*(screenHeight: int): int =
     screenHeight * uiScaleDen div uiScaleNum
 
 proc uiScaleForScreenHeight*(screenHeight: int): tuple[num, den: int] =
-  ## The host's policy: 720-line video modes draw the UI at 100%, 1080-line
-  ## modes at 150%. The HEIGHT is the criterion (1920x1080, 1440x1080 and
-  ## 960x1080 all take the same branch); nothing here looks at the width.
-  if screenHeight >= 1080:
-    (num: 3, den: 2)
-  else:
-    (num: 1, den: 1)
+  ## The host's Auto policy: 100%, matching vanilla's default.
+  ##
+  ## Options.cs:285 declares `singlePlayerDesiredUIScale = -1f` ("follow the
+  ## base zoom"), Options.cs:503-534 resolves it and Game1.cs:3745-3749
+  ## substitutes `desiredBaseZoomLevel` when it is negative; that value
+  ## defaults to 1f (Options.cs:278). A fresh 1.6.15 install therefore draws
+  ## the UI at 100% at every resolution, 1080p included. The UI render target
+  ## is screen / uiScale (Game1.cs:2523-2525), i.e. 1920x1080 at 100%, so UI
+  ## elements keep their pixel size and edge-anchored widgets pin to the real
+  ## screen edges.
+  ##
+  ## The parameter is kept because callers pass their video mode height and
+  ## because the explicit 150% choice still exists in the Options page and in
+  ## the desktop `--ui-scale` override. Height does not change the Auto answer.
+  discard screenHeight
+  (num: 1, den: 1)
 
 proc setUiScaleForScreenHeight*(screenHeight: int) =
-  ## Applies the host policy above to the scale point.
+  ## Applies the Auto policy above to the scale point.
   let policy = uiScaleForScreenHeight(screenHeight)
   setUiScale(policy.num, policy.den)
 

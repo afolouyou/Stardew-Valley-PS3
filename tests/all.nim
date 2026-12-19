@@ -7,6 +7,7 @@ import stardew_ps3/sim/[animals, bed, calendar, collision, combat, crafting, cro
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
+import ./wave11_ui_scale
 import ./wave10_skull
 import ./wave9_audio3
 import ./wave10_npcworld
@@ -6031,13 +6032,15 @@ suite "vanilla menu layout":
     check uiSpriteSize(48, 64) == (w: 72, h: 96)
     check uiSpriteSize(1280, 1260) == (w: 1920, h: 1890)
 
-    # The host policy keys on the video HEIGHT only: 720 lines stay at 100%,
-    # 1080 lines go to 150% (1920x1080, 1440x1080 and 960x1080 alike).
-    check uiScaleForScreenHeight(720) == (num: 1, den: 1)
-    check uiScaleForScreenHeight(1080) == (num: 3, den: 2)
-    setUiScaleForScreenHeight(720)
-    check not uiScaleActive()
+    # Auto is vanilla's default 100% at every video mode (Options.cs:285,
+    # 503-534; Game1.cs:3745-3749 resolves -1 to desiredBaseZoomLevel = 1).
+    for height in [720, 1080, 1440]:
+      check uiScaleForScreenHeight(height) == (num: 1, den: 1)
     setUiScaleForScreenHeight(1080)
+    check not uiScaleActive()
+    check uiPx(64) == 64
+    # The explicit 150% choice remains available and still scales.
+    setUiScale(3, 2)
     check uiScaleActive()
     check uiPx(64) == 96
     # Leave the process-wide scale at its default for the following tests.
