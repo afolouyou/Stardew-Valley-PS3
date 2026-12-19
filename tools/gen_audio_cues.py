@@ -40,6 +40,10 @@ SFX_CUES = {
     "sfxGrassStep": ("grassyStep", 0.42),
     "sfxWoodStep": ("woodyStep", 0.44),
     "sfxStoneStep": ("stoneStep", 0.42),
+    # Terrain-aware steps (FarmerSprite.cs:905-925). They were extracted but
+    # had no Sfx, so the pipeline produced dead WAVs.
+    "sfxSandyStep": ("sandyStep", 0.42),
+    "sfxThudStep": ("thudStep", 0.44),
     "sfxFootstep": ("Cowboy_Footstep", 0.40),
     "sfxGunshot": ("Cowboy_gunshot", 0.55),
     "sfxBigSelect": ("bigDeSelect", 0.80),

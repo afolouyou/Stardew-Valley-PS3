@@ -38,4 +38,6 @@ const AudioCueDefs*: array[Sfx, AudioCueDef] = [
   sfxBirds: AudioCueDef(gain: 1.00, files: @["SpringBirds_0.wav", "SpringBirds_1.wav", "SpringBirds_2.wav", "SpringBirds_3.wav", "SpringBirds_4.wav"]),
   sfxCrickets: AudioCueDef(gain: 1.00, files: @["crickets.wav"]),
   sfxRainSound: AudioCueDef(gain: 1.00, files: @["rainsound_0.wav", "rainsound_1.wav", "rainsound_2.wav"]),
+  sfxSandyStep: AudioCueDef(gain: 0.42, files: @["sandyStep.wav"]),
+  sfxThudStep: AudioCueDef(gain: 0.44, files: @["thudStep.wav"]),
 ]
