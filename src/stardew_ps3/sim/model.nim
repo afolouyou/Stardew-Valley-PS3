@@ -1,8 +1,8 @@
 ## Aggregate persistent state for the Farm MVP.
 
 import std/[options, sets, tables]
-import ./[animals, buffs, calendar, community_center, containers, crops,
-          equipment, items, machines, mines, progression, rng, shipping,
+import ./[animals, buffs, calendar, community_center, containers, crab_pot,
+          crops, equipment, items, machines, mines, progression, rng, shipping,
           special_orders]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
@@ -11,6 +11,8 @@ export shipping
 export machines
 # ChestState/ChestSpecial are part of GameSave's public surface.
 export containers
+# CrabPotState is part of GameSave's public surface.
+export crab_pot
 # MailState is part of FarmerState's public surface.
 export progression
 
@@ -215,6 +217,10 @@ type
     ## location's <objects> dictionary; the save layer keeps the Chest node so
     ## sync rewrites only <items> and a move edits only the tile key.
     chests*: seq[ChestState]
+    ## Placed Crab Pots. Typed view of <Object> entries with itemId 710 in
+    ## each location's <objects> dictionary (CrabPot.cs:59); the save layer
+    ## keeps the node so sync rewrites only bait/heldObject/readyForHarvest.
+    crabPots*: seq[CrabPotState]
     ## DecoratableLocation applied patterns, keyed by area id ("0", "1",
     ## "Bedroom", ...): FarmHouse.appliedWallpaper / appliedFloor
     ## (DecoratableLocation.cs:25-47). The DOM nodes are retained by the save

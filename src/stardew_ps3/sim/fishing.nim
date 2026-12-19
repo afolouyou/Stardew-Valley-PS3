@@ -14,10 +14,11 @@
 ## and keeps the exact operation order, so the sequence of states matches and
 ## only the last-bit rounding differs from the console.
 ##
-## Leaf module: imports only ./rng (no render, ui or platform).
+## Leaf module: imports only ./calendar, ./items and ./rng (no render, ui or
+## platform).
 
 import std/[algorithm, options, strutils, tables]
-import ./[calendar, rng]
+import ./[calendar, items, rng]
 
 const
   MinFishingBiteTime* = 600      ## FishingRod.cs:45
@@ -160,6 +161,9 @@ type
     clearWaterDistance*: int
     ## The fish hooked for the current cast, kept for the catch effects.
     hookedFish*: FishEntry
+    ## Loot from the treasure chest of the last won minigame, filled by
+    ## fishing_flow.catchFish and consumed by the host's ItemGrabMenu.
+    treasureLoot*: seq[ItemStack]
     ## Milliseconds spent in fpDone before returning to idle (200 ms recast,
     ## FishingRod.cs:1744, :2304-2353).
     doneMs*: float64
