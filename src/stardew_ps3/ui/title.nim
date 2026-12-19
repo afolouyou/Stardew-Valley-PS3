@@ -43,11 +43,19 @@ type
     tpButtons   ## four button pops, 200 ms apart
     tpReady     ## interactive menu
 
+  TitleMode* = enum
+    ## Which page of the title stack owns the pad. TitleMenu.subMenu in
+    ## vanilla (TitleMenu.cs:192-224) has the same role.
+    tmMain
+    tmCustomize  ## New Game -> CharacterCustomization
+    tmLoad       ## Load Game -> LoadGameMenu
+
   TitleState* = object
     open*: bool
     cursor*: int
     phase*: TitlePhase
     entranceMs*: int
+    mode*: TitleMode
 
 const
   ## Vanilla display order; the enum order matches so `TitleItems[i]` is
@@ -133,14 +141,23 @@ proc normalisedCursor*(cursor: int): int =
 proc openTitle*(state: var TitleState) =
   ## Starts the entrance and highlights Load, like a freshly built title menu.
   state.open = true
+  state.mode = tmMain
   state.cursor = TitleDefaultCursor
   state.startTitleEntrance()
 
 proc closeTitle*(state: var TitleState) =
   ## Leaves the screen and resets the highlight/entrance for the next opening.
   state.open = false
+  state.mode = tmMain
   state.cursor = TitleDefaultCursor
   state.startTitleEntrance()
+
+proc openTitleMode*(state: var TitleState, mode: TitleMode) =
+  ## Enters a submenu (customize/load) without replaying the entrance.
+  state.mode = mode
+
+proc titleBackToMain*(state: var TitleState) =
+  state.mode = tmMain
 
 proc stepTitleEntrance*(state: var TitleState, elapsedMs: int) =
   ## Advances the entrance clock. Chunks are additive and clamp at the total,
