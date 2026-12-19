@@ -62,12 +62,15 @@ proc rebuildTileIndex(runtime: NpcRuntime) =
   runtime.tileIndex.clear()
   runtime.locationTileIndex.clear()
   for i, entity in runtime.entities:
-    if not entity.finished:
-      runtime.tileIndex[packTile(entity.standingTileX,
-                                 entity.standingTileY)] = i
-      runtime.locationTileIndex[locationTileKey(entity.locationName,
-                                                entity.standingTileX,
-                                                entity.standingTileY)] = i
+    # `finished` only means the day's schedule has no more entries (the NPC
+    # went to bed or stands at Home); the character is still present, drawn
+    # and interactable, so it must stay in the spatial index. Dropping it made
+    # Krobus/Dwarf vanish for talk-shop purposes after the first clock tick.
+    runtime.tileIndex[packTile(entity.standingTileX,
+                               entity.standingTileY)] = i
+    runtime.locationTileIndex[locationTileKey(entity.locationName,
+                                              entity.standingTileX,
+                                              entity.standingTileY)] = i
 
 proc newNpcRuntime*(): NpcRuntime =
   new(result)
@@ -94,9 +97,31 @@ proc spawnCharacters*(runtime: NpcRuntime,
   runtime.lastUpdateTime = -1
   runtime.entities.setLen(0)
   for character in characters:
+    # A character whose sheet could not be packed (explicit atlas -1) would
+    # sample garbage from the atlas; vanilla simply has no drawable sprite for
+    # those either, so keep them out of the registry.
+    if not character.hasArt:
+      continue
     var parsed = parseScheduleForSeason(character, season)
     if parsed.entries.len == 0:
-      continue
+      # No schedule for today: vanilla keeps the NPC on its CharacterData.Home
+      # map/tile (NPC.ReadNpcHomeData, NPC.cs:851-866). This is what makes
+      # Krobus stand in the Sewer, the Dwarf in the Mine, Gunther in the
+      # museum and the Wizard in WizardHouse; without it they never existed in
+      # the registry at all. Conditional rows are skipped by defaultHome.
+      let home = character.defaultHome
+      if home.isNone:
+        continue
+      parsed.entries = @[ScheduleEntry(
+        time: 0,
+        locationName: home.get.location,
+        tileX: home.get.tileX,
+        tileY: home.get.tileY,
+        facing: home.get.direction)]
+      parsed.defaultLocation = home.get.location
+      parsed.defaultX = home.get.tileX
+      parsed.defaultY = home.get.tileY
+      parsed.defaultFacing = home.get.direction
     parsed.applyLocationAliases(runtime.communityCenterLocation)
     runtime.entities.add newNpcEntity(character, parsed)
   runtime.rebuildTileIndex()

@@ -2048,6 +2048,7 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
 # The station glue lives with the Forge/Tailoring overlay further down; the
 # map-action dispatch above it needs these two entry points.
 proc loadForgeData(s: Session)
+proc openAnimalShopMenu*(s: Session)
 proc openForgeStation*(s: Session, kind: ForgeStationKind)
 proc refreshSpecialOrderBoard(s: Session)
 # Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
@@ -2088,6 +2089,15 @@ proc tryMapAction*(s: Session, ): bool =
   let value = s.world.map.effectiveTileProperty("Buildings", target.x,
                                                 target.y, "Action")
   let action = parseMapAction(value)
+  # AnimalShop counter (GameLocation.cs:9890-9893 -> animalShop(tileLocation),
+  # :11040): the port has the AnimalPage UI but no response-dialogue dispatcher
+  # for Supplies/Purchase/Leave, so the tile opens the animal purchase page
+  # directly. Unreachable on MarnieBarn today (no counter tile); kept so the
+  # vanilla AnimalShop map works when it is registered.
+  if action.name == "AnimalShop":
+    s.openAnimalShopMenu()
+    s.playSfx(sfxSelect)
+    return true
   # Movie theater tiles (Town-Theater Buildings layer, staged map). The
   # theater interior is not ported, so the actions open the console panel
   # instead of warping: Theater_Entrance spends a ticket, Theater_BoxOffice
@@ -6589,10 +6599,22 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       # (NPC.cs:2848-2858). The counter-less ShadowShop would otherwise be
       # unreachable; the check runs before gifts/dialogue exactly like vanilla.
       let speakerName = npcInternalName(s.npcHandle, npcIndex)
-      let talkShopId = npcTalkShopId(speakerName, s.world.map.name)
+      let talkShopId = npcTalkShopId(
+        speakerName, s.world.map.name,
+        "HasDwarvishTranslationGuide" in s.world.state.farmer.mail.received)
       if talkShopId.len > 0:
         s.openShopMenu(talkShopId)
         return
+      # Marnie's animal shop has no counter tile on the port's MarnieBarn
+      # map, so the customer side (farmer directly below, facing up) opens
+      # the AnimalPage instead of dialogue. Other sides still talk normally.
+      if npcTalkOpensAnimalPage(speakerName, s.world.map.name):
+        let standing = tileForStanding(int(s.world.state.farmer.positionX),
+                                       int(s.world.state.farmer.positionY))
+        if standing.x == dialogueTarget.x and
+           standing.y == dialogueTarget.y + 1:
+          s.openAnimalShopMenu()
+          return
       # A gift for the villager in front owns the use button before the
       # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
       # giveGiftToNpc returns false when there is nothing to give, so the

@@ -205,10 +205,13 @@ internal static class Program
                         textureNames.Add(skin.Texture);
         }
 
-        // Wave 2: Data/Characters drives NPC spawn/filtering and the sprite
-        // atlas. Filter to HomeRegion == "Town" so only characters whose art is
-        // staged get extracted; schedules live in a separate Dictionary<string,
-        // string> per character (Utility.cs:5796 loads Characters/schedules/<Name>).
+        // Wave 2: Data/Characters drives NPC spawning and the sprite atlas.
+        // Wave 11: every 1.6 character is included, not just HomeRegion ==
+        // "Town". Wizard, Sandy, Krobus, Gunther, Morris and the Dwarf live in
+        // other regions but still appear in Town interiors and festivals, and
+        // their sprites are now staged. Schedules live in a separate
+        // Dictionary<string, string> per character (Utility.cs:5796 loads
+        // Characters/schedules/<Name>).
         // The emitted JSON shape matches src/stardew_ps3/content/npc.nim's
         // loadCharacterData exactly (name/displayName/birthdaySeason/
         // birthdayDay/age/homeLocation/defaultTileX/Y/datable/socialAnxieties/
@@ -228,7 +231,7 @@ internal static class Program
         foreach (var pair in allCharacters.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             var data = pair.Value;
-            if (data == null || !string.Equals(data.HomeRegion, "Town", StringComparison.OrdinalIgnoreCase))
+            if (data == null)
                 continue;
             string textureName = string.IsNullOrEmpty(data.TextureName) ? pair.Key : data.TextureName;
             // Schedule lookup is best-effort: a missing file means the NPC has
@@ -259,18 +262,18 @@ internal static class Program
             }
             if (dialogue is not null && dialogue.Count > 0)
                 townDialogues[pair.Key] = dialogue;
-            // Every Town character occupies Size.Y rows of cells stacked
-            // vertically in the sheet; we record the row count so the facade
-            // can compute cumulative pixel offsets without knowing real sheet
-            // heights ahead of time. Size.X must be 16 for the 4-direction
-            // idle layout scene.nim emits (baseX in {0,16,32,48}); anything
-            // else is skipped with a warning rather than producing garbage UVs.
+            // Every character occupies Size.Y rows of cells stacked vertically
+            // in the sheet; we record the cell size so the atlas packer can
+            // normalize short cells (Krobus/Dwarf are 16x24) into the runtime's
+            // fixed 16x32 source quad. Size.X must be 16 for the 4-direction
+            // layout scene.nim emits (baseX in {0,16,32,48}); wider cells are
+            // skipped with a warning rather than producing garbage UVs.
             // Size is a non-nullable Point struct defaulting to (16, 32) in
             // CharacterData.cs:203, so the ?. operator does not apply; read it
             // directly and let the guard below catch genuine overrides.
             int cellWidth = data.Size.X;
             int cellHeight = data.Size.Y;
-            if (cellWidth != 16 || cellHeight != 32)
+            if (cellWidth != 16 || cellHeight < 1 || cellHeight > 32)
             {
                 Console.WriteLine($"skipping {pair.Key}: non-standard cell size {cellWidth}x{cellHeight}");
                 continue;
@@ -292,9 +295,24 @@ internal static class Program
                 birthdaySeason,
                 birthdayDay = data.BirthDay > 0 ? data.BirthDay : 1,
                 age = data.Age.ToString().ToLowerInvariant(),
-                homeLocation = "Town",
+                homeLocation = string.IsNullOrEmpty(data.HomeRegion) ? "Town" : data.HomeRegion,
+                // NPC.ReadNpcHomeData (NPC.cs:851-866): the Home list carries the
+                // real default map/tile/direction per character. Krobus lives in
+                // the Sewer and the Dwarf in the Mine, Wizard in WizardHouse, ...
+                // Conditions are kept verbatim so the runtime can pick the first
+                // unconditional row exactly like vanilla's CheckConditions.
+                home = data.Home?.Select(h => new
+                {
+                    location = h.Location ?? "",
+                    tileX = h.Tile.X,
+                    tileY = h.Tile.Y,
+                    direction = h.Direction ?? "",
+                    condition = h.Condition ?? ""
+                }).ToList(),
                 defaultTileX = 0,
                 defaultTileY = 0,
+                cellWidth,
+                cellHeight,
                 datable = data.CanBeRomanced,
                 socialAnxieties = (int)data.SocialAnxiety,
                 spritePath = "Characters/" + textureName,
@@ -307,7 +325,7 @@ internal static class Program
         }
         File.WriteAllText(Path.Combine(output, "data", "characters.json"),
             JsonSerializer.Serialize(townCharacters, Indented));
-        Console.WriteLine($"characters: {townCharacters.Count} Town NPCs -> data/characters.json");
+        Console.WriteLine($"characters: {townCharacters.Count} NPCs -> data/characters.json");
         // Nested-per-NPC shape (Dictionary<string, Dictionary<string, string>>)
         // so the runtime loader can deserialize straight into gDialogues without
         // a second pass. Empty dict means no Town NPC had authored dialogue yet;
@@ -1338,19 +1356,60 @@ internal static class Program
     }
 
     /// <summary>
-    /// Pack every Town NPC's full sprite sheet into ONE 256px-wide atlas
+    /// Pack every NPC's full sprite sheet into ONE 256px-wide atlas
     /// (Characters_NPCs_atlas), at most 4096px tall because that is the RSX
     /// texture dimension limit. That is four 64px columns (two 128-wide column
-    /// groups), which is what keeps ~9536px of Town sheets under 4096 with room
-    /// to spare; two columns alone would need ~4768px. Blocks stay whole per
-    /// character and are balanced across the four columns. Each character's
-    /// atlasX/atlasY origin and atlasRows for the legacy fallback are written
-    /// back into data/characters.json. Keeping everything on one sheet frees
-    /// texture slot 11 for the font atlas.
+    /// groups); the full 1.6 roster plus Krobus/Dwarf currently lands around
+    /// 2944px, leaving headroom. Blocks stay whole per character and are
+    /// balanced across the four columns. Each character's atlasX/atlasY origin
+    /// and atlasRows for the legacy fallback are written back into
+    /// data/characters.json. Keeping everything on one sheet frees texture
+    /// slot 11 for the font atlas.
     ///
     /// Missing textures are skipped with a warning and get atlasX/Y = -1;
     /// the runtime emits no quads for absent art via the width-0 guard.
     /// </summary>
+    /// <summary>
+    /// Normalize a character sheet whose animation cells are shorter than the
+    /// 32px the renderer always samples (Krobus and Dwarf are 16x24,
+    /// Data/Characters Size). Each source row band of cellHeight pixels is
+    /// copied into the BOTTOM of a 32px band, leaving transparent padding
+    /// above it: the scene draws the 16x32 cell anchored at the character's
+    /// feet, so bottom alignment keeps them on the standing tile while the
+    /// extra rows stay invisible. Row/frame indexing is unchanged because
+    /// every band is padded independently.
+    /// </summary>
+    private static DecodedTexture? PadCellHeight(
+        DecodedTexture sheet, int cellHeight, string key)
+    {
+        if (cellHeight < 1 || cellHeight > 32 || sheet.Height % cellHeight != 0)
+        {
+            Console.WriteLine(
+                $"npc atlas: {key} height {sheet.Height} is not a multiple of cell height {cellHeight}; skipping");
+            return null;
+        }
+        int rows = sheet.Height / cellHeight;
+        int padding = 32 - cellHeight;
+        var padded = new DecodedTexture
+        {
+            Width = sheet.Width,
+            Height = rows * 32,
+            Format = sheet.Format,
+            Rgba = new byte[sheet.Width * rows * 32 * 4]
+        };
+        int rowBytes = sheet.Width * cellHeight * 4;
+        for (int row = 0; row < rows; row++)
+        {
+            int srcY = row * cellHeight;
+            int dstY = row * 32 + padding;
+            Array.Copy(sheet.Rgba, srcY * sheet.Width * 4,
+                       padded.Rgba, dstY * sheet.Width * 4, rowBytes);
+        }
+        Console.WriteLine(
+            $"npc atlas: {key} padded {sheet.Width}x{sheet.Height} ({cellHeight}px cells) -> {padded.Width}x{padded.Height}");
+        return padded;
+    }
+
     private static void WriteNpcAtlas(
         Dictionary<string, DecodedTexture> textures, string output)
     {
@@ -1379,6 +1438,7 @@ internal static class Program
         // hang when the atlas was bound.
         const int MaxAtlasHeight = 4096;
         var blocks = new List<(string Name, DecodedTexture Sheet)>();
+        var packedPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in doc.RootElement.EnumerateArray())
         {
             if (!entry.TryGetProperty("spritePath", out var pathProp))
@@ -1389,6 +1449,11 @@ internal static class Program
             // loadedTextures keys use forward slashes as added to textureNames
             // during extraction; normalize before lookup.
             string key = spritePath.Replace('\\', '/');
+            // Several characters can share one sheet (e.g. aliases); packing the
+            // same pixels twice would waste atlas space and make the offset map
+            // ambiguous.
+            if (!packedPaths.Add(key))
+                continue;
             if (!textures.TryGetValue(key, out var sheet))
             {
                 Console.WriteLine($"npc atlas: missing texture {key}; skipping character");
@@ -1398,6 +1463,20 @@ internal static class Program
             {
                 Console.WriteLine($"npc atlas: {key} is {sheet.Width}px wide, expected {SheetWidth}; skipping");
                 continue;
+            }
+            // 16x24 characters (Krobus, Dwarf) are padded per row into the
+            // runtime's fixed 16x32 source quad, bottom-aligned so the feet stay
+            // on the standing tile. See PadCellHeight.
+            int cellHeight = entry.TryGetProperty("cellHeight", out var chProp) &&
+                             chProp.ValueKind == JsonValueKind.Number
+                ? chProp.GetInt32()
+                : 32;
+            if (cellHeight != 32)
+            {
+                var padded = PadCellHeight(sheet, cellHeight, key);
+                if (padded == null)
+                    continue;
+                sheet = padded;
             }
             blocks.Add((key, sheet));
         }
@@ -1511,40 +1590,25 @@ internal static class Program
             p => p.Name.Replace('\\', '/'),
             p => (X: p.X, Y: p.Y, Rows: p.Rows),
             StringComparer.Ordinal);
-        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
-        var patched = new List<object>();
-        foreach (var entry in doc.RootElement.EnumerateArray())
+        // Mutate the parsed JsonNode tree in place instead of rebuilding a fixed
+        // anonymous shape: new character fields (home, cellHeight, ...) then flow
+        // through automatically and can never be silently dropped here.
+        if (JsonNode.Parse(File.ReadAllText(jsonPath)) is not JsonArray root)
         {
-            string name = entry.TryGetProperty("spritePath", out var spProp)
-                ? spProp.GetString() ?? ""
-                : "";
-            bool packed = offsetByName.TryGetValue(name.Replace('\\', '/'), out var offset);
-            // Rebuild the object preserving field order; System.Text.Json does
-            // not mutate parsed elements in place, so construct fresh anon objs.
-            patched.Add(new
-            {
-                name = entry.TryGetProperty("name", out var nP) ? nP.GetString() ?? "" : "",
-                festivalActorIndex = entry.TryGetProperty("festivalActorIndex", out var faP) && faP.ValueKind == JsonValueKind.Number ? faP.GetInt32() : -1,
-                displayName = entry.TryGetProperty("displayName", out var dP) ? dP.GetString() ?? "" : "",
-                birthdaySeason = entry.TryGetProperty("birthdaySeason", out var bsP) ? bsP.GetString() ?? "spring" : "spring",
-                birthdayDay = entry.TryGetProperty("birthdayDay", out var bdP) && bdP.ValueKind == JsonValueKind.Number ? bdP.GetInt32() : 1,
-                age = entry.TryGetProperty("age", out var aP) ? aP.GetString() ?? "adult" : "adult",
-                homeLocation = entry.TryGetProperty("homeLocation", out var hlP) ? hlP.GetString() ?? "Town" : "Town",
-                defaultTileX = entry.TryGetProperty("defaultTileX", out var dxP) && dxP.ValueKind == JsonValueKind.Number ? dxP.GetInt32() : 0,
-                defaultTileY = entry.TryGetProperty("defaultTileY", out var dyP) && dyP.ValueKind == JsonValueKind.Number ? dyP.GetInt32() : 0,
-                datable = entry.TryGetProperty("datable", out var dtP) && dtP.ValueKind == JsonValueKind.True,
-                socialAnxieties = entry.TryGetProperty("socialAnxieties", out var saP) && saP.ValueKind == JsonValueKind.Number ? saP.GetInt32() : 0,
-                spritePath = name,
-                portraitPath = entry.TryGetProperty("portraitPath", out var ppP) ? ppP.GetString() ?? "" : "",
-                schedules = entry.TryGetProperty("schedules", out var scP) && scP.ValueKind == JsonValueKind.Object
-                    ? scP.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString() ?? "")
-                    : new Dictionary<string, string>(),
-                atlasX = packed ? offset.X : -1,
-                atlasY = packed ? offset.Y : -1,
-                atlasRows = packed ? offset.Rows : 1
-            });
+            Console.WriteLine($"npc atlas: {jsonPath} is not a JSON array; offsets not written");
+            return;
         }
-        File.WriteAllText(jsonPath, JsonSerializer.Serialize(patched, Indented));
+        foreach (var node in root)
+        {
+            if (node is not JsonObject entry)
+                continue;
+            string name = entry["spritePath"]?.GetValue<string>() ?? "";
+            bool packed = offsetByName.TryGetValue(name.Replace('\\', '/'), out var offset);
+            entry["atlasX"] = packed ? offset.X : -1;
+            entry["atlasY"] = packed ? offset.Y : -1;
+            entry["atlasRows"] = packed ? offset.Rows : 1;
+        }
+        File.WriteAllText(jsonPath, root.ToJsonString(Indented));
         Console.WriteLine($"npc atlas: rewrote atlasX/atlasY for {offsetByName.Count} characters in {jsonPath}");
     }
 

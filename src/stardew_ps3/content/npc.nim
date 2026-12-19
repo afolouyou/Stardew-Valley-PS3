@@ -14,11 +14,11 @@
 ## - Behavior tokens recognized today: "faceDirection", "sleep", or any string
 ##   matching an AnimationDescriptions key (we only support sleep + face here).
 ##
-## Data lives in hand-authored JSON under assets/data/characters.json because
-## tools/assetdump does not yet export Data/Characters.xnb or
-## Characters/schedules/*.xnb (no dotnet available in this environment). The
-## JSON shape mirrors the vanilla fields the port needs; extend it when the
-## pipeline grows.
+## Data comes from tools/assetdump (Data/Characters, Characters/schedules/*,
+## Characters/Dialogue/*), written as assets/data/characters.json. The JSON
+## shape mirrors the vanilla fields the port needs: identity/birthday/age,
+## Home rows (default map/tile/direction), animation cell size, schedules and
+## the packed atlas origin. Extend it when the pipeline grows.
 
 import std/[json, options, sets, strutils, tables]
 import ../sim/calendar
@@ -33,14 +33,28 @@ type
     message*: string      ## Optional quoted end-message.
     instant*: bool        ## True when the raw time had leading 'a'.
 
+  NpcHomeEntry* = object
+    ## One row of CharacterData.Home (NPC.ReadNpcHomeData, NPC.cs:851-866).
+    ## Vanilla picks the first row whose Condition passes; the runtime keeps the
+    ## condition text so it can at least honour unconditional rows.
+    location*: string
+    tileX*, tileY*: int
+    direction*: int      ## 0=up 1=right 2=down 3=left.
+    condition*: string
+
   CharacterData* = object
     name*: string
     displayName*: string
     birthdaySeason*: string
     birthdayDay*: int
     age*: string          ## "adult" | "child" | "teen"
-    homeLocation*: string ## DefaultMap equivalent.
+    homeLocation*: string ## HomeRegion (fallback when Home has no row).
     defaultTileX*, defaultTileY*: int
+    ## Animation cell size from Data/Characters Size. The renderer always
+    ## samples a 16x32 cell, so the atlas packer pads shorter cells (Krobus and
+    ## Dwarf are 16x24) instead of dropping the character.
+    cellWidth*, cellHeight*: int
+    home*: seq[NpcHomeEntry]  ## Real default map/tile/direction per character.
     datable*: bool
     socialAnxieties*: int
     spritePath*: string   ## e.g. "Characters/Pierre"
@@ -61,6 +75,10 @@ type
     atlasExplicit*: bool
     atlasX*: int       ## 64px column in the 256-wide NPC atlas (0/64/128/192)
     atlasY*: int       ## absolute row in the NPC atlas
+    ## False when the dumper explicitly wrote atlasX/atlasY = -1 (sheet missing
+    ## or unusable). Legacy fixtures without those fields stay true and keep the
+    ## cumulative fallback. The runtime must not spawn an NPC without art.
+    hasArt*: bool
 
   ParsedSchedule* = object
     entries*: seq[ScheduleEntry]
@@ -125,16 +143,29 @@ proc applyLocationAliases*(schedule: var ParsedSchedule,
   schedule.defaultLocation =
     canonicalNpcLocation(schedule.defaultLocation, communityCenter)
 
-proc npcTalkShopId*(npcName, locationName: string): string =
+proc npcTalkShopId*(npcName, locationName: string,
+                    canUnderstandDwarves = true): string =
   ## Shops that open from talking to the NPC instead of a counter action.
   ## NPC.checkAction handles exactly two: Krobus in the Sewer opens ShadowShop
   ## and the Dwarf in the Mine opens Dwarf; both return before any dialogue
-  ## (NPC.cs:2848-2858). Anywhere else the talk path is normal.
+  ## (NPC.cs:2848-2858). The Dwarf branch also requires
+  ## who.canUnderstandDwarves (Farmer.cs:1320: HasDwarvishTranslationGuide),
+  ## otherwise the talk stays a normal (unintelligible) conversation.
+  ## Anywhere else the talk path is normal.
   if npcName == "Krobus" and locationName == "Sewer":
     return "ShadowShop"
-  if npcName == "Dwarf" and locationName == "Mine":
+  if npcName == "Dwarf" and locationName == "Mine" and canUnderstandDwarves:
     return "Dwarf"
   ""
+
+proc npcTalkOpensAnimalPage*(npcName, locationName: string): bool =
+  ## Marnie's animal counter. Vanilla opens it from the AnimalShop map's
+  ## counter tile ("AnimalShop" Action -> GameLocation.animalShop,
+  ## GameLocation.cs:9890-9893, :11040), but the port maps the AnimalShop
+  ## schedule/location name onto MarnieBarn, whose map has no counter tile.
+  ## Talking to Marnie from the counter side is then the only reachable path.
+  npcName == "Marnie" and
+    (locationName == "MarnieBarn" or locationName == "AnimalShop")
 
 proc parseIntSafe(value: string, default: int): int =
   try:
@@ -147,6 +178,16 @@ proc parseBoolSafe(value: string, default: bool): bool =
   of "true": true
   of "false": false
   else: default
+
+proc parseNpcDirection*(value: string): int =
+  ## Utility.TryParseDirection as used by NPC.ReadNpcHomeData (NPC.cs:859):
+  ## up/right/down/left -> 0..3, anything unrecognized -> 0 (up).
+  case value.strip.toLowerAscii
+  of "up": 0
+  of "right": 1
+  of "down": 2
+  of "left": 3
+  else: 0
 
 proc splitScheduleCommands*(rawScript: string): seq[string] =
   ## Vanilla NPC.SplitScheduleCommands (NPC.cs:5747): split on '/', drop empty,
@@ -432,6 +473,22 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   result.homeLocation = node{"homeLocation"}.getStr("Town")
   result.defaultTileX = node{"defaultTileX"}.getInt(0)
   result.defaultTileY = node{"defaultTileY"}.getInt(0)
+  result.cellWidth = node{"cellWidth"}.getInt(16)
+  result.cellHeight = node{"cellHeight"}.getInt(32)
+  let homeNode = node{"home"}
+  if not homeNode.isNil and homeNode.kind == JArray:
+    for row in homeNode:
+      if row.kind != JObject:
+        continue
+      let loc = row{"location"}.getStr("")
+      if loc.len == 0:
+        continue
+      result.home.add NpcHomeEntry(
+        location: loc,
+        tileX: row{"tileX"}.getInt(0),
+        tileY: row{"tileY"}.getInt(0),
+        direction: parseNpcDirection(row{"direction"}.getStr("")),
+        condition: row{"condition"}.getStr(""))
   # In vanilla Data/Characters and our fixture, booleans are real JSON bools,
   # not strings. getStr() on a JBool falls through to the default, so read
   # getBool() directly; fall back to parseBoolSafe only when the node is a
@@ -458,6 +515,10 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   let explicitY = node{"atlasY"}.getInt(-1)
   result.atlasExplicit = hasAtlasX and hasAtlasY and
                          explicitX >= 0 and explicitY >= 0
+  # An explicit -1 is the dumper's "no usable sheet" marker (missing texture or
+  # unexpected width); a legacy fixture simply omits both fields.
+  result.hasArt = not (hasAtlasX and hasAtlasY and
+                       (explicitX < 0 or explicitY < 0))
   result.atlasX = if result.atlasExplicit: explicitX else: -1
   result.atlasY = if result.atlasExplicit: explicitY else: -1
   result.scheduleRaw = initTable[string, string]()
@@ -466,6 +527,16 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
     for key, value in sched:
       if value.kind == JString:
         result.scheduleRaw[key] = value.getStr
+
+proc defaultHome*(character: CharacterData): Option[NpcHomeEntry] =
+  ## First unconditional row of CharacterData.Home, mirroring the common
+  ## NPC.ReadNpcHomeData case (NPC.cs:853-861). Conditional rows are skipped:
+  ## the port has no GameStateQuery evaluator in the sim layer, and guessing a
+  ## condition would place NPCs on the wrong map.
+  for row in character.home:
+    if row.condition.len == 0:
+      return some(row)
+  none(NpcHomeEntry)
 
 proc internalNameFor*(character: CharacterData): string =
   ## Stable key for Data/Characters-keyed data: schedules, dialogue sheets,
@@ -539,9 +610,18 @@ proc parseScheduleForSeason*(character: CharacterData,
   # World-dependent schedule controls default to a fresh save: no mail, no
   # friendship, unmarried. Callers that know better (a loaded save) can call
   # parseScheduleScript directly with a populated ScheduleContext.
+  # A `bed` target with no default/spring script falls back to the NPC's real
+  # home (NPC.ReadNpcHomeData), not the coarse HomeRegion.
+  let home = character.defaultHome
   var ctx = ScheduleContext(seasonKey: seasonKey,
                             characterName: character.name,
-                            defaultMap: character.homeLocation,
-                            defaultX: character.defaultTileX,
-                            defaultY: character.defaultTileY)
+                            defaultMap:
+                              if home.isSome: home.get.location
+                              else: character.homeLocation,
+                            defaultX:
+                              if home.isSome: home.get.tileX
+                              else: character.defaultTileX,
+                            defaultY:
+                              if home.isSome: home.get.tileY
+                              else: character.defaultTileY)
   parseScheduleScript(startKey, raw, character.scheduleRaw, ctx)
