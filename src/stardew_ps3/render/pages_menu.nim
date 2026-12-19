@@ -18,10 +18,18 @@
 
 import std/options
 import bones_rhi
+import ../content/world_map_data
 import ../ui/[game_menu, layout, pages_animals, pages_collections,
             pages_common, pages_map, pages_options, pages_powers,
             pages_skills, pages_social, ui_scale]
 import ./[font, menu_box, uv]
+
+type
+  MapAtlas* = object
+    ## World-map sheet bound for this frame (slot 13 overlay pool,
+    ## RHI_CONTRACT §8.3 R2). width == 0 means "not bound": the map page then
+    ## keeps its textual list and draws no fake geography.
+    slot*, width*, height*: int
 
 const
   TextColor = 0xFF3A2410'u32
@@ -63,6 +71,34 @@ proc row(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                         cint(uiSpan(y, y + h)),
                         if focused: FocusBlend else: RowBlend))
   index = result
+
+proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                atlas: MapAtlas, dstX, dstY, dstW, dstH: int,
+                srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## One textured quad from the world-map sheet. Same encoding as
+  ## menu_view.emitMenuSprite; the index only advances on a written command.
+  if index >= maxCommands or dstW <= 0 or dstH <= 0:
+    return
+  if atlas.slot < 0 or atlas.width <= 0 or atlas.height <= 0:
+    return
+  let mapped = spriteUv(srcX, srcY, srcW, srcH,
+                        atlas.width, atlas.height, RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, atlas.slot)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstW)
+  command.h = int32(dstH)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = (uint32(alpha) shl 24) or 0xFFFFFF'u32
+  table[int(index)] = command
+  inc index
 
 proc bar(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
          x, y, w, h, filled, total: int) =
@@ -213,40 +249,142 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
              "   Up/Down scrolls the villager list.")
 
 proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-             menu: layout.Rect, pages: MenuPages, data: MenuData) =
+             menu: layout.Rect, pages: MenuPages, data: MenuData,
+             mapAtlas: MapAtlas) =
+  ## World map (MapPage.drawMap, MapPage.cs:299-345): the base sheet scaled
+  ## into the left half, one marker per tooltip, the player marker from
+  ## Data/WorldMap positions, and the location/warp list on the right. With
+  ## no atlas bound it degrades to exactly the old list.
   let r = contentRect(menu)
-  label(commands, index, maxCommands, r.x, r.y,
-        fit(fontSprite, "You are in: " & (if data.locationName.len > 0:
-               data.locationName else: "Unknown location"), r.w,
+  let page = pages.map
+  let region = page.currentRegion
+  let base = region.baseTexture
+  var src = base.source
+  if src.isEmpty:
+    src = MapRect(x: 0, y: 0, w: max(1, mapAtlas.width),
+                  h: max(1, mapAtlas.height))
+  let mapMaxW = max(160, r.w - 330)
+  let mapMaxH = max(120, r.h - 80)
+  var scaleNum = min(mapMaxW * 1000 div max(1, src.w),
+                     mapMaxH * 1000 div max(1, src.h))
+  if scaleNum <= 0:
+    scaleNum = 1000
+  let destW = max(1, src.w * scaleNum div 1000)
+  let destH = max(1, src.h * scaleNum div 1000)
+  let ox = r.x + 8
+  let oy = r.y + 40
+
+  # Drop shadow/backing so the map reads as a framed picture like vanilla's
+  # dialogue-box border.
+  index = cint(uiBlend(commands, int(index), int(maxCommands),
+                      cint(uiPx(ox - 6)), cint(uiPx(oy - 6)),
+                      cint(uiSpan(ox - 6, ox + destW + 6)),
+                      cint(uiSpan(oy - 6, oy + destH + 6)), 0x50301808'u32))
+  emitSprite(commands, index, maxCommands, mapAtlas, uiPx(ox), uiPx(oy),
+             uiSpan(ox, ox + destW), uiSpan(oy, oy + destH),
+             src.x, src.y, src.w, src.h)
+  if mapAtlas.width <= 0:
+    label(commands, index, maxCommands, ox + 8, oy + 8,
+          "World map art not bound in this build.", 1, DimText)
+
+  let refs = page.tooltips
+  for i, refItem in refs:
+    let mx = ox + (refItem.rect.x - src.x) * destW div max(1, src.w)
+    let my = oy + (refItem.rect.y - src.y) * destH div max(1, src.h)
+    let mw = max(4, refItem.rect.w * destW div max(1, src.w))
+    let mh = max(4, refItem.rect.h * destH div max(1, src.h))
+    let focused = i == page.nav.cursor
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(uiPx(mx)), cint(uiPx(my)),
+                        cint(uiSpan(mx, mx + mw)), cint(uiSpan(my, my + mh)),
+                        if focused: 0xC0F0D060'u32 else: 0x40FFFFFF'u32))
+
+  let playerPoint = page.playerPoint()
+  if playerPoint.region == page.region:
+    let px = ox + (playerPoint.x - src.x) * destW div max(1, src.w)
+    let py = oy + (playerPoint.y - src.y) * destH div max(1, src.h)
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(uiPx(px - 4)), cint(uiPx(py - 4)),
+                        cint(uiSpan(px - 4, px + 5)),
+                        cint(uiSpan(py - 4, py + 5)), 0xFFE03030'u32))
+    label(commands, index, maxCommands, px + 6, py - 6, "You", 1, TextColor)
+
+  # NPC markers: same location->map resolution as the player, offset when
+  # several share a pixel (MapPage.drawMiniPortraits offsets duplicates).
+  let showNpcNames = page.npcs.len <= 8
+  for i, npc in page.npcs:
+    let found = page.worldMap.playerPoint(page.playerLocation,
+                                          npc.tileX, npc.tileY)
+    if found.isNone or found.get.region != page.region:
+      continue
+    let offset = (i mod 4) * 4
+    let nx = ox + (found.get.x - src.x) * destW div max(1, src.w) + offset
+    let ny = oy + (found.get.y - src.y) * destH div max(1, src.h) + offset
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(uiPx(nx - 2)), cint(uiPx(ny - 2)),
+                        cint(uiSpan(nx - 2, nx + 3)),
+                        cint(uiSpan(ny - 2, ny + 3)), 0xC040A0FF'u32))
+    if showNpcNames:
+      label(commands, index, maxCommands, nx + 4, ny - 4, npc.name, 1,
+            DimText)
+
+  # Right column: region, current location, selected tooltip, warps.
+  let rx = ox + destW + 18
+  let rw = max(80, r.x + r.w - rx)
+  let small = vanillaScale(fontSmall, 1)
+  label(commands, index, maxCommands, rx, r.y,
+        fit(fontSprite, "Region: " & (if region.id.len > 0: region.id
+                                     else: "Unknown"), rw,
             vanillaScale(fontSprite, 2)), 2, TextColor)
-  label(commands, index, maxCommands, r.x, r.y + 48,
-        "Exits from this location:", 1, TextColor)
-  var y = r.y + 84
+  label(commands, index, maxCommands, rx, r.y + 40,
+        fit(fontSmall, "You are in: " & (if data.locationName.len > 0:
+               data.locationName else: "Unknown location"), rw, small),
+        1, DimText)
+  let focused = page.focusedTooltip
+  if focused.text.len > 0:
+    label(commands, index, maxCommands, rx, r.y + 64,
+          fit(fontSprite, focused.text, rw, vanillaScale(fontSprite, 2)),
+          2, TextColor)
+  var y = r.y + 104
+  let exitsTop = r.y + r.h - 118
+  let visible = max(1, (exitsTop - y - 8) div 24)
+  let first = max(0, min(page.nav.scroll, max(0, refs.len - 1)))
+  for i in 0 ..< min(visible, refs.len - first):
+    let refIndex = first + i
+    let refItem = refs[refIndex]
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(uiPx(rx)), cint(uiPx(y)),
+                        cint(uiSpan(rx, rx + rw)),
+                        cint(uiSpan(y, y + 22)),
+                        if refIndex == page.nav.cursor: FocusBlend
+                        else: RowBlend))
+    label(commands, index, maxCommands, rx + 4, y + 2,
+          fit(fontSmall, refItem.text, rw - 8, small), 1,
+          if refIndex == page.nav.cursor: TextColor else: DimText)
+    y += 24
+  label(commands, index, maxCommands, rx, exitsTop,
+        fit(fontSmall, "Warps from this map:", rw, small), 1, TextColor)
+  y = exitsTop + 22
   if data.mapExits.len == 0:
-    label(commands, index, maxCommands, r.x + 12, y,
+    label(commands, index, maxCommands, rx + 8, y,
           "No warp exits on this map.", 1, DimText)
-  let listTop = y
-  let visible = max(1, (r.y + r.h - listTop) div PageRowPitch)
-  let first = max(0, min(pages.map.nav.scroll, max(0, data.mapExits.len - 1)))
-  for i in 0 ..< min(visible, data.mapExits.len - first):
-    let exitIndex = first + i
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, pages.map.nav.cursor == exitIndex))
-    label(commands, index, maxCommands, r.x + 12, y + 2,
-          fit(fontSprite, data.mapExits[exitIndex], r.w - 24,
-              vanillaScale(fontSprite, 2)), 2, TextColor)
-    y += PageRowPitch
+  for i in 0 ..< min(4, data.mapExits.len):
+    label(commands, index, maxCommands, rx + 8, y,
+          fit(fontSmall, data.mapExits[i], rw - 16, small), 1, DimText)
+    y += 22
   pageFooter(commands, index, maxCommands, menu,
-             "The world-map artwork is not staged; this lists the real " &
-             "location and warps." & rangeText(first, visible,
-                                               data.mapExits.len))
+             "Left/Right region   Up/Down location   Cross " &
+             (if page.showExits: "hide" else: "show") & " warps" &
+             rangeText(first, visible, refs.len))
+
 
 proc drawCollections(commands: ptr RhiCmd, index: var cint,
                      maxCommands: cint, menu: layout.Rect, pages: MenuPages,
                      data: MenuData) =
   let r = contentRect(menu)
   let small = vanillaScale(fontSmall, 1)
-  # Tab strip: the active collection is highlighted; Left/Right cycles it.
+  # Tab strip: the active collection is highlighted; Left/Right cycles it and
+  # each tab carries its own got/total counter (CollectionsPage.cs tabs).
   let tabW = r.w div collectionTabCount()
   for i in 0 ..< collectionTabCount():
     let tab = CollectionTab(i)
@@ -256,21 +394,28 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
                         cint(uiPx(r.y)), cint(uiSpan(tx, tx + tabW - 2)),
                         cint(uiSpan(r.y, r.y + 28)),
                         if active: FocusBlend else: RowBlend))
-    let name = fit(fontSmall, collectionTabName(tab), tabW - 8, small)
+    let progress = data.tabProgress(tab)
+    let text = collectionTabName(tab) &
+      (if progress.total > 0: " " & $progress.got & "/" & $progress.total else: "")
+    let name = fit(fontSmall, text, tabW - 8, small)
     let tw = textUi(fontSmall, name, small)
-    label(commands, index, maxCommands, tx + (tabW - tw) div 2, r.y + 2,
-          name, 1, if active: TextColor else: DimText)
+    label(commands, index, maxCommands, tx + max(2, (tabW - tw) div 2),
+          r.y + 2, name, 1, if active: TextColor else: DimText)
 
   let entries = pages.collections.currentEntries(data)
   let got = gotCount(entries)
+  let total = data.totalProgress
   label(commands, index, maxCommands, r.x, r.y + 36,
-        $got & " collected of " & $entries.len & " listed", 2, TextColor)
+        "This page: " & $got & "/" & $entries.len &
+        "   All collections: " & $total.got & "/" & $total.total &
+        (if pages.collections.missingOnly: "   [missing only]" else: ""),
+        2, TextColor)
   var y = r.y + 84
   if entries.len == 0:
     label(commands, index, maxCommands, r.x, y,
           "No " & collectionTabName(pages.collections.tab) &
           " data is tracked in this save yet.", 2, DimText)
-  let visible = max(1, (r.y + r.h - y) div PageRowPitch)
+  let visible = max(1, (r.y + r.h - y - 52) div PageRowPitch)
   let first = max(0, min(pages.collections.nav.scroll,
                         max(0, entries.len - 1)))
   for i in 0 ..< min(visible, entries.len - first):
@@ -286,9 +431,18 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
     label(commands, index, maxCommands, r.x + r.w div 2 + 12, y + 2,
           fit(fontSmall, entry.detail, r.w div 2 - 24, small), 1, DimText)
     y += PageRowPitch
+  let focused = pages.collections.focusedEntry(data)
+  if focused.name.len > 0:
+    label(commands, index, maxCommands, r.x, r.y + r.h - 44,
+          fit(fontSmall, focused.name &
+              (if focused.detail.len > 0: "  -  " & focused.detail else: ""),
+              r.w, small), 1, TextColor)
   pageFooter(commands, index, maxCommands, menu,
-             "Left/Right changes collection, Up/Down scrolls entries." &
+             "Left/Right collection   Up/Down entries   Cross " &
+             (if pages.collections.missingOnly: "show all"
+              else: "missing only") &
              rangeText(first, visible, entries.len))
+
 
 proc drawAnimals(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                  menu: layout.Rect, pages: MenuPages, data: MenuData) =
@@ -443,7 +597,7 @@ proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
                     tab: GameMenuTab, pages: MenuPages, data: MenuData,
                     options: MenuOptions, menu: layout.Rect,
-                    selected: int): cint =
+                    selected: int, mapAtlas: MapAtlas = MapAtlas()): cint =
   ## Draws the content page under the tab strip. The shell (panel, tab icons,
   ## page title, backdrop) is render/menu_view's job.
   result = count
@@ -456,7 +610,7 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmSocial:
     drawSocial(commands, index, maxCommands, menu, pages, data)
   of gmMap:
-    drawMap(commands, index, maxCommands, menu, pages, data)
+    drawMap(commands, index, maxCommands, menu, pages, data, mapAtlas)
   of gmCrafting:
     drawCrafting(commands, index, maxCommands, menu, selected, data)
   of gmAnimals:

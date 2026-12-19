@@ -1,9 +1,13 @@
 ## Collections page (StardewValley.Menus/CollectionsPage.cs).
 ##
 ## Vanilla keeps one tab per collection (shipped, fish, minerals, artifacts,
-## cooking, crafting, achievements, letters) and pages through the entries.
-## The port fills the tabs whose data the save actually carries and leaves the
-## others empty with an explicit note in the renderer.
+## cooking, crafting, achievements, letters) and pages through the entries
+## (CollectionsPage.cs tab list, :104-160). The port fills the tabs whose data
+## the save actually carries and leaves the others empty with an explicit note
+## in the renderer.
+##
+## Cross toggles a "missing only" filter so a nearly complete collection can
+## be checked without scrolling past every caught fish.
 
 import ./pages_common
 
@@ -11,14 +15,37 @@ type
   CollectionsPageState* = object
     nav*: PageNav
     tab*: CollectionTab
+    missingOnly*: bool
 
-proc currentEntries*(state: CollectionsPageState, data: MenuData): seq[CollectionEntry] =
-  entriesFor(data.collections, state.tab)
+proc entriesFor*(state: CollectionsPageState,
+                 data: MenuData): seq[CollectionEntry] =
+  ## The current tab's entries, optionally filtered to the ones not yet got.
+  let all = entriesFor(data.collections, state.tab)
+  if not state.missingOnly:
+    return all
+  for entry in all:
+    if not entry.got:
+      result.add entry
+
+proc currentEntries*(state: CollectionsPageState,
+                     data: MenuData): seq[CollectionEntry] =
+  state.entriesFor(data)
+
+proc tabProgress*(data: MenuData,
+                  tab: CollectionTab): tuple[got, total: int] =
+  let entries = entriesFor(data.collections, tab)
+  (got: gotCount(entries), total: entries.len)
+
+proc totalProgress*(data: MenuData): tuple[got, total: int] =
+  for i in 0 ..< collectionTabCount():
+    let progress = data.tabProgress(CollectionTab(i))
+    result.got += progress.got
+    result.total += progress.total
 
 proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
                         data: MenuData): bool =
   ## Left/right switch the collection tab (the shoulder-button behaviour in
-  ## vanilla), up/down move inside the list.
+  ## vanilla), up/down move inside the list and Cross filters missing entries.
   if input.left or input.right:
     let delta = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
     let count = collectionTabCount()
@@ -28,6 +55,10 @@ proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
       state.nav = PageNav()
       return true
     return false
+  if input.confirm:
+    state.missingOnly = not state.missingOnly
+    state.nav = PageNav()
+    return true
   if input.up or input.down:
     let before = state.nav.cursor
     state.nav.moveCursor(state.currentEntries(data).len,
