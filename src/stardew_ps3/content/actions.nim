@@ -14,6 +14,20 @@ type
     ## Door tiles (ScienceHouse "Door", "Door Maru"): vanilla opens/closes the
     ## door sprite; the port already treats the Doors property as walkable.
     mapActionDoor
+    ## Interior interaction tiles that open a menu:
+    ##   Tailoring / DyePot   HaleyHouse (GameLocation.cs:9194-9219)
+    ##   Forge                Volcano Caldera anvil / MiniForge object
+    ##                        (GameLocation.cs:9006-9009, Caldera.cs:133-136,
+    ##                        Object.cs:3958-3965)
+    ##   Blacksmith           Clint's counter (GameLocation.cs:9896-9898)
+    ##   Gunther              ArchaeologyHouse desk (LibraryMuseum.cs:238-252)
+    ##   SpecialOrders        orders board (GameLocation.cs:9044-9052)
+    mapActionTailoring
+    mapActionDyePot
+    mapActionForge
+    mapActionBlacksmith
+    mapActionGunther
+    mapActionSpecialOrders
     ## MagicWarp <location> <x> <y> [mail] (TouchAction, GameLocation.cs:3670-3685).
     mapActionMagicWarp
     ## Town's Community Center door (GameLocation.cs:9484-9494).
@@ -177,6 +191,27 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionDoor
     if parts.len > 1:
       result.npcName = parts[1]
+  of "Tailoring":
+    # HaleyHouse sewing machine (GameLocation.cs:9194-9202). The event and
+    # clothing gates are host state, not action syntax.
+    result.kind = mapActionTailoring
+  of "DyePot":
+    # HaleyHouse dye pots (GameLocation.cs:9204-9219).
+    result.kind = mapActionDyePot
+  of "Forge":
+    # Caldera anvil / MiniForge (GameLocation.cs:9006-9009).
+    result.kind = mapActionForge
+  of "Blacksmith":
+    # Clint's counter (GameLocation.cs:9896-9898); the shop/upgrade/geode
+    # choice is a host decision.
+    result.kind = mapActionBlacksmith
+  of "Gunther":
+    # ArchaeologyHouse desk (LibraryMuseum.cs:238-252).
+    result.kind = mapActionGunther
+  of "SpecialOrders":
+    # Orders board (GameLocation.cs:9044-9052); Qi's board shares the parser
+    # and the host picks the board page.
+    result.kind = mapActionSpecialOrders
   of "Parrot":
     result.kind = mapActionParrot
   of "BananaShrine":

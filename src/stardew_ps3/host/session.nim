@@ -2009,6 +2009,12 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
   s.playSfx(sfxCoin)
   true
 
+# The station glue lives with the Forge/Tailoring overlay further down; the
+# map-action dispatch above it needs these two entry points.
+proc loadForgeData(s: Session)
+proc openForgeStation*(s: Session, kind: ForgeStationKind)
+proc refreshSpecialOrderBoard(s: Session)
+
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -2131,13 +2137,9 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("Closed: " & clockLabel(action.openTime) &
                        " - " & clockLabel(action.closeTime))
       return true
-    # The Town museum door is a LockedDoorWarp to ArchaeologyHouse
-    # (Town map tile 11671). That interior map is not ported yet, so the door
-    # opens the museum panel instead of reporting an unsupported destination.
-    if action.targetName == "ArchaeologyHouse":
-      s.museumMenu.openMuseumMenu()
-      s.playSfx(sfxSelect)
-      return true
+    # The Town museum door is a LockedDoorWarp to ArchaeologyHouse (Town map
+    # tile 11671). The interior is now a ported LocationDef, so the door uses
+    # its real warp and Gunther's desk tile opens the museum panel inside.
     let destination = locationFromName(action.targetName)
     if destination.isNone:
       s.showActionNotice("Unsupported destination: " & action.targetName)
@@ -2232,6 +2234,65 @@ proc tryMapAction*(s: Session, ): bool =
     # Vanilla toggles the door sprite; walkability already comes from the
     # map's Doors property, so the port only acknowledges the press.
     s.playSfx(sfxDoorOpen)
+    return true
+  of mapActionTailoring:
+    # GameLocation.cs:9194-9202: the sewing machine only works after Emily's
+    # event 992559; otherwise it shows the hint line.
+    if "992559" in s.world.state.farmer.eventsSeen:
+      s.openForgeStation(fskTailor)
+    else:
+      s.showActionNotice("The sewing machine needs Emily's help first.")
+    return true
+  of mapActionDyePot:
+    # GameLocation.cs:9204-9219: event gate, then DyeMenu.IsWearingDyeable.
+    # The port checks the equipped shirt/pants types (CanBeDyed lives in
+    # content/equipment_data, which the host does not load here).
+    if "992559" notin s.world.state.farmer.eventsSeen:
+      s.showActionNotice("The dye pots need Emily's help first.")
+      return true
+    let farmer = s.world.state.farmer
+    let wearingDyeable =
+      (farmer.equipment.shirt.isSome and farmer.equipment.shirt.get.isClothing) or
+      (farmer.equipment.pants.isSome and farmer.equipment.pants.get.isClothing)
+    if wearingDyeable:
+      s.openForgeStation(fskDye)
+    else:
+      s.showActionNotice("Wear dyeable clothing first.")
+    return true
+  of mapActionForge:
+    # GameLocation.cs:9006-9009 / Caldera.cs:133-136 / Object.cs:3958-3965.
+    # The Caldera map has no LocationKind in this build, so the Action and
+    # object hooks are the reachable path.
+    s.openForgeStation(fskForge)
+    return true
+  of mapActionBlacksmith:
+    # GameLocation.cs:9896-9898 needs the player below the counter. The port
+    # cannot yet draw Clint's Shop/Upgrade/Process question, so a held geode
+    # goes straight to the Geode anvil and everything else opens his shop.
+    let standing = tileForStanding(int(s.world.state.farmer.positionX),
+                                   int(s.world.state.farmer.positionY))
+    if standing.y <= target.y:
+      return false
+    s.loadForgeData()
+    let held = s.world.selectedItem
+    if held.isSome and isGeode(held.get, s.forgeData.geodes):
+      s.openForgeStation(fskGeode)
+    else:
+      s.openShopMenu("Blacksmith")
+    return true
+  of mapActionGunther:
+    # LibraryMuseum.cs:238-252: Gunther's desk opens the donation/reward
+    # panel. The panel already owns both sides (donate held item, claim
+    # rewards), so the host only routes the tile.
+    s.museumMenu.openMuseumMenu()
+    s.playSfx(sfxSelect)
+    return true
+  of mapActionSpecialOrders:
+    # GameLocation.cs:9044-9052. The port's board lives in the progression
+    # panel's Special Orders page.
+    s.refreshSpecialOrderBoard()
+    s.questLog.openQuestLog(qlpSpecialOrders)
+    s.playSfx(sfxSelect)
     return true
   of mapActionOpenShop:
     # Buy/OpenShop/location actions. HandleBuyAction first requires the
