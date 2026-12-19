@@ -59,6 +59,8 @@ type
     produceItemIds*: seq[string]
     deluxeProduceItemIds*: seq[string]
     deluxeProduceMinimumFriendship*: int  ## -1 disables deluxe produce
+    eggItemIds*: seq[string]  ## incubator eggs that hatch into this species
+    incubationTime*: int     ## days in the incubator, -1 when it cannot hatch
 
   AnimalState* = object
     ## One FarmAnimal, persisted in <animals> inside the building's <indoors>.
@@ -89,6 +91,7 @@ type
   CoopState* = object
     ## One AnimalHouse interior: its animals, its hay and the dropped produce.
     hay*: int                ## (O)178 in the house objects
+    siloHay*: int            ## hay available in the Silo(s) for auto-feed
     autoFeed*: bool          ## the map's AutoFeed property
     animals*: seq[AnimalState]
     floor*: seq[FloorItem]
@@ -164,10 +167,12 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
   animal.wasPet = false
   animal.wasAutoPet = false
   inc animal.daysOwned
-  # Eat hay from the house objects when hungry (:979-992); auto-feed fills the
-  # trough on the AnimalHouse path (AnimalHouse.cs:186-225).
-  if coop.autoFeed and coop.hay <= 0:
-    coop.hay = coop.animals.len
+  # Eat hay from the house objects when hungry (:979-992). Auto-feed pulls one
+  # hay from the silo when the trough is empty (AnimalHouse.cs:195-225); the
+  # house-level fill happens before the animal pass in sim/husbandry.
+  if coop.hay <= 0 and coop.autoFeed and coop.siloHay > 0:
+    dec coop.siloHay
+    coop.hay = 1
   if animal.fullness < 200 and coop.hay > 0:
     dec coop.hay
     animal.fullness = FullnessFed

@@ -302,6 +302,92 @@ proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
       moodMessage: parseIntOr(childNamed(animalNode, "moodMessage"), 0))
     save.animalNodes[animalId] = animalNode
 
+proc hayObjectNode(item: XmlNode): XmlNode =
+  ## The <Object> of a <item> in a GameLocation <objects> dictionary, or nil.
+  if item.kind != xnElement or item.tag != "item":
+    return nil
+  let value = childNamed(item, "value")
+  if value.isNil:
+    return nil
+  for child in value:
+    if child.kind == xnElement:
+      return child
+  nil
+
+proc isHayObject(item: XmlNode): bool =
+  ## Hay is Object item 178 (AnimalHouse.cs:64-82, :195-225).
+  let obj = hayObjectNode(item)
+  not obj.isNil and
+    nodeText(childNamed(obj, "parentSheetIndex")).strip == "178"
+
+proc objectStack(obj: XmlNode): int =
+  let node = if childNamed(obj, "stack").isNil: childNamed(obj, "Stack")
+             else: childNamed(obj, "stack")
+  max(1, parseIntOr(node, 1))
+
+proc hayInLocation(location: XmlNode): int =
+  ## Sum of the hay stacks on the interior's Trough objects. The port keeps a
+  ## single house total; the trough tile of each object is not needed here.
+  let objects = childNamed(location, "objects")
+  if objects.isNil:
+    return 0
+  for item in objects:
+    if item.isHayObject:
+      result += item.hayObjectNode.objectStack
+
+proc setObjectStack(obj: XmlNode, value: int) =
+  var node = childNamed(obj, "stack")
+  if node.isNil:
+    node = childNamed(obj, "Stack")
+  if not node.isNil:
+    discard setChildText(obj, node.tag, $value)
+
+proc syncHayInBuilding(buildingNode: XmlNode, building: BuildingState) =
+  ## Mirrors the typed house hay back into the existing (O)178 objects of the
+  ## interior. Untouched saves are not rewritten: the pass returns as soon as
+  ## the DOM total already matches. Removing hay deletes surplus item nodes;
+  ## adding hay beyond the existing troughs grows the last stack, because the
+  ## port does not know which trough is free at save time.
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  let objects = childNamed(location, "objects")
+  if objects.isNil:
+    return
+  var hayItems: seq[XmlNode]
+  var current = 0
+  for item in objects:
+    if item.isHayObject:
+      hayItems.add item
+      current += item.hayObjectNode.objectStack
+  if current == building.hay:
+    return
+  var remaining = building.hay
+  var kept: seq[XmlNode]
+  for child in objects:
+    if not child.isHayObject:
+      kept.add child
+      continue
+    if remaining <= 0:
+      continue
+    let give = min(remaining, child.hayObjectNode.objectStack)
+    child.hayObjectNode.setObjectStack(give)
+    remaining -= give
+    kept.add child
+  if remaining > 0 and kept.len > 0:
+    # Grow the last hay stack rather than fabricate a trough object.
+    for item in countdown(kept.len - 1, 0):
+      if kept[item].isHayObject:
+        let obj = kept[item].hayObjectNode
+        obj.setObjectStack(obj.objectStack + remaining)
+        break
+  clearChildren(objects)
+  for child in kept:
+    objects.add child
+
 proc loadBuildings(save: SaveDocument) =
   if save.farmNode.isNil:
     return
@@ -343,6 +429,7 @@ proc loadBuildings(save: SaveDocument) =
     let location = childNamed(indoors, "GameLocation")
     if not location.isNil:
       building.indoorsName = nodeText(childNamed(location, "name"))
+      building.hay = hayInLocation(location)
       let warps = childNamed(location, "warps")
       if not warps.isNil:
         for warp in warps:
@@ -736,6 +823,7 @@ proc loadCommunityCenter(save: SaveDocument) =
 
 proc loadFarm(save: SaveDocument) =
   save.loadFarmObjects()
+  save.state.piecesOfHay = parseIntOr(childNamed(save.farmNode, "piecesOfHay"), 0)
   save.terrainNode = childNamed(save.farmNode, "terrainFeatures")
   if save.terrainNode.isNil:
     return
@@ -3080,6 +3168,7 @@ proc syncBuildingFields(node: XmlNode, building: BuildingState) =
   node.syncBuildingChildField("humanDoor", "Y", $building.humanDoorY)
   node.syncBuildingChildField("animalDoor", "X", $building.animalDoorX)
   node.syncBuildingChildField("animalDoor", "Y", $building.animalDoorY)
+  node.syncHayInBuilding(building)
 proc sameFootprint(node: XmlNode, building: BuildingState): bool =
   nodeText(childNamed(node, "buildingType")) == building.buildingType and
     parseIntOr(childNamed(node, "tileX"), -1) == building.tileX and
@@ -3291,6 +3380,11 @@ proc syncCommunityCenter(save: SaveDocument) =
 
 proc syncState(save: SaveDocument) =
   save.syncAnimals()
+  # Silo hay is a scalar GameLocation field; only an existing node is edited,
+  # so a fixture without <piecesOfHay> round-trips byte-for-byte.
+  if not save.farmNode.isNil:
+    discard setChildText(save.farmNode, "piecesOfHay",
+                         $save.state.piecesOfHay)
   save.ensureTerrainNodes()
   save.syncTerrainFeatures()
   save.syncFarmObjects()

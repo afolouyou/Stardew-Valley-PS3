@@ -8,6 +8,7 @@ from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
 import ./wave7_pesca3
+import ./wave8_pecuaria
 import ./wave6_minas
 import ./wave5_eventos2
 import ./wave6_eventos3
