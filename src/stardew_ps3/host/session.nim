@@ -2008,7 +2008,7 @@ proc tryMapAction*(s: Session, ): bool =
       if area >= 0:
         let note = notePosition(area)
         var seenEvents: seq[string]
-        for id in s.eventsSeen:
+        for id in s.world.state.farmer.eventsSeen:
           seenEvents.add id
         if target.x == note.x and target.y == note.y and
            s.world.state.communityCenter.shouldNoteAppearInArea(s.bundles,
@@ -2076,7 +2076,7 @@ proc tryMapAction*(s: Session, ): bool =
   of mapActionJoinJoja:
     # JojaMart.checkAction's Morris dialogue tree (JojaMart.cs:57-176).
     var seenEvents: seq[string]
-    for id in s.eventsSeen:
+    for id in s.world.state.farmer.eventsSeen:
       seenEvents.add id
     let morris = morrisAction(s.world.state.farmer.mail, seenEvents,
                               s.world.state.daysPlayed,
