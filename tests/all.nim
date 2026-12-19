@@ -15,6 +15,7 @@ import ./wave8_mundo
 import ./wave6_minas
 import ./wave5_eventos2
 import ./wave6_eventos3
+import ./wave9_eventos4
 import ./wave4_eventos
 import ./wave4_memoria
 import ./wave4_quests

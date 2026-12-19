@@ -133,6 +133,13 @@ type
     ## Mail flags and queued letters (Farmer.cs:253-259). The save layer owns
     ## the DOM mapping; the daily transfer runs in beginNextDay.
     mail*: MailState
+    ## Farmer.eventsSeen (Farmer.cs:237, serialized :2129): event ids already
+    ## played. Persisted as repeated <string> children and consulted by
+    ## GameLocation.checkEventPrecondition before any other precondition
+    ## (GameLocation.cs:16489). Game1.eventsSeenSinceLastLocationChange is a
+    ## separate in-memory set that is cleared on every location change
+    ## (Game1.cs:663, :6401) and is intentionally not saved.
+    eventsSeen*: HashSet[string]
     ## Typed view of the quest journal (Farmer.questLog, Farmer.cs:199).
     questLog*: seq[QuestEntry]
     ## Runtime buffs (Farmer.buffs, Farmer.cs:331). Never serialized: the

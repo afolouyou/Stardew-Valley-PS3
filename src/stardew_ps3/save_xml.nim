@@ -83,6 +83,9 @@ type
     mailReceivedNode: XmlNode
     mailForTomorrowNode: XmlNode
     mailboxNode: XmlNode
+    # <eventsSeen> (Farmer.cs:237, serialized :2129). Retained like the mail
+    # containers so sync rewrites only this node.
+    eventsSeenNode: XmlNode
     # <questLog> plus one retained <Quest> node per typed entry, so sync edits
     # only owned fields (and removes only entries the day pass expired).
     questLogNode: XmlNode
@@ -1528,6 +1531,14 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.mail.forTomorrow =
     loadStringList(result.mailForTomorrowNode)
   result.state.farmer.mail.mailbox = loadStringList(result.mailboxNode)
+
+  # <eventsSeen>: Farmer.eventsSeen is a NetStringHashSet (Farmer.cs:237)
+  # serialized as repeated <string> children (:2129). The node is retained so
+  # sync rewrites only it and an untouched save round-trips byte-for-byte.
+  result.eventsSeenNode = childNamed(result.playerNode, "eventsSeen")
+  if not result.eventsSeenNode.isNil:
+    for eventId in loadStringList(result.eventsSeenNode):
+      result.state.farmer.eventsSeen.incl eventId
 
   # <questLog>: polymorphic <Quest xsi:type="..."> entries (Farmer.cs:199,
   # :2149). Only the shared mutable fields are typed; every per-type field and
@@ -3762,6 +3773,14 @@ proc syncState(save: SaveDocument) =
   if save.state.farmer.mail.mailbox != save.initialState.farmer.mail.mailbox:
     save.syncMailList(save.mailboxNode, "mailbox",
                       save.state.farmer.mail.mailbox)
+  if save.state.farmer.eventsSeen != save.initialState.farmer.eventsSeen:
+    ## A HashSet has no stable order; sort so a changed save is deterministic.
+    ## Untouched saves never reach this branch and keep their original bytes.
+    var ids: seq[string] = @[]
+    for eventId in save.state.farmer.eventsSeen:
+      ids.add eventId
+    ids.sort()
+    save.syncMailList(save.eventsSeenNode, "eventsSeen", ids)
   if save.state.farmer.questLog != save.initialState.farmer.questLog:
     save.syncQuests()
   save.syncSpecialOrders()

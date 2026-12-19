@@ -37,6 +37,10 @@ type
     mailReceived*: HashSet[string]
     mailForTomorrow*: HashSet[string]
     eventsSeen*: HashSet[string]
+    ## Game1.eventsSeenSinceLastLocationChange (Game1.cs:663): events already
+    ## started in this location visit. Cleared on every location change
+    ## (:6401) and never saved; it exists to stop an event looping.
+    eventsSeenSinceLastLocationChange*: HashSet[string]
     secretNotesSeen*: HashSet[int]
     dialogueAnswers*: HashSet[string]
     activeDialogueEvents*: HashSet[string]
@@ -370,7 +374,10 @@ proc preconditionsMet*(row: EventScriptRow, ctx: EventContext,
   ## "-1" disables the row.
   if row.eventId.len == 0 or row.eventId == "-1":
     return false
-  if ctx.eventsSeen.contains(row.eventId):
+  ## checkEventPrecondition(check_seen = true) rejects an id already in either
+  ## set (GameLocation.cs:16489): the saved set and the per-visit one.
+  if ctx.eventsSeen.contains(row.eventId) or
+     ctx.eventsSeenSinceLastLocationChange.contains(row.eventId):
     return false
   var randomIndex = 0
   for pre in row.preconditions:
