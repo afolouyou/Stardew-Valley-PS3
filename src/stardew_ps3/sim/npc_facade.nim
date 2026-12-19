@@ -12,7 +12,7 @@
 ## - Draw/collision/tick all go through here; nothing else touches entities.
 ## - Season change calls respawnForSeason via npcRespawnForSeason.
 
-import std/[json, options]
+import std/[json, options, sets, tables]
 import ../content/npc as npcdoc
 import ./[calendar, npc, npc_runtime]
 
@@ -287,6 +287,52 @@ proc npcSetCommunityCenterLocation*(handle: NpcHandle, location: string) =
   if runtime.isNil or location.len == 0:
     return
   runtime.communityCenterLocation = location
+
+# --- day context (TryLoadSchedule / Home conditions) -------------------------
+
+proc npcSetDayContext*(handle: NpcHandle, season: int, dayOfMonth, year: int,
+                       raining, greenRain: bool, targetLocation: string) =
+  ## Feed the runtime the world state NPC.TryLoadSchedule and
+  ## NPC.ReadNpcHomeData read (NPC.cs:5754-5920, :851-866). `season` is the
+  ## save index (0=Spring..3=Winter). Called by the host on boot and on every
+  ## ten-minute step so a new day/season resolves against the real date.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.season = seasonFromSaveIndex(season)
+  runtime.dayContext.season = runtime.season
+  runtime.dayContext.dayOfMonth = dayOfMonth
+  runtime.dayContext.year = year
+  runtime.dayContext.raining = raining
+  runtime.dayContext.greenRain = greenRain
+  runtime.dayContext.targetLocation = targetLocation
+
+proc npcSetMailReceived*(handle: NpcHandle, flags: openArray[string]) =
+  ## Replace the runtime's mail set with the save's mailReceived
+  ## (Game1.MasterPlayer.mailReceived).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.dayContext.mailReceived = initHashSet[string]()
+  for flag in flags:
+    runtime.dayContext.mailReceived.incl flag
+
+proc npcSetFriendships*(handle: NpcHandle, names: openArray[string],
+                        hearts: openArray[int],
+                        marriedNames: openArray[string]) =
+  ## Replace the per-NPC heart levels and the married set from the save's
+  ## friendshipData (hearts = points / 250, Farmer.cs:2785-2788) and
+  ## Farmer.spouse (NPC.isMarried). Length mismatch is truncated to the
+  ## shorter list.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.heartsByNpc.clear()
+  for i in 0 ..< min(names.len, hearts.len):
+    runtime.heartsByNpc[names[i]] = hearts[i]
+  runtime.marriedNpcs.clear()
+  for name in marriedNames:
+    runtime.marriedNpcs.incl name
 
 proc npcCommunityCenterLocation*(handle: NpcHandle): string =
   let runtime = resolve(handle)

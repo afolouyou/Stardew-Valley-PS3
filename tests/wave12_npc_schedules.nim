@@ -315,6 +315,24 @@ suite "wave12 gifts: remaining NPC rules":
     check spouseInteraction(friendship, mail, sleptInBed = false,
                             kissedToday = false) == siNone
 
+  test "spouseCheckAction grants the stardrop once, then the kiss":
+    var friendship = FriendshipState(points: 3125, status: friendMarried)
+    var inventory = Inventory(slots: @[none(ItemStack)])
+    var mail = @["other"]
+    let first = spouseCheckAction(friendship, inventory, mail,
+                                  sleptInBed = true, kissedToday = false,
+                                  datable = true)
+    check first == siStardrop
+    check SpouseStardropMail in mail
+    check inventory.count(ItemStack(itemType: "Object",
+                                    itemId: SpouseStardropItemId)) == 1
+    # The mail latch makes the next talk a kiss instead.
+    let second = spouseCheckAction(friendship, inventory, mail,
+                                   sleptInBed = true, kissedToday = false,
+                                   datable = true)
+    check second == siKiss
+    check friendship.points == 3135
+
   test "a kiss gives ten points through the heart clamp":
     var friendship = FriendshipState(points: 3000, status: friendMarried)
     let after = applyKiss(friendship, datable = true)

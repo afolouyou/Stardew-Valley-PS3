@@ -174,6 +174,34 @@ proc handlePassOut*() =
   # here even though the day advance produced one.
   statusHook("You passed out...")
 
+proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
+                     uniqueId: uint64) =
+  ## Push the world state NPC.TryLoadSchedule and NPC.ReadNpcHomeData read
+  ## into the runtime: date, weather, current location, mail, per-NPC hearts
+  ## and the married set (NPC.cs:5754-5920, :851-866). Cheap enough for the
+  ## ten-minute boundary; the runtime only re-spawns schedules when the clock
+  ## goes backwards (new day), which is when these inputs actually matter.
+  if world.isNil or int(handle) == -1:
+    return
+  let state = world.state
+  let date = state.date
+  npcSetDayContext(handle, ord(date.season), date.day, date.year,
+                   state.isRaining,
+                   isGreenRainDay(date.day, date.season, date.year, uniqueId),
+                   location)
+  npcSetMailReceived(handle, state.farmer.mail.received)
+  var names: seq[string] = @[]
+  var hearts: seq[int] = @[]
+  var married: seq[string] = @[]
+  for name, friendship in state.friendships:
+    names.add name
+    hearts.add max(0, friendship.points) div 250
+    # NPC.isMarried checks Farmer.spouse; the friendship Status is the same
+    # partner entry, but spouse is authoritative.
+    if name == state.farmer.spouse:
+      married.add name
+  npcSetFriendships(handle, names, hearts, married)
+
 proc advanceClockAndTickNpcs*() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop
   ## runs Character.MovePosition every frame and pulls schedule entries on
@@ -212,6 +240,11 @@ proc advanceClockAndTickNpcs*() =
   if steps > 0 and int(clockEnv.npcHandle) != -1 and
      not clockEnv.npcTilePassable.isNil and
      not clockEnv.npcTerrainBonus.isNil:
+    # Refresh date/weather/hearts/mail before the schedule tick so a new day
+    # (the backwards clock step inside updateAll) re-spawns against today's
+    # keys, and so the season never stays frozen at boot.
+    syncNpcContext(clockEnv.world, clockEnv.npcHandle, locationName(gLocation),
+                   clockEnv.uniqueId)
     discard npcUpdateAll(clockEnv.npcHandle, clockEnv.npcTilePassable,
                          gClock.timeOfDay, clockEnv.npcTerrainBonus,
                          locationName(gLocation))

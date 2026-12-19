@@ -367,23 +367,32 @@ proc isGiftableItem*(item: ItemStack): bool =
 
 proc giftToNpc*(world: FarmWorld, npcName: string,
                 birthday = false, spouse = false,
-                datable = false): GiftResult =
+                datable = false,
+                itemTags: openArray[string] = [],
+                reactionLookup: proc(key: string): string = nil): GiftResult =
   ## Offers the item in the selected slot to `npcName`: applies the gift
   ## through sim/gifting, consumes the item when accepted and returns the
   ## reaction line. Mirrors NPC.tryToReceiveActiveObject's gift branch
   ## (NPC.cs:2383-2402, :2781-2786); the caller gives it priority over the
   ## conversation, like the vanilla checkAction order.
+  ##
+  ## `reactionLookup` resolves a dialogue key against the speaker's sheet.
+  ## When supplied, the accepted-gift line follows NPC.GetGiftReaction's key
+  ## order (item id -> taste tag + context tag -> context tag -> taste tag ->
+  ## generic) and a divorced NPC uses RejectGift_Divorced. Without it the
+  ## generic taste line stays.
   result.npcName = npcName
   let slot = world.state.farmer.currentToolIndex
   if slot < 0 or slot >= world.state.farmer.inventory.slots.len or
      world.state.farmer.inventory.slots[slot].isNone:
     return
+  let item = world.state.farmer.inventory.slots[slot].get
   # A tool is not a gift: never consume it, never touch friendship. Not
   # attempted, so the host falls back to the conversation.
-  if not isGiftableItem(world.state.farmer.inventory.slots[slot].get):
+  if not isGiftableItem(item):
     return
   result.attempted = true
-  result.itemName = world.state.farmer.inventory.slots[slot].get.name
+  result.itemName = item.name
   var friendship = world.state.friendships.getOrDefault(npcName)
   # The spouse flag is the married friendship status (only the spouse carries
   # Married in friendshipData), and Book_Friendship is a player stat
@@ -394,15 +403,30 @@ proc giftToNpc*(world: FarmWorld, npcName: string,
   result.outcome = giveGift(friendship, world.state.farmer.inventory, slot,
                             world.content.giftTastes, npcName,
                             birthday = birthday, spouse = isSpouse,
-                            datable = datable, bookFriendship = bookFriendship)
+                            datable = datable, bookFriendship = bookFriendship,
+                            today = some(world.state.date), itemTags = itemTags)
   if result.outcome.accepted:
     # Written only on acceptance: vanilla creates the entry after the limit
     # check passes (NPC.cs:2391-2394).
     world.state.friendships[npcName] = friendship
     result.reaction = giftReaction(result.outcome.taste)
+    if reactionLookup != nil:
+      for key in giftReactionKeys(result.outcome.taste,
+                                  qualifiedItemId(item), itemTags, birthday):
+        let line = reactionLookup(key)
+        if line.len > 0:
+          result.reaction = line
+          break
   else:
+    let refused = refusalDialogueKey(result.outcome.refusal)
+    let refusedLine =
+      if reactionLookup != nil and refused.len > 0: reactionLookup(refused)
+      else: ""
     result.reaction =
       case result.outcome.refusal
       of grDailyLimit: npcName & " already got a gift today."
       of grWeeklyLimit: npcName & " already got two gifts this week."
+      of grDivorced:
+        if refusedLine.len > 0: refusedLine
+        else: npcName & " doesn't want gifts from you anymore."
       else: ""
