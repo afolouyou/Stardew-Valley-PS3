@@ -168,6 +168,457 @@
     "channels": 2
   },
   {
+    "kind": "sfx",
+    "cue": "Cowboy_gunshot",
+    "file": "Cowboy_gunshot.wav",
+    "track": 266,
+    "sample_rate": 44028,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "Cowboy_Footstep",
+    "file": "Cowboy_Footstep.wav",
+    "track": 269,
+    "sample_rate": 44032,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "bigDeSelect",
+    "file": "bigDeSelect.wav",
+    "track": 2,
+    "sample_rate": 44234,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "mouseClick",
+    "file": "mouseClick.wav",
+    "track": 294,
+    "sample_rate": 44151,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "Duck",
+    "file": "Duck.wav",
+    "track": 231,
+    "sample_rate": 44373,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "fishSlap",
+    "file": "fishSlap.wav",
+    "track": 260,
+    "sample_rate": 44085,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "moss_cut",
+    "file": "moss_cut.wav",
+    "track": 409,
+    "sample_rate": 44094,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "drumkit6",
+    "file": "drumkit6.wav",
+    "track": 105,
+    "sample_rate": 44032,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_0.wav",
+    "track": 86,
+    "sample_rate": 44100,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_1.wav",
+    "track": 87,
+    "sample_rate": 44073,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_2.wav",
+    "track": 88,
+    "sample_rate": 44010,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_3.wav",
+    "track": 89,
+    "sample_rate": 44161,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "SpringBirds",
+    "file": "SpringBirds_4.wav",
+    "track": 90,
+    "sample_rate": 44064,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "crickets",
+    "file": "crickets.wav",
+    "track": 117,
+    "sample_rate": 44139,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_0.wav",
+    "track": 135,
+    "sample_rate": 44114,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_1.wav",
+    "track": 136,
+    "sample_rate": 44087,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "rainsound",
+    "file": "rainsound_2.wav",
+    "track": 137,
+    "sample_rate": 44089,
+    "channels": 2
+  },
+  {
+    "kind": "sfx",
+    "cue": "snowyStep",
+    "file": "snowyStep.wav",
+    "track": 340,
+    "sample_rate": 44020,
+    "channels": 2,
+    "category": "footstep"
+  },
+  {
+    "kind": "sfx",
+    "cue": "axchop",
+    "file": "axchop.wav",
+    "track": 141,
+    "sample_rate": 44032,
+    "channels": 2,
+    "category": "tool"
+  },
+  {
+    "kind": "sfx",
+    "cue": "hammer",
+    "file": "hammer.wav",
+    "track": 134,
+    "sample_rate": 44076,
+    "channels": 2,
+    "category": "tool"
+  },
+  {
+    "kind": "sfx",
+    "cue": "waterSlosh",
+    "file": "waterSlosh_0.wav",
+    "track": 258,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "tool"
+  },
+  {
+    "kind": "sfx",
+    "cue": "waterSlosh",
+    "file": "waterSlosh_1.wav",
+    "track": 257,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "tool"
+  },
+  {
+    "kind": "sfx",
+    "cue": "waterSlosh",
+    "file": "waterSlosh_2.wav",
+    "track": 259,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "tool"
+  },
+  {
+    "kind": "sfx",
+    "cue": "swordswipe",
+    "file": "swordswipe_0.wav",
+    "track": 58,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "swordswipe",
+    "file": "swordswipe_1.wav",
+    "track": 162,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "daggerswipe",
+    "file": "daggerswipe.wav",
+    "track": 163,
+    "sample_rate": 44032,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "clubswipe",
+    "file": "clubswipe.wav",
+    "track": 160,
+    "sample_rate": 44087,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "hitEnemy",
+    "file": "hitEnemy.wav",
+    "track": 56,
+    "sample_rate": 44023,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "monsterdead",
+    "file": "monsterdead.wav",
+    "track": 158,
+    "sample_rate": 44151,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "slimeHit",
+    "file": "slimeHit.wav",
+    "track": 185,
+    "sample_rate": 43980,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "slimedead",
+    "file": "slimedead_0.wav",
+    "track": 59,
+    "sample_rate": 44071,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "slimedead",
+    "file": "slimedead_1.wav",
+    "track": 156,
+    "sample_rate": 44144,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "slimedead",
+    "file": "slimedead_2.wav",
+    "track": 157,
+    "sample_rate": 44144,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "shadowHit",
+    "file": "shadowHit.wav",
+    "track": 195,
+    "sample_rate": 44031,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "shadowDie",
+    "file": "shadowDie.wav",
+    "track": 194,
+    "sample_rate": 44160,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "skeletonHit",
+    "file": "skeletonHit.wav",
+    "track": 184,
+    "sample_rate": 43958,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "skeletonDie",
+    "file": "skeletonDie.wav",
+    "track": 183,
+    "sample_rate": 44140,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "serpentHit",
+    "file": "serpentHit.wav",
+    "track": 314,
+    "sample_rate": 44032,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "serpentDie",
+    "file": "serpentDie.wav",
+    "track": 315,
+    "sample_rate": 44160,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "magma_sprite_hit",
+    "file": "magma_sprite_hit.wav",
+    "track": 379,
+    "sample_rate": 44026,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "magma_sprite_die",
+    "file": "magma_sprite_die.wav",
+    "track": 380,
+    "sample_rate": 44063,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "rockGolemHit",
+    "file": "rockGolemHit.wav",
+    "track": 167,
+    "sample_rate": 43987,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "rockGolemDie",
+    "file": "rockGolemDie.wav",
+    "track": 166,
+    "sample_rate": 44079,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "clubhit",
+    "file": "clubhit.wav",
+    "track": 159,
+    "sample_rate": 44087,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "dirtyHit",
+    "file": "dirtyHit_0.wav",
+    "track": 244,
+    "sample_rate": 44062,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "dirtyHit",
+    "file": "dirtyHit_1.wav",
+    "track": 243,
+    "sample_rate": 44062,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "cowboy_monsterhit",
+    "file": "cowboy_monsterhit.wav",
+    "track": 274,
+    "sample_rate": 44032,
+    "channels": 2,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "Cowboy_monsterDie",
+    "file": "Cowboy_monsterDie_0.wav",
+    "track": 264,
+    "sample_rate": 44016,
+    "channels": 1,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "Cowboy_monsterDie",
+    "file": "Cowboy_monsterDie_1.wav",
+    "track": 265,
+    "sample_rate": 44016,
+    "channels": 1,
+    "category": "combat"
+  },
+  {
+    "kind": "sfx",
+    "cue": "thunder",
+    "file": "thunder.wav",
+    "track": 114,
+    "sample_rate": 44085,
+    "channels": 2,
+    "category": "weather"
+  },
+  {
+    "kind": "sfx",
+    "cue": "thunder_small",
+    "file": "thunder_small_0.wav",
+    "track": 328,
+    "sample_rate": 44085,
+    "channels": 2,
+    "category": "weather"
+  },
+  {
+    "kind": "sfx",
+    "cue": "thunder_small",
+    "file": "thunder_small_1.wav",
+    "track": 327,
+    "sample_rate": 44085,
+    "channels": 2,
+    "category": "weather"
+  },
+  {
     "kind": "music",
     "cue": "spring1",
     "file": "music/spring1.mp3",
@@ -319,5 +770,362 @@
     "sample_rate": 48000,
     "channels": 2,
     "bitrate": "160k"
+  },
+  {
+    "kind": "music",
+    "cue": "rain",
+    "file": "music/rain.mp3",
+    "track": 116,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k"
+  },
+  {
+    "kind": "music",
+    "cue": "spring_night_ambient",
+    "file": "music/spring_night_ambient.mp3",
+    "track": 345,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k"
+  },
+  {
+    "kind": "music",
+    "cue": "MainTheme",
+    "file": "music/MainTheme.mp3",
+    "track": 335,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k"
+  },
+  {
+    "kind": "music",
+    "cue": "fallFest",
+    "file": "music/fallFest.mp3",
+    "track": 304,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "christmasTheme",
+    "file": "music/christmasTheme.mp3",
+    "track": 305,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "FlowerDance",
+    "file": "music/FlowerDance.mp3",
+    "track": 301,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "moonlightJellies",
+    "file": "music/moonlightJellies.mp3",
+    "track": 303,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "spirits_eve",
+    "file": "music/spirits_eve.mp3",
+    "track": 334,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "wedding",
+    "file": "music/wedding.mp3",
+    "track": 104,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "festival"
+  },
+  {
+    "kind": "music",
+    "cue": "Cavern",
+    "file": "music/Cavern.mp3",
+    "track": 65,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "EarthMine",
+    "file": "music/EarthMine.mp3",
+    "track": 64,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "FrostMine",
+    "file": "music/FrostMine.mp3",
+    "track": 67,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "LavaMine",
+    "file": "music/LavaMine.mp3",
+    "track": 72,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "VolcanoMines",
+    "file": "music/VolcanoMines.mp3",
+    "track": 382,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "VolcanoMines1",
+    "file": "music/VolcanoMines1.mp3",
+    "track": 382,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "VolcanoMines2",
+    "file": "music/VolcanoMines2.mp3",
+    "track": 384,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "Icicles",
+    "file": "music/Icicles.mp3",
+    "track": 68,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "XOR",
+    "file": "music/XOR.mp3",
+    "track": 69,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "Near The Planet Core",
+    "file": "music/Near_The_Planet_Core.mp3",
+    "track": 72,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "Of Dwarves",
+    "file": "music/Of_Dwarves.mp3",
+    "track": 73,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "Crystal Bells",
+    "file": "music/Crystal_Bells.mp3",
+    "track": 64,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "mine"
+  },
+  {
+    "kind": "music",
+    "cue": "ocean",
+    "file": "music/ocean.mp3",
+    "track": 175,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "woodsTheme",
+    "file": "music/woodsTheme.mp3",
+    "track": 216,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Hospital_Ambient",
+    "file": "music/Hospital_Ambient.mp3",
+    "track": 283,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "pool_ambient",
+    "file": "music/pool_ambient.mp3",
+    "track": 288,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Upper_Ambient",
+    "file": "music/Upper_Ambient.mp3",
+    "track": 199,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Frost_Ambient",
+    "file": "music/Frost_Ambient.mp3",
+    "track": 200,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Lava_Ambient",
+    "file": "music/Lava_Ambient.mp3",
+    "track": 201,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "jungle_ambience",
+    "file": "music/jungle_ambience.mp3",
+    "track": 371,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "tropical_island_day_ambient",
+    "file": "music/tropical_island_day_ambient.mp3",
+    "track": 376,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Volcano_Ambient",
+    "file": "music/Volcano_Ambient.mp3",
+    "track": 377,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "darkCaveLoop",
+    "file": "music/darkCaveLoop.mp3",
+    "track": 168,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "bugLevelLoop",
+    "file": "music/bugLevelLoop.mp3",
+    "track": 169,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "cracklingFire",
+    "file": "music/cracklingFire.mp3",
+    "track": 342,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "babblingBrook",
+    "file": "music/babblingBrook.mp3",
+    "track": 343,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
+  },
+  {
+    "kind": "music",
+    "cue": "Stadium_ambient",
+    "file": "music/Stadium_ambient.mp3",
+    "track": 356,
+    "sample_rate": 48000,
+    "channels": 2,
+    "bitrate": "160k",
+    "category": "ambience"
   }
 ]
