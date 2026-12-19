@@ -25,7 +25,7 @@ import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
                    fish_data, forge_data, island_data, map, monster_data,
                    museum_data, quests_data, special_orders_data, tv_data,
-                   warps, world_map_data]
+                   warps, world_data, world_map_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
@@ -40,7 +40,7 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crab_pot, crafting,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               forge, geode, island, items, mines, mine_loot, machines,
+               forage, forge, geode, island, items, mines, mine_loot, machines,
                minigames, model, movement, museum, music_director, npc_facade,
                placement,
                progression,
@@ -123,6 +123,9 @@ type
     errorStage*: int
     installRoot*: string
     assetRoot*: string
+    ## Data/Locations, Data/WildTrees and Data/FloorsAndPaths typed tables
+    ## loaded once from <assetRoot>/data (content/world_data).
+    worldData*: WorldData
     ## Packed monster atlas index and whether slot 7 currently holds it.
     ## Bound only while a generated mine floor is live (render/slots.nim):
     ## the mine has no NPCs, so it shares slot 7 with NpcSlot safely.
@@ -6190,6 +6193,18 @@ proc initSession*(s: Session): bool =
     s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
     # Data/Fish: the full extracted table replaces the built-in MvpFish subset.
     s.world.fishing.fishTable = loadFishData(s.assetRoot & "/data")
+    # Data/Locations, Data/WildTrees and Data/FloorsAndPaths: typed tables for
+    # the fish/forage spawns, tree rules and floor/path metadata.
+    s.worldData = loadWorldData(s.assetRoot & "/data")
+    s.world.state.farm.wildTrees = s.worldData.wildTrees
+    let farmRow = s.worldData.locations.locationDataFor("Farm_Standard")
+    s.world.state.farm.forageSettings = LocationForageSettings(
+      rules: s.worldData.locations.forageSpawnsFor("Farm_Standard"),
+      maxSpawnedAtOnce: farmRow.maxSpawnedForageAtOnce,
+      minDaily: farmRow.minDailyForageSpawn,
+      maxDaily: farmRow.maxDailyForageSpawn)
+    s.world.fishing.locationFish =
+      fishSpawnsFor(s.worldData.locations, s.fishingLocationName())
     # Building.dayUpdate runs on every new day: construction and upgrade
     # countdowns, skipping festival/green-rain nights (Building.cs:1580-1598).
     # The weather flags are not resolved yet at this seam, so the handler
@@ -6513,7 +6528,11 @@ proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
     switchLocation(s.world)
     advanceClockAndTickNpcs()
     return
-  s.world.fishingLocation = s.fishingLocationName()
+  let fishingLocation = s.fishingLocationName()
+  if s.world.fishingLocation != fishingLocation:
+    s.world.fishingLocation = fishingLocation
+    s.world.fishing.locationFish =
+      fishSpawnsFor(s.worldData.locations, fishingLocation)
   s.world.timeOfDay = gClock.timeOfDay
   s.tick(up != 0, down != 0, left != 0, right != 0, use != 0, useHeld != 0,
        prevSlot != 0, nextSlot != 0, saveIt != 0, advanceDay != 0,

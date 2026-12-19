@@ -50,6 +50,9 @@ type
     # original <value><Object> node so sync edits only owned fields and keeps
     # unknown machine/held-item XML. Tile-keyed like objectNodes.
     machineNodes: Table[(int, int), XmlNode]
+    # Farm tappers on trees: typed TapperState plus the original <Object> node
+    # (heldObject/readyForHarvest/minutesUntilReady sync in place).
+    tapperNodes: Table[(int, int), XmlNode]
     nextUid: int
     itemNodes: Table[int, XmlNode]
     # <FarmAnimal> nodes inside each Building's <indoors>, keyed by myID.
@@ -702,6 +705,14 @@ proc loadFarmObjects(save: SaveDocument) =
       save.machineNodes[(tileX, tileY)] = objectNode
       # Litter must not spawn over a placed machine; the existing unmodelled-
       # object skip is the right guard until machines get their own collision.
+      save.state.farm.otherObjectTiles.incl (tileX, tileY)
+      continue
+    # Tappers are ordinary Objects too, but their output comes from the tree's
+    # Data/WildTrees TapItems, not Data/Machines (Tree.cs:1347-1373).
+    let tapper = parseTapperObject(objectNode, tileX, tileY)
+    if tapper.isSome:
+      save.state.farm.tappers.add tapper.get
+      save.tapperNodes[(tileX, tileY)] = objectNode
       save.state.farm.otherObjectTiles.incl (tileX, tileY)
       continue
     # Simple placeables (sprinklers, torches, fences, gates) are ordinary
@@ -1358,6 +1369,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.cropNodes = initTable[int, XmlNode]()
   result.dirtNodes = initTable[int, XmlNode]()
   result.objectNodes = initTable[(int, int), XmlNode]()
+  result.tapperNodes = initTable[(int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
   result.cookingRecipesValues = initTable[string, int]()
@@ -2722,6 +2734,11 @@ proc syncFarmObjects(save: SaveDocument) =
       let valueNode = firstValueElement(created)
       if not valueNode.isNil:
         save.machineNodes[tile] = valueNode
+  # Tappers: only the held object and timer are owned; the node stays.
+  for tapper in save.state.farm.tappers:
+    let tile = (tapper.tileX, tapper.tileY)
+    if save.tapperNodes.hasKey(tile):
+      syncTapperObject(save.tapperNodes[tile], tapper)
 
 proc initialTree(save: SaveDocument, x, y: int): TreeState =
   for tree in save.initialState.farm.trees:

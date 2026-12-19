@@ -2,7 +2,7 @@
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data
-import ./[calendar, forage, items, rng, terrain_features]
+import ./[calendar, forage, items, rng, tappers, terrain_features]
 
 type
   CropState* = object
@@ -115,12 +115,21 @@ type
     grasses*: seq[GrassState]
     bushes*: seq[BushState]
     forage*: seq[ForageState]
+    ## Data/WildTrees rows for this farm's tree types. Runtime data loaded by
+    ## the host; empty falls back to WildTreeData's defaults.
+    wildTrees*: WildTreeTable
+    ## Tappers on tree tiles, the typed view of their Object heldObject/
+    ## minutesUntilReady fields (sim/tappers).
+    tappers*: seq[TapperState]
     ## GameLocation.SeedsIgnoreSeasonsHere (HoeDirt.cs:558, Crop.cs:355-365):
     ## the Greenhouse/sunroom sets this, so planting and seasonal death skip
     ## the season check. The Farm outdoors keeps false.
     seedsIgnoreSeasons*: bool
     ## Farm.ShouldSpawnForestFarmForage / map property gate (Farm.cs:465).
     spawnsForage*: bool
+    ## Data/Locations forage rows and counters for this location
+    ## (GameLocation.spawnObjects, GameLocation.cs:15162-15225).
+    forageSettings*: LocationForageSettings
 
   HarvestResult* = object
     items*: seq[ItemStack]
@@ -271,20 +280,32 @@ proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
                 outdoors = true, dayOfMonth = 0, daysPlayed = -1,
                 isWater: proc(x, y: int): bool = nil,
                 treeCanSpread: proc(x, y: int): bool = nil,
-                onTreeSpread: proc(x, y: int, treeType: string) = nil) =
+                onTreeSpread: proc(x, y: int, treeType: string) = nil,
+                timeOfDay = 600, uniqueIdForGame: uint64 = 0) =
   ## Farm.DayUpdate's terrain pass. Runs before the day's litter respawn and
   ## before the outdoor rain watering, matching Game1.cs's DayUpdate ordering.
   ## Trees/grass/bushes follow the HoeDirt loop (GameLocation.DayUpdate walks
   ## every terrain feature, GameLocation.cs:5065-5140). `isWater` enables the
   ## paddy auto-water check; `treeCanSpread`/`onTreeSpread` enable Tree's seed
   ## spread (Tree.cs:929-939) without this pure module needing the map.
+  ##
+  ## Trees read their Data/WildTrees row from farm.wildTrees (growth, winter
+  ## stump, spread, seed, moss: Tree.cs:892-995) and a tapped tree refills an
+  ## empty tapper (Tree.cs:900-910, sim/tappers).
   for dirt in farm.terrain.mitems:
     dirt.dayUpdate(rng, season, outdoors, farm.seedsIgnoreSeasons, isWater)
   for tree in farm.trees.mitems:
+    let treeData = farm.wildTrees.wildTreeData(tree.treeType)
     tree.treeDayUpdate(rng, season, farm.seedsIgnoreSeasons,
                        farmTrees = outdoors,
                        canSpread = treeCanSpread,
-                       onSpread = onTreeSpread)
+                       onSpread = onTreeSpread,
+                       data = treeData)
+    if tree.tapped:
+      for tap in farm.tappers.mitems:
+        if tap.tileX == tree.tileX and tap.tileY == tree.tileY:
+          tap.startTapper(treeData, season, dayOfMonth, max(daysPlayed, 0),
+                          uniqueIdForGame, timeOfDay)
   for grass in farm.grasses.mitems:
     grass.grassDayUpdate(rng, season)
   for bush in farm.bushes.mitems:

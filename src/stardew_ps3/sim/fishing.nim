@@ -82,6 +82,60 @@ type
     seasonMask*: int       ## bit 0 spring, 1 summer, 2 fall, 3 winter
     minLevel*: int
 
+  FishSpawnRule* = object
+    ## One Data/Locations SpawnFishData row (StardewValley.GameData.Locations/
+    ## SpawnFishData.cs), the fields GameLocation.GetFishFromLocationData reads
+    ## (GameLocation.cs:13963-14060). Parsed by content/world_data; kept pure
+    ## here so the selection can be host-tested without the JSON dump.
+    id*: string
+    itemId*: string
+    randomItemIds*: seq[string] ## RandomItemId: one is picked when itemId is a query
+    chance*: float64
+    season*: int            ## -1 when the row has no Season
+    fishAreaId*: string
+    ## BobberPosition / PlayerPosition rectangles; width < 0 means unset.
+    bobberX*, bobberY*, bobberW*, bobberH*: int
+    playerX*, playerY*, playerW*, playerH*: int
+    minFishingLevel*: int
+    minDistanceFromShore*: int
+    maxDistanceFromShore*: int   ## -1 = no maximum
+    applyDailyLuck*: bool
+    curiosityLureBuff*: float64 ## -1 = default behaviour
+    specificBaitBuff*: float64
+    specificBaitMultiplier*: float64
+    catchLimit*: int
+    isBossFish*: bool
+    setFlagOnCatch*: string
+    requireMagicBait*: bool
+    precedence*: int
+    ignoreFishDataRequirements*: bool
+    canBeInherited*: bool
+    chanceBoostPerLuckLevel*: float64
+    useFishCaughtSeededRandom*: bool
+    condition*: string
+
+  FishSpawnContext* = object
+    ## Everything GetFishFromLocationData reads besides the spawn table.
+    season*: Season
+    timeOfDay*: int
+    dayOfMonth*: int
+    fishingLevel*: int
+    raining*: bool
+    bobberX*, bobberY*: int
+    playerX*, playerY*: int
+    waterDepth*: int
+    fishAreaId*: string
+    hasCuriosityLure*: bool
+    luckLevel*: int
+    dailyLuck*: float64
+    targetBaitItemId*: string   ## specific bait's target item, "" otherwise
+    magicBait*: bool
+    isInherited*: bool
+    uniqueIdForGame*: uint64
+    preciseFishCaught*: int
+    fishCaughtCounts*: Table[string, int]
+    tutorialCatch*: bool
+
   FishingPhase* = enum
     ## FishingRod.cs state machine (see the table in EXPANSION_FISHING.md).
     fpIdle
@@ -143,6 +197,9 @@ type
     ## Data/Fish rows the host loaded (content/fish_data). The built-in
     ## fallback table keeps host tests and pre-dump installs playable.
     fishTable*: FishTable
+    ## Data/Locations fish rows for the current location (Default + location),
+    ## loaded by the host. Empty keeps the legacy MvpSpots table.
+    locationFish*: seq[FishSpawnRule]
     ## Cast power ping-pong (FishingRod.cs:2024-2044).
     power*: float64
     powerDir*: float64
@@ -327,6 +384,190 @@ proc chooseFish*(rng: var CompatRandom, location: string, season: Season,
   ## Built-in-table variant of the spawn selection above.
   chooseFish(defaultFishTable(), rng, location, season, timeOfDay,
              fishingLevel, raining)
+
+# --- Data/Locations fish selection ------------------------------------------
+
+proc seasonFromName(name: string): int =
+  ## Season names as GameStateQuery spells them, -1 when unknown.
+  case name.strip.toLowerAscii
+  of "spring": 0
+  of "summer": 1
+  of "fall": 2
+  of "winter": 3
+  else: -1
+
+proc queryPasses*(query: string, ctx: FishSpawnContext): bool =
+  ## Small GameStateQuery subset for spawn conditions
+  ## (GameStateQuery.cs CheckConditions). Comma = AND. Supported clauses:
+  ##   LOCATION_SEASON Here <season...>   (and the negated ! form)
+  ##   TIME <start> <end>
+  ##   DAY_OF_MONTH <day...>
+  ##   SEASON_DAY <season> <day...>
+  ## Anything else is treated as not satisfied when positive and as satisfied
+  ## when negated, so unsupported optional rows drop out instead of leaking a
+  ## fish whose requirements the port cannot check.
+  if query.len == 0:
+    return true
+  for rawClause in query.split(','):
+    let clause = rawClause.strip
+    if clause.len == 0:
+      continue
+    var negated = false
+    var text = clause
+    if text[0] == '!':
+      negated = true
+      text = text[1 .. ^1].strip
+    let parts = text.splitWhitespace
+    var ok: bool
+    if parts.len >= 3 and parts[0].toUpperAscii == "LOCATION_SEASON":
+      # "Here" is the only target the port has; Target checks are other maps.
+      var matches = false
+      for i in 2 ..< parts.len:
+        if seasonFromName(parts[i]) == ord(ctx.season):
+          matches = true
+      ok = matches
+    elif parts.len >= 3 and parts[0].toUpperAscii == "TIME":
+      let start = parseInt(parts[1])
+      let stop = parseInt(parts[2])
+      ok = ctx.timeOfDay >= start and ctx.timeOfDay < stop
+    elif parts.len >= 2 and parts[0].toUpperAscii == "DAY_OF_MONTH":
+      ok = false
+      for i in 1 ..< parts.len:
+        if parseInt(parts[i]) == ctx.dayOfMonth:
+          ok = true
+    elif parts.len >= 2 and parts[0].toUpperAscii == "SEASON_DAY":
+      ok = seasonFromName(parts[1]) == ord(ctx.season)
+      if ok and parts.len >= 3:
+        ok = false
+        for i in 2 ..< parts.len:
+          if parseInt(parts[i]) == ctx.dayOfMonth:
+            ok = true
+    else:
+      ok = false
+    if negated:
+      ok = not ok
+    if not ok:
+      return false
+  true
+
+proc spawnChance*(rule: FishSpawnRule, ctx: FishSpawnContext): float64 =
+  ## SpawnFishData.GetChance (SpawnFishData.cs:123-144): base chance, the
+  ## curiosity-lure flat buff, daily luck, chance modifiers (not modelled),
+  ## then the specific-bait multiplier/buff and the per-luck-level boost.
+  result = rule.chance
+  if ctx.hasCuriosityLure and rule.curiosityLureBuff > 0:
+    result += rule.curiosityLureBuff
+  if rule.applyDailyLuck:
+    result += ctx.dailyLuck
+  if ctx.targetBaitItemId.len > 0 and rule.itemId == ctx.targetBaitItemId:
+    result = result * rule.specificBaitMultiplier + rule.specificBaitBuff
+  result += rule.chanceBoostPerLuckLevel * float64(ctx.luckLevel)
+
+type
+  OrderedSpawn = object
+    ruleIndex: int
+    precedence: int
+    randomKey: int32
+
+proc orderSpawns(rules: openArray[FishSpawnRule],
+                 rng: var CompatRandom): seq[OrderedSpawn] =
+  ## GameLocation.cs:13966-13968: `orderby p.Precedence, Game1.random.Next()`.
+  ## LINQ OrderBy is stable and the random key is drawn once per element in
+  ## data order, so the port reproduces both the draws and the ordering.
+  for i in 0 ..< rules.len:
+    result.add OrderedSpawn(ruleIndex: i, precedence: rules[i].precedence,
+                            randomKey: rng.nextInt())
+  # Stable insertion sort on (precedence, randomKey); index order breaks ties.
+  for i in 1 ..< result.len:
+    let key = result[i]
+    var j = i - 1
+    while j >= 0 and (result[j].precedence > key.precedence or
+                     (result[j].precedence == key.precedence and
+                      result[j].randomKey > key.randomKey)):
+      result[j + 1] = result[j]
+      dec j
+    result[j + 1] = key
+
+proc inRect(x, y, rx, ry, rw, rh: int): bool =
+  rw >= 0 and x >= rx and x < rx + rw and y >= ry and y < ry + rh
+
+proc unqualifiedItemId(id: string): string =
+  ## "(O)145" -> "145" for the Data/Fish lookup (ItemRegistry.GetDataOrErrorItem
+  ## keys the legacy table by unqualified id).
+  if id.startsWith("(O)"): id[3 .. ^1] else: id
+
+proc chooseFishFromSpawns*(table: FishTable, rules: openArray[FishSpawnRule],
+                           rng: var CompatRandom,
+                           ctx: FishSpawnContext): Option[FishEntry] =
+  ## GameLocation.GetFishFromLocationData (GameLocation.cs:13924-14060) for
+  ## the fields the port models. The caller passes the concatenated
+  ## Default + location rows, exactly like `Game1.locationData["Default"].Fish
+  ## .Concat(locationData.Fish)` (:13963-13966).
+  let ordered = orderSpawns(rules, rng)
+  let passes = if ctx.targetBaitItemId.len > 0: 1 else: 2
+  for _ in 0 ..< passes:
+    var fallback: Option[FishEntry]
+    var fallbackCount = 0
+    for entry in ordered:
+      let rule = rules[entry.ruleIndex]
+      if ctx.isInherited and not rule.canBeInherited:
+        continue
+      if rule.fishAreaId.len > 0 and rule.fishAreaId != ctx.fishAreaId:
+        continue
+      if rule.season >= 0 and not ctx.magicBait and rule.season != ord(ctx.season):
+        continue
+      if rule.bobberW > 0 and
+         not inRect(ctx.bobberX, ctx.bobberY, rule.bobberX, rule.bobberY,
+                    rule.bobberW, rule.bobberH):
+        continue
+      if rule.playerW > 0 and
+         not inRect(ctx.playerX, ctx.playerY, rule.playerX, rule.playerY,
+                    rule.playerW, rule.playerH):
+        continue
+      if ctx.fishingLevel < rule.minFishingLevel:
+        continue
+      if ctx.waterDepth < rule.minDistanceFromShore:
+        continue
+      if rule.maxDistanceFromShore > -1 and
+         ctx.waterDepth > rule.maxDistanceFromShore:
+        continue
+      if rule.requireMagicBait and not ctx.magicBait:
+        continue
+      let chance = spawnChance(rule, ctx)
+      if rule.useFishCaughtSeededRandom:
+        var seeded = createRandom(float64(ctx.uniqueIdForGame),
+                                  float64(ctx.preciseFishCaught) * 859.0)
+        if not seeded.nextBool(chance):
+          continue
+      elif not rng.nextBool(chance):
+        continue
+      if not queryPasses(rule.condition, ctx):
+        continue
+      var itemId = rule.itemId
+      if rule.randomItemIds.len > 0:
+        itemId = rng.choose(rule.randomItemIds)
+      let fish = fishById(table, unqualifiedItemId(itemId))
+      if fish.isNone:
+        continue
+      if rule.catchLimit > 0 and ctx.fishCaughtCounts.getOrDefault(
+           unqualifiedItemId(itemId), 0) >= rule.catchLimit:
+        continue
+      if not rule.ignoreFishDataRequirements and
+         not meetsRequirements(fish.get, ctx.timeOfDay, ctx.raining,
+                               ctx.fishingLevel):
+        continue
+      if ctx.targetBaitItemId.len > 0 and itemId != ctx.targetBaitItemId and
+         fallbackCount < 2:
+        if fallback.isNone:
+          fallback = fish
+        inc fallbackCount
+        continue
+      return fish
+    if fallback.isSome:
+      return fallback
+  if ctx.tutorialCatch:
+    return fishById(table, "145")
+  none(FishEntry)
 
 # --- fishing skill ---------------------------------------------------------
 
