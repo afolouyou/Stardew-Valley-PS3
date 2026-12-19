@@ -99,7 +99,7 @@ const
       description: "Critical strike chance +50%.",
       skill: 4, level: 5),
     ProfessionInfo(id: 26, name: "Brute",
-      description: "Attack +15% and max health +25.",
+      description: "Attack +15%.",
       skill: 4, level: 10),
     ProfessionInfo(id: 27, name: "Defender",
       description: "Max health +25.",

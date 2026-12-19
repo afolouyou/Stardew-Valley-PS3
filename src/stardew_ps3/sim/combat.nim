@@ -9,7 +9,7 @@
 ## CompatRandom and plain integers.
 
 import std/[math, options]
-import ./[items, rng, weapon_data]
+import ./[items, profession_effects, rng, weapon_data]
 
 type
   HitResult* = object
@@ -64,7 +64,8 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
                        critChanceMultiplier = 0.0'f32,
                        critPowerMultiplier = 0.0'f32,
                        knockbackMultiplier = 0.0'f32,
-                       weaponPrecisionMultiplier = 0.0'f32): HitResult =
+                       weaponPrecisionMultiplier = 0.0'f32,
+                       professions: Professions = default(Professions)): HitResult =
   ## GameLocation.damageMonster followed by Monster.takeDamage. Draw order is
   ## the vanilla one: trajectory jitter, base damage, critical, then the
   ## monster's miss roll. The caller owns invulnerability and hitbox checks.
@@ -86,13 +87,21 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
   let maxDamage = int(float32(weapon.maxDamage) * (1.0'f32 + attackMultiplier))
   var damage = int(rng.nextInt(int32(minDamage), int32(maxDamage + 1)))
   let effectiveCritChance =
-    weapon.critChance * float64(1.0'f32 + critChanceMultiplier) +
+    weapon.critChance * float64(1.0'f32 + critChanceMultiplier) *
+      professions.critChanceMultiplier() +
     float64(luckLevel) * (weapon.critChance / 40.0)
   result.critical = rng.nextDouble() < effectiveCritChance
   if result.critical:
     damage = int(float64(damage) * weapon.critMultiplier *
                  float64(1.0'f32 + critPowerMultiplier))
   damage = max(1, damage + attack * 3)
+  # Fighter/Brute then Desperado (GameLocation.cs:4732-4743), each rounded up
+  # for the attack perks and applied only to a critical hit for Desperado.
+  let attackPerk = professions.attackDamageMultiplier()
+  if attackPerk != 1.0:
+    damage = int(ceil(float64(damage) * attackPerk))
+  if result.critical:
+    damage = int(float64(damage) * professions.critDamageMultiplier())
 
   var reduced = max(1, damage - monsterResilience)
   let precision = addedPrecision * float64(1.0'f32 + weaponPrecisionMultiplier)

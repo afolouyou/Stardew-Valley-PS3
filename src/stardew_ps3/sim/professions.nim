@@ -2,13 +2,15 @@
 ##
 ## Vanilla stores the chosen ids in Farmer.professions (a set-like NetIntList,
 ## Farmer.cs:229) and checks `professions.Contains(id)` all over the game. The
-## port already consumes several ids in sim/tools and sim/fishing_flow; this
-## module owns choosing a profession and the shared effect helpers so the
-## hooks read one place instead of repeating magic numbers.
+## pure formulas and every id live in sim/profession_effects.nim; this module
+## wraps them for callers that hold a FarmerState and owns choosing a
+## profession.
 
 import std/[algorithm, options, sets]
 import ../content/professions_data
-import ./model
+import ./[items, model, profession_effects]
+
+export profession_effects
 
 proc chooseProfession*(farmer: var FarmerState, id: int): bool =
   ## Adds one profession id. A fresh set is assigned so SaveDocument's
@@ -22,8 +24,8 @@ proc chooseProfession*(farmer: var FarmerState, id: int): bool =
   updated.incl id
   farmer.professions = updated
   case id
-  of 24: farmer.maxHealth += 15
-  of 27: farmer.maxHealth += 25
+  of PrFighter: farmer.maxHealth += 15
+  of PrDefender: farmer.maxHealth += 25
   else: discard
   farmer.health = farmer.maxHealth
   true
@@ -40,33 +42,35 @@ proc hasAny*(farmer: FarmerState, ids: openArray[int]): bool =
   false
 
 proc cropValueMultiplier*(farmer: FarmerState): float64 =
-  ## Tiller (1) +10% on crop sale price (Object.cs sellToStorePrice).
-  if farmer.professions.contains(1): 1.10 else: 1.0
+  ## Tiller (1) +10% on crop sale price (Object.cs:7292-7300).
+  if farmer.professions.contains(PrTiller): 1.10 else: 1.0
 
 proc fishValueMultiplier*(farmer: FarmerState): float64 =
-  ## Fisher (6) +25%, Angler (8) +50% (Object.cs:1099-1120).
-  if farmer.professions.contains(8): 1.50
-  elif farmer.professions.contains(6): 1.25
+  ## Fisher (6) +25%, Angler (8) +50% (Object.cs:7304-7307).
+  if farmer.professions.contains(PrAngler): 1.50
+  elif farmer.professions.contains(PrFisher): 1.25
   else: 1.0
 
 proc extraOrePerNode*(farmer: FarmerState): int =
-  ## Miner (18): one extra ore per node (GameLocation.cs:15060-15090).
-  if farmer.professions.contains(18): 1 else: 0
+  ## Miner (18): one extra ore per node (GameLocation.cs:14887).
+  farmer.professions.extraOrePerNode()
 
 proc geologist*(farmer: FarmerState): bool =
   ## Geologist (19): stone nodes may drop gems, gems may drop in pairs
-  ## (GameLocation.cs:15060-15090).
-  farmer.professions.contains(19)
+  ## (GameLocation.cs:15040-15080).
+  farmer.professions.hasGeologist()
 
 proc forageQuality*(farmer: FarmerState): int =
-  ## Botanist (16): forage is always iridium quality (GameLocation.cs:7851).
-  if farmer.professions.contains(16): 4 else: 0
+  ## Botanist (16): forage is always iridium quality (GameLocation.cs:7973).
+  if farmer.professions.hasBotanist(): 4 else: 0
 
 proc attackMultiplier*(farmer: FarmerState): float64 =
-  ## Fighter (24) +10%, Brute (26) +15% (Farmer.cs GetProfessionDamage).
-  result = 1.0
-  if farmer.professions.contains(24): result += 0.10
-  if farmer.professions.contains(26): result += 0.15
+  ## Fighter (24) +10%, Brute (26) +15% (GameLocation.cs:4732-4738).
+  farmer.professions.attackDamageMultiplier()
+
+proc saleMultiplier*(farmer: FarmerState, item: ItemStack): float64 =
+  ## Object.getPriceAfterMultipliers for one farmer (Object.cs:7261-7318).
+  farmer.professions.saleMultiplier(item)
 
 proc professionNames*(farmer: FarmerState): seq[string] =
   ## Sorted display names, used by the Skills page.

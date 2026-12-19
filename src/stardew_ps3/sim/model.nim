@@ -3,7 +3,7 @@
 import std/[options, sets, tables]
 import ./[animals, buffs, calendar, community_center, containers, crab_pot,
           crops, equipment, island, items, machines, mines, museum,
-          progression, rng,
+          profession_effects, progression, rng,
           shipping, special_orders]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
@@ -404,12 +404,18 @@ proc initGameSave*(): GameSave =
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack
 
+proc sellPrice*(item: ItemStack, professions: Professions): int =
+  ## Profession-aware unit price (Object.getPriceAfterMultipliers), times the
+  ## stack. `sellPrice(item)` keeps the bare price for callers without a save.
+  professions.professionAwareSellPrice(item) * item.stack
+
 proc sellShippingBin*(state: var GameSave): int64 =
   ## Game1.newDay ships the bin before location DayUpdate: each Object adds
-  ## sellToStorePrice * stack, then the bin is cleared. Non-Object items add 0.
+  ## sellToStorePrice * stack after the profession multipliers, then the bin is
+  ## cleared. Non-Object items add 0.
   for item in state.shippingBin:
     if item.itemType == "Object":
-      result += int64(item.sellPrice())
+      result += int64(item.sellPrice(state.farmer.professions))
   state.farmer.money += result
   state.shippingBin.setLen(0)
 
@@ -479,7 +485,8 @@ proc beginNextDay*(state: var GameSave) =
   # ShippingMenu.parseItems runs while the bin still holds the day's items;
   # capture the display summary BEFORE sellShippingBin clears it. The credited
   # money path is untouched (same sellToStorePrice * stack).
-  state.shippingSummary = buildShippingSummary(state.shippingBin)
+  state.shippingSummary = buildShippingSummary(
+    state.shippingBin, state.farmer.professions)
   discard state.sellShippingBin()
   state.farmer.stamina = state.farmer.maxStamina
   # Wave 2 social core, upgraded to the faithful daily cycle of

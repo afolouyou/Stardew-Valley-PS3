@@ -4,7 +4,7 @@
 ## shipping menu, then cleared. It is deliberately not part of save XML, so a
 ## reload rebuilds nothing and an untouched save keeps its exact bytes.
 
-import ./items
+import ./[items, profession_effects]
 
 type
   ShippedLine* = object
@@ -74,13 +74,16 @@ proc consolidateShipping*(items: openArray[ItemStack]): seq[ItemStack] =
       inc j
     inc i
 
-proc buildShippingSummary*(items: openArray[ItemStack]): ShippingSummary =
+proc buildShippingSummary*(items: openArray[ItemStack],
+                           professions: Professions = default(Professions)):
+    ShippingSummary =
   ## ShippingMenu.parseItems' totals (ShippingMenu.cs:256-290): one line per
-  ## consolidated Object, unit price from sellToStorePrice, line total
-  ## unitPrice*count, summed into its category and the grand total. Non-Objects
-  ## are ignored, exactly like parseItems' `if item is Object` guard.
+  ## consolidated Object, unit price from sellToStorePrice after the
+  ## profession multipliers, line total unitPrice*count, summed into its
+  ## category and the grand total. Non-Objects are ignored, exactly like
+  ## parseItems' `if item is Object` guard.
   for item in consolidateShipping(items):
-    let unitPrice = item.sellToStorePrice()
+    let unitPrice = professions.professionAwareSellPrice(item)
     let count = item.stack
     let lineTotal = unitPrice * count
     let category = shippingCategory(item)

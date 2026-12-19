@@ -11,7 +11,8 @@
 import std/[options, sets, strutils]
 import ../content/[data, map]
 import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
-          placement, resources, skills, terrain_features, types]
+          placement, professions, resources, rng, skills, terrain_features,
+          types]
 
 proc facingOf(world: FarmWorld): Direction =
   ## Farmer.facing (0 up, 1 right, 2 down, 3 left) as the collision enum.
@@ -341,11 +342,22 @@ proc collectDrops(world: FarmWorld, drops: openArray[ResourceDrop],
   true
 
 const
-  AxeBaseCost* = 2      ## Axe.cs:68: (float)(2 * power) with power = 1 from
-                        ## Farmer.useTool; ForagingLevel reduction is 0 until
-                        ## skills are modeled.
+  AxeBaseCost* = 2      ## Axe.cs:68: (float)(2 * power), power = 1 from
+                        ## Farmer.useTool.
   PickaxeBaseCost* = 2  ## Pickaxe.cs:88: 2 * (toolPower + 1), toolPower 0.
-                        ## MiningLevel reduction is likewise still 0.
+
+proc axeStaminaCost(foragingLevel: int): int =
+  ## Axe.DoFunction: who.Stamina -= 2 * power - who.ForagingLevel * 0.1f
+  ## (Axe.cs:68-71) with power = 1. Truncates toward zero like the C# cast.
+  let raw = float(AxeBaseCost) - float(foragingLevel) * SkillDiscountPerLevel
+  if raw <= 0.0: 0 else: int(raw)
+
+proc pickaxeStaminaCost(miningLevel: int, power = 0): int =
+  ## Pickaxe.DoFunction: 2 * (power + 1) - who.MiningLevel * 0.1f
+  ## (Pickaxe.cs:88-91).
+  let raw = float(2 * (power + 1)) -
+            float(miningLevel) * SkillDiscountPerLevel
+  if raw <= 0.0: 0 else: int(raw)
 
 proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
   ## Axe.DoFunction -> Object.performToolAction for twigs and weeds
@@ -379,7 +391,8 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     if not chop.acted:
       result.message = "The tree is tapped"
       return
-    spendStamina(world.state.farmer.stamina, AxeBaseCost)
+    spendStamina(world.state.farmer.stamina,
+                 axeStaminaCost(world.state.farmer.foragingLevel))
     if chop.destroyed:
       world.state.farm.trees.delete(treeIndex)
     else:
@@ -398,7 +411,8 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     var bush = world.state.farm.bushes[bushIndex]
     let chop = bush.bushChop(0)
     if chop.acted:
-      spendStamina(world.state.farmer.stamina, AxeBaseCost)
+      spendStamina(world.state.farmer.stamina,
+                   axeStaminaCost(world.state.farmer.foragingLevel))
       if chop.destroyed:
         world.state.farm.bushes.delete(bushIndex)
       else:
@@ -417,7 +431,8 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     result.message = "Nothing to chop"
     return
   # The tool spends stamina on every swing, even if the target survives.
-  spendStamina(world.state.farmer.stamina, AxeBaseCost)
+  spendStamina(world.state.farmer.stamina,
+               axeStaminaCost(world.state.farmer.foragingLevel))
   # Object.performToolAction: weeds are cut by any heavy hitter after the
   # minutesUntilReady decrement, and twigs are removed immediately by the axe
   # branch (Object.cs:1151-1188). Both die in a single swing for the spawned
@@ -463,7 +478,8 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
   if not (obj.isBreakableStone or obj.isWeeds):
     result.message = "Nothing to break"
     return
-  spendStamina(world.state.farmer.stamina, PickaxeBaseCost)
+  spendStamina(world.state.farmer.stamina,
+               pickaxeStaminaCost(world.state.farmer.miningLevel))
   if obj.isWeeds:
     # Pickaxe is a heavy hitter (Tool.isHeavyHitter, Tool.cs:427-434), so it
     # cuts weeds through the same branch as the axe (Object.cs:1151-1180).
@@ -483,7 +499,8 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
       result.message = "Cracking"
       return
   let drops = breakStoneDrops(world.state.daysPlayed,
-                              world.state.uniqueIdForThisGame, tx, ty)
+                              world.state.uniqueIdForThisGame, tx, ty,
+                              world.state.farmer.professions)
   if not world.collectDrops(drops, result):
     return
   world.state.farm.objects.delete(index)
@@ -617,6 +634,17 @@ proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
   # GameLocation.OnHarvestedForage grants 7 foraging XP
   # (GameLocation.cs:8002-8008).
   discard world.state.farmer.gainExperience(skForaging, 7)
+  # Gatherer (13): a 20% chance of a second forage item and 7 more XP
+  # (GameLocation.cs:7855-7860). The draw only happens with the profession,
+  # exactly like the vanilla short-circuit.
+  let gathererChance =
+    world.state.farmer.professions.gathererDoubleChance()
+  if gathererChance > 0 and world.rng.nextDouble() < gathererChance:
+    var extra = item
+    if world.state.farmer.inventory.canAddAll([extra]):
+      discard world.state.farmer.inventory.add(extra)
+      result.items.add extra
+      discard world.state.farmer.gainExperience(skForaging, 7)
   world.state.farm.forage.delete(index)
   world.state.farm.otherObjectTiles.excl((tx, ty))
   result.kind = actionHarvested
