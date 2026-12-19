@@ -4,7 +4,7 @@ import std/[options, sets, tables]
 import ./[animals, buffs, calendar, community_center, containers, crab_pot,
           crops, equipment, island, items, machines, mines, museum,
           profession_effects, progression, rng,
-          shipping, special_orders]
+          shipping, special_orders, weather]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -388,6 +388,27 @@ proc hasProfession*(farmer: FarmerState, id: int): bool =
   ## Farmer.professions.Contains(id).
   farmer.professions.contains(id)
 
+const SpecialCharmMail* = "HasSpecialCharm"
+  ## Mail flag behind Farmer.hasSpecialCharm (Farmer.cs:1416-1428).
+
+proc hasSpecialCharm*(farmer: FarmerState): bool =
+  ## Farmer.hasSpecialCharm is derived from mailReceived, not a saved bool
+  ## (Farmer.cs:1416-1428). The obsolete <hasSpecialCharm> element
+  ## (Farmer.cs:391-393) is kept verbatim by the save DOM but does not drive
+  ## gameplay in 1.6.
+  for mail in farmer.mail.received:
+    if mail == SpecialCharmMail:
+      return true
+  false
+
+proc effectiveDailyLuck*(state: GameSave): float64 =
+  ## Farmer.DailyLuck (Farmer.cs:1618): team.sharedDailyLuck plus the Special
+  ## Charm's 0.025, clamped to [-0.2, 0.2]. state.dailyLuck stays the raw
+  ## <dailyLuck> value (SaveGame.cs:108,381 = team.sharedDailyLuck), so the
+  ## save round-trips byte-for-byte and this is derived on read.
+  let charm = if state.farmer.hasSpecialCharm: 0.025 else: 0.0
+  min(0.2, max(-0.2, state.dailyLuck + charm))
+
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
   result.island = initIslandState()
@@ -427,7 +448,10 @@ proc initGameSave*(): GameSave =
   result.isLightning = false
   result.isSnowing = false
   result.isDebrisWeather = false
-  result.dailyLuck = 0
+  result.dailyLuck = 0.001
+  ## FarmerTeam.sharedDailyLuck's NetDouble default (FarmerTeam.cs:216);
+  ## Game1.newGame sets it explicitly to 0.001 (Game1.cs:3354). The morning
+  ## roll overwrites it (Game1.cs:7935), but a never-advanced save keeps it.
 
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack
@@ -476,17 +500,29 @@ proc rollWeatherForecast(date: GameDate, defaultWeather: string): string =
 
 proc applyWeatherForNewDay(state: var GameSave) =
   ## LocationWeather.InitializeDayWeather + UpdateDailyWeather's switch
-  ## (StardewValley.Network/LocationWeather.cs:96-158): today's sky comes from
+  ## (StardewValley.Network/LocationWeather.cs:126-158): today's sky comes from
   ## yesterday's forecast, then the forecast resets to Sun before the next roll.
-  case state.weatherForTomorrow
-  of "Rain", "Storm":
-    state.isRaining = true
-  else:
-    state.isRaining = false
+  ##
+  ## UpdateWeatherForNewDay runs getWeatherModificationsForDate on the field
+  ## BEFORE UpdateDailyWeather consumes it (Game1.cs:8834 then :8851), so the
+  ## deterministic anchors (first days Sun, day 3 Rain, green rain, summer
+  ## storms) apply to TODAY's sky, not to tomorrow's roll. Applying them to the
+  ## consumed forecast is what makes the day-3 tutorial rain land on day 3
+  ## instead of day 4; the stochastic ladder then replaces tomorrow's forecast.
+  let consumed = weatherOverridesForDate(state.date, state.daysPlayed,
+                                         state.uniqueIdForThisGame,
+                                         state.weatherForTomorrow)
+  let flags = skyFlagsFor(consumed, state.date.season)
+  state.isRaining = flags.raining
+  state.isSnowing = flags.snowing
+  state.isLightning = flags.lightning
+  state.isDebrisWeather = flags.debris
   # Roll tomorrow AFTER resolving today's sky from yesterday's forecast,
   # matching _newDayAfterFade -> UpdateWeatherForNewDay ordering where
   # ApplyWeatherForNewDay consumes the old field and UpdateDailyWeather writes
-  # the new one into netWorldState (Game1.cs:8834-8851).
+  # the new one into netWorldState (Game1.cs:8834-8851). Installs with
+  # Data/LocationContexts replace this anchor-only result with the stochastic
+  # ladder through FarmWorld.weatherReroll.
   state.weatherForTomorrow = rollWeatherForecast(state.date, "Sun")
 
 proc beginNextDay*(state: var GameSave) =

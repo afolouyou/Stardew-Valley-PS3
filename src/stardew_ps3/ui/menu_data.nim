@@ -217,7 +217,7 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.dateText = dateText
   result.locationName = map.name
   result.skills = buildSkills(save)
-  result.luck = save.dailyLuck
+  result.luck = effectiveDailyLuck(save)
   result.social = buildSocial(save)
   result.animals = buildAnimals(save)
   result.powers = buildPowers(save)

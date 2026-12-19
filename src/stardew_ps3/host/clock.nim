@@ -11,7 +11,7 @@
 
 import std/[options, tables]
 import ../sim/[calendar, climate_visual, event_script, fatigue, festival,
-               lighting, npc_facade, rng, types, weather, world]
+               lighting, model, npc_facade, rng, types, weather, world]
 import ../ui/[shipping_summary, sleep_prompt]
 import ./locations
 
@@ -111,22 +111,18 @@ proc syncGreenRainFlag*(consumedForecast: string) =
   ## which overwrite weatherForTomorrow with the next roll).
   ## Game1.ApplyWeatherForNewDay sets
   ## IsRaining/IsSnowing/IsLightning/IsDebrisWeather/IsGreenRain from the
-  ## resolved LocationWeather (Game1.cs:8872-8880), but the port's
-  ## sim/model.applyWeatherForNewDay only maps Rain/Storm to isRaining, so
-  ## GreenRain, Snow, Wind and lightning never reach the save. The host owns
-  ## the flags (they are typed save fields) and repairs them here.
-  ## Residual gap: Farm.DayUpdate already ran with the stale flags, so the
-  ## first morning of a new sky does not water/convert exactly like vanilla.
+  ## resolved LocationWeather (Game1.cs:8872-8880). sim/model now maps every
+  ## forecast through skyFlagsFor, but this repair stays as the host-side
+  ## guard (the typed flags live in the save) and applies the same
+  ## getWeatherModificationsForDate anchors the consumed forecast went through,
+  ## so it can never clobber an anchor-forced Rain with the raw roll.
   let world = clockEnv.world
   if world.isNil:
     return
   let season = world.state.date.season
-  var forecast = consumedForecast
-  if isGreenRainDay(world.state.date.day, season, world.state.date.year,
-                    clockEnv.uniqueId):
-    # getWeatherModificationsForDate forces GreenRain from the date
-    # (Game1.cs:8801-8804); keep it even when the string was already rolled.
-    forecast = "GreenRain"
+  let forecast = weatherOverridesForDate(
+    world.state.date, world.state.daysPlayed, clockEnv.uniqueId, consumedForecast,
+    clockEnv.festivals.festivalOn(world.state.date).isSome)
   let flags = skyFlagsFor(forecast, season)
   world.state.isRaining = flags.raining
   world.state.isSnowing = flags.snowing
@@ -227,6 +223,10 @@ proc makeWeatherContext*(): WeatherContext =
     daysPlayed: uint32(clockEnv.world.state.daysPlayed),
     stepsTaken: clockEnv.world.state.farmer.stepsTaken,
     uniqueIdForThisGame: clockEnv.uniqueId,
+    # Farmer.DailyLuck: the shared roll plus the Special Charm, clamped. Only
+    # the @addDailyLuck modifier reads it, but it is cheap and keeps the
+    # evaluator able to reproduce every RANDOM term.
+    dailyLuck: effectiveDailyLuck(clockEnv.world.state),
     # Green rain has no unlock gate in vanilla: Utility.isGreenRainDay exists
     # from year 1 (Utility.cs:4928-4941) and getWeatherModificationsForDate
     # forces it whenever the date matches (Game1.cs:8801-8804). The old
@@ -287,17 +287,14 @@ proc installWeatherReroll*() =
     # the declarative condition ladder run. Empty tables disable both gates,
     # which is why pre-dump installs still get correct early-game skies.
     let ctx = makeWeatherContext()
-    let rolled = rollForecastRng(clockEnv.locationContexts, "Default", ctx,
-                                rng, clockEnv.festivals,
-                                clockEnv.passiveFestivals)
-    # getWeatherModificationsForDate's deterministic anchors (Sun on the first
-    # days, Rain on day 3, green rain, summer storms, festival). The pre-hook
-    # path applies them inside sim/model.rollWeatherForecast; the stochastic
-    # roll replaces that result, so re-apply them here to avoid losing the
-    # tutorial-day guarantees (AUDIT og01).
-    weatherOverridesForDate(ctx.date, int(ctx.daysPlayed),
-                            ctx.uniqueIdForThisGame, rolled,
-                            clockEnv.festivals.festivalOn(ctx.date).isSome)
+    # Only the stochastic ladder runs here. getWeatherModificationsForDate's
+    # deterministic anchors are applied to the CONSUMED forecast inside
+    # sim/model.applyWeatherForNewDay (Game1.cs:8834 runs before :8851), so
+    # re-applying them to tomorrow's roll would shift the tutorial-day
+    # guarantees by one day (AUDIT og01).
+    rollForecastRng(clockEnv.locationContexts, "Default", ctx,
+                    rng, clockEnv.festivals,
+                    clockEnv.passiveFestivals)
 
 
 const ShippingRowsPerPage = 10
