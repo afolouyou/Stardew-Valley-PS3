@@ -163,6 +163,7 @@ proc deleteSaveSlot*(installRoot: string, slot: int): bool =
   discard removeFilePath(slotSavePath(installRoot, slot))
   discard removeFilePath(slotInfoPath(installRoot, slot))
   discard removeFilePath(slotSavePath(installRoot, slot) & ".tmp")
+  discard removeFilePath(slotSavePath(installRoot, slot) & "_old")
   removeDirPath(dir) or not pathExists(slotSavePath(installRoot, slot))
 
 proc migrateLegacySave*(installRoot, legacyPath: string,
@@ -182,6 +183,37 @@ proc migrateLegacySave*(installRoot, legacyPath: string,
   migrated.slot = 1
   discard writeSlotMeta(installRoot, 1, migrated)
   1
+
+type
+  SaveFileProbe* = object
+    ## Cheap sanity check for the Load menu: no full XML parse.
+    exists*: bool
+    readable*: bool
+    compressed*: bool
+    validHeader*: bool
+    version*: string
+
+proc probeSaveFile*(path: string): SaveFileProbe =
+  ## Sniff <path>: exists, can be opened, is XML or a 0x78 zlib stream
+  ## (SaveGame.cs:627-633), and - for plain XML - the trailing gameVersion.
+  result.exists = pathExists(path)
+  if not result.exists:
+    return
+  let head = readFilePrefix(path, 4)
+  result.readable = head.len > 0
+  if not result.readable:
+    return
+  result.compressed = uint8(ord(head[0])) == 0x78'u8
+  result.validHeader = result.compressed or head[0] == '<'
+  if result.validHeader and not result.compressed:
+    let tail = readFileTail(path, 4096)
+    const openTag = "<gameVersion>"
+    const closeTag = "</gameVersion>"
+    let start = tail.rfind(openTag)
+    if start >= 0:
+      let stop = tail.find(closeTag, start + openTag.len)
+      if stop > start:
+        result.version = tail[start + openTag.len ..< stop].strip
 
 proc summaryLine*(meta: SaveSlotMeta): string =
   ## One-line listing label shared by the Load menu and the tests.

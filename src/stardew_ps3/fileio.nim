@@ -84,6 +84,46 @@ proc readTextFile*(path: string): string =
   except IOError:
     result = ""
 
+proc readFilePrefix*(path: string, maxBytes: int): string =
+  ## First bytes of a file, or "" when it cannot be opened. Used to sniff a
+  ## save's magic without loading a 3.7 MB document into memory.
+  if maxBytes <= 0 or not fileExists(path):
+    return ""
+  var f: File
+  try:
+    if not open(f, path, fmRead):
+      return ""
+  except IOError:
+    return ""
+  defer: close(f)
+  try:
+    var buffer = newString(maxBytes)
+    let read = f.readChars(buffer.toOpenArray(0, maxBytes - 1))
+    buffer.setLen(read)
+    result = buffer
+  except IOError:
+    result = ""
+
+proc readFileTail*(path: string, maxBytes: int): string =
+  ## Last bytes of a file ("" when unreadable). gameVersion is the final
+  ## SaveGame field (SaveGame.cs), so a short tail is enough to read it.
+  if maxBytes <= 0 or not fileExists(path):
+    return ""
+  var f: File
+  try:
+    if not open(f, path, fmRead):
+      return ""
+  except IOError:
+    return ""
+  defer: close(f)
+  try:
+    let size = getFileSize(f)
+    let start = if size > int64(maxBytes): size - int64(maxBytes) else: 0'i64
+    setFilePos(f, start)
+    result = readAll(f)
+  except IOError, OSError:
+    result = ""
+
 proc writeAtomic*(path, contents: string): bool =
   ## S3: write to a temp file in the SAME directory as the target, flush and
   ## close it, then rename over the destination. A crash or failed write leaves
@@ -129,3 +169,20 @@ proc writeTextFile*(path, contents: string): bool =
   ## Thin wrapper kept for existing callers; delegates to writeAtomic so every
   ## save written through this module is crash-safe.
   writeAtomic(path, contents)
+
+proc writeWithBackup*(path, contents: string): bool =
+  ## Like writeAtomic, but keeps the previous file as <path>_old first
+  ## (SaveGame.BackupNameSuffix is the vanilla "_old" convention). The old
+  ## file is renamed, not copied, so a 3.7 MB save costs no extra peak memory;
+  ## when the new write fails the old document is renamed back.
+  let backup = path & "_old"
+  var hadOld = pathExists(path)
+  if hadOld:
+    discard removeFilePath(backup)
+    if not moveFilePath(path, backup):
+      hadOld = false          # no backup possible; writeAtomic replaces it
+  if writeAtomic(path, contents):
+    return true
+  if hadOld and not pathExists(path):
+    discard moveFilePath(backup, path)
+  false

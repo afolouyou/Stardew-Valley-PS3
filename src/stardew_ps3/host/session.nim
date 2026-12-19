@@ -2699,7 +2699,9 @@ proc saveNow*(s: Session, ) =
   # app_home mount shows up as "saveNow start" with no matching end.
   platformLog("saveNow start")
   let xml = s.saveDocument.toXml()
-  let saved = writeTextFile(s.savePath, xml)
+  # Keep the previous document as save.xml_old (vanilla's BackupNameSuffix)
+  # before replacing it, so a bad write can never lose the last good save.
+  let saved = writeWithBackup(s.savePath, xml)
   platformLog("saveNow end")
   if saved:
     # Bytes + path let the next session compare against the save on disk.
@@ -5839,13 +5841,20 @@ proc tickLevelUp(s: Session, upPressed, downPressed, leftPressed,
 # entry points.
 
 proc slotInfo(installRoot: string, slot: int): SaveSlotInfo =
+  ## Listing row from info.txt, cross-checked against the save file itself:
+  ## a missing/unreadable/binary save is marked invalid, and a save without
+  ## info.txt still gets its version from the XML tail so the too-new gate
+  ## works (LoadGameMenu.cs:154-171 refuses those rows).
   let meta = readSlotMeta(installRoot, slot)
-  SaveSlotInfo(slot: slot, path: slotSavePath(installRoot, slot),
+  let path = slotSavePath(installRoot, slot)
+  let probe = probeSaveFile(path)
+  let version = if meta.gameVersion.len > 0: meta.gameVersion else: probe.version
+  SaveSlotInfo(slot: slot, path: path,
                farmerName: meta.farmerName, farmName: meta.farmName,
                season: meta.season, day: meta.day, year: meta.year,
-               money: meta.money, gameVersion: meta.gameVersion,
-               valid: true,
-               tooNew: isNewerVersion(meta.gameVersion, PortGameVersion))
+               money: meta.money, gameVersion: version,
+               valid: probe.exists and probe.readable and probe.validHeader,
+               tooNew: isNewerVersion(version, PortGameVersion))
 
 proc collectSaveSlots*(s: Session): seq[SaveSlotInfo] =
   ## Every occupied slot, plus the un-migrated legacy save.xml as slot 0.
@@ -5855,7 +5864,11 @@ proc collectSaveSlots*(s: Session): seq[SaveSlotInfo] =
   if pathExists(legacyPath) and legacyPath != s.savePath:
     # Un-migrated pre-multi-save file. Its metadata would need a full parse,
     # so the row is a placeholder; loading it parses it for real.
-    result.insert(SaveSlotInfo(slot: 0, path: legacyPath, valid: true,
+    let probe = probeSaveFile(legacyPath)
+    result.insert(SaveSlotInfo(slot: 0, path: legacyPath,
+      valid: probe.exists and probe.readable and probe.validHeader,
+      gameVersion: probe.version,
+      tooNew: isNewerVersion(probe.version, PortGameVersion),
       farmerName: "Legacy save"), 0)
   elif s.saveSlot == 0 and pathExists(legacyPath) and not s.saveDocument.isNil:
     let summary = s.saveDocument.summary
@@ -7959,9 +7972,55 @@ proc initSession*(s: Session): bool =
 # old runtime is dropped first so its document/world can be collected before
 # the new one is built (peak memory stays close to one session).
 
+proc resetTransientState(s: Session) =
+  ## Drop per-save UI/event state before a different document is loaded.
+  ## Without this, a new game started after playing another save kept the
+  ## previous run's festival latch, event VM, held grab inventory and cached
+  ## HUD/climate values. Everything reset here is rebuilt from the new save
+  ## and its world on the next tick.
+  s.eventActive = false
+  s.eventIsFestival = false
+  s.eventLine = ""
+  s.eventChoices = @[]
+  s.eventChoice = 0
+  s.eventMusic = ""
+  s.eventTempMapActive = false
+  s.eventVm = default(EventVm)
+  s.eventScanLocation = ""
+  s.eventScanTime = 0
+  s.eventsSeenSinceLastLocationChange.clear()
+  s.festivalActors = @[]
+  s.festivalMapLoaded = false
+  s.festivalPromptOpen = false
+  s.festivalPromptYes = false
+  s.festivalLatch = ""
+  s.animalBuilding = -1
+  s.animalAtlasBound = false
+  s.bobberBound = false
+  s.mapAtlasBound = false
+  s.mapAtlasKey = ""
+  s.rainAtlasBound = false
+  s.menuChromeBound = false
+  s.pendingAchievementNotices = @[]
+  s.timesPanned = 0
+  s.orePanPoint = none(tuple[x, y: int])
+  s.grab = default(ItemGrabState)
+  s.grabCrabPot = -1
+  s.grabTitle = ""
+  s.grabLoose = default(Inventory)
+  s.levelUp = default(LevelUpState)
+  s.machineUx = default(MachineUxState)
+  s.machineFocus = -1
+  s.machinePrompt = ""
+  s.hudCache = default(HudClockCache)
+  s.climate = default(ClimateState)
+  s.climateQuads.setLen(0)
+  s.familyWanderTicks = 0
+
 proc loadSaveFromPath*(s: Session, path: string): bool =
   if path.len == 0 or not pathExists(path):
     return false
+  s.resetTransientState()
   if int(s.npcHandle) != -1:
     npcDestroy(s.npcHandle)
     s.npcHandle = NpcHandle(-1)

@@ -4,7 +4,7 @@
 ## retained tree so unknown elements and attributes survive.
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
-import ./[save_dom, save_farm, save_player]
+import ./[save_dom, save_farm, save_player, save_zlib]
 import ./content/island_data
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
                  island, items, mines, model, museum, placement, resources,
@@ -1441,20 +1441,20 @@ proc parseJotpkProgress(node: XmlNode): JotpkProgressState =
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
-  # S4: zlib-compressed saves begin with byte 0x78 (RFC 1950 header). The port
-  # does not decompress yet; failing loudly here prevents parseXml from reading
-  # binary garbage and silently corrupting the document on write-back.
-  if xml.len > 0 and uint8(ord(xml[0])) == 0x78'u8:
-    raise newException(ValueError,
-      "save is zlib-compressed (first byte 0x78); decompression is not " &
-      "implemented in this build - open it once in the PC client to get an " &
-      "uncompressed save")
+  # S4: 1.6 may write the save as a zlib stream (SaveGame.cs:627-633). Decode
+  # it first, then parse the XML. The document keeps the *decompressed* XML as
+  # its original bytes, so an untouched compressed save still round-trips
+  # byte-for-byte at the XML level; saving writes plain XML again (vanilla
+  # reads both forms).
+  var source = xml
+  if isZlib(source):
+    source = inflateZlib(source)
   new(result)
-  result.root = parseXml(xml)
-  result.originalXml = xml
-  let rootStart = xml.find("<SaveGame")
+  result.root = parseXml(source)
+  result.originalXml = source
+  let rootStart = source.find("<SaveGame")
   if rootStart > 0:
-    result.prolog = xml[0 ..< rootStart]
+    result.prolog = source[0 ..< rootStart]
   result.playerNode = childNamed(result.root, "player")
   if result.playerNode.isNil:
     raise newException(ValueError, "save XML has no player node")
@@ -1489,8 +1489,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
       result.latestID = 0
   # S4: version gate. gameVersion is the last field in SaveGame.cs; an absent
   # or mismatched value is recorded but only warned about - the port must still
-  # open legacy/unversioned test saves. Decompression/zlib is rejected earlier
-  # (top of this proc); full migration support is deferred to Wave 1.
+  # open legacy/unversioned test saves. zlib-framed input was already decoded
+  # at the top of this proc (save_zlib), so the DOM here is always plain XML.
   result.gameVersion = nodeText(childNamed(result.root, "gameVersion"))
 
   result.state = initGameSave()
@@ -4155,9 +4155,10 @@ const
   NewGameStamina* = 270
   NewGameHealth* = 100
 
-proc resetStatsDaysPlayed(save: SaveDocument) =
-  ## Game1.stats.DaysPlayed lives in <stats><Values><item><key>daysPlayed
-  ## </key><value><unsignedInt>. Spring 1 of year 1 is 0 (Game1.cs:7796).
+proc resetStats(save: SaveDocument) =
+  ## Game1.stats is a fresh Stats object in a new game, so every counter is
+  ## zero - not only daysPlayed (Game1.cs:7796 pins Spring 1 of year 1 to 0).
+  ## Each <item> keeps its key and value type; only the number is rewritten.
   let stats = childNamed(save.playerNode, "stats")
   if stats.isNil:
     return
@@ -4167,13 +4168,12 @@ proc resetStatsDaysPlayed(save: SaveDocument) =
   for item in values:
     if item.kind != xnElement or item.tag != "item":
       continue
-    if nodeText(firstDescendant(childNamed(item, "key"), "string")).strip ==
-         "daysPlayed":
-      let value = childNamed(item, "value")
-      if not value.isNil:
-        for child in value:
-          if child.kind == xnElement:
-            setNodeText(child, "0")
+    let value = childNamed(item, "value")
+    if value.isNil:
+      continue
+    for child in value:
+      if child.kind == xnElement:
+        setNodeText(child, "0")
 
 proc putText(parent: XmlNode, tag, value: string) =
   ## Exact replacement for a leaf field. setChildText only edits the first
@@ -4192,6 +4192,161 @@ proc putText(parent: XmlNode, tag, value: string) =
 
 proc putGrandText(parent: XmlNode, childTag, tag, value: string) =
   putText(childNamed(parent, childTag), tag, value)
+
+proc setNilNode(node: XmlNode) =
+  ## Turn an equipped-item node into the xsi:nil form the game writes for an
+  ## empty slot (Farmer's hat/boots/shirtItem/pantsItem are nullable).
+  if node.isNil:
+    return
+  clearChildren(node)
+  if node.attrs.isNil:
+    node.attrs = newStringTable(modeCaseSensitive)
+  node.attrs["xsi:nil"] = "true"
+
+proc removeChildrenExcept(parent: XmlNode, keep: proc(node: XmlNode): bool) =
+  ## Stable in-place filter: survivors keep their original order and identity,
+  ## so re-running the same reset is idempotent.
+  if parent.isNil:
+    return
+  var i = 0
+  while i < parent.len:
+    let node = parent[i]
+    if node.kind == xnElement and not keep(node):
+      parent.delete(i)
+    else:
+      inc i
+
+const
+  ## Farmer.initialTools (Farmer.cs:2531-2542): Axe, Hoe, WateringCan,
+  ## Pickaxe and the Scythe (W)47. A new farmer owns exactly these.
+  StarterToolTypes = ["Axe", "Hoe", "WateringCan", "Pickaxe", "MeleeWeapon"]
+
+proc isStarterTool(node: XmlNode): bool =
+  let kind = node.xmlType
+  if kind == "MeleeWeapon":
+    # The scythe is the only weapon in Farmer.initialTools.
+    return nodeText(childNamed(node, "itemId")).strip == "47"
+  kind in StarterToolTypes
+
+proc resetInventory(save: SaveDocument, player: XmlNode) =
+  ## Keep only the five starter tools, at base upgrade level. Vanilla starts
+  ## with a 12-slot inventory (maxItems), so the late-game 24-slot bag and its
+  ## contents are dropped. (The 15 parsnip seeds come from the FarmHouse gift
+  ## box, not the bag, so they are not fabricated here.)
+  if save.itemsNode.isNil:
+    return
+  save.itemsNode.removeChildrenExcept(isStarterTool)
+  for node in save.itemsNode:
+    if node.kind != xnElement:
+      continue
+    discard setChildText(node, "upgradeLevel", "0")
+    if node.xmlType == "WateringCan":
+      # The seed may hold an upgraded can; itemId/name carry the tier.
+      discard setChildText(node, "name", "Watering Can")
+      discard setChildText(node, "itemId", "WateringCan")
+  # Vanilla hands the 15 parsnip seeds through the FarmHouse starter gift box
+  # (Farmer.cs:3759 tags them FromStarterGiftBox). The port does not model that
+  # gift-box interaction, so the same stack goes straight into the bag.
+  save.itemsNode.add newXmlTree("Item", [
+    newItemText("isLostItem", "false"),
+    newItemText("category", "-74"),
+    newItemText("hasBeenInInventory", "true"),
+    newItemText("name", "Parsnip Seeds"),
+    newItemText("itemId", "472"),
+    newItemText("specialItem", "false"),
+    newItemText("isRecipe", "false"),
+    newItemText("quality", "0"),
+    newItemText("stack", "15"),
+    newItemText("SpecialVariable", "0"),
+    newItemText("bigCraftable", "false"),
+    newItemText("parentSheetIndex", "472")
+  ], {XsiTypeAttr: "Object"}.toXmlAttributes)
+  putText(player, "maxItems", "12")
+
+proc resetPlayerProgress(save: SaveDocument, player: XmlNode) =
+  ## Collections a fresh farmer starts empty. The nodes stay so the DOM keeps
+  ## its vanilla shape and the loader reads "none".
+  for tag in ["dialogueQuestionsAnswered", "activeDialogueEvents",
+              "previousActiveDialogueEvents", "triggerActionsRun",
+              "eventsSeen", "locationsVisited", "songsHeard", "mailbox",
+              "basicShipped", "mineralsFound", "recipesCooked", "fishCaught",
+              "archaeologyFound", "giftedItems", "tailoredItems",
+              "callsReceived"]:
+    clearChildren(childNamed(player, tag))
+  for tag in ["hat", "boots", "shirtItem", "pantsItem", "leftRing",
+              "rightRing", "trinket"]:
+    setNilNode(childNamed(player, tag))
+  putText(player, "deepestMineLevel", "0")
+  putText(player, "houseUpgradeLevel", "0")
+  putText(player, "daysUntilHouseUpgrade", "0")
+  putText(player, "caveChoice", "-1")
+  putText(player, "clubCoins", "0")
+  putText(player, "qiGems", "0")
+  putText(player, "trashCanLevel", "0")
+  putText(player, "totalMoneyEarned", "0")
+  putText(player, "millisecondsPlayed", "0")
+  putText(player, "saveTime", "0")
+  putText(player, "timesReachedMineBottom", "0")
+  # mostRecentBed is the FarmHouse bed spot in pixels (Farmer.cs:2074-2080).
+  putGrandText(player, "mostRecentBed", "X", "576")
+  putGrandText(player, "mostRecentBed", "Y", "576")
+
+proc resetLocation(location: XmlNode) =
+  ## Drop the dynamic contents of one location. Map data lives in the map
+  ## asset, not the save; objects/terrain/animals/furniture are all things
+  ## the previous farmer placed or grew.
+  if location.isNil:
+    return
+  for tag in ["objects", "terrainFeatures", "largeTerrainFeatures",
+              "resourceClumps", "debris", "animals", "Animals"]:
+    clearChildren(childNamed(location, tag))
+  putText(location, "numberOfSpawnedObjectsOnMap", "0")
+  putText(location, "piecesOfHay", "0")
+
+proc resetFarm(save: SaveDocument) =
+  ## A brand-new farm has an empty field and only the starting buildings.
+  ## Debris is randomly generated by vanilla at load time from the map; the
+  ## port draws what the save holds, so an empty farm is the clean start.
+  let farm = save.farmNode
+  if farm.isNil:
+    return
+  resetLocation(farm)
+  for tag in ["furniture", "characters", "fridge"]:
+    clearChildren(childNamed(farm, tag))
+  let buildings = childNamed(farm, "buildings")
+  if not buildings.isNil:
+    buildings.removeChildrenExcept(proc(node: XmlNode): bool =
+      let kind = nodeText(childNamed(node, "buildingType")).strip
+      # Farmhouse and Shipping Bin are always present; the Pet Bowl hosts the
+      # starting pet and the Greenhouse exists (broken) from day one.
+      kind in ["Farmhouse", "Shipping Bin", "Pet Bowl", "Greenhouse"])
+    for node in buildings:
+      if node.kind != xnElement:
+        continue
+      let indoors = childNamed(node, "indoors")
+      if not indoors.isNil:
+        resetLocation(childNamed(indoors, "GameLocation"))
+
+proc resetFarmHouse(save: SaveDocument, profile: NewGameProfile) =
+  ## The starter house keeps its bed and gets a fresh pet; wallpaper, fridge
+  ## contents and every decoration from the seed save are cleared.
+  let house = save.farmHouseNode
+  if house.isNil:
+    return
+  resetLocation(house)
+  let furniture = childNamed(house, "furniture")
+  if not furniture.isNil:
+    furniture.removeChildrenExcept(proc(node: XmlNode): bool =
+      node.xmlType == "BedFurniture" or
+        nodeText(childNamed(node, "name")).strip.toLowerAscii.contains("bed"))
+  clearChildren(childNamed(house, "fridge"))
+  let characters = childNamed(house, "characters")
+  if not characters.isNil:
+    clearChildren(characters)
+    characters.add newPetNode(PetState(name: "", petType: profile.petType,
+                                       breed: $profile.petBreed,
+                                       friendship: 0, tileX: 8, tileY: 9,
+                                       facing: 2))
 
 proc applyNewGameProfile*(xml: string, profile: NewGameProfile): string =
   ## Parse the seed save, write the customization choices and the 1.6 start
@@ -4232,7 +4387,7 @@ proc applyNewGameProfile*(xml: string, profile: NewGameProfile): string =
   putText(player, "dayOfMonthForSaveGame", "1")
   putText(player, "seasonForSaveGame", "0")
   putText(player, "yearForSaveGame", "1")
-  save.resetStatsDaysPlayed()
+  save.resetStats()
 
   # Skills: level 0, zero XP, no professions or pending level-ups.
   for tag in ["farmingLevel", "fishingLevel", "foragingLevel",
@@ -4255,6 +4410,14 @@ proc applyNewGameProfile*(xml: string, profile: NewGameProfile): string =
               "craftingRecipes", "friendshipData"]:
     clearChildren(childNamed(player, tag))
   clearChildren(childNamed(save.root, "eventsSeen"))
+
+  # A new game must not inherit the seed save's bag, equipment, farm or
+  # house. The seed is a real late-game save; without these resets the new
+  # farmer spawned on a fully developed farm holding iridium tools.
+  save.resetInventory(player)
+  save.resetPlayerProgress(player)
+  save.resetFarm()
+  save.resetFarmHouse(profile)
 
   # Farm start: the FarmHouse bed tile, the same fallback initSession uses
   # when a save has no sleep point. Position is in pixels (tile * 64).
