@@ -6,8 +6,8 @@
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
-                 items, mines, model, placement, resources, special_orders,
-                 terrain_features]
+                 island, items, mines, model, placement, resources,
+                 special_orders, terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -1491,6 +1491,33 @@ proc loadSaveXml*(xml: string): SaveDocument =
   let weatherForTomorrow = childNamed(result.root, "weatherForTomorrow")
   if not weatherForTomorrow.isNil:
     result.state.weatherForTomorrow = nodeText(weatherForTomorrow).strip
+  # Ginger Island counters/trackers at the SaveGame root (SaveGame.cs:78-80,
+  # :165, :214). Absent nodes keep the initGameSave defaults so synthetic
+  # fixtures without them still load.
+  result.state.island.goldenWalnuts =
+    parseIntOr(childNamed(result.root, "goldenWalnuts"), 0)
+  result.state.island.goldenWalnutsFound =
+    parseIntOr(childNamed(result.root, "goldenWalnutsFound"), 0)
+  let nutTracker = childNamed(result.root, "collectedNutTracker")
+  if not nutTracker.isNil:
+    for item in nutTracker:
+      if item.kind == xnElement and item.tag == "string":
+        result.state.island.collectedNutTracker.incl nodeText(item)
+  let limitedDrops = childNamed(result.root, "limitedNutDrops")
+  if not limitedDrops.isNil:
+    for item in limitedDrops:
+      if item.kind != xnElement or item.tag != "SaveablePair":
+        continue
+      let key = nodeText(childNamed(childNamed(item, "key"), "string"))
+      if key.len == 0:
+        continue
+      result.state.island.limitedNutDrops[key] = parseIntOr(
+        childNamed(childNamed(item, "value"), "int"), 0)
+  let buriedNuts = childNamed(result.root, "foundBuriedNuts")
+  if not buriedNuts.isNil:
+    for item in buriedNuts:
+      if item.kind == xnElement and item.tag == "string":
+        result.state.island.foundBuriedNuts.incl nodeText(item)
 
   result.parseInventory(result.state.farmer.maxItems)
   result.parseShippingBin()
@@ -1571,6 +1598,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
     cloneOrders(result.state.specialOrders)
   result.initialState.communityCenter =
     cloneCommunityCenter(result.state.communityCenter)
+  result.initialState.island = cloneIslandState(result.state.island)
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -3190,8 +3218,67 @@ proc setElementText(node: XmlNode, value: string) =
       return
   node.add newText(value)
 
-proc writeBoolArray(node: XmlNode, values: seq[bool]) =
-  ## Rewrites the boolean payload under `node`, keeping an existing
+proc ensureRootElement(save: SaveDocument, tag: string): XmlNode =
+  ## Returns the root-level element, appending it when a changed save did not
+  ## carry it (synthetic fixtures and pre-1.5 saves lack island fields).
+  result = childNamed(save.root, tag)
+  if result.isNil:
+    result = newElement(tag)
+    save.root.add result
+
+proc syncIslandState(save: SaveDocument) =
+  ## Writes back only the Ginger Island root fields the typed IslandState
+  ## owns (SaveGame.cs:78-80, :165, :214). The elements are rebuilt only when
+  ## their typed value differs from the loaded baseline, so an untouched save
+  ## keeps its original bytes (toXml returns originalXml) and a touched one
+  ## leaves every unknown sibling verbatim.
+  let before = save.initialState.island
+  let now = save.state.island
+  if now.goldenWalnuts != before.goldenWalnuts:
+    setElementText(save.ensureRootElement("goldenWalnuts"), $now.goldenWalnuts)
+  if now.goldenWalnutsFound != before.goldenWalnutsFound:
+    setElementText(save.ensureRootElement("goldenWalnutsFound"),
+                   $now.goldenWalnutsFound)
+  if now.collectedNutTracker != before.collectedNutTracker:
+    let node = save.ensureRootElement("collectedNutTracker")
+    clearChildren(node)
+    var keys: seq[string]
+    for key in now.collectedNutTracker:
+      keys.add key
+    keys.sort()
+    for key in keys:
+      node.add newItemText("string", key)
+  if now.limitedNutDrops != before.limitedNutDrops:
+    let node = save.ensureRootElement("limitedNutDrops")
+    clearChildren(node)
+    var keys: seq[string]
+    for key in now.limitedNutDrops.keys:
+      keys.add key
+    keys.sort()
+    for key in keys:
+      # SaveablePair<string,int> serializes its two one-length array fields
+      # as <key><string>..</string></key><value><int>..</int></value>
+      # (SaveablePair.cs:6-24).
+      let item = newElement("SaveablePair")
+      let keyNode = newElement("key")
+      keyNode.add newItemText("string", key)
+      item.add keyNode
+      let valueNode = newElement("value")
+      valueNode.add newIntText("int", now.limitedNutDrops[key])
+      item.add valueNode
+      node.add item
+  if now.foundBuriedNuts != before.foundBuriedNuts:
+    let node = save.ensureRootElement("foundBuriedNuts")
+    clearChildren(node)
+    var keys: seq[string]
+    for key in now.foundBuriedNuts:
+      keys.add key
+    keys.sort()
+    for key in keys:
+      node.add newItemText("string", key)
+
+
+proc writeBoolArray(node: XmlNode, values: seq[bool]) =  ## Rewrites the boolean payload under `node`, keeping an existing
   ## <ArrayOfBoolean> wrapper (only its children change).
   if node.isNil:
     return
@@ -3345,6 +3432,7 @@ proc syncState(save: SaveDocument) =
   if save.state.minePermanentChanges !=
        save.initialState.minePermanentChanges:
     save.syncMineChanges()
+  save.syncIslandState()
   if save.state.deepestMineLevel != save.initialState.deepestMineLevel:
     discard setChildText(save.playerNode, "deepestMineLevel",
                          $save.state.deepestMineLevel)

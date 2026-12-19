@@ -50,6 +50,9 @@ type
     season*: Season
     timeOfDay*: int       ## HHMM, exactly as GameClock stores it.
     raining*: bool
+    ## Ginger Island context: daylight is season-independent there
+    ## (Game1.getStartingToGetDarkTime, Game1.cs:4501-4513).
+    inIslandContext*: bool
 
   MusicPhase* = enum
     musicIdle, musicFadingOut, musicFadingIn
@@ -112,20 +115,23 @@ proc isOutdoor*(place: MusicPlace): bool =
   place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods,
             placeMountain, placeBeach, placeWoods, placeRailroad, placeIsland}
 
-proc startingToGetDarkTime*(season: Season): int =
-  ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513).
+proc startingToGetDarkTime*(season: Season, inIslandContext = false): int =
+  ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513): the island context
+  ## is always 18:00.
+  if inIslandContext:
+    return 1800
   case season
   of Fall: 1700
   of Winter: 1500
   else: 1800
 
-proc trulyDarkTime*(season: Season): int =
+proc trulyDarkTime*(season: Season, inIslandContext = false): int =
   ## Game1.getTrulyDarkTime (Game1.cs:4553-4556).
-  startingToGetDarkTime(season) + 200
+  startingToGetDarkTime(season, inIslandContext) + 200
 
 proc isDarkOut*(input: MusicInput): bool =
   ## Game1.isDarkOut (Game1.cs:4486-4489).
-  input.timeOfDay >= trulyDarkTime(input.season)
+  input.timeOfDay >= trulyDarkTime(input.season, input.inIslandContext)
 
 proc isSilent(track: string): bool =
   track == TrackSilence or track == TrackNone or track == "silence"
