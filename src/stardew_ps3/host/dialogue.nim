@@ -236,6 +236,48 @@ proc giveGiftToNpc*(index: int): bool =
   let internalName = npcInternalName(dialogueEnv.npcHandle, index)
   if internalName.len == 0:
     return false
+  let datable = npcDatable(dialogueEnv.npcHandle, index)
+  # Courtship items are NOT gifts: NPC.checkAction branches on the held item
+  # before the gift path (bouquet NPC.cs:2080-2160, pendant :2200-2300). The
+  # outcome procs in sim/marriage own the state change; this wires them to the
+  # selected slot and the reaction box.
+  let slot = world.state.farmer.currentToolIndex
+  if slot >= 0 and slot < world.state.farmer.inventory.slots.len and
+     world.state.farmer.inventory.slots[slot].isSome:
+    let itemId = world.state.farmer.inventory.slots[slot].get.itemId
+    if itemId == marriage.BouquetItemId or
+       itemId == marriage.MermaidPendantItemId:
+      var friendship = world.state.friendships.getOrDefault(internalName)
+      var reaction = ""
+      if itemId == marriage.BouquetItemId:
+        let outcome = marriage.giveBouquet(
+          friendship, datable, marriage.isMarried(friendship.status))
+        if outcome == marriage.boAccepted:
+          discard gifting.consumeOne(world.state.farmer.inventory, slot)
+          reaction = internalName & " accepted the bouquet."
+        else:
+          reaction = internalName & " did not accept the bouquet."
+      else:
+        let playerAttached = world.state.farmer.spouse.len > 0
+        let npcAttached = marriage.isDating(friendship.status)
+        let outcome = marriage.proposeMarriage(
+          friendship, datable, world.state.date,
+          playerEngagedOrMarried = playerAttached,
+          npcMarriedOrEngaged = npcAttached,
+          houseUpgradeLevel = world.state.farmer.houseUpgradeLevel,
+          isCurrentPartner = world.state.farmer.spouse == internalName)
+        if outcome == marriage.poEngaged:
+          discard gifting.consumeOne(world.state.farmer.inventory, slot)
+          world.state.farmer.spouse = internalName
+          reaction = internalName & " accepted the pendant! The wedding is in " &
+            $marriage.countdownToWedding(friendship.weddingDate,
+                                         world.state.date) & " days."
+        else:
+          reaction = internalName & " did not accept the pendant."
+      world.state.friendships[internalName] = friendship
+      emitSfx(sfxSelect)
+      discard openDialogueLine(reaction)
+      return true
   # Birthday comes from Data/Characters (birthdaySeason/birthdayDay) compared
   # with the world date; the season strings are lowercase in the data.
   let birthday = npcBirthday(dialogueEnv.npcHandle, index)
@@ -243,8 +285,7 @@ proc giveGiftToNpc*(index: int): bool =
     birthday.season == seasonName(world.state.date.season).toLowerAscii and
     birthday.day == world.state.date.day
   let result = interaction.giftToNpc(world, internalName, birthday = isBirthday,
-                                    datable = npcDatable(dialogueEnv.npcHandle,
-                                                         index))
+                                    datable = datable)
   if not result.attempted or result.reaction.len == 0:
     return false
   emitSfx(sfxSelect)
@@ -310,10 +351,17 @@ proc talkToNpc*(index: int) =
     # Krobus-on-Friday exclusion.
     npcName: internalName,
     rainy: world.state.isRaining,
-    # %spouse comes from the Married friendship entry (Farmer.spouse is not a
-    # typed save field yet); children/pet names stay empty until their state is
-    # modelled, so those tokens keep their raw form rather than inventing text.
-    spouseName: marriage.spouseName(world.state.friendships),
+    # %spouse now comes from the typed Farmer.spouse field (Farmer.cs:802,
+    # :1534-1552); children/pet names come from the FarmHouse character state
+    # the save layer types (Child.cs, Pet.cs). Empty strings keep the token
+    # verbatim instead of inventing content.
+    spouseName: dialogueEnv.world.state.farmer.spouse,
+    kid1: (if dialogueEnv.world.state.farmer.children.len > 0:
+             dialogueEnv.world.state.farmer.children[0].name else: ""),
+    kid2: (if dialogueEnv.world.state.farmer.children.len > 1:
+             dialogueEnv.world.state.farmer.children[1].name else: ""),
+    petName: (if dialogueEnv.world.state.farmer.pet.isSome:
+                dialogueEnv.world.state.farmer.pet.get.name else: ""),
     uniqueIDForThisGame: dialogueEnv.uniqueId)
   # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
   # dumped payload carries a row for this villager, serve it through the same

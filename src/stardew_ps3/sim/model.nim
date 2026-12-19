@@ -21,6 +21,29 @@ type
     count*: int
     maxSize*: int
 
+  ChildState* = object
+    ## Typed view of one <NPC xsi:type="Child"> living in the FarmHouse
+    ## (StardewValley.Characters.Child). The save layer retains the original
+    ## node so unknown fields round-trip; this record carries only what the
+    ## family system reads and writes.
+    name*: string
+    daysOld*: int          ## <daysOld>: drives the age stages (Child.cs:322-336).
+    ageStage*: int         ## NPC.Age: 0 newborn, 1 baby, 2 crawler, 3 toddler.
+    isMale*: bool          ## NPC.Gender == Male.
+    darkSkinned*: bool     ## <darkSkinned>.
+    idOfParent*: int64     ## <idOfParent>, farmer UniqueMultiplayerID.
+    positionX*, positionY*: float32  ## <Position>, pixels.
+
+  PetState* = object
+    ## Typed view of the <NPC xsi:type="Pet"> in the FarmHouse
+    ## (StardewValley.Characters.Pet).
+    name*: string
+    petType*: string       ## "Cat" | "Dog" (Pet.cs:21-25).
+    breed*: string         ## <whichBreed> index into Data/Pets breeds.
+    friendship*: int       ## <friendshipTowardFarmer>, 0..1000.
+    tileX*, tileY*: int    ## Standing tile, kept in sync with <Position>.
+    facing*: int
+
   FarmerState* = object
     name*: string
     farmName*: string
@@ -85,6 +108,16 @@ type
     ## (stove + fridge) exists from level 1 onwards (FarmHouse.cs:108-118,
     ## :1804).
     houseUpgradeLevel*: int
+    ## Farmer.netSpouse (Farmer.cs:802, :1534-1552): internal NPC name of the
+    ## spouse/roommate, "" when unmarried. Serialized as <spouse>.
+    spouse*: string
+    ## FarmHouse.cribStyle (NetInt): 0 no crib, 1 the default crib, other
+    ## values are the renovated styles. Loaded from the FarmHouse location.
+    cribStyle*: int
+    ## Children and pet living in the FarmHouse. They are NPC characters in
+    ## vanilla; the save layer types their FarmHouse <characters> entries.
+    children*: seq[ChildState]
+    pet*: Option[PetState]
     ## Farmer.achievements (Farmer.cs:243): achievement indices the player has
     ## earned. Used by the shop owner/stock gates (PLAYER_HAS_ACHIEVEMENT).
     achievements*: HashSet[int]

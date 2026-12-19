@@ -309,6 +309,16 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   if dialogues.len == 0:
     return none(string)
 
+  # Active dialogue events for a married player (Game1.cs:7961-7979): the
+  # spouse's sheet is consulted with "married_<spouse>" first, then the generic
+  # "married"/"married_twice" rows. tryKey returns none for absent rows, so an
+  # unmarried context (spouseName == "") and ordinary villagers are unchanged.
+  if ctx.spouseName.len > 0:
+    for key in marriedDialogueKeys(ctx.spouseName):
+      let marriedLine = tryKey(key)
+      if marriedLine.isSome:
+        return some(decorateLine(marriedLine.get, ctx))
+
   # Vanilla's daily greeting runs tryToRetrieveDialogue twice from
   # loadCurrentDialogue (NPC.cs:3881-3884): once with preface =
   # Game1.currentSeason + "_", then again with preface = "". Inside each pass

@@ -315,3 +315,50 @@ proc canHaveChild*(daysMarried, heartsWithSpouse, houseUpgradeLevel,
   if childrenAges.len == 1:
     return childrenAges[0] > 2
   false
+
+# --- the wedding day and married life ---------------------------------------
+#
+# Game1._newDayAfterFade (Game1.cs:7951-7979) marks the day, sets
+# Friendship.Status = Married and WeddingDate = today, prepares the spouse and
+# queues the "married_*" active dialogue events. The ceremony event itself
+# (Event.cs:4607 "wedding", Farm porch warp) belongs to the event lane; these
+# procs own the persistent state so a headless day pass is already correct.
+
+proc processWeddingDay*(state: var GameSave): Option[string] =
+  ## Complete every engaged wedding due today. Returns the newly married
+  ## spouse's internal name (the host plays the ceremony/notice).
+  for name, friendship in state.friendships.mpairs:
+    if not weddingToday(friendship, state.date):
+      continue
+    var updated = friendship
+    completeWedding(updated)
+    updated.weddingDate = some(state.date)
+    state.friendships[name] = updated
+    state.farmer.spouse = name
+    return some(name)
+  none(string)
+
+proc isMarriedTo*(state: GameSave, npcName: string): bool =
+  state.farmer.spouse == npcName and npcName.len > 0
+
+proc spouseFriendship*(state: GameSave): FriendshipState =
+  ## GetSpouseFriendship: the spouse's own friendship entry.
+  if state.farmer.spouse.len == 0:
+    return FriendshipState()
+  state.friendships.getOrDefault(state.farmer.spouse)
+
+proc spouseRoomMapKey*(spouseName: string): string =
+  ## Data/SpouseRooms is keyed by the spouse name and carries the room's map
+  ## name (SpouseRoom.cs). The map overlay assets are not staged in this port,
+  ## so the key is exposed for the host/content lane rather than pretending to
+  ## paint a room that has no map.
+  "spouseRoom_" & spouseName
+
+proc marriedDialogueKeys*(spouseName: string, twice = false): seq[string] =
+  ## The active dialogue events autoGenerateActiveDialogueEvent queues:
+  ## "married_<spouse>", then "married" or "married_twice"
+  ## (Game1.cs:7961-7979).
+  result = @[]
+  if spouseName.len > 0:
+    result.add "married_" & spouseName
+  result.add (if twice: "married_twice" else: "married")
