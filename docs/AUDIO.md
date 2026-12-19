@@ -59,6 +59,38 @@ game installation and must never be redistributed. The tool writes a
 `manifest.json` beside the WAVs for reference. Pass `--no-music` for an
 effects-only extraction.
 
+### Extra cue sets
+
+The curated `CUES`/`MUSIC_CUES` lists stay the default so a staged set is
+reproducible. The AUDIO2 audit cues live in `EXTRA_SFX_CUES`/`EXTRA_MUSIC_CUES`
+and are extracted with `--set wave8` (or `--set all`):
+
+```sh
+tools/extract_audio.py --out /tmp/opencode/audio-wave8 --set wave8
+```
+
+| Group | XACT cues | Unlocks |
+| --- | --- | --- |
+| footstep | `snowyStep` | winter footsteps (`FarmerSprite.cs:916`, `GameLocation.cs:7592`) |
+| tool | `axchop`, `hammer`, `waterSlosh` | axe/hammer/watering feedback (`Object.cs:1104,1185`, `GameLocation.cs:7600`) |
+| combat | `swordswipe`, `daggerswipe`, `clubswipe`, `hitEnemy`, `monsterdead`, `slimeHit`/`slimedead`, `shadowHit`/`shadowDie`, `skeletonHit`/`skeletonDie`, `serpentHit`/`serpentDie`, `magma_sprite_hit`/`magma_sprite_die`, `rockGolemHit`/`rockGolemDie`, `clubhit`, `dirtyHit`, `cowboy_monsterhit`/`Cowboy_monsterDie` | weapon swings and monster hit/death |
+| weather | `thunder`, `thunder_small` | storms (`Farm.cs:1613-1619`) |
+| festival | `fallFest`, `christmasTheme`, `FlowerDance`, `moonlightJellies`, `spirits_eve`, `wedding` | festival themes (`DelayedAction.cs:273`, `Event.cs:8587`) |
+| mine | `Cavern`, `EarthMine`, `FrostMine`, `LavaMine`, `VolcanoMines{,1,2}`, `Icicles`, `XOR`, `Near The Planet Core`, `Of Dwarves`, `Crystal Bells` | mine playlists (`Utility.cs:2975-2995`) |
+| ambience | `ocean`, `woodsTheme`, `Hospital_Ambient`, `pool_ambient`, `Upper_Ambient`, `Frost_Ambient`, `Lava_Ambient`, `jungle_ambience`, `tropical_island_day_ambient`, `Volcano_Ambient`, `darkCaveLoop`, `bugLevelLoop`, `cracklingFire`, `babblingBrook`, `Stadium_ambient` | beach/woods/indoor loops |
+
+`--cues a,b,c` and `--music-cues a,b,c` extract arbitrary cues, and
+`--list-cues` prints every name in the sound bank (433 in 1.6.15).
+
+Two requested cues do not exist as separate XACT assets: summer and fall night
+ambience reuse `spring_night_ambient`, and winter night is `none`
+(`GameLocation.cs:3375-3388`). There is also no `wintertown` cue; winter Town
+falls back to `winter_day_ambient`. The extractor warns instead of silently
+substituting.
+
+The expanded set adds 27 SFX cues. With the 29 in use today that is 56 of the
+`BA_MAX_CUES` 64 budget, before any new enum entry.
+
 ### Sound effects
 
 | Event | XACT cue | Cue number |

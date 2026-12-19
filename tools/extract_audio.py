@@ -102,6 +102,114 @@ MUSIC_CUES = [
     "MainTheme",
 ]
 
+# Extra cues requested by the wave-8 AUDIO2 audit.  They are kept out of the
+# default set so an existing build/audio stays reproducible; extract them with
+# --set wave8 (or --set all).  Grouping by feature also feeds the "category"
+# field of manifest.json.  Cue names are the XACT names from Sound Bank.xsb.
+EXTRA_SFX_CUES = {
+    # Winter footsteps (FarmerSprite.cs:916, GameLocation.cs:7592).
+    "footstep": ["snowyStep"],
+    # Tool feedback: axe (Object.cs:1185, Fence.cs:445), hammer
+    # (Object.cs:1104, NPC.cs:7136), watering-can splash
+    # (GameLocation.cs:7600, Event.cs:7620).
+    "tool": ["axchop", "hammer", "waterSlosh"],
+    # Combat: weapon swings plus the monster hit/death variants used by the
+    # mine and farm monsters (Farmer.cs:1048, NPC.cs:5286).
+    "combat": [
+        "swordswipe",
+        "daggerswipe",
+        "clubswipe",
+        "hitEnemy",
+        "monsterdead",
+        "slimeHit",
+        "slimedead",
+        "shadowHit",
+        "shadowDie",
+        "skeletonHit",
+        "skeletonDie",
+        "serpentHit",
+        "serpentDie",
+        "magma_sprite_hit",
+        "magma_sprite_die",
+        "rockGolemHit",
+        "rockGolemDie",
+        "clubhit",
+        "dirtyHit",
+        "cowboy_monsterhit",
+        "Cowboy_monsterDie",
+    ],
+    # Thunder during storms (Farm.cs:1613-1619, Game1.cs:8698).
+    "weather": ["thunder", "thunder_small"],
+}
+
+EXTRA_MUSIC_CUES = {
+    # Festival themes (DelayedAction.cs:273, Event.cs:8587).
+    "festival": [
+        "fallFest",
+        "christmasTheme",
+        "FlowerDance",
+        "moonlightJellies",
+        "spirits_eve",
+        "wedding",
+    ],
+    # Mine playlists. Utility.farmerHeardSong (Utility.cs:2975-2995) confirms
+    # these are real music tracks grouped by mine type.
+    "mine": [
+        "Cavern",
+        "EarthMine",
+        "FrostMine",
+        "LavaMine",
+        "VolcanoMines",
+        "VolcanoMines1",
+        "VolcanoMines2",
+        "Icicles",
+        "XOR",
+        "Near The Planet Core",
+        "Of Dwarves",
+        "Crystal Bells",
+    ],
+    # Location ambience loops (GameLocation.cs:3336-3400 uses the
+    # LocationContexts day/night fields, or these seasonal defaults).
+    "ambience": [
+        "ocean",
+        "woodsTheme",
+        "Hospital_Ambient",
+        "pool_ambient",
+        "Upper_Ambient",
+        "Frost_Ambient",
+        "Lava_Ambient",
+        "jungle_ambience",
+        "tropical_island_day_ambient",
+        "Volcano_Ambient",
+        "darkCaveLoop",
+        "bugLevelLoop",
+        "cracklingFire",
+        "babblingBrook",
+        "Stadium_ambient",
+    ],
+}
+
+
+def flatten_groups(groups: dict[str, list[str]]) -> list[str]:
+    """Flatten a category -> cues mapping, preserving order."""
+    return [cue for cues in groups.values() for cue in cues]
+
+
+def cue_category(groups: dict[str, list[str]], cue: str) -> str | None:
+    for category, cues in groups.items():
+        if cue in cues:
+            return category
+    return None
+
+
+def safe_stem(name: str) -> str:
+    """Turn a XACT cue name into a portable file stem.
+
+    A few cues contain spaces ("Near The Planet Core"); keep the original name
+    in the manifest's "cue" field but use a filesystem-friendly stem.
+    """
+    return "".join(c if (c.isalnum() or c in "_-") else "_" for c in name)
+
 # Standard Microsoft ADPCM coefficient table used by XACT.
 ADPCM_COEFFICIENTS = [
     (256, 0),
@@ -581,6 +689,30 @@ def main() -> int:
         action="store_true",
         help="extract only the short sound effects",
     )
+    parser.add_argument(
+        "--set",
+        choices=["base", "wave8", "all"],
+        default="base",
+        help=(
+            "which curated cue set to extract: base (default), wave8 (the "
+            "AUDIO2 extras) or all"
+        ),
+    )
+    parser.add_argument(
+        "--cues",
+        default="",
+        help="comma-separated extra sound-effect cue names",
+    )
+    parser.add_argument(
+        "--music-cues",
+        default="",
+        help="comma-separated extra music/ambience cue names",
+    )
+    parser.add_argument(
+        "--list-cues",
+        action="store_true",
+        help="print every cue name in the sound bank and exit",
+    )
     args = parser.parse_args()
 
     if not args.game_dir:
@@ -607,8 +739,27 @@ def main() -> int:
     wave_bank = WaveBank(wave_bank_path)
     mapping = sound_bank.cue_mapping()
 
+    if args.list_cues:
+        for name in sound_bank.cues:
+            print(name)
+        return 0
+
+    sfx_cues = list(CUES)
+    music_cues = list(MUSIC_CUES)
+    if args.set in ("wave8", "all"):
+        sfx_cues += flatten_groups(EXTRA_SFX_CUES)
+        music_cues += flatten_groups(EXTRA_MUSIC_CUES)
+    sfx_cues += [c.strip() for c in args.cues.split(",") if c.strip()]
+    music_cues += [c.strip() for c in args.music_cues.split(",") if c.strip()]
+
+    # Deduplicate while keeping the first occurrence and the original order.
+    sfx_cues = list(dict.fromkeys(sfx_cues))
+    music_cues = list(dict.fromkeys(music_cues))
+    if args.no_music:
+        music_cues = []
+
     manifest = []
-    for cue in CUES:
+    for cue in sfx_cues:
         refs = mapping.get(cue)
         if not refs:
             print(f"extract_audio: warning: cue {cue!r} not found", file=sys.stderr)
@@ -641,25 +792,29 @@ def main() -> int:
                 )
                 continue
 
-            stem = cue if len(unique_refs) == 1 else f"{cue}_{variant}"
+            stem = safe_stem(cue)
+            if len(unique_refs) != 1:
+                stem = f"{stem}_{variant}"
             destination = output_dir / f"{stem}.wav"
             decode_to_pcm(source, destination, args.ffmpeg)
-            manifest.append(
-                {
-                    "kind": "sfx",
-                    "cue": cue,
-                    "file": destination.name,
-                    "track": track,
-                    "sample_rate": info["sample_rate"],
-                    "channels": info["channels"],
-                }
-            )
+            entry = {
+                "kind": "sfx",
+                "cue": cue,
+                "file": destination.name,
+                "track": track,
+                "sample_rate": info["sample_rate"],
+                "channels": info["channels"],
+            }
+            category = cue_category(EXTRA_SFX_CUES, cue)
+            if category:
+                entry["category"] = category
+            manifest.append(entry)
             print(f"extract_audio: {destination}")
 
     if not args.no_music:
         music_dir = output_dir / "music"
         music_dir.mkdir(parents=True, exist_ok=True)
-        for cue in MUSIC_CUES:
+        for cue in music_cues:
             refs = mapping.get(cue)
             if not refs:
                 print(
@@ -688,19 +843,21 @@ def main() -> int:
                 )
                 continue
 
-            destination = music_dir / f"{cue}.mp3"
+            destination = music_dir / f"{safe_stem(cue)}.mp3"
             decode_to_mp3(source, destination, args.ffmpeg)
-            manifest.append(
-                {
-                    "kind": "music",
-                    "cue": cue,
-                    "file": f"music/{destination.name}",
-                    "track": track,
-                    "sample_rate": 48000,
-                    "channels": 2,
-                    "bitrate": "160k",
-                }
-            )
+            entry = {
+                "kind": "music",
+                "cue": cue,
+                "file": f"music/{destination.name}",
+                "track": track,
+                "sample_rate": 48000,
+                "channels": 2,
+                "bitrate": "160k",
+            }
+            category = cue_category(EXTRA_MUSIC_CUES, cue)
+            if category:
+                entry["category"] = category
+            manifest.append(entry)
             print(f"extract_audio: {destination}")
 
     (output_dir / "manifest.json").write_text(
