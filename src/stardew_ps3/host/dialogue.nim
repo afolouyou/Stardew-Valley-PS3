@@ -12,7 +12,7 @@
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
-import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, npc_facade, rng, types, world]
+import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, model, npc_facade, rng, shop, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
@@ -23,6 +23,14 @@ type
     ## authored line. Set once from sdvInit. The select cue goes through the
     ## shared host/services playSfx callback.
     notice*: proc(message: string)
+    action*: proc(action: string)
+      ## $action runner. The TriggerActionManager registry is not in the port,
+      ## so a build without this hook simply records the action in
+      ## gDialogueActions instead of pretending to run it.
+    playEvent*: proc(eventId: string; checkPreconditions, checkSeen: bool): bool
+      ## $v runner. Returns true when the event VM took over the screen; the
+      ## dialogue then closes like Game1.PlayEvent + exitCurrentDialogue
+      ## (Dialogue.cs:939-960). No hook = record the request and stop.
 
   DialogueEnv* = object
     ## Live world plus the loaded dialogue/festival tables.
@@ -89,6 +97,27 @@ var
   ## separate lane.
   gDialogueTimedTopics*: seq[tuple[topic: string, days: int]]
   gDialogueEventId* = ""
+  gDialogueEventCheckPreconditions* = true
+  gDialogueEventCheckSeen* = true
+  ## $action arguments of the open script, kept even when no hook runs them.
+  gDialogueActions*: seq[string] = @[]
+  ## $1 flags whose "not received" branch is on screen; vanilla adds them to
+  ## Farmer.mailReceived while preparing the page (Dialogue.cs:947-960).
+  gDialogueMailsAdded*: seq[string] = @[]
+  ## Emotion of the page being typed, from Dialogue.checkEmotions
+  ## (Dialogue.cs:1509-1562), and its portrait index
+  ## (Dialogue.getPortraitIndex, Dialogue.cs:554-583). The box has no portrait
+  ## atlas for the 48 villagers yet (only Portraits_Pierre is staged), so the
+  ## renderer does not draw a face; the state is exposed for when it can.
+  gDialogueEmotion* = ""
+  gDialoguePortraitIndex* = 0
+  ## Emotion per paginated page, parallel to gDialoguePages.
+  gDialoguePageEmotions*: seq[string] = @[]
+  ## $b continuation marker of the current page (isCurrentStringContinuedOnNextScreen).
+  gDialogueContinued* = false
+  ## %noturn: the speaker should keep facing away (dontFaceFarmer). Exposed for
+  ## the NPC turn logic; the host does not move NPC facing during dialogue yet.
+  gDialogueDontFaceFarmer* = false
   dialogueEnv*: DialogueEnv
   dialogueHooks*: DialogueHooks
 
@@ -117,14 +146,20 @@ proc openDialogueLine*(line: string): bool =
   ## it fits the box; a long page becomes several Cross-advanced pages instead
   ## of overflowing. Returns false when there is nothing to show, letting the
   ## caller fall back to the HUD notice rather than opening an empty box.
-  let display = resolveLocalizedText(line, dialogueEnv.strings)
   # A gift reaction or notice is a plain line: drop any interpreted script so
   # stale answers cannot reappear under it.
   gDialogueScript = DialogueScript()
   gDialogueResponding = false
   gDialogueResponseIndex = 0
-  gDialoguePages = paginatePages(splitPages(display), DialogueInnerW,
-                                 DialogueMaxLines, dialogueMeasure)
+  gDialogueContinued = false
+  gDialoguePageEmotions = @[]
+  gDialoguePages = @[]
+  for page in splitPages(resolveLocalizedText(line, dialogueEnv.strings)):
+    let emotion = takeEmotion(page)
+    for chunk in paginatePages(@[emotion.text], DialogueInnerW,
+                               DialogueMaxLines, dialogueMeasure):
+      gDialoguePages.add chunk
+      gDialoguePageEmotions.add emotion.emotion
   gDialoguePageIndex = 0
   gDialogueCharsShown = 0
   gDialogueTypingTicks = 0
@@ -134,6 +169,8 @@ proc openDialogueLine*(line: string): bool =
     return false
   gDialoguePageLines = gDialoguePages[0]
   gDialoguePageChars = pageLength(gDialoguePageLines)
+  gDialogueEmotion = gDialoguePageEmotions[0]
+  gDialoguePortraitIndex = portraitIndex(gDialogueEmotion)
   true
 
 proc closeDialogue*() =
@@ -148,6 +185,11 @@ proc closeDialogue*() =
   gDialogueScript = DialogueScript()
   gDialogueResponseIndex = 0
   gDialogueResponding = false
+  gDialoguePageEmotions = @[]
+  gDialogueEmotion = ""
+  gDialoguePortraitIndex = 0
+  gDialogueContinued = false
+  gDialogueDontFaceFarmer = false
   gDialogueNpcIndex = -1
 
 proc dialogueResponseLabels*(): seq[string] =
@@ -162,22 +204,119 @@ proc loadDialoguePages(pageTexts: seq[string]) =
   ## produced by interpretDialogue. Empty pages are dropped so the box never
   ## opens on a blank screen.
   var decorated: seq[string] = @[]
+  var emotions: seq[string] = @[]
   for page in pageTexts:
-    let text = resolveLocalizedText(decorateLine(page, gDialogueCtx),
+    let emotion = takeEmotion(page)
+    let text = resolveLocalizedText(decorateLine(emotion.text, gDialogueCtx),
                                    dialogueEnv.strings)
     if text.strip.len > 0:
       decorated.add text
-  gDialoguePages = paginatePages(decorated, DialogueInnerW, DialogueMaxLines,
-                                 dialogueMeasure)
+      emotions.add emotion.emotion
+  # Paginate each page on its own so the emotion sequence stays aligned with
+  # the screen pages a long line is split into.
+  gDialoguePages = @[]
+  gDialoguePageEmotions = @[]
+  for idx, page in decorated:
+    for chunk in paginatePages(@[page], DialogueInnerW, DialogueMaxLines,
+                               dialogueMeasure):
+      gDialoguePages.add chunk
+      gDialoguePageEmotions.add emotions[idx]
   gDialoguePageIndex = 0
   gDialogueCharsShown = 0
   gDialogueTypingTicks = 0
   if gDialoguePages.len > 0:
     gDialoguePageLines = gDialoguePages[0]
     gDialoguePageChars = pageLength(gDialoguePageLines)
+    gDialogueEmotion = gDialoguePageEmotions[0]
+    gDialoguePortraitIndex = portraitIndex(gDialogueEmotion)
   else:
     gDialoguePageLines = @[]
     gDialoguePageChars = 0
+    gDialogueEmotion = ""
+    gDialoguePortraitIndex = 0
+
+proc matchesRelationship*(friendship: FriendshipState,
+                          types: seq[string]): bool =
+  ## GameStateQuery.PLAYER_NPC_RELATIONSHIP's IsMatch (GameStateQuery.cs:
+  ## 1561-1614). Types are OR-ed; roommate and married are exclusive.
+  for kind in types:
+    case kind
+    of "friendly":
+      if friendship.status == friendFriendly: return true
+    of "roommate":
+      if friendship.status == friendMarried and friendship.roommateMarriage:
+        return true
+    of "dating":
+      if friendship.status == friendDated: return true
+    of "engaged":
+      if friendship.status == friendEngaged: return true
+    of "married":
+      if friendship.status == friendMarried and
+         not friendship.roommateMarriage:
+        return true
+    of "divorced":
+      if friendship.status == friendDivorced and
+         not friendship.roommateMarriage:
+        return true
+    else:
+      discard
+  false
+
+proc relationshipQuery(world: FarmWorld, npcName: string,
+                       types: seq[string]): bool =
+  ## PLAYER_NPC_RELATIONSHIP <player> <npc> <type>+ for the current player.
+  if npcName.cmpIgnoreCase("any") == 0:
+    for friendship in world.state.friendships.values:
+      if matchesRelationship(friendship, types):
+        return true
+    return false
+  if world.state.friendships.hasKey(npcName):
+    return matchesRelationship(world.state.friendships[npcName], types)
+  false
+
+proc conditionEnv(world: FarmWorld): ShopConditionEnv =
+  ## The shop GameStateQuery subset fed from the live save, so dialogue
+  ## conditions (SEASON, DAY_OF_MONTH, PLAYER_HAS_MAIL, PLAYER_STAT, ...) read
+  ## the same state a shop would.
+  result = defaultConditionEnv(world.state.date)
+  result.daysPlayed = int(world.state.daysPlayed)
+  for mail in world.state.farmer.mail.received:
+    result.receivedMail[mail] = true
+  for recipe in world.state.farmer.knownRecipes:
+    result.knownRecipes[recipe] = true
+  result.achievements = world.state.farmer.achievements
+  result.hasAllAchievements = world.state.farmer.hasAllAchievements
+  result.playerStats = world.state.farmer.playerStats
+  for friendship in world.state.friendships.values:
+    result.maxHeartsWithAnyDateableNpc =
+      max(result.maxHeartsWithAnyDateableNpc, friendship.points div 250)
+
+proc dialogueQuery(world: FarmWorld, condition: string): bool =
+  ## $query evaluator: the shop subset plus PLAYER_NPC_RELATIONSHIP, which the
+  ## shop evaluator does not know. Commas are AND groups; a leading '!' negates
+  ## exactly one clause (GameStateQuery.CheckConditions).
+  let env = conditionEnv(world)
+  for group in condition.split(','):
+    let parts = group.strip.splitWhitespace
+    if parts.len == 0:
+      continue
+    var negated = false
+    var index = 0
+    if parts[index].startsWith("!"):
+      negated = true
+      inc index
+    if index < parts.len and parts[index].toUpperAscii == "PLAYER_NPC_RELATIONSHIP":
+      let npcName = if index + 1 < parts.len: parts[index + 1] else: ""
+      var types: seq[string] = @[]
+      for k in index + 2 ..< parts.len:
+        types.add parts[k].toLowerAscii
+      var matched = relationshipQuery(world, npcName, types)
+      if negated: matched = not matched
+      if not matched: return false
+    else:
+      if not checkConditions(env, group):
+        return false
+  true
 
 proc startDialogue*(raw: string): bool =
   ## Interpret one raw dialogue string ($q/$r/$y/$d/$c/$p/$1/$t/$v commands,
@@ -190,15 +329,44 @@ proc startDialogue*(raw: string): bool =
     float64(gDialogueCtx.daysPlayed) * 77.0,
     2.0 + float64(gDialogueCtx.tileX) * 77.0,
     float64(gDialogueCtx.tileY) * 777.0)
-  var commandCtx = DialogueCommandContext(answers: gDialogueAnswers)
+  var commandCtx = DialogueCommandContext(
+    answers: gDialogueAnswers,
+    daysPlayed: gDialogueCtx.daysPlayed,
+    year: gDialogueCtx.year)
   for mail in dialogueEnv.world.state.farmer.mail.received:
     commandCtx.mailReceived.incl mail
+  # $query reads the live world through the shop subset plus the relationship
+  # clause; the closure is short-lived (one dialogue parse).
+  commandCtx.query = proc(condition: string): bool =
+    dialogueQuery(dialogueEnv.world, condition)
   gDialogueScript = interpretDialogue(raw, commandCtx,
                                      gDialogueSpeakerLines, rng)
   gDialogueTimedTopics = gDialogueScript.timedTopics
   gDialogueEventId = gDialogueScript.eventId
+  gDialogueEventCheckPreconditions = gDialogueScript.eventCheckPreconditions
+  gDialogueEventCheckSeen = gDialogueScript.eventCheckSeen
+  gDialogueActions = gDialogueScript.actions
+  gDialogueContinued = gDialogueScript.continued
+  gDialogueDontFaceFarmer = gDialogueScript.dontFaceFarmer
   gDialogueResponseIndex = 0
   gDialogueResponding = false
+  # $action side effects, in page order, when a host registry is wired.
+  if not dialogueHooks.action.isNil:
+    for action in gDialogueActions:
+      dialogueHooks.action(action)
+  # $1's not-received branch queues the mail flag (Dialogue.cs:947-960).
+  gDialogueMailsAdded = gDialogueScript.mailsToAdd
+  for mail in gDialogueMailsAdded:
+    if mail notin dialogueEnv.world.state.farmer.mail.received:
+      dialogueEnv.world.state.farmer.mail.received.add mail
+  # $v hands control to the event VM when the host can start one; otherwise
+  # the request stays in gDialogueEventId for the caller.
+  if gDialogueEventId.len > 0 and not dialogueHooks.playEvent.isNil:
+    if dialogueHooks.playEvent(gDialogueEventId,
+                               gDialogueEventCheckPreconditions,
+                               gDialogueEventCheckSeen):
+      closeDialogue()
+      return false
   loadDialoguePages(gDialogueScript.pages)
   if gDialoguePages.len == 0 and gDialogueScript.responses.len > 0:
     gDialogueResponding = true
@@ -215,6 +383,20 @@ proc chooseDialogueResponse*(): bool =
   let id = seenResponseId(response)
   if id.len > 0:
     gDialogueAnswers.incl id
+  # $r's second argument is a friendship delta applied on choice
+  # (Dialogue.chooseResponse, Dialogue.cs:1620). It goes through the same
+  # changeFriendship clamp as a conversation.
+  if response.friendship != 0 and gDialogueNpcIndex >= 0:
+    let internalName = npcInternalName(dialogueEnv.npcHandle, gDialogueNpcIndex)
+    if internalName.len > 0:
+      var friendship = dialogueEnv.world.state.friendships.getOrDefault(internalName)
+      let datable = npcDatable(dialogueEnv.npcHandle, gDialogueNpcIndex)
+      let bookFriendship =
+        dialogueEnv.world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0
+      discard applyFriendshipChange(friendship, response.friendship, datable,
+                                    marriage.isMarried(friendship.status),
+                                    bookFriendship)
+      dialogueEnv.world.state.friendships[internalName] = friendship
   let branch = branchFor(response, gDialogueSpeakerLines)
   if branch.len == 0:
     closeDialogue()
@@ -371,7 +553,14 @@ proc talkToNpc*(index: int) =
              dialogueEnv.world.state.farmer.children[1].name else: ""),
     petName: (if dialogueEnv.world.state.farmer.pet.isSome:
                 dialogueEnv.world.state.farmer.pet.get.name else: ""),
-    uniqueIDForThisGame: dialogueEnv.uniqueId)
+    uniqueIDForThisGame: dialogueEnv.uniqueId,
+    # %adj/%noun/%place/%name draw from Game1.random in vanilla; this shared
+    # stream stands in for it across every page of the conversation.
+    random: some(DialogueRandom(rng: createDaySaveRandom(
+      uint32(world.state.daysPlayed), dialogueEnv.uniqueId,
+      float64(world.state.daysPlayed) * 77.0,
+      2.0 + float64(npcTileX(dialogueEnv.npcHandle, index)) * 77.0,
+      float64(npcTileY(dialogueEnv.npcHandle, index)) * 777.0))))
   # Wave 3 festival dialogue: when TODAY is an active Town festival day and the
   # dumped payload carries a row for this villager, serve it through the same
   # modal instead of the ordinary daily line. This closes step 1 of
@@ -446,6 +635,9 @@ proc tickDialogueInput*(use: bool, up = false, down = false) =
       gDialoguePageChars = pageLength(gDialoguePageLines)
       gDialogueCharsShown = 0
       gDialogueTypingTicks = 0
+      if gDialoguePageIndex < gDialoguePageEmotions.len:
+        gDialogueEmotion = gDialoguePageEmotions[gDialoguePageIndex]
+        gDialoguePortraitIndex = portraitIndex(gDialogueEmotion)
       emitSfx(sfxSelect)
     elif gDialogueScript.responses.len > 0:
       # Last text page done: hand the box to the answer list. The page stays
