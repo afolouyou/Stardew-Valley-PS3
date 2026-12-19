@@ -3811,10 +3811,21 @@ proc syncMuseum(save: SaveDocument) =
     discard setChildText(save.root, "lostBooksFound",
                          $save.state.museum.lostBooksFound)
 
+const MasteryStatKeys* = [
+  ## Stats counters the port can create at runtime (MasteryExp and its spent
+  ## bookkeeping, MasteryTrackerMenu.cs:251-309, :455-465). Unlike the other
+  ## generic counters these may be absent from the save, so syncStats appends
+  ## them instead of only updating existing entries.
+  "MasteryExp", "masteryLevelsSpent", "mastery_0", "mastery_1", "mastery_2",
+  "mastery_3", "mastery_4", "trinketSlots"]
+
 proc syncStats*(save: SaveDocument) =
   ## Writes back generic Stats counters the port mutated (museum donations
-  ## today). Only keys already present in <stats><Values> are updated; the
-  ## port never fabricates a counter into a save that lacked it.
+  ## today). Keys already present in <stats><Values> are updated in place;
+  ## the mastery counters are the one documented exception and are appended
+  ## when a gameplay action created them. An untouched save keeps its exact
+  ## bytes because nothing is appended while the value stays at its loaded
+  ## default.
   let statsNode = childNamed(save.playerNode, "stats")
   if statsNode.isNil:
     return
@@ -3824,6 +3835,7 @@ proc syncStats*(save: SaveDocument) =
   for key, value in save.state.farmer.playerStats:
     if save.initialState.farmer.playerStats.getOrDefault(key, 0) == value:
       continue
+    var wrote = false
     for item in values:
       if item.kind != xnElement or item.tag != "item":
         continue
@@ -3837,7 +3849,21 @@ proc syncStats*(save: SaveDocument) =
       if not setChildText(valueNode, "unsignedInt", text):
         if not setChildText(valueNode, "int", text):
           discard setChildText(valueNode, "long", text)
+      wrote = true
       break
+    if not wrote and key in MasteryStatKeys:
+      let item = newElement("item")
+      let keyNode = newElement("key")
+      let keyText = newElement("string")
+      keyText.add newText(key)
+      keyNode.add keyText
+      item.add keyNode
+      let valueNode = newElement("value")
+      let valueText = newElement("unsignedInt")
+      valueText.add newText($value)
+      valueNode.add valueText
+      item.add valueNode
+      values.add item
 
 proc syncJotpkProgress(save: SaveDocument) =
   ## Write Farmer.jotpkProgress (Farmer.cs:860) back into its retained node.

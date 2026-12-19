@@ -11,7 +11,7 @@
 ## XML array and the host wires real actions to `gainExperience`.
 
 import std/math
-import ./model
+import ./[mastery, model]
 
 type
   SkillKind* = enum
@@ -116,6 +116,12 @@ proc gainExperience*(farmer: var FarmerState, kind: SkillKind,
   let newXp = farmer.xpOf(kind) + amount
   farmer.setXp(kind, newXp)
   let newLevel = levelForXp(newXp)
+  # Farmer.gainExperience feeds mastery XP before the regular level check
+  # (Farmer.cs:3036-3043), from the pre-gain Level. The mastery counter lives
+  # in the generic stats table, so the save layer round-trips it unchanged.
+  discard farmer.playerStats.addMasteryExp(ord(kind), amount,
+    farmerLevel(farmer.farmingLevel, farmer.fishingLevel, farmer.foragingLevel,
+                farmer.combatLevel, farmer.miningLevel, farmer.luckLevel))
   if newLevel <= oldLevel:
     return
   farmer.setLevel(kind, newLevel)

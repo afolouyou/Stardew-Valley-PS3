@@ -9,7 +9,7 @@
 ## slot, so it adds no texture binding.
 
 import bones_rhi
-import ../sim/buffs
+import ../sim/[buffs, mastery]
 import ../ui/ui_scale
 import ./font
 
@@ -80,3 +80,48 @@ proc drawBuffHud*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(BuffHudMargin + BuffMarkerSize + 6), cint(y),
                       entry.label & "  " & formatBuffTime(entry.secondsLeft),
                       cint(1), tint)
+
+const
+  MasteryBarWidth* = 120   ## 720p UI units, matching the text row
+  MasteryBarHeight* = 8
+
+proc masteryHudLabel*(state: MasteryState): string =
+  ## "Mastery 2  4000/20000" while levelling, "Mastery MAX" at level five.
+  let progress = masteryProgress(state.exp)
+  result = "Mastery "
+  if progress.current >= MasteryMaxLevel:
+    result.add "MAX"
+  else:
+    result.add $progress.current & "  " & $progress.intoLevel & "/" & $progress.span
+
+proc drawMasteryHud*(commands: ptr RhiCmd, count, maxCommands: cint,
+                     state: MasteryState,
+                     buffRows: int,
+                     screenWidth, screenHeight: int): cint =
+  ## Draws the mastery bar under the buff list (MasteryTrackerMenu.drawBar,
+  ## MasteryTrackerMenu.cs:469-513). Hidden until the farmer has any mastery
+  ## XP, so an early game HUD is unchanged. Costs one background fill, one
+  ## progress fill and one text command.
+  result = count
+  if state.exp <= 0 and state.claimed == {}:
+    return
+  let progress = masteryProgress(state.exp)
+  let y = BuffHudMargin + buffRows * BuffRowHeight + 6
+  let x = BuffHudMargin
+  if result < maxCommands:
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                          int32(uiPx(x)), int32(uiPx(y + 14)),
+                          int32(uiPx(MasteryBarWidth)),
+                          int32(uiPx(MasteryBarHeight)), 0xC0202020'u32))
+  if result < maxCommands:
+    let filled = int(float64(MasteryBarWidth) * progress.ratio)
+    if filled > 0:
+      result = cint(uiBlend(commands, int(result), int(maxCommands),
+                            int32(uiPx(x)), int32(uiPx(y + 14)),
+                            int32(uiPx(filled)),
+                            int32(uiPx(MasteryBarHeight)), 0xC03CB450'u32))
+  if result < maxCommands:
+    discard beginText(fontSmall)
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      cint(x), cint(y), masteryHudLabel(state), cint(1),
+                      0xFFFFFFFF'u32)

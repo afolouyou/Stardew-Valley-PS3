@@ -47,7 +47,7 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, island, items, mines, mine_loot, machines,
-               minigames, marriage, model, movement, museum, music_director,
+               mastery, minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
                volcano, weather, world]
@@ -1678,7 +1678,11 @@ proc tryEatSelected*(s: Session): bool =
     foodBuffs = data.buffs
     if item.name.len == 0:
       item.applyObjectData(data)
-  let outcome = eatFood(item, s.world.state.farmer, foodBuffs, isDrink)
+  # Data/Buffs seeds named buffs (tipsy, oil of garlic, squid ink ravioli).
+  # durationRoll keeps its 0 default: only the slimed debuff has a duration
+  # range and it comes from slime contact, never from a consumable.
+  let outcome = eatFood(item, s.world.state.farmer, foodBuffs, isDrink,
+                        s.content.buffs)
   case outcome.status
   of eatOk:
     s.consumeSelectedItems(1)
@@ -7349,8 +7353,11 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   # the clock/money column, so the HUD is skipped while it is open.
   if s.world.festival.phase == fpInactive and not s.cinemaMenu.open:
     count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
+    let buffEntries = buffHudEntries(s.world.state.farmer.buffs)
     count = int(drawBuffHud(commands, cint(count), maxCommands,
-      buffHudEntries(s.world.state.farmer.buffs),
+      buffEntries, s.screenWidth, s.screenHeight))
+    count = int(drawMasteryHud(commands, cint(count), maxCommands,
+      masteryState(s.world.state.farmer.playerStats), buffEntries.len,
       s.screenWidth, s.screenHeight))
   if gMineState.elevatorOpen:
     count = int(drawMineElevator(commands, cint(count), maxCommands,
