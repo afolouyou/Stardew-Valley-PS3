@@ -20,6 +20,7 @@ from ../sim/minigames/calicojack import CalicoCard, dealerTotal, playerTotal
 from ../sim/minigames/target import TargetSpawnRight, TargetWidth,
   TargetBonus, TargetDeluxe, TargetFarLane, TargetMiddleLane, TargetNearLane,
   TargetSuperNearLane, TargetBehindLane
+import ../sim/minigames/minecart
 import ../ui/[minigame_ui, ui_scale]
 import ./font
 
@@ -328,6 +329,188 @@ proc drawTarget(commands: ptr RhiCmd; index, maxCommands: cint;
   result = centered(commands, result, maxCommands, screenWidth div 2,
                     screenHeight - 28, hintLine(mgkTargetGame), InkDim)
 
+proc mineThemeColor(theme: int): uint32 =
+  ## Background tint per area (setUpTheme's backBGTint, MineCart.cs:5695-6002).
+  case theme
+  of 0: 0xFF8A6A3A'u32
+  of 1: 0xFFBFF0FF'u32
+  of 2: 0xFF2E4A5A'u32
+  of 3: 0xFF2A2A2A'u32
+  of 4: 0xFF7A2410'u32
+  of 5: 0xFF2E6A3A'u32
+  of 6: 0xFF3A2030'u32
+  of 8: 0xFF0A1E32'u32
+  of 9: 0xFF3A1A4A'u32
+  else: 0xFF202020'u32
+
+proc mcRect(commands: ptr RhiCmd; idx, maxCommands: cint;
+            x, y, w, h: int; argb: uint32): cint =
+  ## One fill in real screen pixels (the MineCart field is already pixel
+  ## art, so it must not be mapped through the 720p UI scale again).
+  if idx >= maxCommands:
+    return idx
+  cint(uiFill(commands, int(idx), int(maxCommands), cint(x), cint(y),
+              cint(w), cint(h), argb))
+
+proc mcText(commands: ptr RhiCmd; idx, maxCommands: cint;
+            x, y: int; text: string; tint: uint32; textScale: int): cint =
+  textCmds(commands, idx, maxCommands, fontSmall, cint(x), cint(y), text,
+           cint(textScale), tint)
+
+proc drawMineCart(commands: ptr RhiCmd; index, maxCommands: cint;
+                  s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## Junimo Kart field. The vanilla draws the Minigames/MineCart atlas on a
+  ## 400x220 virtual screen at pixelScale 3-5 (MineCart.cs:3838, 6409-6422).
+  ## The port draws the same geometry with solid fills and the UI font; the
+  ## staged Minigames_MineCart.rgba sheet can replace the fills later without
+  ## changing the layout.
+  let g = s.minecart
+  let pixelScale = max(1, min(screenWidth div MineScreenWidth,
+                              screenHeight div MineScreenHeight))
+  let originX = (screenWidth - MineScreenWidth * pixelScale) div 2
+  let originY = (screenHeight - MineScreenHeight * pixelScale) div 2
+
+  template px(v: float64): int = originX + int(v * float64(pixelScale))
+  template py(v: float64): int = originY + int(v * float64(pixelScale))
+  template sp(v: int): int = v * pixelScale
+  let textScale = max(1, pixelScale div 2)
+
+  result = index
+  result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                  screenHeight, mineThemeColor(g.theme))
+  result = mcRect(commands, result, maxCommands, originX, originY,
+                  sp(MineScreenWidth), sp(MineScreenHeight), 0xFF101018'u32)
+
+  # Tracks: one support column plus the rail line per visible track.
+  for i in 0 ..< g.tracks.len:
+    let track = g.tracks[i]
+    if not track.alive:
+      continue
+    let vx = track.x - g.screenLeftBound
+    if vx < -32.0 or vx > float64(MineScreenWidth + 32):
+      continue
+    let x = px(vx)
+    let y = py(track.y)
+    var railColor = 0xFFB0B0B0'u32
+    case track.trackType
+    of mttUpSlope, mttSlimeUpSlope: railColor = 0xFF90D090'u32
+    of mttDownSlope: railColor = 0xFFD0B090'u32
+    of mttIceDownSlope: railColor = 0xFF90C0FF'u32
+    of mttMushroomLeft, mttMushroomMiddle, mttMushroomRight:
+      railColor = 0xFFE080C0'u32
+    else: discard
+    result = mcRect(commands, result, maxCommands, x, y, sp(16),
+                    originY + sp(MineScreenHeight) - y, 0xFF3A3A46'u32)
+    result = mcRect(commands, result, maxCommands, x, y - sp(2), sp(16),
+                    sp(4), railColor)
+
+  # Obstacles and pickups.
+  for i in 0 ..< g.entities.len:
+    let e = g.entities[i]
+    if not e.alive:
+      continue
+    let vx = e.x - g.screenLeftBound
+    if vx < -32.0 or vx > float64(MineScreenWidth + 32):
+      continue
+    let x = px(vx)
+    let y = py(e.y)
+    case e.kind
+    of mekCoin:
+      result = mcRect(commands, result, maxCommands, x - sp(4), y - sp(4),
+                      sp(8), sp(8), 0xFFFFD24A'u32)
+    of mekFruit:
+      const colors = [0xFFFF4A4A'u32, 0xFFFFA030'u32, 0xFFB060FF'u32]
+      result = mcRect(commands, result, maxCommands, x - sp(6), y - sp(6),
+                      sp(12), sp(12), colors[e.fruitType mod 3])
+    of mekRoadblock:
+      result = mcRect(commands, result, maxCommands, x - sp(6), y - sp(14),
+                      sp(12), sp(14), 0xFF9A6A3A'u32)
+    of mekSpring:
+      result = mcRect(commands, result, maxCommands, x - sp(6), y - sp(10),
+                      sp(12), sp(10), 0xFFE080C0'u32)
+    of mekNoxiousMushroom:
+      result = mcRect(commands, result, maxCommands, x - sp(6), y - sp(14),
+                      sp(12), sp(14), 0xFFA040A0'u32)
+    of mekNoxiousGas:
+      result = mcRect(commands, result, maxCommands, x - sp(6), y - sp(10),
+                      sp(12), sp(10), 0x80C040C0'u32)
+    of mekBoulderSpawner:
+      discard
+    of mekBoulder:
+      result = mcRect(commands, result, maxCommands, x - sp(7), y - sp(7),
+                      sp(14), sp(14), 0xFF707070'u32)
+    of mekWillOWisp:
+      result = mcRect(commands, result, maxCommands, x - sp(5), y - sp(5),
+                      sp(10), sp(10), 0xFFE0E0FF'u32)
+    of mekHugeSlime:
+      result = mcRect(commands, result, maxCommands, x - sp(30), y - sp(50),
+                      sp(60), sp(50), 0xFF40C040'u32)
+
+  # Player cart (16x16 cell drawn from its bottom-centre, MineCart.cs:3575).
+  if g.player.enabled and g.player.y > -100:
+    let x = px(g.player.x - g.screenLeftBound)
+    let y = py(g.player.y)
+    result = mcRect(commands, result, maxCommands, x - sp(7), y - sp(12),
+                    sp(14), sp(10), 0xFFD0D0E0'u32)
+    result = mcRect(commands, result, maxCommands, x - sp(3), y - sp(16),
+                    sp(6), sp(6), 0xFF70E070'u32)
+
+  # HUD (:6228-6354).
+  result = mcText(commands, result, maxCommands, originX + sp(4),
+                  originY + sp(4), "LIVES " & $max(0, g.livesLeft), InkWhite,
+                  textScale)
+  result = mcText(commands, result, maxCommands, originX + sp(4),
+                  originY + sp(16), "SCORE " & $g.score, InkGold, textScale)
+  if g.mode == MineProgressMode:
+    result = mcText(commands, result, maxCommands, originX + sp(4),
+                    originY + sp(28), "COINS " & $g.coinCount, InkWhite,
+                    textScale)
+  let barX = originX + sp(120)
+  let barY = originY + sp(6)
+  let barW = sp(240)
+  result = mcRect(commands, result, maxCommands, barX, barY, barW, sp(6),
+                  0xFF303030'u32)
+  if g.distanceToTravel > 0:
+    let progress = min(1.0, max(0.0, g.player.x /
+      (float64(g.distanceToTravel) * float64(MineTileSize))))
+    result = mcRect(commands, result, maxCommands, barX, barY,
+                    int(float64(barW) * progress), sp(6), 0xFF60C060'u32)
+    let cp = min(1.0, max(0.0, g.checkpointPosition /
+      (float64(g.distanceToTravel) * float64(MineTileSize))))
+    result = mcRect(commands, result, maxCommands,
+                    barX + int(float64(barW) * cp) - sp(1), barY - sp(2),
+                    sp(2), sp(10), 0xFFFFD24A'u32)
+  for fruit in 0 .. 2:
+    let collected = (g.collectedFruit and (1 shl fruit)) != 0
+    result = mcRect(commands, result, maxCommands,
+                    originX + sp(120) + sp(fruit * 12), originY + sp(16),
+                    sp(10), sp(10),
+                    if collected: 0xFF60C060'u32 else: 0xFF505050'u32)
+
+  if g.respawnCounter > 0:
+    let text = "RESPAWN " & $((g.respawnCounter + 999) div 1000)
+    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
+    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
+                    originY + sp(96), text, InkRed, textScale)
+  if g.gameOver:
+    result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                    screenHeight, 0xB0000000'u32)
+    let text = "GAME OVER"
+    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
+    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
+                    originY + sp(90), text, InkGold, textScale)
+    let scoreText = "SCORE " & $g.score
+    let w2 = rhiTextWidth(fontOf(fontSmall), scoreText, textScale, 1, 1)
+    result = mcText(commands, result, maxCommands, (screenWidth - w2) div 2,
+                    originY + sp(120), scoreText, InkWhite, textScale)
+  if g.finished and not g.gameOver:
+    result = mcRect(commands, result, maxCommands, 0, 0, screenWidth,
+                    screenHeight, 0xB0000000'u32)
+    let text = "JUNIMO KART"
+    let w = rhiTextWidth(fontOf(fontSmall), text, textScale, 1, 1)
+    result = mcText(commands, result, maxCommands, (screenWidth - w) div 2,
+                    originY + sp(90), text, InkGold, textScale)
+
 proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
                    s: MinigameSession; screenWidth, screenHeight: int): cint =
   ## Entry point: one opaque full screen per game (IMinigame.draw).
@@ -346,3 +529,6 @@ proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
   of mgkTargetGame:
     result = drawTarget(commands, result, maxCommands, s, screenWidth,
                         screenHeight)
+  of mgkMineCart:
+    result = drawMineCart(commands, result, maxCommands, s, screenWidth,
+                          screenHeight)
