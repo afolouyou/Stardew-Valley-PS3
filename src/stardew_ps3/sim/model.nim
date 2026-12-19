@@ -2,8 +2,8 @@
 
 import std/[options, sets, tables]
 import ./[animals, buffs, calendar, community_center, containers, crab_pot,
-          crops, equipment, items, machines, mines, progression, rng, shipping,
-          special_orders]
+          crops, equipment, items, machines, mines, museum, progression, rng,
+          shipping, special_orders]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
 export shipping
@@ -300,6 +300,10 @@ type
     ## Community Center / Joja progress, mapped to the CommunityCenter
     ## location's saved net fields (CommunityCenter.cs:42-51, :103-107).
     communityCenter*: CommunityCenterState
+    ## Museum donations, mapped to the ArchaeologyHouse location's
+    ## <museumPieces> dictionary (LibraryMuseum.cs:47-50), plus the root-level
+    ## <lostBooksFound> counter (SaveGame.cs).
+    museum*: MuseumState
     ## FarmerTeam.specialOrders (FarmerTeam.cs:93), the accepted special
     ## orders. The save layer keeps each <SpecialOrder> node and syncs only
     ## the fields this typed view owns; unknown fields stay verbatim.
@@ -335,6 +339,7 @@ proc initGameSave*(): GameSave =
   result.friendships = initTable[string, FriendshipState]()
   result.minePermanentChanges = initTable[int, MineInfo]()
   result.communityCenter = initCommunityCenter()
+  result.museum = initMuseumState()
   # SaveGame.mine_lowestLevelReachedForOrder defaults to -1 (SaveGame.cs:185).
   result.mineLowestLevelReachedForOrder = -1
   # Fresh saves always wake up under clear skies: Game1.newGame seeds

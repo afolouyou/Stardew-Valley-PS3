@@ -31,6 +31,7 @@ type
     distinctFishCaught*: int
     totalFishCaught*: int
     museumDonations*: int
+    museumTotal*: int
     helpWantedCompleted*: int
     houseUpgradeLevel*: int
     bestCropShipped*: int
@@ -88,7 +89,9 @@ proc requirementMet*(index: int, stats: AchievementStats): bool =
   of 24: stats.distinctFishCaught >= 10
   of 25: stats.distinctFishCaught >= 24
   of 27: stats.totalFishCaught >= 100
-  # Museum.
+  # Museum. Index 5 is "A Complete Collection", 28 the 40-piece milestone
+  # (Stats.checkForArchaeologyAchievements, Stats.cs:1127-1139).
+  of 5: stats.museumTotal > 0 and stats.museumDonations >= stats.museumTotal
   of 28: stats.museumDonations >= 40
   # Help Wanted.
   of 29: stats.helpWantedCompleted >= 10

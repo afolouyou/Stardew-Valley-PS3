@@ -6,8 +6,8 @@
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
 import ./[save_dom, save_farm, save_player]
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
-                 items, mines, model, placement, resources, special_orders,
-                 terrain_features]
+                 items, mines, model, museum, placement, resources,
+                 special_orders, terrain_features]
 
 # Re-export the pure XML helpers so existing callers that import only
 # stardew_ps3/save_xml still see nodeText/childNamed/setChildText/etc. through
@@ -93,6 +93,13 @@ type
     # :103-107). The node is optional: a fixture or save without the location
     # keeps the default state and sync does nothing.
     ccNode: XmlNode
+    # ArchaeologyHouse GameLocation plus its <museumPieces> dictionary
+    # (LibraryMuseum.cs:47-50) and the root-level <lostBooksFound> counter.
+    # The location node is optional: a save without it keeps the default
+    # state and sync never fabricates a whole GameLocation.
+    museumNode: XmlNode
+    museumPiecesNode: XmlNode
+    lostBooksNode: XmlNode
     bundlesNode: XmlNode
     bundleRewardsNode: XmlNode
     areasCompleteNode: XmlNode
@@ -733,6 +740,38 @@ proc loadCommunityCenter(save: SaveDocument) =
   save.state.communityCenter.warehouse =
     save_dom.parseBool(nodeText(save.warehouseNode))
   save.state.communityCenter.stars = parseIntOr(save.starsNode, 0)
+
+proc loadMuseum(save: SaveDocument) =
+  ## Types the ArchaeologyHouse location's <museumPieces> dictionary
+  ## (LibraryMuseum.cs:47-50, NetVector2Dictionary<string, NetString>) and the
+  ## root-level <lostBooksFound> (the world net state counter the library
+  ## reads at LibraryMuseum.cs:190-196). Unknown children stay in the DOM.
+  let locations = childNamed(save.root, "locations")
+  if not locations.isNil:
+    for location in locations:
+      if location.kind != xnElement:
+        continue
+      if nodeText(childNamed(location, "name")).strip == "ArchaeologyHouse":
+        save.museumNode = location
+        break
+  if not save.museumNode.isNil:
+    save.museumPiecesNode = childNamed(save.museumNode, "museumPieces")
+    if not save.museumPiecesNode.isNil:
+      for item in save.museumPiecesNode:
+        if item.kind != xnElement or item.tag != "item":
+          continue
+        let key = childNamed(childNamed(item, "key"), "Vector2")
+        let itemId = nodeText(childNamed(childNamed(item, "value"), "string")).strip
+        if key.isNil or itemId.len == 0:
+          continue
+        let x = parseIntOr(childNamed(key, "X"), -1)
+        let y = parseIntOr(childNamed(key, "Y"), -1)
+        if x < 0 or y < 0:
+          continue
+        save.state.museum.pieces[(x, y)] = itemId
+  save.lostBooksNode = childNamed(save.root, "lostBooksFound")
+  if not save.lostBooksNode.isNil:
+    save.state.museum.lostBooksFound = parseIntOr(save.lostBooksNode, 0)
 
 proc loadFarm(save: SaveDocument) =
   save.loadFarmObjects()
@@ -1503,6 +1542,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadFridge()
   result.loadBuildings()
   result.loadCommunityCenter()
+  result.loadMuseum()
   result.loadFriendships()
   result.loadFamily()
   result.loadCraftingRecipes()
@@ -1571,6 +1611,13 @@ proc loadSaveXml*(xml: string): SaveDocument =
     cloneOrders(result.state.specialOrders)
   result.initialState.communityCenter =
     cloneCommunityCenter(result.state.communityCenter)
+  result.initialState.museum = cloneMuseum(result.state.museum)
+  # playerStats is a Table and therefore shares its backing store after the
+  # object copy. A donation increments museumDonations in place, so the
+  # baseline needs its own table or syncState would never see the change.
+  result.initialState.farmer.playerStats = initTable[string, int]()
+  for key, value in result.state.farmer.playerStats:
+    result.initialState.farmer.playerStats[key] = value
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -3289,6 +3336,62 @@ proc syncCommunityCenter(save: SaveDocument) =
   setElementText(save.warehouseNode, $state.warehouse)
   setElementText(save.starsNode, $state.stars)
 
+proc syncMuseum(save: SaveDocument) =
+  ## Rebuilds <museumPieces> from typed state when a donation or rearrange
+  ## changed it, and updates <lostBooksFound> in place. A save without the
+  ## ArchaeologyHouse location is never extended.
+  if save.museumNode.isNil:
+    return
+  if save.state.museum.pieces != save.initialState.museum.pieces:
+    if save.museumPiecesNode.isNil:
+      save.museumPiecesNode = newElement("museumPieces")
+      save.museumNode.add save.museumPiecesNode
+    clearChildren(save.museumPiecesNode)
+    for tile, itemId in save.state.museum.pieces:
+      let item = newElement("item")
+      let key = newElement("key")
+      let vector = newElement("Vector2")
+      vector.add newIntText("X", tile[0])
+      vector.add newIntText("Y", tile[1])
+      key.add vector
+      item.add key
+      let value = newElement("value")
+      value.add newItemText("string", itemId)
+      item.add value
+      save.museumPiecesNode.add item
+  if save.state.museum.lostBooksFound !=
+     save.initialState.museum.lostBooksFound and not save.lostBooksNode.isNil:
+    discard setChildText(save.root, "lostBooksFound",
+                         $save.state.museum.lostBooksFound)
+
+proc syncStats*(save: SaveDocument) =
+  ## Writes back generic Stats counters the port mutated (museum donations
+  ## today). Only keys already present in <stats><Values> are updated; the
+  ## port never fabricates a counter into a save that lacked it.
+  let statsNode = childNamed(save.playerNode, "stats")
+  if statsNode.isNil:
+    return
+  let values = childNamed(statsNode, "Values")
+  if values.isNil:
+    return
+  for key, value in save.state.farmer.playerStats:
+    if save.initialState.farmer.playerStats.getOrDefault(key, 0) == value:
+      continue
+    for item in values:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let keyNode = childNamed(item, "key")
+      if keyNode.isNil or nodeText(childNamed(keyNode, "string")).strip != key:
+        continue
+      let valueNode = childNamed(item, "value")
+      if valueNode.isNil:
+        break
+      let text = $value
+      if not setChildText(valueNode, "unsignedInt", text):
+        if not setChildText(valueNode, "int", text):
+          discard setChildText(valueNode, "long", text)
+      break
+
 proc syncState(save: SaveDocument) =
   save.syncAnimals()
   save.ensureTerrainNodes()
@@ -3463,6 +3566,9 @@ proc syncState(save: SaveDocument) =
   save.syncSpecialOrders()
   if save.state.communityCenter != save.initialState.communityCenter:
     save.syncCommunityCenter()
+  if save.state.museum != save.initialState.museum:
+    save.syncMuseum()
+  save.syncStats()
   if save.state.farmer.fishingExperience !=
        save.initialState.farmer.fishingExperience or
      save.state.farmer.fishingLevel != save.initialState.farmer.fishingLevel:
