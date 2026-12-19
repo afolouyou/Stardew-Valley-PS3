@@ -118,6 +118,10 @@ var
   ## %noturn: the speaker should keep facing away (dontFaceFarmer). Exposed for
   ## the NPC turn logic; the host does not move NPC facing during dialogue yet.
   gDialogueDontFaceFarmer* = false
+  ## Day index of the last spouse kiss. NPC.hasBeenKissedToday is saved with
+  ## the NPC in vanilla; the port has no NPC state in the save, so the latch
+  ## lives for the session and expires when daysPlayed moves on.
+  gKissedSpouseDay* = -1
   dialogueEnv*: DialogueEnv
   dialogueHooks*: DialogueHooks
 
@@ -466,8 +470,20 @@ proc giveGiftToNpc*(index: int): bool =
   let isBirthday = birthday.day > 0 and
     birthday.season == seasonName(world.state.date.season).toLowerAscii and
     birthday.day == world.state.date.day
-  let result = interaction.giftToNpc(world, internalName, birthday = isBirthday,
-                                    datable = datable)
+  # The speaker's dialogue sheet resolves GetGiftReaction's keys; context tags
+  # come from the gifted item (the dump keeps Data/Objects tags).
+  let speakerLines = dialogueEnv.dialogues.getOrDefault(internalName)
+  let itemTags =
+    if slot >= 0 and slot < world.state.farmer.inventory.slots.len and
+       world.state.farmer.inventory.slots[slot].isSome:
+      world.state.farmer.inventory.slots[slot].get.contextTags
+    else:
+      @[]
+  let lookup = proc(key: string): string =
+    speakerLines.getOrDefault(key)
+  let result = interaction.giftToNpc(
+    world, internalName, birthday = isBirthday, datable = datable,
+    itemTags = itemTags, reactionLookup = lookup)
   if not result.attempted or result.reaction.len == 0:
     return false
   emitSfx(sfxSelect)
@@ -490,6 +506,39 @@ proc talkToNpc*(index: int) =
   var displayName = npcName(dialogueEnv.npcHandle, index)
   if displayName.len == 0:
     displayName = internalName
+  let datable = npcDatable(dialogueEnv.npcHandle, index)
+  # Spouse checkAction (NPC.cs:2560-2645): the one-time 3125-point stardrop,
+  # then the daily kiss. The port has no NPC.hasBeenKissedToday field in the
+  # save, so the kiss latch is per session/day; sleptInBed is the persisted
+  # last sleep location (the spouse slept in the farmhouse bed).
+  if internalName == world.state.farmer.spouse and internalName.len > 0:
+    var spouseFriendship = world.state.friendships.getOrDefault(internalName)
+    let kissedToday = gKissedSpouseDay == world.state.daysPlayed
+    let sleptInBed = world.state.farmer.lastSleepLocation.len > 0
+    let acted = gifting.spouseCheckAction(
+      spouseFriendship, world.state.farmer.inventory,
+      world.state.farmer.mail.received, sleptInBed, kissedToday, datable)
+    world.state.friendships[internalName] = spouseFriendship
+    case acted
+    of siStardrop:
+      let speakerLines = dialogueEnv.dialogues.getOrDefault(internalName)
+      let line = speakerLines.getOrDefault("SpouseStardrop")
+      emitSfx(sfxSelect)
+      discard openDialogueLine(
+        if line.len > 0: line
+        else: "You received a Stardrop from " & displayName & "!")
+      return
+    of siKiss:
+      gKissedSpouseDay = world.state.daysPlayed
+      if not dialogueHooks.notice.isNil:
+        dialogueHooks.notice("You kissed " & displayName & ".")
+      return
+    of siKissAlready:
+      if not dialogueHooks.notice.isNil:
+        dialogueHooks.notice(displayName & " already got a kiss today.")
+      return
+    of siNone:
+      discard
   emitSfx(sfxSelect)
   # Table[string, T] stores values, so getOrDefault returns an immutable
   # snapshot. conversationFriendship returns a fresh state (granted or not) and
@@ -499,7 +548,6 @@ proc talkToNpc*(index: int) =
   # Farmer.changeFriendship inputs (Farmer.cs:5565-5595): the datable flag
   # lowers the ceiling to 8 hearts, a Married entry is the spouse (x0.66),
   # and Book_Friendship is a player stat (x1.1).
-  let datable = npcDatable(dialogueEnv.npcHandle, index)
   let spouse = marriage.isMarried(old.status)
   let bookFriendship =
     world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0

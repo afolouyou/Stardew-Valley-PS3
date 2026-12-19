@@ -217,7 +217,8 @@ proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
                   birthday = false, stardropTea = false,
                   spouse = false, datable = false,
                   bookFriendship = false,
-                  today: Option[GameDate] = none(GameDate)): GiftOutcome =
+                  today: Option[GameDate] = none(GameDate),
+                  itemTags: openArray[string] = []): GiftOutcome =
   ## Applies one gift to a friendship entry: taste, limits, points and the
   ## daily/weekly counters. The item is not touched here (see giveGift);
   ## `stardropTea` gifts do not count against the limits (NPC.cs:4926-4931
@@ -228,7 +229,7 @@ proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
   ## to Utility.GetMaximumHeartsForCharacter(n) - 8/10/14 hearts
   ## (Utility.cs:2399-2422). `spouse` here is the same flag the gift table
   ## already halves; both vanilla multipliers really do stack.
-  result.taste = tasteFor(table, npcName, item, stardropTea)
+  result.taste = tasteFor(table, npcName, item, stardropTea, itemTags)
   result.refusal = canReceiveGift(friendship, birthday, stardropTea, spouse)
   if result.refusal != grNone:
     result.newPoints = friendship.points
@@ -298,6 +299,31 @@ proc applyKiss*(friendship: var FriendshipState, datable = false): int =
   ## changeFriendship so the heart cap still applies.
   applyFriendshipChange(friendship, KissFriendshipPoints, datable)
 
+proc spouseCheckAction*(friendship: var FriendshipState,
+                        inventory: var Inventory,
+                        mailReceived: var seq[string],
+                        sleptInBed, kissedToday: bool,
+                        datable = false): SpouseInteraction =
+  ## Apply NPC.checkAction's spouse branch (NPC.cs:2560-2645): the one-time
+  ## stardrop latches its mail flag and lands in the inventory, a first kiss
+  ## of the day grants its ten points. The caller only runs this for the
+  ## farmer's spouse. Returns what happened so the host can show the line.
+  var mailSet = initHashSet[string]()
+  for flag in mailReceived:
+    mailSet.incl flag
+  result = spouseInteraction(friendship, mailSet, sleptInBed, kissedToday)
+  case result
+  of siStardrop:
+    mailReceived.add SpouseStardropMail
+    # ItemRegistry.Create("(O)434"): the stardrop is a plain Object.
+    discard inventory.add(ItemStack(itemType: "Object",
+                                    itemId: SpouseStardropItemId,
+                                    name: "Stardrop", stack: 1))
+  of siKiss:
+    discard applyKiss(friendship, datable)
+  else:
+    discard
+
 proc consumeOne*(inventory: var Inventory, slot: int): bool =
   ## One unit from `slot`, clearing it at zero
   ## (Farmer.reduceActiveItemByOne, NPC.cs:2402).
@@ -314,7 +340,8 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
                quality = -1, birthday = false, stardropTea = false,
                spouse = false, datable = false,
                bookFriendship = false,
-               today: Option[GameDate] = none(GameDate)): GiftOutcome =
+               today: Option[GameDate] = none(GameDate),
+               itemTags: openArray[string] = []): GiftOutcome =
   ## The whole action for one inventory slot: a gift that the NPC accepts is
   ## consumed by one unit; a refused one leaves the inventory untouched.
   ## `quality` < 0 uses the item's own quality field.
@@ -323,6 +350,6 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
   let item = inventory.slots[slot].get
   result = receiveGift(friendship, table, npcName, item, quality,
                        birthday, stardropTea, spouse, datable, bookFriendship,
-                       today)
+                       today, itemTags)
   if result.accepted:
     result.consumed = consumeOne(inventory, slot)

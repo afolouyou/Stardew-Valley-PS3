@@ -8184,6 +8184,12 @@ proc initSession*(s: Session): bool =
       of ccmRefurbished: "CommunityCenter_Refurbished"
       of ccmRuins: "CommunityCenter_Ruins"
     npcSetCommunityCenterLocation(s.npcHandle, ccMap)
+    # Day context BEFORE the first spawn: date/weather/location, mail, hearts
+    # and the married set decide TryLoadSchedule's key and the Home row
+    # (NPC.cs:5754-5920, :851-866). The clock refreshes it on every
+    # ten-minute step afterwards.
+    syncNpcContext(s.world, s.npcHandle, locationName(startLocation),
+                   s.saveDocument.summary.uniqueIDForThisGame)
     let npcLive = npcSpawnCharacters(s.npcHandle,
       s.assetRoot & "/data/characters.json",
       ord(s.world.state.date.season))

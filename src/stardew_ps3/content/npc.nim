@@ -116,6 +116,8 @@ type
     islandScheduleName*: string   ## NPC.islandScheduleName when on the island.
     preferRain2*: bool            ## the Game1.random.NextBool() pick between
                                   ## "rain2" and "rain" (deterministic here).
+    targetLocation*: string       ## the location Home conditions resolve for
+                                  ## (ReadNpcHomeData's currentLocation).
 
 const SupportedScheduleKeys* = [
   "default", "spring", "summer", "fall", "winter",
@@ -803,7 +805,7 @@ proc parseScheduleForSeason*(character: CharacterData,
   let home = character.defaultHome(HomeContext(
     date: GameDate(day: dayCtx.dayOfMonth, season: season, year: dayCtx.year),
     mailReceived: dayCtx.mailReceived,
-    targetLocation: ctx.defaultMap))
+    targetLocation: dayCtx.targetLocation))
   var parseCtx = ctx
   parseCtx.seasonKey = seasonName(season).toLowerAscii
   parseCtx.characterName = character.name
