@@ -1096,6 +1096,11 @@ proc minigameSfx(name: string): Sfx =
   of "breathout", "fishEscape", "slimedead": sfxCancel
   of "parrot", "yoba", "batScreech", "breakingGlass", "potterySmash",
      "slingshot", "FishHit": sfxPickup
+  of "Cowboy_monsterDie", "cowboy_dead", "Cowboy_monsterhit",
+     "cowboy_explosion", "cowboy_gunload", "cowboy_powerup", "cowboy_boss",
+     "Cowboy_Secret", "Cowboy_undead", "cowboy_outlawsong", "Cowboy_OVERWORLD",
+     "Cowboy_singing", "Cowboy_gopher", "Cowboy_Footstep",
+     "Pickup_Coin15": sfxSelect
   else: sfxNone
 
 proc openMinigame*(s: Session; kind: MinigameKind; coins = 500): bool =
@@ -6504,7 +6509,7 @@ proc initSession*(s: Session): bool =
         if building.animals.len > 0:
           s.openAnimalQueryMenu(bi, 0)
           break
-    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame", "minecart"]:
+    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame", "minecart", "prairiek"]:
       # Pad-driven full-screen games: skip the splash/title and open directly.
       s.introActive = false
       s.titleActive = false
@@ -6513,6 +6518,7 @@ proc initSession*(s: Session): bool =
         of "calicojack": mgkCalicoJack
         of "darts": mgkDarts
         of "minecart": mgkMineCart
+        of "prairiek": mgkPrairieKing
         else: mgkTargetGame
       discard s.openMinigame(kind, 500)
       platformLog(("minigame: " & $kind).cstring)
