@@ -27,6 +27,7 @@ import ./wave5_farming2
 import ./wave5_uipolish
 import ./wave6_casa
 import ./wave6_equip
+import ./wave7_equip3
 import ./wave6_hud
 import ./wave6_progressao3
 import ./wave6_festivais
