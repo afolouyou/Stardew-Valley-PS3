@@ -20,6 +20,23 @@ const
   MinigameButtonW* = 260
   MinigameButtonH* = 52
   MinigameButtonGap* = 12
+  MinigameLineGap* = 4   ## breathing room between two stacked HUD lines
+
+proc lineAdvance*(scale = 1; lineHeight: int; gap = MinigameLineGap): int =
+  ## Vertical pitch between two stacked text lines: the scaled font line plus
+  ## the gap. A fixed pitch shorter than the line is what made the Prairie
+  ## King LIVES/COINS/WAVE/TIME rows overlap each other.
+  max(1, scale) * max(1, lineHeight) + gap
+
+proc stackOffsets*(scales: openArray[int]; lineHeight: int;
+                   gap = MinigameLineGap): seq[int] =
+  ## Top offset of each line in a stacked HUD block. Consecutive offsets are
+  ## always at least one full scaled line apart, so no two lines can overlap
+  ## whatever mix of text scales a screen uses.
+  var y = 0
+  for scale in scales:
+    result.add y
+    y += lineAdvance(scale, lineHeight, gap)
 
 proc actionLabel*(action: MinigameAction): string =
   ## Short English labels. The vanilla copy lives in

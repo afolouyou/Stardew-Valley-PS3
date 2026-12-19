@@ -6351,7 +6351,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          chests = chestList, animals = animalList,
                          children = childList, pets = petList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
-                         showHud = s.world.festival.phase == fpInactive)
+                         showHud = false)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
@@ -6451,6 +6451,20 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         bobbersTexH: gView.bank[BobbersSlot].height,
         bobberStyle: 0)   # Farmer.bobberStyle is not in the save model yet
       count = int(drawBobber(commands, cint(count), maxCommands, bobberView))
+
+  # The toolbar is HUD, not world: vanilla draws it in DrawHUD after the
+  # lighting wash (Game1.cs:14217-14233 then the HUD), so the night shade
+  # must not darken it. buildFarmScene skipped it above (showHud = false) and
+  # it is emitted here, after the climate pass and the fishing line, at the
+  # same cost as before (the same quads, just later).
+  if s.world.festival.phase == fpInactive:
+    let firstHotbarQuad = gView.quads.len
+    gView.drawHotbar(s.world.state, s.screenWidth, s.screenHeight)
+    for i in firstHotbarQuad ..< gView.quads.len:
+      if count >= int(maxCommands):
+        break
+      emitSceneQuad(commands, count, gView.quads[i])
+      inc count
 
   # Audio percentages are only sampled while the volume overlay is visible,
   # matching the old drawHud, which read them inside its volume branch.
