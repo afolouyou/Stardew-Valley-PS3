@@ -224,6 +224,8 @@ proc parseItemNode(save: SaveDocument, node: XmlNode,
   # nested in a CombinedRing and a trinket's generation seed.
   item.contextTags = @[]
   collectCombinedRings(childNamed(node, "combinedRings"), item.contextTags)
+  for tag in parseEnchantmentTags(childNamed(node, "enchantments")):
+    item.contextTags.add tag
   let generationSeed = childNamed(node, "generationSeed")
   if not generationSeed.isNil:
     item.contextTags.add TrinketSeedTag & nodeText(generationSeed).strip

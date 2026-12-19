@@ -5,7 +5,9 @@
 
 import std/[options, strutils, xmltree]
 import ./save_dom
-import ./sim/[items, progression]
+import ./sim/[enchantments, items, progression]
+
+proc syncEnchantments*(node: XmlNode, item: ItemStack)
 
 proc createItemNode*(item: ItemStack): XmlNode =
   ## Minimal XmlSerializer-compatible item. Existing PC items keep their full
@@ -69,7 +71,10 @@ proc createItemNode*(item: ItemStack): XmlNode =
     field "isLamp", "false"
     field "minutesUntilReady", "0"
     field "uses", "0"
-  newXmlTree("Item", children, {XsiTypeAttr: xsiType}.toXmlAttributes)
+  result = newXmlTree("Item", children, {XsiTypeAttr: xsiType}.toXmlAttributes)
+  # New stacks must carry their enchantments too: syncInventory does not call
+  # syncItemNode for a node it just created.
+  syncEnchantments(result, item)
 
 proc createQuestNode*(entry: QuestEntry): XmlNode =
   ## Materializes a <Quest xsi:type="..."> node for an entry accepted at
@@ -156,6 +161,73 @@ proc createQuestNode*(entry: QuestEntry): XmlNode =
              {XsiTypeAttr: (if entry.xsiType.len > 0: entry.xsiType
                             else: "Quest")}.toXmlAttributes)
 
+proc parseEnchantmentTags*(node: XmlNode): seq[string] =
+  ## Reads `<enchantments><BaseEnchantment xsi:type="RubyEnchantment">
+  ## <level>2</level></BaseEnchantment></enchantments>` into the same
+  ## `enchant:<key>:<level>` tags sim/enchantments carries (Tool.cs:101-102).
+  ## Unknown (mod) enchantment types keep their raw type name so a later sync
+  ## can see them and leave the node alone.
+  if node.isNil or node.kind != xnElement:
+    return
+  for child in node:
+    if child.kind != xnElement:
+      continue
+    var kindName = xmlType(child)
+    if kindName.len == 0:
+      kindName = child.tag
+    if kindName.endsWith("Enchantment"):
+      kindName.setLen(kindName.len - "Enchantment".len)
+    if kindName.len == 0:
+      continue
+    var level = 1
+    try:
+      level = max(1, parseInt(nodeText(childNamed(child, "level")).strip))
+    except ValueError:
+      level = 1
+    result.add EnchantmentTagPrefix & kindName & ":" & $level
+
+proc syncEnchantments*(node: XmlNode, item: ItemStack) =
+  ## Writes the typed enchantment list back into an item node, and only when it
+  ## differs from what is already there. Untouched saves therefore keep their
+  ## exact bytes, and an unknown mod enchantment is never dropped.
+  var desired: seq[string]
+  for tag in item.contextTags:
+    if tag.startsWith(EnchantmentTagPrefix):
+      desired.add tag
+  if desired.len > 0 and item.enchantments.len != desired.len:
+    # At least one tag names a type this build does not know: preserve it.
+    return
+  let existing = childNamed(node, "enchantments")
+  if existing.isNil:
+    if desired.len == 0:
+      return
+  else:
+    if parseEnchantmentTags(existing) == desired:
+      return
+    for tag in parseEnchantmentTags(existing):
+      let key = tag[EnchantmentTagPrefix.len .. ^1].split(':')[0]
+      if enchantmentKind(key) == ekNone:
+        # A mod enchantment this build cannot rebuild: keep the node.
+        return
+    for i in 0 ..< node.len:
+      if node[i] == existing:
+        node.delete(i)
+        break
+    if desired.len == 0:
+      return
+  let list = newElement("enchantments")
+  for tag in desired:
+    let parts = tag[EnchantmentTagPrefix.len .. ^1].split(':')
+    if parts.len < 1 or parts[0].len == 0:
+      continue
+    let child = newElement("BaseEnchantment")
+    child.attrs = {XsiTypeAttr: parts[0] & "Enchantment"}.toXmlAttributes
+    let level = if parts.len > 1: parts[1] else: "1"
+    child.add newItemText("level", level)
+    list.add child
+  if list.len > 0:
+    node.add list
+
 proc syncItemNode*(node: XmlNode, item: ItemStack) =
   discard setChildText(node, "stack", $item.stack)
   if childNamed(node, "quality") != nil:
@@ -165,3 +237,4 @@ proc syncItemNode*(node: XmlNode, item: ItemStack) =
       discard setChildText(node, "WaterLeft", $item.waterLeft)
     else:
       node.add newItemText("WaterLeft", $item.waterLeft)
+  syncEnchantments(node, item)

@@ -23,26 +23,26 @@ import ./services as host_services
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
-                   fish_data, map, monster_data, quests_data, special_orders_data,
-                   tv_data, warps]
+                   fish_data, forge_data, map, monster_data, quests_data,
+                   special_orders_data, tv_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
-                  cooking_view, dialogue_view, fishing_view, font, hud_view,
-                  intro_view, item_grab_view, letter_view as letter_render,
+                  cooking_view, dialogue_view, fishing_view, font, forge_view,
+                  hud_view, intro_view, item_grab_view, letter_view as letter_render,
                   mine_view, menu_draw, menu_view, minigame_view, quest_view,
                   scene, shipping_view, shop_view, slots, texture, title_view,
                   uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crab_pot, crafting,
-               event_commands,
+               enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               items, mines, mine_loot, machines, minigames,
+               forge, geode, items, mines, mine_loot, machines, minigames,
                model, movement, music_director, npc_facade, placement,
                progression,
-               quests, rng, shop, sound, weather, world]
+               quests, rng, shop, sound, tailoring, weather, world]
 import ../sim/[achievements, special_orders, tv]
-import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
+import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
               letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
@@ -287,6 +287,15 @@ type
     ## Minigame (IMinigame) currently owning the screen. Opened by the debug
     ## entry point today; the casino/fair map actions can reuse startMinigame.
     minigame*: MinigameSession
+    ## Forge / Geode / Dye / Tailoring station overlay (ui/forge_ui). At most
+    ## one station is open. forgeData is loaded lazily from the asset dump and
+    ## geodesCracked feeds the vanilla geode RNG seed (Utility.cs:6616); the
+    ## save has no typed stats counter yet, so it lives for the session.
+    forge*: ForgeUiState
+    forgeData*: ForgeData
+    forgeDataLoaded*: bool
+    geodesCracked*: int
+    forgeRng*: CompatRandom
 
 proc newSession*(): Session =
   ## Same initial values the globals had at module init.
@@ -2687,7 +2696,7 @@ proc startLocalEvent(s: Session): bool =
   if not s.eventsLoaded or s.eventActive or s.world.festival.phase != fpInactive:
     return false
   if s.gameMenu.open or s.shop.open or s.carpentry.open or s.animalShop.open or
-     s.animalQuery.open or s.craftOpen or s.cookPage.open or
+     s.animalQuery.open or s.forge.open or s.craftOpen or s.cookPage.open or
      s.world.fishing.phase notin {fpIdle, fpDone}:
     return false
   if gMineFloorActive:  # generated mine floors have no scripted events
@@ -3961,6 +3970,391 @@ proc drawCarpenterOverlay*(s: Session, commands: ptr RhiCmd,
                        "  friendship " & $animal.friendship & "/1000"
     result = drawCarpenterPanel(commands, result, maxCommands, view)
 
+# --- forge / geode / dye / tailoring station overlays -----------------------
+# The pure rules live in sim/forge, sim/geode, sim/tailoring and ui/forge_ui;
+# this block is only the host glue between them, the save, the pad and the
+# shared parchment renderer.
+
+proc loadForgeData(s: Session) =
+  if s.forgeDataLoaded:
+    return
+  s.forgeDataLoaded = true
+  s.forgeData = loadForgeData(s.assetRoot & "/data")
+
+proc forgeStationTitle(kind: ForgeStationKind): string =
+  case kind
+  of fskForge: "The Forge"
+  of fskGeode: "Geode Crusher"
+  of fskDye: "Dye Pots"
+  of fskTailor: "Sewing Machine"
+
+proc countItemId(inventory: Inventory, itemId: string): int =
+  for slot in inventory.slots:
+    if slot.isSome and slot.get.itemId == itemId:
+      result += slot.get.stack
+
+proc consumeItemId(inventory: var Inventory, itemId: string,
+                   count: int): int =
+  ## Removes up to `count` from matching stacks; returns how many it removed.
+  var left = count
+  for slot in inventory.slots.mitems:
+    if left <= 0:
+      break
+    if slot.isSome and slot.get.itemId == itemId:
+      let taken = min(left, slot.get.stack)
+      var item = slot.get
+      item.stack -= taken
+      left -= taken
+      inc result, taken
+      if item.stack <= 0:
+        slot = none(ItemStack)
+      else:
+        slot = some(item)
+
+proc addItemToInventory(s: Session, item: ItemStack): bool =
+  ## Adds a produced item; a full bag parks it in forge.result so the next
+  ## Cross can retry instead of silently losing it.
+  let remainder = s.world.state.farmer.inventory.add(item)
+  if remainder > 0:
+    var leftover = item
+    leftover.stack = remainder
+    s.forge.result = some(leftover)
+    s.forge.setForgeMessage("Inventory full")
+    return false
+  true
+
+proc openForgeStation*(s: Session, kind: ForgeStationKind) =
+  s.loadForgeData()
+  s.forge.openForgeUi(kind)
+  s.forgeRng = initCompatRandom(int32(
+    (s.world.state.uniqueIdForThisGame and 0x3FFFFFFF) xor
+    uint64((ord(kind) + 1) * 7919)))
+
+proc seedForgeDebug(s: Session, kind: ForgeStationKind) =
+  ## Debug starts need usable ingredients, exactly like the carpenter debug
+  ## start needs a constructed building. Only runs from debug_start.
+  template grant(itemType, id: string, stack = 1, extraTags: seq[string] = @[]) =
+    var item = initItemStack(itemType, id, stack)
+    if s.content.objects.hasKey(id):
+      item.applyObjectData(s.content.objects[id])
+    item.contextTags.add extraTags
+    discard s.world.state.farmer.inventory.add(item)
+  case kind
+  of fskForge:
+    grant("MeleeWeapon", "1")
+    grant("Object", "527")
+    grant("Object", "530")
+    for gem in ["60", "62", "64", "66", "68", "70", "72", "74", "852", "896"]:
+      grant("Object", gem)
+    grant("Object", "848", 60)
+  of fskGeode:
+    for geodeId in ["535", "536", "749"]:
+      grant("Object", geodeId, 5)
+    grant("Object", "275", 2)
+    s.world.state.farmer.money += 500
+  of fskDye:
+    for i, group in DyePotGroups:
+      grant("Object", "390", 1, @[group[0]])
+    grant("Shirt", "1000")
+    grant("Pants", "1001")
+    if s.world.state.farmer.equipment.shirt.isNone:
+      s.world.state.farmer.equipment.shirt = some(initItemStack("Shirt", "1000", 1))
+    if s.world.state.farmer.equipment.pants.isNone:
+      s.world.state.farmer.equipment.pants = some(initItemStack("Pants", "1001", 1))
+  of fskTailor:
+    grant("Object", "338", 5)          # cloth
+    grant("Object", "400", 3, @["color_red"])
+    grant("Object", "402", 3, @["color_blue"])
+    grant("Boots", "504")
+    grant("Boots", "505")
+    grant("Shirt", "1000")
+
+proc sameWeaponType(s: Session, a, b: ItemStack): bool =
+  ## MeleeWeapon.CanForge compares the Data/Weapons type
+  ## (MeleeWeapon.cs:1560-1564).
+  if not s.content.weapons.hasKey(a.itemId) or
+     not s.content.weapons.hasKey(b.itemId):
+    return false
+  s.content.weapons[a.itemId].kind == s.content.weapons[b.itemId].kind
+
+proc leftWeaponLevel(s: Session, left: ItemStack): int =
+  if left.itemType == "MeleeWeapon" and s.content.weapons.hasKey(left.itemId):
+    return weaponItemLevel(s.content.weapons[left.itemId])
+  -1
+
+proc geodeContext(s: Session): GeodeContext =
+  result.season = s.world.state.date.season
+  result.deepestMineLevel = s.world.state.deepestMineLevel
+  result.geodesCracked = s.geodesCracked
+  result.uniqueGameId = int(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF)
+  result.multiplayerId = 0
+  for _, crop in s.content.crops:
+    if result.season in crop.seasons and crop.harvestItemId.len > 0:
+      result.lowGradeCrops.add crop.harvestItemId
+
+proc applyForgeAction(s: Session) =
+  ## One station action. Each branch cites the vanilla method it mirrors; the
+  #  inventory bookkeeping is the host's.
+  if s.forge.result.isSome:
+    let pending = s.forge.result.get
+    if s.addItemToInventory(pending):
+      s.forge.result = none(ItemStack)
+      s.forge.setForgeMessage("Stored " & pending.name)
+      s.playSfx(sfxSelect)
+    return
+  case s.forge.kind
+  of fskForge:
+    let left = s.forge.slots[0]
+    let right = s.forge.slots[1]
+    if left.isNone or right.isNone:
+      s.forge.setForgeMessage("Put an item in each slot.")
+      return
+    let sameType = s.sameWeaponType(left.get, right.get)
+    if not canForge(left.get, right.get, sameType,
+                    s.leftWeaponLevel(left.get)):
+      s.forge.setForgeMessage("That won't work here.")
+      s.playSfx(sfxCancel)
+      return
+    let cost = forgeCost(left.get, right.get)
+    if countItemId(s.world.state.farmer.inventory, CinderShardId) < cost:
+      s.forge.setForgeMessage("Need " & $cost & " cinder shards.")
+      s.playSfx(sfxCancel)
+      return
+    let outcome = craft(left.get, right.get, s.forgeRng, sameType,
+                        s.leftWeaponLevel(left.get))
+    if outcome.kind != fokCrafted:
+      s.forge.setForgeMessage(outcome.message)
+      s.playSfx(sfxCancel)
+      return
+    discard consumeItemId(s.world.state.farmer.inventory, CinderShardId,
+                          outcome.shards)
+    var rightLeft = right.get
+    dec rightLeft.stack
+    s.forge.slots[1] = if rightLeft.stack > 0: some(rightLeft) else: none(ItemStack)
+    s.forge.slots[0] = none(ItemStack)
+    if outcome.result.isSome:
+      discard s.addItemToInventory(outcome.result.get)
+    s.forge.setForgeMessage("Forged!")
+    s.playSfx(sfxSelect)
+  of fskGeode:
+    let geodeItem = s.forge.slots[0]
+    if geodeItem.isNone:
+      s.forge.setForgeMessage("Put a geode on the anvil.")
+      return
+    if not isGeode(geodeItem.get, s.forgeData.geodes):
+      s.forge.setForgeMessage("That is not a geode.")
+      s.playSfx(sfxCancel)
+      return
+    if s.world.state.farmer.money < GeodeCost:
+      s.forge.setForgeMessage("Need " & $GeodeCost & "g.")
+      s.playSfx(sfxCancel)
+      return
+    let ctx = s.geodeContext()
+    var rng = geodeRandom(geodeItem.get, ctx)
+    let info = geodeInfo(s.forgeData.geodes, geodeItem.get.itemId)
+    let treasure = crackGeode(geodeItem.get, info, ctx, rng)
+    if treasure.isNone:
+      s.forge.setForgeMessage("No geode drop table staged.")
+      return
+    s.world.state.farmer.money -= GeodeCost
+    inc s.geodesCracked
+    var left = geodeItem.get
+    dec left.stack
+    s.forge.slots[0] = if left.stack > 0: some(left) else: none(ItemStack)
+    discard s.addItemToInventory(treasure.get)
+    s.forge.setForgeMessage("Found " & treasure.get.name & "!")
+    s.playSfx(sfxSelect)
+  of fskDye:
+    if not canDyePots(s.forge.slots[0 ..< 6]):
+      s.forge.setForgeMessage("Fill all six dye pots.")
+      return
+    let chosen = DyePotGroups[s.forge.colorIndex]
+    let color = colorFromTags([chosen[0]])
+    if color.isNone:
+      s.forge.setForgeMessage("Unknown dye colour.")
+      return
+    var dyed: seq[string]
+    if s.world.state.farmer.equipment.shirt.isSome and
+       s.world.state.farmer.equipment.shirt.get.isClothing:
+      var shirt = s.world.state.farmer.equipment.shirt.get
+      shirt.setClothesColor(color.get)
+      s.world.state.farmer.equipment.shirt = some(shirt)
+      dyed.add "shirt"
+    if s.world.state.farmer.equipment.pants.isSome and
+       s.world.state.farmer.equipment.pants.get.isClothing:
+      var pants = s.world.state.farmer.equipment.pants.get
+      pants.setClothesColor(color.get)
+      s.world.state.farmer.equipment.pants = some(pants)
+      dyed.add "pants"
+    if dyed.len == 0:
+      s.forge.setForgeMessage("No dyeable clothes equipped.")
+      return
+    for i in 0 ..< 6:
+      var pot = s.forge.slots[i].get
+      dec pot.stack
+      s.forge.slots[i] = if pot.stack > 0: some(pot) else: none(ItemStack)
+    s.forge.setForgeMessage("Dyed " & dyed.join(" and ") & ".")
+    s.playSfx(sfxSelect)
+  of fskTailor:
+    let left = s.forge.slots[0]
+    let right = s.forge.slots[1]
+    if left.isNone or right.isNone:
+      s.forge.setForgeMessage("Put cloth and a second item in the slots.")
+      return
+    if not isValidCraft(left.get, right.get, s.forgeData.tailorRecipes):
+      s.forge.setForgeMessage("That doesn't make anything.")
+      s.playSfx(sfxCancel)
+      return
+    let made = craftItem(left.get, right.get, s.forgeData.tailorRecipes,
+                         int(s.forgeRng.nextInt(4)))
+    if made.kind == trkNone or made.item.isNone:
+      s.forge.setForgeMessage(made.message)
+      s.playSfx(sfxCancel)
+      return
+    var rightLeft = right.get
+    dec rightLeft.stack
+    s.forge.slots[1] = if rightLeft.stack > 0: some(rightLeft) else: none(ItemStack)
+    s.forge.slots[0] = none(ItemStack)
+    discard s.addItemToInventory(made.item.get)
+    s.forge.setForgeMessage("Tailored " & made.item.get.name & ".")
+    s.playSfx(sfxSelect)
+
+proc applyUnforge(s: Session) =
+  let left = s.forge.slots[0]
+  if left.isNone:
+    s.forge.setForgeMessage("Put a forged item in the left slot.")
+    return
+  if not unforgeValid(left.get, s.forge.slots[1].isSome):
+    s.forge.setForgeMessage("Nothing to unforge.")
+    s.playSfx(sfxCancel)
+    return
+  let outcome = unforge(left.get)
+  if outcome.kind != fokUnforged:
+    s.forge.setForgeMessage(outcome.message)
+    return
+  s.forge.slots[0] = none(ItemStack)
+  if outcome.result.isSome:
+    discard s.addItemToInventory(outcome.result.get)
+  for item in outcome.refunded:
+    discard s.addItemToInventory(item)
+  var shards = initItemStack("Object", CinderShardId, max(1, outcome.shards))
+  if s.content.objects.hasKey(CinderShardId):
+    shards.applyObjectData(s.content.objects[CinderShardId])
+  discard s.addItemToInventory(shards)
+  s.forge.setForgeMessage("Unforged: " & $outcome.shards & " shards back.")
+  s.playSfx(sfxSelect)
+
+proc returnForgeSlots(s: Session) =
+  for i in 0 ..< s.forge.slotCount:
+    if s.forge.slots[i].isNone:
+      continue
+    let item = s.forge.slots[i].get
+    let remainder = s.world.state.farmer.inventory.add(item)
+    if remainder <= 0:
+      s.forge.slots[i] = none(ItemStack)
+    else:
+      var left = item
+      left.stack = remainder
+      s.forge.slots[i] = some(left)
+      s.forge.setForgeMessage("Inventory full")
+      return
+
+proc tickForgeStation*(s: Session, up, down, left, right, use, cancel,
+                       action, prev, next: bool): bool =
+  ## Returns true while a station owns the pad.
+  if not s.forge.open:
+    return false
+  s.forge.tickForgeUi()
+  let input = ForgeInput(up: up, down: down, left: left, right: right,
+                         confirm: use, cancel: cancel, action: action,
+                         prev: prev, next: next)
+  let event = s.forge.handleForgeInput(input, s.world.state.farmer.inventory)
+  case event.kind
+  of fekPlace:
+    if event.inventoryIndex >= 0 and
+       event.inventoryIndex < s.world.state.farmer.inventory.slots.len:
+      s.world.state.farmer.inventory.slots[event.inventoryIndex] = none(ItemStack)
+    s.playSfx(sfxToolSwap)
+  of fekReturnAll:
+    s.returnForgeSlots()
+    s.playSfx(sfxCancel)
+  of fekClose:
+    s.playSfx(sfxCancel)
+  of fekAction:
+    s.applyForgeAction()
+  of fekUnforge:
+    s.applyUnforge()
+  of fekChanged:
+    s.playSfx(sfxToolSwap)
+  of fekNone:
+    discard
+  true
+
+proc drawForgeOverlay*(s: Session, commands: ptr RhiCmd,
+                       count, maxCommands: cint): cint =
+  if not s.forge.open:
+    return count
+  var view = ForgePanelView(
+    screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+    title: forgeStationTitle(s.forge.kind),
+    moneyText: $s.world.state.farmer.money & "g",
+    footer: "D-pad select  X place  Square act  Circle back",
+    message: s.forge.message,
+    menuTiles: carpenterMenuTiles())
+  proc itemLabel(item: ItemStack): string =
+    let name = if item.name.len > 0: item.name else: item.itemId
+    name & (if item.stack > 1: " x" & $item.stack else: "")
+  case s.forge.kind
+  of fskDye:
+    for i in 0 ..< 6:
+      let family = DyePotGroups[i][0].replace("color_", "")
+      let filled = s.forge.slots[i]
+      view.slotLines.add "Pot " & $(i + 1) & " (" & family & "): " &
+        (if filled.isSome: itemLabel(filled.get) else: "empty")
+    view.actionLabel = "Dye with " & DyePotGroups[s.forge.colorIndex][0].replace(
+      "color_", "") & "  (L1/R1 change)"
+    view.actionEnabled = canDyePots(s.forge.slots[0 ..< 6])
+  of fskForge:
+    for i in 0 ..< 2:
+      let slot = s.forge.slots[i]
+      view.slotLines.add (if i == 0: "Left: " else: "Right: ") &
+        (if slot.isSome: itemLabel(slot.get) else: "empty")
+    let ready = s.forge.slots[0].isSome and s.forge.slots[1].isSome and
+      canForge(s.forge.slots[0].get, s.forge.slots[1].get,
+               s.sameWeaponType(s.forge.slots[0].get, s.forge.slots[1].get),
+               s.leftWeaponLevel(s.forge.slots[0].get))
+    view.actionLabel = "Forge  (L1/R1 unforge)"
+    view.actionEnabled = ready
+    if s.forge.slots[0].isSome and s.forge.slots[1].isSome:
+      view.detailLines.add "Cinder shards: " & $forgeCost(
+        s.forge.slots[0].get, s.forge.slots[1].get)
+    if s.forge.slots[0].isSome:
+      view.detailLines.add "Forge levels: " &
+        $s.forge.slots[0].get.totalForgeLevels()
+  of fskGeode:
+    let slot = s.forge.slots[0]
+    view.slotLines.add (if slot.isSome: itemLabel(slot.get) else: "Anvil empty")
+    view.actionLabel = "Crack (" & $GeodeCost & "g)"
+    view.actionEnabled = slot.isSome and
+      isGeode(slot.get, s.forgeData.geodes) and
+      s.world.state.farmer.money >= GeodeCost
+    view.detailLines.add "Clint charges " & $GeodeCost & "g per geode."
+  of fskTailor:
+    for i in 0 ..< 2:
+      let slot = s.forge.slots[i]
+      view.slotLines.add (if i == 0: "Left: " else: "Right: ") &
+        (if slot.isSome: itemLabel(slot.get) else: "empty")
+    view.actionLabel = "Tailor"
+    view.actionEnabled = s.forge.slots[0].isSome and s.forge.slots[1].isSome and
+      isValidCraft(s.forge.slots[0].get, s.forge.slots[1].get,
+                   s.forgeData.tailorRecipes)
+    if not s.forgeData.tailoringLoaded:
+      view.detailLines.add "Data/TailoringRecipes not staged: only dye/merge."
+  if s.forge.result.isSome:
+    view.resultText = "Result: " & itemLabel(s.forge.result.get) &
+      "  (X to store)"
+  drawForgePanel(commands, count, maxCommands, view)
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -4085,6 +4479,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     discard s.startLocalEvent()
   if s.eventActive and not s.eventIsFestival:
     discard s.tickLocalEvent(up, down, left, right, use, useHeld)
+    return
+
+  if s.forge.open:
+    # The Forge/Geode/Dye/Tailoring overlay owns the pad while it is open.
+    discard s.tickForgeStation(upPressed, downPressed, leftPressed,
+                               rightPressed, use, openCraft or menu,
+                               secondary, prevSlot, nextSlot)
+    advanceClockAndTickNpcs()
     return
 
   if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
@@ -4874,7 +5276,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       bar: s.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   s.syncMenuChrome(s.shop.open or s.gameMenu.open or s.carpentry.open or
-                   s.animalShop.open or s.animalQuery.open or s.grab.open)
+                   s.animalShop.open or s.animalQuery.open or s.forge.open or
+                   s.grab.open)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
   if s.shop.open:
@@ -4914,6 +5317,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         page: s.letterView.page, pageCount: s.letterView.pageCount)))
   if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
     count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
+  if s.forge.open:
+    count = int(s.drawForgeOverlay(commands, cint(count), maxCommands))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
@@ -5227,7 +5632,7 @@ proc initSession*(s: Session): bool =
     clockHooks.setStatus = proc(message: string) = s.setStatus(message)
     clockHooks.otherModalsOpen = proc(): bool =
       s.titleActive or s.shop.open or s.craftOpen or s.cookPage.open or
-        s.gameMenu.open or s.minigame.open or
+        s.gameMenu.open or s.minigame.open or s.forge.open or
         machineUxBlocksTime(s.machineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
@@ -5335,7 +5740,8 @@ proc initSession*(s: Session): bool =
       s.openCookingMenu()
       platformLog(("cooking menu built: " & $s.cooking.recipes.len &
               " recipes").cstring)
-    if debugStart in ["carpenter", "animalshop", "animalquery"]:
+    if debugStart in ["carpenter", "animalshop", "animalquery", "forge",
+                      "geode", "dye", "tailor"]:
       # These overlays are pad-driven: skip the splash/title so the debug start
       # lands directly in the world with the menu open.
       s.introActive = false
@@ -5343,6 +5749,15 @@ proc initSession*(s: Session): bool =
       s.openCarpenterMenu()
       platformLog(("carpenter menu: " & $s.carpentry.entries.len &
               " entries").cstring)
+    elif debugStart in ["forge", "geode", "dye", "tailor"]:
+      let station = case debugStart
+        of "forge": fskForge
+        of "geode": fskGeode
+        of "dye": fskDye
+        else: fskTailor
+      s.seedForgeDebug(station)
+      s.openForgeStation(station)
+      platformLog(("forge station: " & debugStart).cstring)
     elif debugStart == "animalshop":
       s.openAnimalShopMenu()
       platformLog(("animal shop: " & $s.animalShop.entries.len &
