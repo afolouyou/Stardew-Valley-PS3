@@ -6,9 +6,12 @@
 ## strings and the language itself - no C zlib, no std/regex, nothing that
 ## would drag a new dependency into the PS3 cross build.
 ##
-## Only decompression is implemented. Saving always writes plain XML
-## (SaveGame.Load can read both), so a compressed file is decompressed once
-## on load and the XML round-trip stays byte-for-byte intact afterwards.
+## Compression is opt-in (`deflateZlib`): it emits RFC 1951 *stored* blocks
+## (no Huffman coding, so no compressor state and no C dependency) inside a
+## valid RFC 1950 wrapper. Saving defaults to plain XML because
+## SaveGame.Load reads both forms and that keeps the byte-for-byte XML
+## round-trip contract; callers that want a compressed file ask for it
+## explicitly (save_xml.toXml(compress = true)).
 
 type
   BitReader = object
@@ -229,3 +232,42 @@ proc inflateZlib*(data: string): string =
     if adler32(output) != expected:
       zlibError("Adler-32 checksum mismatch")
   output
+
+const
+  ## Largest payload one stored DEFLATE block can carry (RFC 1951 §3.2.4:
+  ## LEN is a 16-bit field).
+  StoredBlockMax = 0xffff
+
+proc deflateStored*(data: string): string =
+  ## RFC 1951 stored blocks: a 5-byte header (BFINAL/BTYPE, LEN, ~LEN) then the
+  ## raw bytes. Chunked at 65535 because LEN is 16-bit; empty input still emits
+  ## one final empty block so the stream is well formed.
+  var pos = 0
+  while true:
+    let chunk = min(data.len - pos, StoredBlockMax)
+    let final = pos + chunk >= data.len
+    result.add char(if final: 1 else: 0)
+    result.add char(chunk and 0xff)
+    result.add char((chunk shr 8) and 0xff)
+    let complement = chunk xor 0xffff
+    result.add char(complement and 0xff)
+    result.add char((complement shr 8) and 0xff)
+    if chunk > 0:
+      result.add data[pos ..< pos + chunk]
+    pos += chunk
+    if final:
+      break
+
+proc deflateZlib*(data: string): string =
+  ## Compress `data` into one RFC 1950 stream the inflateZlib above reads back.
+  ## CMF 0x78 (deflate, 32K window) and FLG 0x01: no preset dictionary and the
+  ## header checksum is valid ((0x78 shl 8) or 0x01 = 30721 = 31 * 991).
+  ## Stored blocks make the output larger than the input, but they are exact,
+  ## allocation-light and need no entropy coder on the PS3's big-endian PPU.
+  result = "\x78\x01"
+  result.add deflateStored(data)
+  let sum = adler32(data)
+  result.add char((sum shr 24) and 0xff)
+  result.add char((sum shr 16) and 0xff)
+  result.add char((sum shr 8) and 0xff)
+  result.add char(sum and 0xff)

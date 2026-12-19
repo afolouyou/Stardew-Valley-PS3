@@ -21,6 +21,7 @@ import ./wave11_minigames
 import ./wave11_menus_ui
 import ./wave11_world
 import ./wave12_core_fidelity
+import ./wave13_saves
 import ./wave9_audio3
 import ./wave10_npcworld
 import ./wave11_npc_fix
