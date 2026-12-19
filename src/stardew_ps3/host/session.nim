@@ -30,8 +30,8 @@ import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   cooking_view, cutscene_view, dialogue_view, fishing_view,
-                  font, forge_view,
-                  hud_view, intro_view, item_grab_view,
+                  font, forge_view, hud_view, intro_view, item_grab_view,
+                  levelup_view,
                   letter_view as letter_render, mine_view, menu_draw,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
@@ -45,11 +45,11 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                forage, forge, geode, island, items, mines, mine_loot, machines,
                minigames, model, movement, museum, music_director, npc_facade,
                placement,
-               progression,
-               quests, rng, shop, sound, tailoring, weather, world]
+               progression, professions,
+               quests, rng, shop, skills, sound, tailoring, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
-              letter_view as letter_ui, machine_adapter,
+              levelup_ui, letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, museum_ui, pages_map, pages_options,
               quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
@@ -194,6 +194,9 @@ type
     cookPage*: CookingPageState
     cookRows*: seq[CookRow]
     gameMenu*: GameMenuState
+    ## End-of-night LevelUpMenu (LevelUpMenu.cs). At most one queued level is
+    ## shown; a profession choice cannot be dismissed.
+    levelUp*: LevelUpState
     ## Open Chest ItemGrabMenu. While open it owns the pad, like the shop.
     grab*: ItemGrabState
     ## What the grab menu edits besides a saved chest:
@@ -5214,6 +5217,57 @@ proc drawForgeOverlay*(s: Session, commands: ptr RhiCmd,
       "  (X to store)"
   drawForgePanel(commands, count, maxCommands, view)
 
+proc startNextLevelUp*(s: Session) =
+  ## Opens the next queued Farmer.newLevels entry, if any (Game1.cs:9126-9132).
+  if s.levelUp.open:
+    return
+  if not s.world.state.farmer.hasLevelUp:
+    return
+  let entry = s.world.state.farmer.takePendingLevelUp()
+  s.levelUp = beginLevelUp(s.world.state.farmer, entry.skill, entry.level)
+
+proc buildLevelUpView(s: Session): LevelUpView =
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.title = s.levelUp.skillLabel()
+  result.hasChoice = s.levelUp.hasChoice
+  result.cursor = s.levelUp.cursor
+  let kind = skillFromIndex(s.levelUp.skill)
+  result.xpText = $s.world.state.farmer.xpOf(kind) & " XP"
+  if s.levelUp.hasChoice:
+    let left = s.levelUp.choiceInfo(false)
+    let right = s.levelUp.choiceInfo(true)
+    if left.isSome:
+      result.leftName = left.get.name
+      result.leftDesc = left.get.description
+    if right.isSome:
+      result.rightName = right.get.name
+      result.rightDesc = right.get.description
+
+proc tickLevelUp(s: Session, upPressed, downPressed, leftPressed,
+                 rightPressed, use, secondary, menu, openCraft: bool): bool =
+  ## LevelUpMenu owns the pad while it is open. Returns true when the caller
+  ## must stop processing this frame.
+  if not s.levelUp.open:
+    return false
+  let input = GameMenuInput(
+    up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+    confirm: use, secondary: secondary, back: menu or openCraft)
+  case s.levelUp.handleLevelUp(input)
+  of luaChoose:
+    discard chooseProfession(s.world.state.farmer,
+                             s.levelUp.selectedProfession())
+    s.levelUp.open = false
+    s.playSfx(sfxSelect)
+    s.startNextLevelUp()
+  of luaClose:
+    s.levelUp.open = false
+    s.playSfx(sfxSelect)
+    s.startNextLevelUp()
+  of luaNone:
+    discard
+  true
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -5380,6 +5434,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     discard s.tickLocalEvent(up, down, left, right, use, useHeld)
     return
 
+  if s.tickLevelUp(upPressed, downPressed, leftPressed, rightPressed, use,
+                   secondary, menu, openCraft):
+    advanceClockAndTickNpcs()
+    return
+
   if s.forge.open:
     # The Forge/Geode/Dye/Tailoring overlay owns the pad while it is open.
     discard s.tickForgeStation(upPressed, downPressed, leftPressed,
@@ -5540,6 +5599,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       let spouseBefore = s.world.state.farmer.spouse
       let kidsBefore = s.world.state.farmer.children.len
       performSleep()
+      # Vanilla pushes LevelUpMenu entries during the end-of-night pass
+      # (Game1.cs:9126-9132); show them now that the day rolled over.
+      s.startNextLevelUp()
       # Family milestones happen inside the day pass (interaction.
       # advanceToNextDay). Surface them after the generic "Slept" status so the
       # player sees the wedding/birth instead of silently waking up different.
@@ -5713,6 +5775,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     gClock.resetForNewDay()
     s.saveNow()
+    s.startNextLevelUp()
     s.setStatus("Advanced to " & seasonTitle(s.world.state.date))
     # B2: crossing a season without a warp must recompose the texture bank,
     # otherwise outdoor maps keep showing the old season's sheets until the
@@ -6303,6 +6366,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawShippingSummary(commands, cint(count), maxCommands))
   count = int(drawNotice(commands, cint(count), maxCommands,
                          s.status, s.world.notice, s.screenWidth, s.screenHeight))
+  if s.levelUp.open:
+    count = int(drawLevelUp(commands, cint(count), maxCommands,
+                            s.buildLevelUpView()))
   if s.gameMenu.open:
     # The GameMenu is the topmost opaque screen; draw it after the notice so a
     # stale world message cannot bleed through the cream panel.

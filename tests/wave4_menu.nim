@@ -55,16 +55,17 @@ proc sampleData(): MenuData =
   buildMenuData(save, content, gameMap, "Spring 1, Year 1")
 
 suite "game menu pages":
-  test "skills page lists five skills and only trusts tracked levels":
+  test "skills page lists six skills including luck":
     let data = sampleData()
-    check data.skills.len == 5
+    check data.skills.len == 6
     check data.skills[0].tracked and data.skills[0].level == 3
     check data.skills[1].tracked and data.skills[1].xp == 500
-    check not data.skills[2].tracked   # foraging has no save field yet
-    check not data.skills[3].tracked   # mining has no save field yet
+    check data.skills[2].tracked   # foraging level comes from the save
+    check data.skills[3].tracked   # mining level comes from the save
     check data.skills[4].tracked and data.skills[4].level == 2
+    check data.skills[5].tracked and data.skills[5].name == "Luck"
     check totalLevel(data) == 9
-    check trackedSkills(data) == 3
+    check trackedSkills(data) == 6
 
   test "social page is sorted, paginated five at a time and shows hearts":
     let data = sampleData()

@@ -15,7 +15,7 @@
 
 import std/[options, sets, strutils, tables]
 import ../content/[data, map]
-import ./[calendar, collision, event_script, fishing, items, model, rng, types]
+import ./[calendar, collision, event_script, fishing, items, model, rng, skills, types]
 
 const
   StepMs* = 1000.0 / 60.0
@@ -350,7 +350,9 @@ proc catchFish*(world: FarmWorld): ActionResult =
   let xp = catchExperience(fish.difficulty, ord(fish.behavior),
                            perfect = bar.perfect, treasure = bar.treasureCaught,
                            boss = bar.bossFish)
-  world.state.farmer.fishingExperience += xp
+  discard world.state.farmer.gainExperience(skFishing, xp)
+  # Keep the level derived from XP (the old direct assignment did the same;
+  # a hand-written save can carry a level that does not match its XP).
   world.state.farmer.fishingLevel =
     levelForFishingXp(world.state.farmer.fishingExperience)
   # The treasure chest opens after the fish is pulled in (:2368-2390): its loot

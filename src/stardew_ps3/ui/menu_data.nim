@@ -55,15 +55,21 @@ proc speciesName(kind: AnimalKind): string =
   typeName(kind)
 
 proc buildSkills(save: GameSave): seq[SkillInfo] =
+  ## SkillsPage.cs:152-197 draws six bars: the five XP skills plus luck
+  ## (luck has no XP, only professions/rings/buffs, Farmer.cs:1615).
   result = @[
-    SkillInfo(name: "Farming", level: save.farmer.farmingLevel, xp: -1,
-              tracked: true),
+    SkillInfo(name: "Farming", level: save.farmer.farmingLevel,
+              xp: save.farmer.farmingXp, tracked: true),
     SkillInfo(name: "Fishing", level: save.farmer.fishingLevel,
               xp: save.farmer.fishingExperience, tracked: true),
-    SkillInfo(name: "Foraging", tracked: false),
-    SkillInfo(name: "Mining", tracked: false),
+    SkillInfo(name: "Foraging", level: save.farmer.foragingLevel,
+              xp: save.farmer.foragingXp, tracked: true),
+    SkillInfo(name: "Mining", level: save.farmer.miningLevel,
+              xp: save.farmer.miningXp, tracked: true),
     SkillInfo(name: "Combat", level: save.farmer.combatLevel,
-              xp: save.farmer.combatXp, tracked: true)]
+              xp: save.farmer.combatXp, tracked: true),
+    SkillInfo(name: "Luck", level: save.farmer.luckLevel,
+              xp: -1, tracked: true)]
 
 proc buildSocial(save: GameSave): seq[SocialEntry] =
   for name, friendship in save.friendships.pairs:

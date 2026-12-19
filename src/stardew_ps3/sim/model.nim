@@ -75,6 +75,17 @@ type
     ## bonuses the farming lane reads: 5 Agriculturist, 12 Forester,
     ## 14 Lumberjack, 16 Botanist.
     professions*: HashSet[int]
+    ## experiencePoints[0]/[2]/[3]: farming, foraging and mining XP
+    ## (Farmer.cs:211, :3027-3095). Fishing (index 1) and combat (index 4)
+    ## keep their dedicated fields above; sim/skills.nim reads them as one
+    ## SkillKind array.
+    farmingXp*: int
+    foragingXp*: int
+    miningXp*: int
+    ## Farmer.newLevels (Farmer.cs:203): level-ups waiting for the
+    ## end-of-night LevelUpMenu. Runtime only, never serialized. A tuple keeps
+    ## model free of an import from sim/skills (skill = ord(SkillKind)).
+    pendingLevelUps*: seq[tuple[skill, level: int]]
     currentToolIndex*: int
     homeLocation*: string
     lastSleepLocation*: string

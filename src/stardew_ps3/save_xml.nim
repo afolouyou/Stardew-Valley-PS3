@@ -1541,10 +1541,18 @@ proc loadSaveXml*(xml: string): SaveDocument =
     var skill = 0
     for node in result.experienceNode:
       if node.kind == xnElement and node.tag == "int":
-        if skill == 1:
+        case skill
+        of 0:
+          result.state.farmer.farmingXp = parseIntOrZero(nodeText(node))
+        of 1:
           result.state.farmer.fishingExperience = parseIntOrZero(nodeText(node))
-        elif skill == 4:
+        of 2:
+          result.state.farmer.foragingXp = parseIntOrZero(nodeText(node))
+        of 3:
+          result.state.farmer.miningXp = parseIntOrZero(nodeText(node))
+        of 4:
           result.state.farmer.combatXp = parseIntOrZero(nodeText(node))
+        else: discard   # index 5 is mastery XP, not a skill
         inc skill
   # <fishCaught>: Farmer.caughtFish dictionary "(O)145" -> [count, maxSize]
   # (Farmer.cs:757-758, :2993-3024). Child order is kept for byte-exact
@@ -3179,6 +3187,67 @@ proc syncCombatSkill(save: SaveDocument) =
           setNodeText(node, $save.state.farmer.combatXp)
         inc skill
 
+proc ensureExperienceNode(save: SaveDocument): XmlNode =
+  ## Farmer.experiencePoints is NetArray<int, NetInt>(6) (Farmer.cs:211):
+  ## five skills plus the mastery slot. Created only when a typed XP changed.
+  if save.experienceNode.isNil:
+    save.experienceNode = newElement("experiencePoints")
+    for _ in 0 ..< 6:
+      save.experienceNode.add newIntText("int", 0)
+    save.playerNode.add save.experienceNode
+  save.experienceNode
+
+proc writeExperienceIndex(save: SaveDocument, index, value: int) =
+  ## Edits one <int> of the retained array, in place, preserving order.
+  let node = save.ensureExperienceNode()
+  var position = 0
+  for child in node:
+    if child.kind == xnElement and child.tag == "int":
+      if position == index:
+        setNodeText(child, $value)
+        return
+      inc position
+
+proc syncOtherSkills(save: SaveDocument) =
+  ## experiencePoints[0] farming, [2] foraging, [3] mining plus the matching
+  ## level NetInts (Farmer.cs:211, :3048). Fishing and combat keep their own
+  ## sync procs.
+  let state = save.state.farmer
+  let initial = save.initialState.farmer
+  if state.farmingXp != initial.farmingXp:
+    save.writeExperienceIndex(0, state.farmingXp)
+  if state.foragingXp != initial.foragingXp:
+    save.writeExperienceIndex(2, state.foragingXp)
+  if state.miningXp != initial.miningXp:
+    save.writeExperienceIndex(3, state.miningXp)
+  if state.foragingLevel != initial.foragingLevel:
+    if not setChildText(save.playerNode, "foragingLevel", $state.foragingLevel):
+      save.playerNode.add newIntText("foragingLevel", state.foragingLevel)
+  if state.miningLevel != initial.miningLevel:
+    if not setChildText(save.playerNode, "miningLevel", $state.miningLevel):
+      save.playerNode.add newIntText("miningLevel", state.miningLevel)
+  if state.luckLevel != initial.luckLevel:
+    if not setChildText(save.playerNode, "luckLevel", $state.luckLevel):
+      save.playerNode.add newIntText("luckLevel", state.luckLevel)
+
+proc syncProfessions(save: SaveDocument) =
+  ## <professions><int>..</int></professions> (Farmer.cs:229). Only rewritten
+  ## when the typed set changed, so an untouched save keeps its exact order.
+  if save.state.farmer.professions == save.initialState.farmer.professions:
+    return
+  var node = childNamed(save.playerNode, "professions")
+  if node.isNil:
+    node = newElement("professions")
+    save.playerNode.add node
+  while node.len > 0:
+    node.delete(0)
+  var ids: seq[int]
+  for id in save.state.farmer.professions:
+    ids.add id
+  ids.sort()
+  for id in ids:
+    node.add newIntText("int", id)
+
 proc syncAnimalField(node: XmlNode, tag, value: string) =
   ## Writes the field only when the typed value differs from the text on disk:
   ## an untouched animal keeps its exact digits, and unknown siblings are
@@ -3906,6 +3975,15 @@ proc syncState(save: SaveDocument) =
      save.state.farmer.combatLevel != save.initialState.farmer.combatLevel or
      save.state.farmer.combatXp != save.initialState.farmer.combatXp:
     save.syncCombatSkill()
+  if save.state.farmer.farmingXp != save.initialState.farmer.farmingXp or
+     save.state.farmer.foragingXp != save.initialState.farmer.foragingXp or
+     save.state.farmer.miningXp != save.initialState.farmer.miningXp or
+     save.state.farmer.foragingLevel !=
+       save.initialState.farmer.foragingLevel or
+     save.state.farmer.miningLevel != save.initialState.farmer.miningLevel or
+     save.state.farmer.luckLevel != save.initialState.farmer.luckLevel:
+    save.syncOtherSkills()
+  save.syncProfessions()
   for dirt in save.state.farm.terrain:
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)
