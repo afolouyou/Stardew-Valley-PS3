@@ -62,6 +62,13 @@ type
     ## Desert.cs:410-427): ride back to BusStop.
     mapActionDesertBus
     mapActionUnsupported
+    ## Wave 12. Appended after the catch-all so every existing ordinal is
+    ## unchanged. The bath house locker doors are Warp-shaped but carry a
+    ## gender gate (GameLocation.cs:9514-9565); Forest's mastery door is a
+    ## plain action (GameLocation.cs:8801-8815).
+    mapActionWarpMensLocker
+    mapActionWarpWomensLocker
+    mapActionMasteryRoom
 
   MapAction* = object
     kind*: MapActionKind
@@ -240,6 +247,20 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionFarmObelisk
   of "WarpBoatTunnel":
     result.kind = mapActionBoatTunnel
+  of "WarpMensLocker", "WarpWomensLocker":
+    # Same "x y target" layout as Warp (GameLocation.cs:9514-9565). The gender
+    # gate is applied by the host, not here.
+    if parts.len < 4 or
+       not parseIntAt(parts, 1, result.targetX) or
+       not parseIntAt(parts, 2, result.targetY):
+      return MapAction(kind: mapActionUnsupported, name: result.name)
+    result.kind =
+      if result.name == "WarpMensLocker": mapActionWarpMensLocker
+      else: mapActionWarpWomensLocker
+    result.targetName = parts[3]
+  of "MasteryRoom":
+    # Forest's mastery door (GameLocation.cs:8801-8815).
+    result.kind = mapActionMasteryRoom
   of "SkullDoor":
     # GameLocation.cs:9388-9408.
     result.kind = mapActionSkullDoor
