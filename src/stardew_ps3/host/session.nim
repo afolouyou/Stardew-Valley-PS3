@@ -23,14 +23,15 @@ import ./services as host_services
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
-                   fish_data, map, monster_data, quests_data, special_orders_data,
-                   tv_data, warps]
+                   fish_data, map, monster_data, museum_data, quests_data,
+                   special_orders_data, tv_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   cooking_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view, item_grab_view, letter_view as letter_render,
-                  mine_view, menu_draw, menu_view, minigame_view, quest_view,
+                  mine_view, menu_draw, menu_view, minigame_view, museum_view,
+                  quest_view,
                   scene, shipping_view, shop_view, slots, texture, title_view,
                   uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
@@ -39,13 +40,13 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                items, mines, mine_loot, machines, minigames,
-               model, movement, music_director, npc_facade, placement,
+               model, movement, museum, music_director, npc_facade, placement,
                progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
               letter_view as letter_ui, machine_adapter,
-              machine_ui, menu_data, pages_options, quest_log,
+              machine_ui, menu_data, museum_ui, pages_options, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
@@ -155,6 +156,9 @@ type
     craftScroll*: int
     ## Quest journal / Community Center / Joja panel (ui/quest_log).
     questLog*: QuestLogState
+    ## Museum donation/reward/collection panel (ui/museum_ui), opened from the
+    ## Town museum door. Runtime only; the donations live in the save.
+    museumMenu*: MuseumMenuState
     ## Data/Bundles definitions, keyed by bundle index. Empty when the dump
     ## has no bundles.json.
     bundles*: Table[int, BundleDef]
@@ -1731,6 +1735,13 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("Closed: " & clockLabel(action.openTime) &
                        " - " & clockLabel(action.closeTime))
       return true
+    # The Town museum door is a LockedDoorWarp to ArchaeologyHouse
+    # (Town map tile 11671). That interior map is not ported yet, so the door
+    # opens the museum panel instead of reporting an unsupported destination.
+    if action.targetName == "ArchaeologyHouse":
+      s.museumMenu.openMuseumMenu()
+      s.playSfx(sfxSelect)
+      return true
     let destination = locationFromName(action.targetName)
     if destination.isNone:
       s.showActionNotice("Unsupported destination: " & action.targetName)
@@ -2979,6 +2990,215 @@ proc refreshTv(s: Session) =
     of tvcFishing:
       s.tvPrograms.add fishingProgram(farmer.lastSleepLocation)
 
+# --- museum --------------------------------------------------------------
+
+proc refreshAchievements(s: Session): seq[int]
+
+proc museumItemTags(s: Session): Table[string, seq[string]] =
+  museumItemTags(s.content.objects)
+
+proc museumTotalArtifacts(s: Session): int =
+  ## LibraryMuseum.totalArtifacts (LibraryMuseum.cs:22-37).
+  museumTotalArtifacts(s.content.objects)
+
+proc museumItemName(s: Session, itemId: string): string =
+  let data = s.content.objectById(itemId)
+  if data.isSome:
+    result = data.get.displayName
+    if result.len == 0:
+      result = data.get.name
+    result = resolveLocalizedText(result, s.content.strings)
+  if result.len == 0:
+    result = "Item " & itemId
+
+proc museumPending(s: Session): seq[MuseumRewardDef] =
+  pendingRewards(defaultMuseumRewards(), s.world.state.museum,
+                 s.museumItemTags(), s.world.state.farmer.mail.received,
+                 s.museumTotalArtifacts())
+
+proc museumRewardLabel(s: Session, def: MuseumRewardDef): string =
+  if def.rewardItemId.len == 0:
+    return def.id & " (mail/event)"
+  let count = max(1, def.rewardItemCount)
+  result = def.id & ": "
+  if def.rewardItemId.startsWith("(O)"):
+    result.add s.museumItemName(def.rewardItemId[3 .. ^1])
+  elif def.rewardItemId.startsWith("(BC)"):
+    let data = s.content.bigCraftables.getOrDefault(def.rewardItemId[4 .. ^1])
+    result.add(if data.name.len > 0: data.name else: def.rewardItemId)
+  else:
+    result.add def.rewardItemId
+  if count > 1:
+    result.add " x" & $count
+  if def.rewardItemIsRecipe:
+    result.add " (recipe)"
+
+proc museumRewardStack(s: Session, def: MuseumRewardDef): ItemStack =
+  ## Materializes a Data/MuseumRewards item id like ItemRegistry.Create.
+  let count = max(1, def.rewardItemCount)
+  if def.rewardItemId.startsWith("(O)"):
+    let id = def.rewardItemId[3 .. ^1]
+    result = initItemStack("Object", id, count)
+    let data = s.content.objectById(id)
+    if data.isSome:
+      result.applyObjectData(data.get)
+  elif def.rewardItemId.startsWith("(BC)"):
+    let id = def.rewardItemId[4 .. ^1]
+    result = initItemStack("BigCraftable", id, count)
+    if s.content.bigCraftables.hasKey(id):
+      result.applyBigCraftableData(s.content.bigCraftables[id])
+  elif def.rewardItemId.startsWith("(F)"):
+    result = initItemStack("Furniture", def.rewardItemId[3 .. ^1], count)
+  else:
+    result = initItemStack("Object", def.rewardItemId, count)
+
+proc museumKind(s: Session, item: ItemStack): string =
+  if item.objType.len > 0:
+    return item.objType
+  let data = s.content.objectById(item.itemId)
+  if data.isSome:
+    return data.get.kind
+
+proc museumDonate(s: Session): bool =
+  ## One MuseumMenu donation of the selected hotbar item. The piece lands on
+  ## the first free grid tile (LibraryMuseum.getFreeDonationSpot,
+  ## LibraryMuseum.cs:557-570); the menu's grid cursor is a later lane.
+  let selected = s.world.selectedItem
+  if selected.isNone:
+    s.museumMenu.notice = "Hold an item to donate"
+    s.museumMenu.noticeTicks = 120
+    s.playSfx(sfxCancel)
+    return false
+  var item = selected.get
+  let outcome = donate(s.world.state.museum, item.itemId,
+                       s.museumKind(item), item.contextTags)
+  if not outcome.accepted:
+    s.museumMenu.notice = "That item cannot be donated"
+    s.museumMenu.noticeTicks = 120
+    s.playSfx(sfxCancel)
+    return false
+  let slot = s.world.selectedSlot
+  if slot >= 0 and slot < s.world.state.farmer.inventory.slots.len:
+    if item.stack <= 1:
+      s.world.state.farmer.inventory.slots[slot] = none(ItemStack)
+    else:
+      dec item.stack
+      s.world.state.farmer.inventory.slots[slot] = some(item)
+  s.museumMenu.notice = "Donated " & s.museumItemName(item.itemId) &
+    " (" & $outcome.totalDonated & " pieces)"
+  s.museumMenu.noticeTicks = 180
+  s.playSfx(sfxCoin)
+  discard s.refreshAchievements()
+  true
+
+proc museumClaim(s: Session): bool =
+  ## Collect the reward under the cursor. Item rewards go to the inventory
+  ## and are marked in mailReceived with LibraryMuseum.getRewardItemKey
+  ## (LibraryMuseum.cs:424-441); flag rewards add their data id.
+  let rewards = s.museumPending()
+  if s.museumMenu.cursor < 0 or s.museumMenu.cursor >= rewards.len:
+    return false
+  let def = rewards[s.museumMenu.cursor]
+  if def.rewardItemId.len > 0:
+    let key = rewardItemKey(def.rewardItemId, def.rewardItemCount)
+    let stack = s.museumRewardStack(def)
+    if s.world.state.farmer.inventory.add(stack) != 0:
+      s.museumMenu.notice = "Inventory full"
+      s.museumMenu.noticeTicks = 120
+      s.playSfx(sfxCancel)
+      return false
+    if not hasMail(s.world.state.farmer.mail.received, key):
+      s.world.state.farmer.mail.received.add key
+  if def.flagOnCompletion and
+     not hasMail(s.world.state.farmer.mail.received, def.id):
+    s.world.state.farmer.mail.received.add def.id
+  for rewardAction in def.rewardActions:
+    let parts = rewardAction.splitWhitespace()
+    if parts.len >= 3 and parts[0] == "MarkEventSeen":
+      s.eventsSeen.incl parts[^1]
+  s.museumMenu.notice = "Collected: " & s.museumRewardLabel(def)
+  s.museumMenu.noticeTicks = 180
+  s.playSfx(sfxCoin)
+  s.museumMenu.clampCursor(s.museumPending().len)
+  true
+
+proc museumDonatedRows(s: Session): seq[string] =
+  for piece in sortedPieces(s.world.state.museum):
+    result.add "(" & $piece.x & "," & $piece.y & ")  " &
+      s.museumItemName(piece.itemId)
+
+proc museumCollectionRows(s: Session): seq[string] =
+  ## Collections-tab data: every donatable artifact/mineral and whether it is
+  ## on display. Sorted by name so the list is stable across saves.
+  var rows: seq[string]
+  let donated = donatedItems(s.world.state.museum)
+  for itemId, data in s.content.objects:
+    if not isDonatable(itemId, data.kind, data.contextTags, false):
+      continue
+    rows.add (if itemId in donated: "[x] " else: "[ ] ") &
+      s.museumItemName(itemId)
+  rows.sort()
+  rows
+
+proc museumTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
+                back: bool): bool =
+  ## One tick of the museum panel. Returns true while it owns the pad.
+  if not s.museumMenu.open:
+    return false
+  let action = s.museumMenu.handle(
+    MuseumMenuInput(up: up, down: down, left: left, right: right,
+                    confirm: use, back: back,
+                    prevPage: prevSlot, nextPage: nextSlot),
+    s.museumDonatedRows().len, s.museumPending().len,
+    s.museumCollectionRows().len)
+  case action
+  of mmaClose:
+    s.playSfx(sfxCancel)
+  of mmaChanged:
+    s.playSfx(sfxSelect)
+  of mmaDonate:
+    discard s.museumDonate()
+  of mmaClaim:
+    discard s.museumClaim()
+  of mmaNone:
+    discard
+  s.museumMenu.tickNotice()
+  true
+
+proc museumView(s: Session): museum_view.MuseumView =
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.page = s.museumMenu.page
+  result.selected = s.museumMenu.cursor - s.museumMenu.scroll
+  result.notice = s.museumMenu.notice
+  case s.museumMenu.page
+  of mpDonate:
+    result.title = "Museum"
+    result.subtitle = "Donations: " & $s.world.state.museum.pieces.len &
+      " / " & $s.museumTotalArtifacts()
+    result.rows = s.museumDonatedRows()
+    result.footer = "Cross: donate selected item   L1/R1: page   Circle: leave"
+  of mpRewards:
+    result.title = "Museum Rewards"
+    result.subtitle = "Collectable rewards: " & $s.museumPending().len
+    for def in s.museumPending():
+      result.rows.add s.museumRewardLabel(def)
+    result.footer = "Cross: collect   L1/R1: page   Circle: leave"
+  of mpCollection:
+    let rows = s.museumCollectionRows()
+    var count = 0
+    for row in rows:
+      if row.startsWith("[x]"):
+        inc count
+    result.title = "Museum Collection"
+    result.subtitle = "Artifacts and minerals: " & $count & " / " & $rows.len
+    result.rows = rows
+    result.footer = "L1/R1: page   Circle: leave"
+  let first = max(0, min(s.museumMenu.scroll, max(0, result.rows.len - 1)))
+  let last = min(result.rows.len, first + MuseumVisibleRows)
+  if first < last:
+    result.rows = result.rows[first ..< last]
+
 proc achievementStats(s: Session): AchievementStats =
   ## Snapshot of the counters the achievement checks can read.
   let farmer = s.world.state.farmer
@@ -2994,8 +3214,10 @@ proc achievementStats(s: Session): AchievementStats =
   result.distinctFishCaught = farmer.fishCaught.len
   for fish in farmer.fishCaught:
     result.totalFishCaught += fish.count
-  result.museumDonations =
-    farmer.playerStats.getOrDefault("museumDonations", 0)
+  # Stats.checkForArchaeologyAchievements reads MuseumPieces.Length, not a
+  # player stat (Stats.cs:1127-1139), so count the typed donations.
+  result.museumDonations = s.world.state.museum.pieces.len
+  result.museumTotal = s.museumTotalArtifacts()
   result.helpWantedCompleted =
     farmer.playerStats.getOrDefault("completedHelpWanted", 0)
   result.houseUpgradeLevel = farmer.houseUpgradeLevel
@@ -3297,6 +3519,10 @@ proc questLogView(s: Session): quest_view.QuestLogView =
 proc drawQuestLogPanel(s: Session, commands: ptr RhiCmd, count,
                        maxCommands: cint): cint =
   quest_view.drawQuestLog(commands, count, maxCommands, s.questLogView())
+
+proc drawMuseumPanel(s: Session, commands: ptr RhiCmd, count,
+                     maxCommands: cint): cint =
+  museum_view.drawMuseumMenu(commands, count, maxCommands, s.museumView())
 
 
 proc addMineLoot(s: Session, loot: seq[MineLoot]) =
@@ -4405,6 +4631,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Museum panel opened from the Town museum door. It owns the pad while open,
+  # like the progression panel below.
+  if s.museumTick(upPressed, downPressed, leftPressed, rightPressed,
+                  use, prevSlot, nextSlot, menu or openCraft):
+    advanceClockAndTickNpcs()
+    return
+
   # Progression panel: Square (secondary) opens it from the world; while open
   # it owns the pad and the clock keeps running underneath like a vanilla menu.
   if s.questLogTick(upPressed, downPressed, leftPressed, rightPressed,
@@ -5037,6 +5270,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   if s.questLog.open:
     # Same topmost layer as the GameMenu; the two never open together.
     count = int(s.drawQuestLogPanel(commands, cint(count), maxCommands))
+  if s.museumMenu.open:
+    count = int(s.drawMuseumPanel(commands, cint(count), maxCommands))
   if s.letterView.open:
     # Mailbox letter viewer, above the journal like LetterViewerMenu.
     count = int(letter_render.drawLetterView(commands, cint(count), maxCommands,
