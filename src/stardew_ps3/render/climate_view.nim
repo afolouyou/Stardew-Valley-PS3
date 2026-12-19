@@ -26,13 +26,19 @@ const
   DebrisSnowSrcY* = 1236
   ## 0.8 * options.snowTransparency at the default 1.0 (Game1.cs:14353).
   SnowAlpha* = 204
-  ## Rain streak approximation: the real TileSheets/rain sprite is not staged,
-  ## so a drop is a thin light-blue rect instead of a 64x64 textured quad.
+  ## Fallback rain streak (used when no rain atlas slot is free): a thin
+  ## light-blue rect instead of the 64x64 TileSheets/rain quad.
   RainWidth* = 3
   RainHeight* = 18
   RainAlpha* = 190
   GreenRainTint* = 0x64FF64'u32
   RainTint* = 0xC8DCFF'u32
+  ## drawWeather's rain colours (Game1.cs:14383-14384): white for rain and
+  ## Color.LimeGreen for green rain.
+  RainSpriteColor* = 0xFFFFFF'u32
+  GreenRainSpriteColor* = 0x32CD32'u32
+  RainCell* = 16          ## Standard-tile-sheet cell of TileSheets/rain.
+  RainScale* = 4          ## Drawn 4x -> 64x64 per drop.
 
 proc addBlendQuad(quads: var seq[SceneQuad], x, y, w, h: int, overlay: Overlay) =
   if overlay.alpha == 0 or w <= 0 or h <= 0:
@@ -43,18 +49,19 @@ proc addBlendQuad(quads: var seq[SceneQuad], x, y, w, h: int, overlay: Overlay) 
 
 proc addSpriteQuad(quads: var seq[SceneQuad], slot, texW, texH: int,
                    x, y, w, h, srcX, srcY, srcW, srcH: int,
-                   alpha: uint8 = 255) =
+                   alpha: uint8 = 255, color: uint32 = 0x00FFFFFF'u32) =
   if slot < 0 or texW <= 0 or texH <= 0 or w <= 0 or h <= 0:
     return
   quads.add SceneQuad(kind: quadSprite, slot: slot, dstX: x, dstY: y,
                       dstW: w, dstH: h, srcX: srcX, srcY: srcY, srcW: srcW,
                       srcH: srcH, texW: texW, texH: texH,
-                      color: 0x00FFFFFF'u32, alpha: alpha)
+                      color: color, alpha: alpha)
 
 proc buildClimateQuads*(state: ClimateState, quads: var seq[SceneQuad],
                         screenW, screenH: int, light: LightRgb,
                         outdoors, rainingHere, mine: bool,
-                        cursorsSlot, cursorsW, cursorsH: int) =
+                        cursorsSlot, cursorsW, cursorsH: int,
+                        rainSlot = -1, rainTexW = 0, rainTexH = 0) =
   ## Fill `quads` with this frame's climate pass (it is cleared first).
   ##
   ## `light` is the composited colour from sim/lighting.compositedLight and
@@ -118,19 +125,32 @@ proc buildClimateQuads*(state: ClimateState, quads: var seq[SceneQuad],
     let green = state.sky == skyGreenRain
     let tint = if green: GreenRainTint else: RainTint
     let passes = if green: 2 else: 1
+    let useSprites = rainSlot >= 0 and rainTexW > 0 and rainTexH > 0
+    let spriteColor = if green: GreenRainSpriteColor else: RainSpriteColor
     for i in 0 ..< MaxRainDrops:
       let drop = state.rain[i]
       let x = int(drop.x) + 8
       let y = int(drop.y) + 8
       for pass in 0 ..< passes:
-        let ox = pass * 12
-        let oy = pass * 12
-        if drop.frame == 0:
-          quads.add SceneQuad(kind: quadFill, dstX: x + ox, dstY: y + oy,
-                              dstW: RainWidth, dstH: RainHeight, color: tint)
+        if useSprites:
+          # drawWeather (Game1.cs:14387-14391): the standard-tile-sheet cell
+          # `frame + (green ? 4 : 0)`, drawn 4x at the drop position with no
+          # per-pass offset (green rain simply draws the same drop twice).
+          let frame = drop.frame + (if green: 4 else: 0)
+          addSpriteQuad(quads, rainSlot, rainTexW, rainTexH,
+                        int(drop.x), int(drop.y),
+                        RainCell * RainScale, RainCell * RainScale,
+                        (frame mod 4) * RainCell, (frame div 4) * RainCell,
+                        RainCell, RainCell, 255, spriteColor)
         else:
-          quads.add SceneQuad(kind: quadFill, dstX: x + ox, dstY: y + oy,
-                              dstW: 8, dstH: 3, color: tint)
+          let ox = pass * 12
+          let oy = pass * 12
+          if drop.frame == 0:
+            quads.add SceneQuad(kind: quadFill, dstX: x + ox, dstY: y + oy,
+                                dstW: RainWidth, dstH: RainHeight, color: tint)
+          else:
+            quads.add SceneQuad(kind: quadFill, dstX: x + ox, dstY: y + oy,
+                                dstW: 8, dstH: 3, color: tint)
   of skyClear:
     discard
 

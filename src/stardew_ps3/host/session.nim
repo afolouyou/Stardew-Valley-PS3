@@ -230,6 +230,9 @@ type
     uploadedW*: array[15, int]
     uploadedH*: array[15, int]
     menuChromeBound*: bool
+    ## TileSheets/rain bound on the shared overlay slot for the climate pass.
+    ## Released (logically) whenever a menu takes the slot over.
+    rainAtlasBound*: bool
     ## Festival-day MVP (Feast of the Winter Star). The pure event state lives
     ## in world.festival; these are the host-side bits: the resolved actor
     ## roster, the cached temporary map and the exit confirmation.
@@ -675,11 +678,32 @@ proc releaseTexturePixels*(s: Session, bank: var TextureBank) =
     if bank[slot].rgba.len > 0:
       bank[slot].rgba = @[]
 
+const RainOverlaySlot = 12
+  ## Same shared overlay slot as MenuChromeSlot/CloudsSlot (RHI_CONTRACT §8.3):
+  ## the world never needs the menu chrome or the title clouds at the same
+  ## time as the rain particles, so TileSheets/rain borrows it while it rains
+  ## outdoors and yields it to a menu.
+
+proc syncRainAtlas*(s: Session, wanted: bool) =
+  ## Bind TileSheets/rain on the overlay slot for the climate particle pass.
+  ## Stays bound once loaded (it costs 8 KiB) unless a menu takes the slot;
+  ## syncMenuChrome flips rainAtlasBound off in that case.
+  if wanted and not s.rainAtlasBound and not s.menuChromeBound:
+    gView.bank[RainOverlaySlot] =
+      loadTexture(s.assetRoot & "/textures/TileSheets_rain.rgba")
+    if gView.bank[RainOverlaySlot].width > 0 and
+       gView.bank[RainOverlaySlot].height > 0:
+      s.uploadTextureSlot(gView.bank, RainOverlaySlot)
+      s.rainAtlasBound = true
+
 proc syncMenuChrome*(s: Session, wanted: bool) =
   ## Binds Maps/MenuTiles on the overlay slot while the GameMenu or the shop
   ## is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the
   ## title/splash never inherit stale art and the slot is free when they run.
   if wanted and not s.menuChromeBound:
+    # One owner per slot: a menu taking the overlay slot displaces the rain
+    # atlas; the climate pass re-binds it when the menu closes.
+    s.rainAtlasBound = false
     gView.bank[MenuChromeSlot] =
       loadTexture(s.assetRoot & "/textures/Maps_MenuTiles.rgba")
     if gView.bank[MenuChromeSlot].width > 0:
@@ -696,6 +720,9 @@ proc bindTitleAtlases*(s: Session): bool =
   ## keeps the boot heap peak low. Cursors (slot 9) is already resident from
   ## the farm view. Returns false and leaves the title on its flat sky when a
   ## sheet is missing.
+  # The title owns the shared overlay slot now; the climate pass will rebind
+  # rain when it next needs it.
+  s.rainAtlasBound = false
   gView.bank[TitleSlot] =
     loadTexture(s.assetRoot & "/textures/Minigames_TitleButtons.rgba")
   gView.bank[CloudsSlot] =
@@ -4323,11 +4350,18 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       s.playSfx(sfxRainSound)
     else:
       discard
+    # Real TileSheets/rain sprites when the shared overlay slot is free; the
+    # streak approximation remains the fallback while a menu owns the slot.
+    s.syncRainAtlas(outdoors and not gMineFloorActive and
+                    sky in {skyRain, skyStorm, skyGreenRain})
     buildClimateQuads(s.climate, s.climateQuads, s.screenWidth,
                       s.screenHeight, currentLight(), outdoors,
                       s.world.state.isRaining, gMineFloorActive,
                       CursorsSlot, gView.bank[CursorsSlot].width,
-                      gView.bank[CursorsSlot].height)
+                      gView.bank[CursorsSlot].height,
+                      (if s.rainAtlasBound: RainOverlaySlot else: -1),
+                      gView.bank[RainOverlaySlot].width,
+                      gView.bank[RainOverlaySlot].height)
     for quad in s.climateQuads:
       if count >= int(maxCommands):
         break
@@ -4359,6 +4393,18 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     maxHealth: s.world.state.farmer.maxHealth,
     inMine: gMineFloorActive,
     raining: s.world.state.isRaining,
+    # updateWeatherIcon inputs (Game1.cs:9068-9099). Winter rain counts as
+    # snow (skyFlagsFor does the same conversion), a wedding has no state in
+    # this port yet, and a festival day is date-based like Utility.isFestivalDay.
+    snowing: s.world.state.isSnowing or
+      (s.world.state.date.season == Winter and s.world.state.isRaining),
+    lightning: s.world.state.isLightning,
+    debris: s.world.state.isDebrisWeather,
+    greenRain: isGreenRainDay(s.world.state.date.day,
+      s.world.state.date.season, s.world.state.date.year,
+      s.world.state.uniqueIdForThisGame),
+    wedding: false,
+    festival: festivalOn(s.festivals, s.world.state.date).isSome,
     timePassing: shouldTimePass(),
     machinePrompt: s.machinePrompt,
     machineNoticeTicks: s.machineUx.noticeTicks,

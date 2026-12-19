@@ -99,14 +99,48 @@ proc weatherIconSrc*(icon: int): SrcRect =
   (WeatherIconSrc.x + 12 * icon, WeatherIconSrc.y,
    WeatherIconSrc.w, WeatherIconSrc.h)
 
+const GreenRainIcon* = 999
+    ## updateWeatherIcon's sentinel for green rain (Game1.cs:9098). Vanilla
+    ## draws it from Cursors_1_6; the port does not bind that sheet, so
+    ## render/hud_view paints the ordinary rain cell tinted green instead.
+
+type
+  WeatherIconState* = object
+    ## Every Game1 flag updateWeatherIcon reads (Game1.cs:9068-9099). Kept as
+    ## one value object so the HUD cache and the host have a single key.
+    snowing*, raining*, lightning*, debris*: bool
+    greenRain*, wedding*, festival*: bool
+    season*: int          ## 0 Spring, 1 Summer, 2 Fall, 3 Winter.
+
+proc weatherIcon*(w: WeatherIconState): int =
+  ## Game1.updateWeatherIcon (Game1.cs:9068-9099), branch for branch: snow
+  ## wins over rain, spring/fall/winter debris have their own cells, a wedding
+  ## day shows the heart, then lightning, festival and green rain override.
+  if w.snowing:
+    result = 7
+  elif w.raining:
+    result = 4
+  elif w.debris and w.season == 0:
+    result = 3
+  elif w.debris and w.season == 2:
+    result = 6
+  elif w.debris and w.season == 3:
+    result = 7
+  elif w.wedding:
+    result = 0
+  else:
+    result = 2
+  if w.lightning:
+    result = 5
+  if w.festival:
+    result = 1
+  if w.greenRain:
+    result = GreenRainIcon
+
 proc weatherIcon*(isRaining, isStorm: bool): int =
-  ## updateWeatherIcon collapses today's sky to an index (Game1.cs:9059-9099):
-  ## 4 rain, 5 lightning storm, 2 sun. The port tracks `isRaining` and
-  ## `weatherForTomorrow` ("Storm" -> lightning); snow/debris/wedding variants
-  ## need per-day weather state the save does not carry yet.
-  if isStorm: 5
-  elif isRaining: 4
-  else: 2
+  ## Compatibility overload for the pre-WeatherIconState call sites: rain ->
+  ## 4, a storm -> 5, otherwise sun -> 2, which is exactly the old reduction.
+  weatherIcon(WeatherIconState(raining: isRaining, lightning: isStorm))
 
 proc moneyDigitSrc*(digit: int): SrcRect =
   ## Digit glyph for value d (MoneyDial.cs:128-130): `(286, 502 - d * 8, 5, 8)`.

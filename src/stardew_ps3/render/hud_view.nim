@@ -37,6 +37,11 @@ type
     health*, maxHealth*: int
     inMine*: bool
     raining*: bool
+    ## Remaining updateWeatherIcon inputs (Game1.cs:9068-9099). Kept separate
+    ## from `raining` so the clock can show snow, debris, a wedding, a festival
+    ## or green rain exactly like vanilla instead of collapsing to rain/sun.
+    snowing*, lightning*, debris*: bool
+    greenRain*, wedding*, festival*: bool
     timePassing*: bool
     machinePrompt*: string
     machineNoticeTicks*: int
@@ -51,6 +56,8 @@ type
     valid*: bool
     keyTime*, keyDay*, keyMoney*, keySeason*: int
     keyRaining*, keyPassing*: bool
+    keySnowing*, keyLightning*, keyDebris*: bool
+    keyGreenRain*, keyWedding*, keyFestival*: bool
 
 proc emitSceneQuad*(commands: ptr RhiCmd, index: int, quad: SceneQuad) =
   ## Encode one scene quad as an rsx2d command. Shared by the world pass, the
@@ -155,17 +162,26 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
                     cint(dateX), cint(dateY), dateText, cint(clockSize),
                     TextColor)
 
-  # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397). The save
-  # retains today's sky only as isRaining (applyWeatherForNewDay,
-  # model.nim:168-181), so storm/snow/wedding variants collapse to rain/sun.
+  # Season icon (DayTimeMoneyBox.cs:389) and weather icon (:397).
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    clockX + uiPx(212), clockY + uiPx(68),
                    seasonIconSrc(state.season),
                    0xFFFFFF'u32, 255)
-  emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
-                   clockX + uiPx(116), clockY + uiPx(68),
-                   weatherIconSrc(weatherIcon(state.raining, false)),
-                   0xFFFFFF'u32, 255)
+  let icon = weatherIcon(WeatherIconState(
+    snowing: state.snowing, raining: state.raining, lightning: state.lightning,
+    debris: state.debris, greenRain: state.greenRain, wedding: state.wedding,
+    festival: state.festival, season: state.season))
+  if icon == GreenRainIcon:
+    # Vanilla draws green rain from Cursors_1_6 (DayTimeMoneyBox.cs:392-395),
+    # which this port does not bind. Reuse the rain cell in LimeGreen so the
+    # HUD still distinguishes it; documented approximation, no extra slot.
+    emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
+                     texH, clockX + uiPx(116), clockY + uiPx(68),
+                     weatherIconSrc(4), 0x32CD32'u32, 255)
+  else:
+    emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
+                     texH, clockX + uiPx(116), clockY + uiPx(68),
+                     weatherIconSrc(icon), 0xFFFFFF'u32, 255)
 
   # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
   let timeText = formatClock(state.timeOfDay)
@@ -320,7 +336,13 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
      cache.keyMoney != state.money or
      cache.keySeason != season or
      cache.keyRaining != raining or
-     cache.keyPassing != passing:
+     cache.keyPassing != passing or
+     cache.keySnowing != state.snowing or
+     cache.keyLightning != state.lightning or
+     cache.keyDebris != state.debris or
+     cache.keyGreenRain != state.greenRain or
+     cache.keyWedding != state.wedding or
+     cache.keyFestival != state.festival:
     if cache.commands.len < int(maxCommands):
       cache.commands.setLen(int(maxCommands))
     if cache.commands.len > 0:
@@ -333,6 +355,12 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     cache.keySeason = season
     cache.keyRaining = raining
     cache.keyPassing = passing
+    cache.keySnowing = state.snowing
+    cache.keyLightning = state.lightning
+    cache.keyDebris = state.debris
+    cache.keyGreenRain = state.greenRain
+    cache.keyWedding = state.wedding
+    cache.keyFestival = state.festival
     cache.valid = true
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   for i in 0 ..< cache.length:
