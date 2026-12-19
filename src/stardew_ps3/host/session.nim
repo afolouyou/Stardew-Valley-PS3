@@ -7557,14 +7557,12 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       # (Game1.cs:5897); the roll is visual-only here.
       s.climate.lastStrikeTime = gClock.timeOfDay
       if sky == skyStorm and outdoors:
-        if strikeLightning(s.climate,
-                           s.world.state.uniqueIdForThisGame,
-                           s.world.state.daysPlayed, gClock.timeOfDay,
-                           effectiveDailyLuck(s.world.state)):
-          # A big flash plays "thunder" immediately; a small flash schedules
-          # "thunder_small" after 0.5-1.5 s (Farm.cs:1606-1619). The port's
-          # single strike roll has no delayed-action queue, so the big cue is
-          # used for every hit and the small one stays for event scripts.
+        # Big flash -> "thunder" now; small flash -> the state queues
+        # "thunder_small" 0.5-1.5 s later (Farm.cs:1605-1619), drained below.
+        if rollLightningStrike(s.climate,
+                               s.world.state.uniqueIdForThisGame,
+                               s.world.state.daysPlayed, gClock.timeOfDay,
+                               effectiveDailyLuck(s.world.state)) == lsBig:
           s.playSfx(sfxThunder)
     case climateSoundEvent(previousSky, sky, outdoors)
     of csRainStart:
@@ -7573,6 +7571,15 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       s.playSfx(sfxRainSound)
     else:
       discard
+    # DelayedAction cues fired by updateClimate (small flash's thunder).
+    while true:
+      let cue = s.climate.popSound()
+      if cue == csNone:
+        break
+      case cue
+      of csThunderSmall: s.playSfx(sfxThunderSmall)
+      of csThunder: s.playSfx(sfxThunder)
+      else: discard
     # Real TileSheets/rain sprites when the shared overlay slot is free; the
     # streak approximation remains the fallback while a menu owns the slot.
     s.syncRainAtlas(outdoors and not gMineFloorActive and

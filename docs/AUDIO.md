@@ -295,12 +295,21 @@ is the single place that would forward it.
   extracted pair, everything else keeps `hitEnemy`/`monsterdead`. Families
   whose XACT cue was not extracted (bat, fly, crab, ghost, ...) still share the
   generic pair.
-- The small-lightning cue is not delayed: vanilla schedules `thunder_small`
-  500-1500 ms later and only for a small flash (`Farm.cs:1608-1618`), but the
-  port's single strike roll (`sim/climate_visual.strikeLightning`) does not
-  distinguish small from big and has no delayed-action queue, so storms play
-  the big `thunder` immediately. A faithful version needs the small/big split
-  in the climate state plus a per-tick timer.
+- Lightning now follows vanilla's two-roll split (`Utility.cs:3427-3507`):
+  a big flash plays `thunder` immediately, a small flash queues
+  `thunder_small` 500-1500 ms later plus the optional second screen flash
+  (`Farm.cs:1605-1619`). `sim/climate_visual` keeps a small DelayedAction queue
+  (8 entries, drained per fixed step) and the host plays the fired cue. The
+  flash alpha still comes from the deterministic strike stream rather than
+  `Game1.random`, and the farm-side strike effects (lightning rods, trees,
+  crops) are not modelled.
+- `csRainStop` has no audio action: `rainsound` is a one-shot cue with no loop
+  or stop in the `bones_audio` ABI, so the rain ambience simply is not
+  re-triggered after the weather clears; the `rain` music track stops through
+  the music director's fade instead.
+- Weather debris draws its random gust/animation branches from the climate
+  layer's private xorshift, not `Game1.random`, so the visual never shifts the
+  gameplay RNG stream. The distribution is the same; the sequence differs.
 - Music is not driven by `Data/LocationContexts`: the port's `LocationContext`
   carries only weather fields, and `build/audio/music` has no per-location
   tracks (only seasonal day/night ambience, Town and rain). Beach, Desert,
