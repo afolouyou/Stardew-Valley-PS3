@@ -20,7 +20,7 @@
 ##   GameLocation.isCollidingPosition tests NPC bounding boxes
 ##   (GameLocation.cs:2739) rather than letting NPCs occupy arbitrary space.
 
-import std/[options, tables]
+import std/[options, sets, tables]
 import ../content/npc as npcdoc
 import ./[calendar, npc]
 
@@ -41,6 +41,15 @@ type
     characters*: seq[npcdoc.CharacterData]
     season*: Season
     lastUpdateTime*: int
+    ## Inputs of NPC.TryLoadSchedule's key search (day, hearts, mail, weather).
+    ## The season is kept in sync with `season` on every spawn; the rest is
+    ## set by the host when it knows the save state (tests set it directly).
+    dayContext*: npcdoc.ScheduleDayContext
+    ## Per-NPC heart levels used by the <day>_<hearts> / <dow>_<hearts>
+    ## schedule keys (NPC.cs:5800-5900).
+    heartsByNpc*: Table[string, int]
+    ## Names whose friendship is Married, for the marriage_* schedule keys.
+    marriedNpcs*: HashSet[string]
     ## Which CommunityCenter map the schedules should target. The three
     ## variants are separate port rows but share one vanilla map name, so the
     ## host sets this from CommunityCenter.updateMap (default: the ruined map).
@@ -79,6 +88,9 @@ proc newNpcRuntime*(): NpcRuntime =
   result.locationTileIndex = initTable[string, int]()
   result.lastUpdateTime = -1
   result.communityCenterLocation = "CommunityCenter_Ruins"
+  result.dayContext = npcdoc.ScheduleDayContext(dayOfMonth: 1, year: 1)
+  result.heartsByNpc = initTable[string, int]()
+  result.marriedNpcs = initHashSet[string]()
 
 proc spawnCharacters*(runtime: NpcRuntime,
                       characters: seq[npcdoc.CharacterData],
@@ -102,14 +114,22 @@ proc spawnCharacters*(runtime: NpcRuntime,
     # those either, so keep them out of the registry.
     if not character.hasArt:
       continue
-    var parsed = parseScheduleForSeason(character, season)
+    var day = runtime.dayContext
+    day.season = season
+    day.hearts = runtime.heartsByNpc.getOrDefault(character.name, 0)
+    day.married = character.name in runtime.marriedNpcs
+    var parsed = parseScheduleForSeason(character, season, day)
     if parsed.entries.len == 0:
       # No schedule for today: vanilla keeps the NPC on its CharacterData.Home
       # map/tile (NPC.ReadNpcHomeData, NPC.cs:851-866). This is what makes
       # Krobus stand in the Sewer, the Dwarf in the Mine, Gunther in the
       # museum and the Wizard in WizardHouse; without it they never existed in
-      # the registry at all. Conditional rows are skipped by defaultHome.
-      let home = character.defaultHome
+      # the registry at all. Conditional rows are evaluated against the day
+      # context (mail/date); an unsupported condition falls through to the
+      # next row, exactly like ReadNpcHomeData skipping it.
+      let home = character.defaultHome(npcdoc.HomeContext(
+        date: GameDate(day: day.dayOfMonth, season: season, year: day.year),
+        mailReceived: day.mailReceived))
       if home.isNone:
         continue
       parsed.entries = @[ScheduleEntry(

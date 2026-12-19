@@ -101,6 +101,22 @@ type
     defaultMap*: string           ## NPC.defaultMap.
     defaultX*, defaultY*: int      ## NPC.defaultPosition / 64.
 
+  ScheduleDayContext* = object
+    ## Inputs of NPC.TryLoadSchedule's key search (NPC.cs:5754-5920). One
+    ## value describes one NPC's day, so per-NPC fields (hearts, married) are
+    ## set by the caller that knows which character is being resolved.
+    season*: Season
+    dayOfMonth*: int              ## Game1.dayOfMonth, 1..28.
+    year*: int                    ## Game1.year (GreenRain is year 1 only).
+    hearts*: int                  ## this NPC's heart level (points / 250).
+    mailReceived*: HashSet[string] ## Game1.MasterPlayer.mailReceived.
+    raining*: bool                ## currentLocation.IsRainingHere().
+    greenRain*: bool              ## Game1.isGreenRain.
+    married*: bool                ## NPC.isMarried() (spouse schedule keys).
+    islandScheduleName*: string   ## NPC.islandScheduleName when on the island.
+    preferRain2*: bool            ## the Game1.random.NextBool() pick between
+                                  ## "rain2" and "rain" (deterministic here).
+
 const SupportedScheduleKeys* = [
   "default", "spring", "summer", "fall", "winter",
   "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"
@@ -188,6 +204,15 @@ proc parseNpcDirection*(value: string): int =
   of "down": 2
   of "left": 3
   else: 0
+
+proc shortDayName*(dayOfMonth: int): string =
+  ## Game1.shortDayNameFromDayOfSeason (Game1.cs:10401-10414) over
+  ## WorldDate.GetDayOfWeekFor (WorldDate.cs:237-239): day mod 7 with .NET's
+  ## Sunday = 0 order.
+  const Names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+  if dayOfMonth < 0:
+    return ""
+  Names[dayOfMonth mod 7]
 
 proc splitScheduleCommands*(rawScript: string): seq[string] =
   ## Vanilla NPC.SplitScheduleCommands (NPC.cs:5747): split on '/', drop empty,
@@ -528,13 +553,92 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
       if value.kind == JString:
         result.scheduleRaw[key] = value.getStr
 
-proc defaultHome*(character: CharacterData): Option[NpcHomeEntry] =
-  ## First unconditional row of CharacterData.Home, mirroring the common
-  ## NPC.ReadNpcHomeData case (NPC.cs:853-861). Conditional rows are skipped:
-  ## the port has no GameStateQuery evaluator in the sim layer, and guessing a
-  ## condition would place NPCs on the wrong map.
+type
+  HomeContext* = object
+    ## World state a CharacterData.Home row condition can read
+    ## (NPC.ReadNpcHomeData -> GameStateQuery.CheckConditions, NPC.cs:854-861).
+    date*: GameDate
+    mailReceived*: HashSet[string]
+    ## Context location for LOCATION_NAME / HAS_TARGET_LOCATION. Empty means
+    ## "not known", so those clauses evaluate false.
+    targetLocation*: string
+
+proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
+  ## The small GameStateQuery subset Home rows use in the shipped data.
+  ## Comma-separated queries are AND-ed (GameStateQuery.CheckConditionsImpl,
+  ## GameStateQuery.cs:2213-2255). Supported clauses: PLAYER_HAS_MAIL,
+  ## SEASON, DAY_OF_MONTH, DAY_OF_WEEK, YEAR, LOCATION_NAME and
+  ## HAS_TARGET_LOCATION, each optionally negated with '!'. Any other clause
+  ## (or a malformed one) is false, so a conditional row falls through to the
+  ## next row instead of being guessed true.
+  if condition.strip.len == 0 or condition.strip.toUpperAscii == "TRUE":
+    return true
+  if condition.strip.toUpperAscii == "FALSE":
+    return false
+  for group in condition.split(','):
+    let parts = group.splitWhitespace
+    if parts.len == 0:
+      continue
+    var negated = false
+    var key = parts[0]
+    if key.startsWith("!"):
+      negated = true
+      key = key[1 .. ^1]
+    var matched = false
+    case key.toUpperAscii
+    of "PLAYER_HAS_MAIL":
+      # PLAYER_HAS_MAIL [Host|Current] <flag>
+      var start = 1
+      if start < parts.len and parts[start].toLowerAscii in ["host", "current"]:
+        inc start
+      if start < parts.len:
+        matched = parts[start .. ^1].join(" ") in ctx.mailReceived
+    of "SEASON":
+      for i in 1 ..< parts.len:
+        matched = matched or
+          parts[i].toLowerAscii == seasonName(ctx.date.season).toLowerAscii
+    of "DAY_OF_MONTH":
+      for i in 1 ..< parts.len:
+        let raw = parts[i].toLowerAscii
+        if raw == "even":
+          matched = matched or ctx.date.day mod 2 == 0
+        elif raw == "odd":
+          matched = matched or ctx.date.day mod 2 == 1
+        else:
+          matched = matched or parseIntSafe(raw, -1) == ctx.date.day
+    of "DAY_OF_WEEK":
+      let today = shortDayName(ctx.date.day)
+      for i in 1 ..< parts.len:
+        matched = matched or parts[i].toLowerAscii == today.toLowerAscii
+    of "YEAR":
+      matched = parts.len > 1 and parseIntSafe(parts[1], -1) == ctx.date.year
+    of "LOCATION_NAME":
+      # LOCATION_NAME [Target] <name>: the shipped Home row uses the Target
+      # selector, which refers to the location being resolved.
+      var start = 1
+      if start < parts.len and parts[start].toLowerAscii in ["target", "here"]:
+        inc start
+      if start < parts.len and ctx.targetLocation.len > 0:
+        matched = parts[start .. ^1].join(" ") == ctx.targetLocation
+    of "HAS_TARGET_LOCATION":
+      matched = ctx.targetLocation.len > 0
+    else:
+      matched = false
+    if matched == negated:
+      return false
+  true
+
+proc defaultHome*(character: CharacterData,
+                  ctx: HomeContext = HomeContext()): Option[NpcHomeEntry] =
+  ## First CharacterData.Home row whose Condition passes, mirroring
+  ## NPC.ReadNpcHomeData (NPC.cs:851-866): a null/empty condition is always
+  ## true and rows are tried in data order. Conditions are evaluated by the
+  ## documented subset in homeConditionMatches; an unsupported clause is
+  ## false, so the row is skipped and a later unconditional row wins (the
+  ## honest fallback rather than guessing). None means vanilla's built-in
+  ## Town (29,67) fallback, which the runtime replaces with HomeRegion.
   for row in character.home:
-    if row.condition.len == 0:
+    if row.condition.len == 0 or homeConditionMatches(row.condition, ctx):
       return some(row)
   none(NpcHomeEntry)
 
@@ -592,36 +696,126 @@ proc loadCharactersJson*(root: JsonNode): seq[CharacterData] =
     if node.kind == JObject:
       result.add loadCharacterData(node)
 
+proc hasSchedule*(character: CharacterData, key: string): bool =
+  ## Schedule-table lookup that tolerates a default (nil) Table in fixtures.
+  character.scheduleRaw.len > 0 and character.scheduleRaw.hasKey(key)
+
+proc selectScheduleKey*(character: CharacterData,
+                        ctx: ScheduleDayContext): Option[string] =
+  ## NPC.TryLoadSchedule's key search (NPC.cs:5754-5920), in vanilla order.
+  ## Each candidate counts only when the schedule file has that key, exactly
+  ## like hasMasterScheduleEntry + TryLoadSchedule. Deferred: passive-festival
+  ## keys (no festival data in the sim layer), the island schedule unless the
+  ## caller supplies islandScheduleName, and the random "rain2" pick (ctx
+  ## decides it). A married NPC deliberately stops after the marriage keys:
+  ## vanilla calls ClearSchedule instead of falling through to the regular
+  ## season script.
+  let season = seasonName(ctx.season).toLowerAscii
+  let day = ctx.dayOfMonth
+  let dow = shortDayName(day)
+  if ctx.greenRain and ctx.year == 1 and character.hasSchedule("GreenRain"):
+    return some("GreenRain")
+  if ctx.islandScheduleName.len > 0 and
+     character.hasSchedule(ctx.islandScheduleName):
+    return some(ctx.islandScheduleName)
+  if ctx.married:
+    let dateKey = "marriage_" & season & "_" & $day
+    if character.hasSchedule(dateKey):
+      return some(dateKey)
+    let marriageJob =
+      case character.name
+      of "Penny": dow in ["Tue", "Wed", "Fri"]
+      of "Maru", "Harvey": dow in ["Tue", "Thu"]
+      else: false
+    if marriageJob and character.hasSchedule("marriageJob"):
+      return some("marriageJob")
+    if not ctx.raining and character.hasSchedule("marriage_" & dow):
+      return some("marriage_" & dow)
+    return none(string)
+  if character.hasSchedule(season & "_" & $day):
+    return some(season & "_" & $day)
+  # Vanilla's `for (int i = hearts; i > 0; i--) { ...; i--; }` skips every
+  # other heart level: 10, 8, 6, ...
+  var hearts = ctx.hearts
+  while hearts > 0:
+    if character.hasSchedule($day & "_" & $hearts):
+      return some($day & "_" & $hearts)
+    hearts -= 2
+  if character.hasSchedule($day):
+    return some($day)
+  if character.name == "Pam" and "ccVault" in ctx.mailReceived and
+     character.hasSchedule("bus"):
+    return some("bus")
+  if ctx.raining:
+    if ctx.preferRain2 and character.hasSchedule("rain2"):
+      return some("rain2")
+    if character.hasSchedule("rain"):
+      return some("rain")
+  hearts = ctx.hearts
+  while hearts > 0:
+    let key = season & "_" & dow & "_" & $hearts
+    if character.hasSchedule(key):
+      return some(key)
+    hearts -= 2
+  if character.hasSchedule(season & "_" & dow):
+    return some(season & "_" & dow)
+  hearts = ctx.hearts
+  while hearts > 0:
+    let key = dow & "_" & $hearts
+    if character.hasSchedule(key):
+      return some(key)
+    hearts -= 2
+  if character.hasSchedule(dow):
+    return some(dow)
+  if character.hasSchedule(season):
+    return some(season)
+  if character.hasSchedule("spring_" & dow):
+    return some("spring_" & dow)
+  if character.hasSchedule("spring"):
+    return some("spring")
+  none(string)
+
 proc parseScheduleForSeason*(character: CharacterData,
-                             season: Season): ParsedSchedule =
-  ## Pick the season-specific script when present, falling back to "default"
-  ## then "spring", exactly like getMasterScheduleEntry + TryLoadSchedule
-  ## (NPC.cs:6013-6030, :5754-5800).
-  let seasonKey = season.seasonName.toLowerAscii
-  var startKey = seasonKey
-  if not character.scheduleRaw.hasKey(startKey):
-    if character.scheduleRaw.hasKey("default"):
-      startKey = "default"
-    elif character.scheduleRaw.hasKey("spring"):
-      startKey = "spring"
-    else:
-      return
+                             season: Season,
+                             day: ScheduleDayContext = ScheduleDayContext(),
+                             ctx: ScheduleContext = ScheduleContext()): ParsedSchedule =
+  ## Resolve today's schedule key with selectScheduleKey (TryLoadSchedule,
+  ## NPC.cs:5754-5920) and parse it. `day` carries the date/hearts/mail/weather
+  ## inputs of the key search; `ctx` carries the parse-time controls (NOT
+  ## friendship table, bed marriage flag, ...). Defaults describe a fresh save
+  ## on day 1 with no mail or hearts, which reproduces the old season ->
+  ## spring fallback for the common case.
+  var dayCtx = day
+  dayCtx.season = season
+  if dayCtx.dayOfMonth <= 0:
+    dayCtx.dayOfMonth = 1
+  if dayCtx.year <= 0:
+    dayCtx.year = 1
+  let keyOpt = character.selectScheduleKey(dayCtx)
+  if keyOpt.isNone:
+    # Vanilla ClearSchedule: followSchedule = false and no path entries. The
+    # runtime still has CharacterData.Home to place the NPC.
+    return
+  let startKey = keyOpt.get
   let raw = character.scheduleRaw[startKey]
-  # World-dependent schedule controls default to a fresh save: no mail, no
-  # friendship, unmarried. Callers that know better (a loaded save) can call
-  # parseScheduleScript directly with a populated ScheduleContext.
   # A `bed` target with no default/spring script falls back to the NPC's real
   # home (NPC.ReadNpcHomeData), not the coarse HomeRegion.
-  let home = character.defaultHome
-  var ctx = ScheduleContext(seasonKey: seasonKey,
-                            characterName: character.name,
-                            defaultMap:
-                              if home.isSome: home.get.location
-                              else: character.homeLocation,
-                            defaultX:
-                              if home.isSome: home.get.tileX
-                              else: character.defaultTileX,
-                            defaultY:
-                              if home.isSome: home.get.tileY
-                              else: character.defaultTileY)
-  parseScheduleScript(startKey, raw, character.scheduleRaw, ctx)
+  let home = character.defaultHome(HomeContext(
+    date: GameDate(day: dayCtx.dayOfMonth, season: season, year: dayCtx.year),
+    mailReceived: dayCtx.mailReceived,
+    targetLocation: ctx.defaultMap))
+  var parseCtx = ctx
+  parseCtx.seasonKey = seasonName(season).toLowerAscii
+  parseCtx.characterName = character.name
+  parseCtx.mailReceived = dayCtx.mailReceived
+  parseCtx.married = dayCtx.married
+  parseCtx.defaultMap =
+    if home.isSome: home.get.location
+    else: character.homeLocation
+  parseCtx.defaultX =
+    if home.isSome: home.get.tileX
+    else: character.defaultTileX
+  parseCtx.defaultY =
+    if home.isSome: home.get.tileY
+    else: character.defaultTileY
+  parseScheduleScript(startKey, raw, character.scheduleRaw, parseCtx)
