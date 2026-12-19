@@ -37,21 +37,20 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
-               husbandry, milk_shears, panning, return_scepter,
+               husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
                cutscenes,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, island, items, mines, mine_loot, machines,
-               minigames, model, movement, museum, music_director, npc_facade,
-               placement,
-               progression, professions,
+               minigames, marriage, model, movement, museum, music_director,
+               npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, sound, tailoring, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
               levelup_ui, letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, museum_ui, pages_map, pages_options,
-              quest_log,
+              question_ui, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
@@ -330,6 +329,13 @@ type
     ## the table every frame.
     eventScanLocation*: string
     eventScanTime*: int
+    ## Farm-event Yes/No prompt (pregnancy/adoption). The day latch keeps the
+    ## 5% roll to once per in-game day; the prompt owns the pad while open.
+    question*: QuestionPrompt
+    questionAskedDay*: int
+    questionNavUpPrev*, questionNavDownPrev*: bool
+    ## Slow counter for the simple child/pet wander (one step every ~2 s).
+    familyWanderTicks*: int
     ## Minigame (IMinigame) currently owning the screen. Opened by the debug
     ## entry point today; the casino/fair map actions can reuse startMinigame.
     minigame*: MinigameSession
@@ -611,6 +617,45 @@ proc drawSleepConfirm*(s: Session, commands: ptr RhiCmd, count, maxCommands: cin
                     "Yes", cint(promptSize), 0xFFFFFFFF'u32)
   result = textCmds(commands, result, maxCommands, fontSprite, noX, choiceY,
                     "No", cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(34),
+                    "Cross confirm   Circle cancel",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+
+proc drawQuestionPrompt*(s: Session, commands: ptr RhiCmd,
+                          count, maxCommands: cint): cint =
+  ## Yes/No farm-event prompt (QuestionEvent.cs:31-49). Same panel language
+  ## as the bed prompt; the question line is wrapped by the caller's text
+  ## into one line, so the panel is wide enough for the longest spouse line.
+  result = count
+  let panelW = cint(640)
+  let panelH = cint(190)
+  let px = cint((s.screenWidth - int(panelW)) div 2)
+  let py = cint((s.screenHeight - int(panelH)) div 2)
+  result = cint(uiBlend(commands, int(result), int(maxCommands),
+                        px, py, panelW, panelH, 0xE0201810'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands),
+                       px, py, panelW, cint(4), 0xFFC8A060'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands),
+                       px, py + panelH - cint(4), panelW, cint(4),
+                       0xFFC8A060'u32))
+  discard beginText(fontSprite)
+  let promptSize = vanillaScale(fontSprite, 2)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(20), s.question.title,
+                    cint(promptSize), 0xFFFFFFFF'u32)
+  let labels = questionLabels(s.question)
+  let yesX = px + cint(140)
+  let noX = px + cint(380)
+  let choiceY = py + cint(100)
+  let selectedX = if s.question.choice == qcYes: yesX else: noX
+  result = cint(uiBlend(commands, int(result), int(maxCommands),
+                        selectedX - cint(14), choiceY - cint(8),
+                        cint(120), cint(44), 0x40FFFFFF'u32))
+  result = textCmds(commands, result, maxCommands, fontSprite, yesX, choiceY,
+                    labels.yes, cint(promptSize), 0xFFFFFFFF'u32)
+  result = textCmds(commands, result, maxCommands, fontSprite, noX, choiceY,
+                    labels.no, cint(promptSize), 0xFFFFFFFF'u32)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     px + cint(24), py + panelH - cint(34),
                     "Cross confirm   Circle cancel",
@@ -2797,10 +2842,23 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
       else:
         s.eventVm.declineScriptRequest("can't load event script '" &
                                        effect.text & "'")
+    of efWarpOut:
+      ## `end warpOut` sends the farmer home (Event.cs:4750-4770). Festivals
+      ## already have their own exit warp in endFestival; a local wedding
+      ## walks out of the FarmHouse onto the Farm porch spot.
+      if not s.eventIsFestival:
+        useLocation(s.world, locationFarm,
+                    marriage.WeddingExitTileX * PixelsPerTile,
+                    marriage.WeddingExitTileY * PixelsPerTile)
+        s.world.state.farmer.positionX =
+          float32(marriage.WeddingExitTileX * PixelsPerTile)
+        s.world.state.farmer.positionY =
+          float32(marriage.WeddingExitTileY * PixelsPerTile)
+        s.world.state.farmer.facing = 2
     of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
        efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
-       efWarpOut, efSkip, efNone, efStopSound,
+       efSkip, efNone, efStopSound,
        efTextAboveHead, efItemAboveHead, efAction, efAddObject, efRemoveObject,
        efAddProp, efRemoveTile, efChangeMapTile, efGlow, efStopGlowing, efShake,
        efAmbientLight, efBgColor, efScreenFlash, efJump, efWorldState,
@@ -3273,13 +3331,37 @@ proc startLocalEvent(s: Session): bool =
   ## GameLocation.checkForEvents scans Data/Events/<location> and starts the
   ## first row whose preconditions pass (GameLocation.cs:16480-16504,
   ## 15651-15665). Runs only while the world is idle.
-  if not s.eventsLoaded or s.eventActive or s.world.festival.phase != fpInactive:
+  if s.eventActive or s.world.festival.phase != fpInactive:
     return false
   if s.gameMenu.open or s.shop.open or s.carpentry.open or s.animalShop.open or
      s.animalQuery.open or s.forge.open or s.craftOpen or s.cookPage.open or
      s.world.fishing.phase notin {fpIdle, fpDone}:
     return false
   if gMineFloorActive:  # generated mine floors have no scripted events
+    return false
+  # Wedding morning: Data/Weddings is not staged, so run the reduced ceremony
+  # from sim/marriage. The key latches it once per spouse and wedding day.
+  let weddingKey = marriage.weddingCeremonyKey(s.world.state)
+  if weddingKey.len > 0 and weddingKey notin s.world.state.farmer.eventsSeen and
+     marriage.weddingCeremonyDue(s.world.state):
+    s.world.state.farmer.eventsSeen.incl weddingKey
+    let script = marriage.weddingCeremonyScript(s.world.state.farmer.spouse)
+    let tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
+    let tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
+    s.eventVm = initEventVm(script, tileX, tileY,
+                            int(s.world.state.farmer.facing))
+    s.ensureScriptActors(s.eventVm, script)
+    s.setViewportBoundsForEvent()
+    s.eventActive = true
+    s.eventIsFestival = false
+    s.eventMusic = ""
+    s.eventLine = ""
+    s.eventChoices = @[]
+    s.eventTempMapActive = false
+    s.setStatus("Wedding")
+    discard s.stepEventVm(0)
+    return true
+  if not s.eventsLoaded:
     return false
   let loc = locationName(gLocation)
   if s.eventScanLocation == loc and s.eventScanTime == gClock.timeOfDay:
@@ -5301,6 +5383,31 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
   if s.volumeHudTicks > 0:
     dec s.volumeHudTicks
 
+  # Simple family movement: once every 120 fixed steps a crawler/toddler child
+  # or the pet takes one bounded wander step. Child.cs:348-356 walks to a
+  # random open house tile; the full Pet AI is deliberately not reproduced
+  # (sim/pets.nim). The RNG is local so gameplay draws are untouched.
+  if not s.titleActive and gLocation == locationFarmHouse and
+     not s.eventActive and not s.question.open and not gSleepConfirmOpen and
+     s.world.festival.phase == fpInactive:
+    inc s.familyWanderTicks
+    if s.familyWanderTicks mod 120 == 0:
+      let maxX = max(0, s.world.map.width - 1)
+      let maxY = max(0, s.world.map.height - 1)
+      let passable = proc(tx, ty: int): bool =
+        movement.isTilePassable(s.world, tx, ty)
+      for i in 0 ..< s.world.state.farmer.children.len:
+        var rng = initCompatRandom(int32(
+          (s.world.state.daysPlayed * 131 + s.familyWanderTicks + i) and 0x7fffffff))
+        discard wanderChild(s.world.state.farmer.children[i], rng, passable,
+                            1, maxX, 1, maxY)
+      if s.world.state.farmer.pet.isSome:
+        var pet = s.world.state.farmer.pet.get
+        var rng = initCompatRandom(int32(
+          (s.world.state.daysPlayed * 137 + s.familyWanderTicks) and 0x7fffffff))
+        discard pets.wander(pet, rng, passable, 1, maxX, 1, maxY)
+        s.world.state.farmer.pet = some(pet)
+
   if s.titleActive:
     # Title screen owns the pad. The entrance runs on the fixed step (16 ms,
     # same truncation as the splash); Cross/Start during it skips to the
@@ -5583,6 +5690,64 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # rides, Circle/Start closes (MineElevatorMenu.cs:80-96).
     discard tickMineElevator(s.world, upPressed, downPressed, use,
                              menu or openCraft)
+    advanceClockAndTickNpcs()
+    return
+
+  # Farm-event question (QuestionEvent.cs:31-49): once per in-game day at
+  # home, when the spouse can have a child, the 5% roll opens the Yes/No
+  # prompt. The roll uses its own day-seeded stream so the world RNG sequence
+  # is untouched.
+  if not s.question.open and not gSleepConfirmOpen and
+     gLocation == locationFarmHouse and
+     s.questionAskedDay != s.world.state.daysPlayed and
+     s.world.state.farmer.spouse.len > 0 and
+     not s.eventActive and s.world.festival.phase == fpInactive:
+    s.questionAskedDay = s.world.state.daysPlayed
+    let spouse = s.world.state.farmer.spouse
+    let friendship = s.world.state.friendships.getOrDefault(spouse)
+    let hearts = min(10, friendship.points div marriage.PointsPerHeart)
+    var questionRng = createDailyRandom(
+      s.world.state.uniqueIdForThisGame, uint32(s.world.state.daysPlayed),
+      s.world.state.farmer.stepsTaken, s.world.state.date.day)
+    if children.questionRoll(s.world.state, questionRng, inHome = true,
+                             spouseHearts = hearts):
+      # SpouseAdopts / same-gender adoption needs NPC gender data the port
+      # does not dump yet (NPC.isAdoptionSpouse, NPC.cs:6306-6320), so the
+      # pregnancy branch is the default. The adoption kind and text already
+      # exist for when that data lands.
+      let adoption = children.isAdoptionSpouse(false, false)
+      s.question = openQuestion(
+        if adoption: qkChildAdoption else: qkChildBirth,
+        children.childQuestionText(spouse, adoption))
+      s.questionNavUpPrev = up or left
+      s.questionNavDownPrev = down or right
+      s.playSfx(sfxSelect)
+
+  if s.question.open:
+    # The Yes/No prompt owns the pad. D-pad toggles, Cross confirms, Circle
+    # cancels; the clock keeps running underneath like any open dialogue.
+    let navUp = up or left
+    let navDown = down or right
+    let delta = questionNavDelta(navUp, navDown,
+                                 s.questionNavUpPrev, s.questionNavDownPrev)
+    s.questionNavUpPrev = navUp
+    s.questionNavDownPrev = navDown
+    if delta != 0:
+      s.question.choice = toggleQuestionChoice(s.question.choice)
+      s.playSfx(sfxSelect)
+    case questionAction(s.question, confirm = use,
+                        cancel = advanceDay or openCraft)
+    of qaAccept:
+      if s.question.kind in {qkChildBirth, qkChildAdoption}:
+        discard children.answerChildQuestion(s.world.state, true,
+                                             s.world.state.date)
+        s.setStatus("A child is on the way")
+      s.question.open = false
+    of qaDecline:
+      s.question.open = false
+      s.playSfx(sfxCancel)
+    of qaNone:
+      discard
     advanceClockAndTickNpcs()
     return
 
@@ -6161,12 +6326,30 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
             animalList.add AnimalDrawInfo(
               tileX: animal.tileX, tileY: animal.tileY,
               srcX: 0, srcY: rowY, srcW: srcW, srcH: srcH)
+    # Children and the pet are FarmHouse characters. The real Kids/Pets art
+    # is not staged, so scene draws its documented silhouette fallback; the
+    # positions come from the typed save state.
+    var childList: seq[ChildDrawInfo] = @[]
+    for child in s.world.state.farmer.children:
+      childList.add ChildDrawInfo(
+        tileX: int(child.positionX / 64.0),
+        tileY: int(child.positionY / 64.0),
+        color: (if child.darkSkinned: 0xFF8B5A3C'u32 else: 0xFFE8B98A'u32))
+    var petList: seq[PetDrawInfo] = @[]
+    if s.world.state.farmer.pet.isSome:
+      let pet = s.world.state.farmer.pet.get
+      petList.add PetDrawInfo(
+        tileX: pet.tileX, tileY: pet.tileY,
+        color: (if pet.petType == pets.PetTypeCat: 0xFFB08040'u32
+                else: 0xFF8B5A2B'u32),
+        flipX: pet.facing == 3)
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
                          showFarmFeatures = gLocation == locationFarm,
                          showBuildings = gLocation == locationFarm,
                          showFurniture = gLocation == locationFarmHouse,
                          npcs = npcList, machines = machineList,
                          chests = chestList, animals = animalList,
+                         children = childList, pets = petList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = s.world.festival.phase == fpInactive)
   for quad in gView.quads:
@@ -6358,6 +6541,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawDialogueBox(commands, cint(count), maxCommands))
   if gSleepConfirmOpen:
     count = int(s.drawSleepConfirm(commands, cint(count), maxCommands))
+  if s.question.open:
+    count = int(s.drawQuestionPrompt(commands, cint(count), maxCommands))
   if s.festivalPromptOpen:
     count = int(s.drawFestivalConfirm(commands, cint(count), maxCommands))
   if s.eventLine.len > 0:

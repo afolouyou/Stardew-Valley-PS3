@@ -357,8 +357,92 @@ proc spouseRoomMapKey*(spouseName: string): string =
 proc marriedDialogueKeys*(spouseName: string, twice = false): seq[string] =
   ## The active dialogue events autoGenerateActiveDialogueEvent queues:
   ## "married_<spouse>", then "married" or "married_twice"
-  ## (Game1.cs:7961-7979).
+  ## (Game1.cs:7961-7979). NPC.checkForNewCurrentDialogue walks the player's
+  ## active events and asks the SPEAKER's dialogue sheet for each key, so the
+  ## same list is valid for the spouse and for any villager reacting to the
+  ## marriage (e.g. Abigail's "married_Sebastian" row when the player married
+  ## Sebastian).
   result = @[]
   if spouseName.len > 0:
     result.add "married_" & spouseName
   result.add (if twice: "married_twice" else: "married")
+
+# --- spouse room ------------------------------------------------------------
+
+type
+  SpouseRoomPlacement* = object
+    ## Where FarmHouse.loadSpouseRoom drops the spouse-room overlay
+    ## (FarmHouse.cs:1976-2005). The port has no spouseRooms map asset yet, so
+    ## the placement is data the host can use once the art is staged; the
+    ## corner and standing spot are still exact.
+    available*: bool
+    cornerX*, cornerY*: int
+    spotX*, spotY*: int
+
+proc spouseRoomPlacement*(upgradeLevel: int): SpouseRoomPlacement =
+  ## FarmHouse.GetSpouseRoomCorner (FarmHouse.cs:1976-1988) and
+  ## FarmHouse.loadSpouseRoom's spot = corner + (3, 4) (:1994-1996).
+  ## GetSpouseRoomSpot returns (-1000,-1000) for the starter cabin
+  ## (FarmHouse.cs:584-590), so level 0 has no spouse room at all.
+  if upgradeLevel <= 0:
+    return SpouseRoomPlacement(available: false,
+                               cornerX: -1000, cornerY: -1000,
+                               spotX: -1000, spotY: -1000)
+  let (cx, cy) =
+    if upgradeLevel == 1: (29, 1)
+    else: (50, 20)
+  SpouseRoomPlacement(available: true, cornerX: cx, cornerY: cy,
+                      spotX: cx + 3, spotY: cy + 4)
+
+# --- wedding ceremony -------------------------------------------------------
+#
+# Vanilla queues the wedding at day start (Game1.cs:7949-7979), then
+# GameLocation.startEvent plays the generated "-2" event from Data/Weddings
+# (GameLocation.cs:15643-15650, Utility.cs:2262-2290). The Data/Weddings asset
+# is not staged in the port, so the script below is a reduced, port-authored
+# ceremony that uses only commands the event VM already runs. The structure
+# follows Event.cs:4607-4665's "wedding" command: Lewis speaks, the spouse is
+# brought to the porch after the ceremony, and the exit warp is the FarmHouse
+# porch standing spot.
+
+const
+  WeddingEventId* = "-2"
+  ## FarmHouse's exit warp target (maps/FarmHouse.json Warp: 3 12 Farm 64 15);
+  ## the same porch spot Event.cs:4618-4625 uses for the wedding exit.
+  WeddingExitTileX* = 1
+  WeddingExitTileY* = 15
+
+proc weddingCeremonyDue*(state: GameSave): bool =
+  ## True on the morning of the wedding: the spouse was set and the friendship
+  ## carries today's WeddingDate. Game1._newDayAfterFade does this before the
+  ## day starts (Game1.cs:7961-7966), and the ceremony event is requested by
+  ## the FarmHouse as soon as it is the current location
+  ## (GameLocation.cs:15643-15650).
+  if state.farmer.spouse.len == 0:
+    return false
+  let friendship = state.friendships.getOrDefault(state.farmer.spouse)
+  friendship.weddingDate.isSome and
+    totalDays(friendship.weddingDate.get) == totalDays(state.date)
+
+proc weddingCeremonyKey*(state: GameSave): string =
+  ## Session latch for the ceremony: one per spouse and wedding day.
+  if state.farmer.spouse.len == 0:
+    return ""
+  $WeddingEventId & ":" & state.farmer.spouse & ":" &
+    $totalDays(state.date)
+
+proc weddingCeremonyScript*(spouseName: string): string =
+  ## Reduced wedding event. Header fields are music, camera and the farmer's
+  ## spawn (Event.cs:5026-5115). Lewis and the spouse are VM-only actors
+  ## placed with `warp`; `end warpOut` hands the farmer back to the Farm
+  ## porch (Event.cs:4750-4770, :4607-4640).
+  let spouse = if spouseName.len > 0: spouseName else: "spouse"
+  "wedding/-1000 -1000/farmer 5 10 0/" &
+    "warp Lewis 5 6 2/warp " & spouse & " 5 8 0/" &
+    "playMusic wedding/" &
+    "speak Lewis We are gathered here today to celebrate this happy union./" &
+    "speak Lewis Do you both promise to love and cherish one another?/" &
+    "speak " & spouse & " I do./" &
+    "speak Lewis Then by the power vested in me, I now pronounce you married./" &
+    "playSound cowboy_gunshot/" &
+    "end warpOut"

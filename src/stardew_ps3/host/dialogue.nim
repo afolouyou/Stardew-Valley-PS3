@@ -355,7 +355,16 @@ proc talkToNpc*(index: int) =
     # :1534-1552); children/pet names come from the FarmHouse character state
     # the save layer types (Child.cs, Pet.cs). Empty strings keep the token
     # verbatim instead of inventing content.
-    spouseName: dialogueEnv.world.state.farmer.spouse,
+    # %spouse wants the display name (Dialogue.cs:1112-1113). The spouse may be
+    # off-screen, so fall back to the internal name when no live NPC matches.
+    spouseName: block:
+      let spouse = dialogueEnv.world.state.farmer.spouse
+      let spouseIndex = npcIndexByName(dialogueEnv.npcHandle, spouse)
+      if spouse.len > 0 and spouseIndex >= 0:
+        let shown = npcName(dialogueEnv.npcHandle, spouseIndex)
+        if shown.len > 0: shown else: spouse
+      else:
+        spouse,
     kid1: (if dialogueEnv.world.state.farmer.children.len > 0:
              dialogueEnv.world.state.farmer.children[0].name else: ""),
     kid2: (if dialogueEnv.world.state.farmer.children.len > 1:
