@@ -29,6 +29,22 @@ using StardewValley.GameData.Minecarts;
 using StardewValley.GameData.Shirts;
 using StardewValley.GameData.SpecialOrders;
 using StardewValley.GameData.Weapons;
+using StardewValley.GameData.FarmAnimals;
+using StardewValley.GameData.Fences;
+using StardewValley.GameData.FruitTrees;
+using StardewValley.GameData.GarbageCans;
+using StardewValley.GameData.GiantCrops;
+using StardewValley.GameData.HomeRenovations;
+using StardewValley.GameData.MakeoverOutfits;
+using StardewValley.GameData.Museum;
+using StardewValley.GameData.Pants;
+using StardewValley.GameData.Pets;
+using StardewValley.GameData.Powers;
+using StardewValley.GameData.Tools;
+using StardewValley.GameData.Weddings;
+using StardewValley.GameData.WorldMaps;
+using StardewValley.GameData.Crafting;
+using StardewValley.GameData.Bundles;
 using xTile;
 using xTile.ObjectModel;
 
@@ -851,6 +867,42 @@ internal static class Program
         }
         WriteStringTable(content, output, "Data/NPCGiftTastes", "gift_tastes.json");
 
+        // Wave 9: the remaining 1.6 data tables. Data/Professions and
+        // Data/Mastery do not exist as content assets (profession constants are
+        // code in Farmer.cs:153-157 and mastery rewards are handled in
+        // Utility.cs/Farmer.cs), so there is nothing to extract for them.
+        // Each name/type is the exact pair DataLoader.cs loads.
+        WriteData<Dictionary<string, PowersData>>(content, output, "Data/Powers", "powers.json");
+        WriteData<List<TailorItemRecipe>>(content, output, "Data/TailoringRecipes", "tailoring_recipes.json");
+        WriteData<Dictionary<string, WorldMapRegionData>>(content, output, "Data/WorldMap", "world_map_data.json");
+        WriteData<Dictionary<string, HomeRenovation>>(content, output, "Data/HomeRenovations", "home_renovations.json");
+        WriteData<Dictionary<string, WeaponData>>(content, output, "Data/Weapons", "weapons.json");
+        WriteData<Dictionary<string, ToolData>>(content, output, "Data/Tools", "tools.json");
+        WriteData<Dictionary<string, FenceData>>(content, output, "Data/Fences", "fences.json");
+        WriteData<Dictionary<string, FarmAnimalData>>(content, output, "Data/FarmAnimals", "farm_animals.json");
+        WriteData<Dictionary<string, FruitTreeData>>(content, output, "Data/FruitTrees", "fruit_trees.json");
+        WriteData<Dictionary<string, PetData>>(content, output, "Data/Pets", "pets.json");
+        WriteData<Dictionary<string, MonsterSlayerQuestData>>(content, output, "Data/MonsterSlayerQuests", "monster_slayer_quests.json");
+        WriteData<Dictionary<string, MuseumRewards>>(content, output, "Data/MuseumRewards", "museum_rewards.json");
+        WriteData<List<RandomBundleData>>(content, output, "Data/RandomBundles", "random_bundles.json");
+        WriteData<Dictionary<string, JukeboxTrackData>>(content, output, "Data/JukeboxTracks", "jukebox_tracks.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/PaintData", "paint_data.json");
+        WriteData<Dictionary<string, PantsData>>(content, output, "Data/Pants", "pants.json");
+        WriteData<Dictionary<int, string>>(content, output, "Data/HairData", "hair_data.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/ChairTiles", "chair_tiles.json");
+        WriteData<Dictionary<string, GiantCropData>>(content, output, "Data/GiantCrops", "giant_crops.json");
+        WriteData<GarbageCanData>(content, output, "Data/GarbageCans", "garbage_cans.json");
+        WriteData<Dictionary<string, IncomingPhoneCallData>>(content, output, "Data/IncomingPhoneCalls", "incoming_phone_calls.json");
+        WriteData<List<LostItem>>(content, output, "Data/LostItemsShop", "lost_items_shop.json");
+        WriteData<List<MakeoverOutfit>>(content, output, "Data/MakeoverOutfits", "makeover_outfits.json");
+        WriteData<Dictionary<string, MannequinData>>(content, output, "Data/Mannequins", "mannequins.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/EngagementDialogue", "engagement_dialogue.json");
+        WriteData<List<ConcessionItemData>>(content, output, "Data/Concessions", "concessions.json");
+        WriteData<List<ConcessionTaste>>(content, output, "Data/ConcessionTastes", "concession_tastes.json");
+        WriteData<Dictionary<string, string>>(content, output, "Data/AquariumFish", "aquarium_fish.json");
+        WriteData<List<ModFarmType>>(content, output, "Data/AdditionalFarms", "additional_farms.json");
+        WriteData<WeddingData>(content, output, "Data/Weddings", "weddings.json");
+
         // Keep this list in sync with content/locations_data.nim LocationDefs:
         // every registered location needs its converted map here, and each
         // map's sheets are added to the texture list below automatically.
@@ -909,7 +961,43 @@ internal static class Program
             "Forest_FishingDerby", "Forest_FishingDerby_Revert",
             "Forest_FishingDerbySign", "Forest_FishingDerbySign_Revert",
             "Beach_SquidFest", "Beach_SquidFest_Revert",
-            "Beach_SquidFestSign_Revert"
+            "Beach_SquidFestSign_Revert",
+            // Wave 9: mine entrances and the Skull Cavern door. MineShaft
+            // levels beyond 120 have no per-level map: they are generated in
+            // code, and SkullCave is the only authored Skull Cavern map.
+            "SkullCave", "SkullCaveAltar",
+            // Volcano Dungeon pieces. VolcanoDungeon.cs:133 loads
+            // Maps/Mines/VolcanoTemplate as the base and :1710 composes
+            // Maps/Mines/Volcano_SetPieces_<3|4|8|16|32>; :376/:384/:588 apply
+            // the well and dwarf-shop overrides.
+            "Mines/VolcanoTemplate",
+            "Mines/Volcano_SetPieces_3",
+            "Mines/Volcano_SetPieces_4",
+            "Mines/Volcano_SetPieces_8",
+            "Mines/Volcano_SetPieces_16",
+            "Mines/Volcano_SetPieces_32",
+            "Mines/Volcano_Well",
+            "Mines/Volcano_DwarfShop",
+            // FarmHouse upgrades/renovations and the marriage variants. These
+            // are MapOverrides applied to FarmHouse at runtime; FarmHouse2 was
+            // already staged, but its marriage and renovation companions were
+            // not.
+            "FarmHouse1_marriage", "FarmHouse2_marriage",
+            "FarmHouse_Bedroom_Normal", "FarmHouse_Bedroom_Open",
+            "FarmHouse_ChildBed_0", "FarmHouse_ChildBed_1",
+            "FarmHouse_Crib_0", "FarmHouse_Crib_1",
+            "FarmHouse_CornerRoom_Add", "FarmHouse_CornerRoom_Remove",
+            "FarmHouse_Cubby_Add", "FarmHouse_Cubby_Remove",
+            "FarmHouse_DiningRoom_Add", "FarmHouse_DiningRoom_Remove",
+            "FarmHouse_DiningRoomWall_Add", "FarmHouse_DiningRoomWall_Remove",
+            "FarmHouse_ExtendedCornerRoom_Add", "FarmHouse_ExtendedCornerRoom_Remove",
+            "FarmHouse_FarUpperRoom_Add", "FarmHouse_FarUpperRoom_Remove",
+            "FarmHouse_SouthernRoom_Add", "FarmHouse_SouthernRoom_Remove",
+            // Spouse room/patio override sheets (Farm.cs:1293).
+            "spouseRooms", "spousePatios",
+            // Remaining festival/event map variants.
+            "Town-Theater", "Town-TheaterCC", "Town-TheaterCC-Halloween2",
+            "Town-TrashGone", "Town-DogHouse"
         };
         foreach (string name in mapNames)
             WriteMap(content, output, name, textureNames);
@@ -2185,6 +2273,27 @@ internal static class Program
             File.WriteAllText(Path.Combine(output, "data", fileName),
                 JsonSerializer.Serialize(table, Indented));
             Console.WriteLine($"{asset}: {table.Count} -> data/{fileName}");
+        }
+        catch (ContentLoadException ex)
+        {
+            Console.WriteLine($"{asset} missing; skipped {fileName} ({ex.Message})");
+        }
+    }
+
+    /// <summary>
+    /// Load one typed data asset and write it as indented JSON. The type comes
+    /// from the matching DataLoader.cs accessor, so the dump never guesses the
+    /// vanilla shape. Missing assets are reported instead of aborting.
+    /// </summary>
+    private static void WriteData<T>(ContentManager content, string output,
+                                     string asset, string fileName)
+    {
+        try
+        {
+            var data = content.Load<T>(asset);
+            File.WriteAllText(Path.Combine(output, "data", fileName),
+                JsonSerializer.Serialize(data, Indented));
+            Console.WriteLine($"{asset} -> data/{fileName}");
         }
         catch (ContentLoadException ex)
         {
