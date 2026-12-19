@@ -163,9 +163,15 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
     result.units = sold
     result.note = "sell " & $sold
   of siCollectOrDrop:
-    discard collectOrDrop(session.page, world.state.farmer.inventory)
-    result.kind = seCollected
-    result.note = "collect"
+    # Only report "collected" when the whole held stack actually fit; a full
+    # bag keeps it in hand and the host must say so instead of pretending.
+    if collectOrDrop(session.page, world.state.farmer.inventory):
+      result.kind = seCollected
+      result.note = "collect"
+    else:
+      result.kind = seRefused
+      result.outcome = purchaseInventoryFull
+      result.note = "inventory full"
   of siClose:
     session.open = false
     result.kind = seClosed

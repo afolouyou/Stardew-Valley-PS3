@@ -13,16 +13,30 @@ import ./[menu_box, menu_draw, menu_layout, scene, slots, texture]
 const
   ShopIconCell = 16
   ShopIconColumns = 24
+  ## Kept for callers that still index the sheet by hand; itemIcon itself
+  ## resolves Objects through render/scene.objectSourceRect by item id.
+
+proc itemIconSource(item: ItemStack): Option[IconRect] =
+  ## Objects index Maps/springobjects by their item id. Loaded inventory items
+  ## do not carry <parentSheetIndex> (save_xml.parseItemNode leaves
+  ## spriteIndex at its 0 default), so spriteIndex must not drive this lookup;
+  ## this mirrors render/menu_view.menuItemSource.
+  if item.itemType == "Object":
+    objectSourceRect(item.itemId)
+  else:
+    none(IconRect)
 
 proc itemIcon*(bank: TextureBank, item: ItemStack): MenuIcon =
   ## 16x16 cell of the objects sheet, same indexing as drawHotbar.
   let sheet = bank[ObjectsSlot]
-  if item.spriteIndex < 0 or sheet.width <= 0 or sheet.height <= 0:
+  if sheet.width <= 0 or sheet.height <= 0:
     return MenuIcon()
+  let src = itemIconSource(item)
+  if src.isNone:
+    return MenuIcon()
+  let s = src.get
   MenuIcon(slot: ObjectsSlot,
-           srcX: (item.spriteIndex mod ShopIconColumns) * ShopIconCell,
-           srcY: (item.spriteIndex div ShopIconColumns) * ShopIconCell,
-           srcW: ShopIconCell, srcH: ShopIconCell,
+           srcX: s.x, srcY: s.y, srcW: s.w, srcH: s.h,
            texW: sheet.width, texH: sheet.height, alpha: 255)
 
 proc modifierLabel*(modifier: ShopModifier): string =

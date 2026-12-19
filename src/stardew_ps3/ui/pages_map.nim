@@ -90,3 +90,11 @@ proc handleMap*(state: var MapPageState, input: GameMenuInput,
 
 proc exitCount*(data: MenuData): int =
   data.mapExits.len
+
+proc visibleExits*(state: MapPageState, data: MenuData): seq[string] =
+  ## Warp list the map page paints. Cross toggles `showExits` (handleMap), and
+  ## the renderer must read the same rule or the toggle is a no-op.
+  if state.showExits:
+    data.mapExits
+  else:
+    @[]

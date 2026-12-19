@@ -11,6 +11,12 @@
 
 import ./pages_common
 
+const
+  ## Entries that fit under the tab strip and the progress line in the 470 px
+  ## page body: (470 - 84 header - 52 footer) div 48 pitch = 6. The renderer and
+  ## the input handler must share it, or the focused row scrolls off-screen.
+  CollectionsVisibleRows* = 6
+
 type
   CollectionsPageState* = object
     nav*: PageNav
@@ -62,7 +68,8 @@ proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
   if input.up or input.down:
     let before = state.nav.cursor
     state.nav.moveCursor(state.currentEntries(data).len,
-                         (if input.down: 1 else: -1), 7)
+                         (if input.down: 1 else: -1),
+                         CollectionsVisibleRows)
     return state.nav.cursor != before
   false
 

@@ -74,6 +74,9 @@ const
   GridRows* = layout.InventoryRows
   GridCapacity* = GridColumns * GridRows
   ExitRowCount* = 2
+  ## ExitPage's two buttons in draw order (ExitPage.cs:20-32): title first,
+  ## desktop below. Strings\UI:ExitToTitle / ExitToDesktop.
+  ExitRowLabels* = ["Exit to Title", "Exit to Desktop"]
   CraftingVisibleRows* = 8
 
 proc tabCount*(): int =
@@ -257,7 +260,7 @@ proc handle*(state: var GameMenuState, farmer: var FarmerState,
   of gmCrafting:
     ## Read-only list of learned recipes; the world overlay does the crafting.
     if input.up or input.down:
-      let count = max(1, data.collections.crafting.len)
+      let count = max(1, data.learnedCrafting.len)
       state.cursor = max(0, min(state.cursor + (if input.down: 1 else: -1),
                                count - 1))
       return gmaChanged

@@ -122,6 +122,14 @@ proc gotCount*(entries: seq[CollectionEntry]): int =
     if entry.got:
       inc result
 
+proc learnedCrafting*(data: MenuData): seq[CollectionEntry] =
+  ## The crafting tab of the GameMenu lists only recipes the farmer knows
+  ## (CraftingPage.GetRecipesToDisplay keeps Farmer.craftingRecipes); the
+  ## Collections tab still shows every recipe with its learned flag.
+  for entry in data.collections.crafting:
+    if entry.got:
+      result.add entry
+
 proc heartsForPoints*(points: int): int =
   ## Friendship.cs: one heart per 250 points, ten hearts maximum.
   max(0, min(10, points div 250))
