@@ -11,7 +11,7 @@
 import std/[options, sets, strutils]
 import ../content/[data, map]
 import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
-          resources, terrain_features, types]
+          placement, resources, terrain_features, types]
 
 ## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
 ## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
@@ -125,6 +125,21 @@ proc terrainDrops(drops: openArray[TerrainDrop]): seq[ResourceDrop]
 
 proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
+  # Placed gates and big torches answer the action button before any harvest
+  # (Fence.checkForAction, Fence.cs:348-380; Torch.checkForAction,
+  # Torch.cs:78-116).
+  let gate = world.toggleGateAt(tx, ty)
+  if gate.handled:
+    result.message = gate.message
+    if gate.toggled:
+      result.kind = actionNone
+    return
+  let torch = world.toggleTorchAt(tx, ty)
+  if torch.handled:
+    result.message = torch.message
+    if torch.toggled:
+      result.kind = actionNone
+    return
   let found = world.collectForage(tx, ty)
   if found.kind != actionBlocked:
     return found
@@ -212,6 +227,15 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
   if not world.map.isTileOnMap(tx, ty):
     result.message = "Out of bounds"
     return
+  # Placed torches/fences/gates are Object entries, so their performToolAction
+  # runs before terrain features (Fence.cs:444-493, Object.cs:1340-1430).
+  let placed = world.removeWithTool(tx, ty, allowAxe = true,
+                                    allowPickaxe = false)
+  if placed.handled:
+    result.kind = if placed.removed: actionChopped else: actionBlocked
+    result.message = placed.message
+    result.items = placed.items
+    return
   # Terrain features first: vanilla performToolAction walks the terrain
   # feature dictionary before the object dictionary (GameLocation.cs tool
   # action order).
@@ -284,6 +308,17 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
   result = ActionResult(kind: actionBlocked, tileX: tx, tileY: ty)
   if not world.map.isTileOnMap(tx, ty):
     result.message = "Out of bounds"
+    return
+  # Sprinklers, torches and fences are heavy-hitter targets too
+  # (Object.cs:1340-1430); an open gate is found here even though movement
+  # skips it.
+  let placed = world.removeWithTool(tx, ty, allowAxe = false,
+                                    allowPickaxe = true,
+                                    toolLevel = item.upgradeLevel)
+  if placed.handled:
+    result.kind = if placed.removed: actionMined else: actionBlocked
+    result.message = placed.message
+    result.items = placed.items
     return
   let index = world.state.farm.objectIndexAt(tx, ty)
   if index < 0:
@@ -473,33 +508,42 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
                           message: "Shipped " & item.name)
     return ActionResult(kind: actionBlocked, tileX: tx, tileY: ty,
                         message: "Only items can be shipped")
-  # itemType is the XML xsi:type and is authoritative; the suffix/contains
-  # checks stay for hand-written fixtures that only set itemId. Pickaxe is
-  # tested before Axe because no suffix overlaps, but keeping the explicit
-  # order documents that the two branches are mutually exclusive.
-  result =
-    if item.itemType == "Hoe" or item.itemId.endsWith("Hoe"):
-      world.useHoe(tx, ty)
-    elif item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
-      world.useWateringCan(item, tx, ty)
-    elif item.itemType == "Pickaxe" or item.itemId.endsWith("Pickaxe"):
-      world.usePickaxe(item, tx, ty)
-    elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):
-      world.useAxe(tx, ty)
-    elif item.itemType == "MeleeWeapon" and
-         (item.itemId == "(W)47" or item.itemId == "(W)53" or
-          item.itemId == "(W)66" or item.itemId == "47" or
-          item.itemId == "53" or item.itemId == "66"):
-      world.useScythe(item, tx, ty)
-    elif item.itemType == "MeleeWeapon" or item.itemId.startsWith("(W)"):
-      # MeleeWeapon is a combat tool, not a farming tool. The mine host owns
-      # the monster hitbox; this dispatch only keeps the item from falling
-      # through to the harvest branch.
-      ActionResult(kind: actionNone, tileX: tx, tileY: ty, message: "Swing")
-    elif world.content.isSeed(item.itemId):
-      world.useSeed(item, tx, ty)
-    else:
-      world.useHarvest(tx, ty)
+  # Placeable objects (sprinklers, torches, fences, gates, machines) go down
+  # before the tool dispatch, exactly like Object.placementAction from
+  # GameLocation.checkAction (Object.cs:6194-7065).
+  let placement = world.placeAt(item, tx, ty)
+  if placement.handled:
+    result = ActionResult(
+      kind: if placement.placed: actionPlanted else: actionBlocked,
+      tileX: tx, tileY: ty, message: placement.message)
+  else:
+    # itemType is the XML xsi:type and is authoritative; the suffix/contains
+    # checks stay for hand-written fixtures that only set itemId. Pickaxe is
+    # tested before Axe because no suffix overlaps, but keeping the explicit
+    # order documents that the two branches are mutually exclusive.
+    result =
+      if item.itemType == "Hoe" or item.itemId.endsWith("Hoe"):
+        world.useHoe(tx, ty)
+      elif item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
+        world.useWateringCan(item, tx, ty)
+      elif item.itemType == "Pickaxe" or item.itemId.endsWith("Pickaxe"):
+        world.usePickaxe(item, tx, ty)
+      elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):
+        world.useAxe(tx, ty)
+      elif item.itemType == "MeleeWeapon" and
+           (item.itemId == "(W)47" or item.itemId == "(W)53" or
+            item.itemId == "(W)66" or item.itemId == "47" or
+            item.itemId == "53" or item.itemId == "66"):
+        world.useScythe(item, tx, ty)
+      elif item.itemType == "MeleeWeapon" or item.itemId.startsWith("(W)"):
+        # MeleeWeapon is a combat tool, not a farming tool. The mine host owns
+        # the monster hitbox; this dispatch only keeps the item from falling
+        # through to the harvest branch.
+        ActionResult(kind: actionNone, tileX: tx, tileY: ty, message: "Swing")
+      elif world.content.isSeed(item.itemId):
+        world.useSeed(item, tx, ty)
+      else:
+        world.useHarvest(tx, ty)
   if item.stack <= 0:
     world.state.farmer.inventory.slots[slotIndex] = none(ItemStack)
   else:

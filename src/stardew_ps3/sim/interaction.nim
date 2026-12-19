@@ -8,7 +8,7 @@
 
 import std/[options, strutils, tables]
 import ../content/map
-import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, progression, resources, rng, terrain_features, types]
+import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, placement, progression, resources, rng, terrain_features, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -172,6 +172,12 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
     world.state.farm.trees.add TreeState(tileX: spread.x, tileY: spread.y,
                                          treeType: spread.treeType,
                                          growthStage: 0, health: 10.0)
+  # GameLocation.DayUpdate walks terrain features first and objects afterwards
+  # (GameLocation.cs:5098-5138), so sprinklers water the fresh post-growth
+  # HoeDirt for the new day. A rainy morning already waters everything in the
+  # rain pass below, and Object.DayUpdate skips sprinklers then
+  # (Object.cs:1741-1744).
+  world.state.farm.sprinklerDayUpdate(world.dayUpdateMap, world.state.isRaining)
   # GameLocation.seasonUpdate: a real outdoor season change removes spawned
   # forage objects (GameLocation.cs:16324-16340). The typed runtime list is
   # cleared; the retained DOM nodes are removed when the save is written.

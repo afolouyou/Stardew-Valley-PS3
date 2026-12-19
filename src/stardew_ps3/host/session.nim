@@ -36,13 +36,14 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crafting, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                items, mines, mine_loot, machines,
-               model, movement, music_director, npc_facade, progression,
+               model, movement, music_director, npc_facade, placement,
+               progression,
                quests, rng, shop, sound, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
               letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, pages_options, quest_log,
-              shipping_summary, shop_helpers, shop_page, shop_session,
+              shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
 const
@@ -394,14 +395,25 @@ proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
                        maxCommands: cint): cint =
   ## Host adapter for the Chest ItemGrabMenu: the pure menu state and the
   ## chest/bag inventories go to render/item_grab_view, which owns geometry.
-  if not s.grab.open or s.grab.chestIndex < 0 or
-     s.grab.chestIndex >= s.world.state.chests.len:
+  ## A negative chestIndex means the shipping bin, which reuses the same
+  ## ItemGrabMenu (ui/shipping_bin projects its item list into a grid).
+  if not s.grab.open:
     return count
-  let chest = s.world.state.chests[s.grab.chestIndex]
+  var chestItems: Inventory
+  var chestTitle: string
+  if s.grab.chestIndex < 0:
+    chestItems = binToInventory(s.world.state.shippingBin)
+    chestTitle = "Shipping Bin"
+  else:
+    if s.grab.chestIndex >= s.world.state.chests.len:
+      return count
+    let chest = s.world.state.chests[s.grab.chestIndex]
+    chestItems = chest.items
+    chestTitle = if chest.name.len > 0: chest.name else: "Chest"
   item_grab_view.drawItemGrab(commands, count, maxCommands,
     item_grab_view.ItemGrabView(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
-      chest: chest.items, player: s.world.state.farmer.inventory,
+      chest: chestItems, player: s.world.state.farmer.inventory,
       focus: s.grab.focus, cursor: s.grab.cursor, held: s.grab.held,
       notice: s.grab.notice,
       objects: item_grab_view.GrabIconTex(slot: ObjectsSlot,
@@ -410,7 +422,7 @@ proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
-      chestTitle: if chest.name.len > 0: chest.name else: "Chest"))
+      chestTitle: chestTitle))
 
 proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
@@ -3093,11 +3105,44 @@ proc tryPlaceHeldObject*(s: Session, x, y: int): bool =
       return true
     s.showActionNotice("Stand facing the wall or floor")
     return true
+  # Sprinklers, torches, fences, gates and machines are Object dictionary
+  # entries too (Object.placementAction, Object.cs:6194-7065).
+  var placeable = item
+  let placement = placeAt(s.world, placeable, x, y)
+  if placement.handled:
+    if placement.placed:
+      s.dropHeldOne()
+      s.playSfx(sfxShip)
+    s.showActionNotice(placement.message)
+    return true
   false
 
 proc tryObjectAction*(s: Session, x, y: int): bool =
   ## Chests and placed decor in front of the farmer, before the map Action
   ## lookup (GameLocation.checkAction checks objects first).
+  let heldItem = s.world.selectedItem
+  let holdingTool = heldItem.isSome and
+                    heldItem.get.itemType in ["Axe", "Pickaxe"]
+  if not holdingTool:
+    # Gate and big-torch action (Fence.checkForAction, Fence.cs:348-380;
+    # Torch.checkForAction, Torch.cs:78-116). A held axe/pickaxe falls through
+    # to the tool path so it can remove them.
+    let gate = s.world.toggleGateAt(x, y)
+    if gate.handled:
+      s.showActionNotice(gate.message)
+      s.playSfx(sfxSelect)
+      return true
+    let torch = s.world.toggleTorchAt(x, y)
+    if torch.handled:
+      s.showActionNotice(torch.message)
+      s.playSfx(sfxSelect)
+      return true
+  if s.world.shippingBinAt(x, y):
+    # The shipping bin is an ItemGrabMenu in vanilla; a negative index tells
+    # the grab menu to edit GameSave.shippingBin instead of a Chest.
+    s.grab.openGrab(-1)
+    s.playSfx(sfxSelect)
+    return true
   let chest = s.chestIndexAt(x, y)
   if chest >= 0:
     let held = s.world.selectedItem
@@ -3778,17 +3823,23 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # The ItemGrabMenu owns the pad. Cross moves a stack, the secondary button
     # one item, Square takes everything, Triangle sorts, L1/R1 switch grids
     # and Circle/Start closes after returning the held stack.
-    if s.grab.chestIndex < 0 or s.grab.chestIndex >= s.world.state.chests.len:
+    let isBin = s.grab.chestIndex < 0
+    if not isBin and s.grab.chestIndex >= s.world.state.chests.len:
       s.grab.closeGrab()
       return
-    var chestItems = s.world.state.chests[s.grab.chestIndex].items
+    var chestItems =
+      if isBin: binToInventory(s.world.state.shippingBin)
+      else: s.world.state.chests[s.grab.chestIndex].items
     var playerItems = s.world.state.farmer.inventory
     let action = handleGrab(s.grab, chestItems, playerItems, ItemGrabInput(
       up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
       confirm: use, secondary: secondary, organize: advanceDay,
       takeAll: saveIt, back: menu or openCraft,
       prevPage: prevSlot, nextPage: nextSlot))
-    s.world.state.chests[s.grab.chestIndex].items = chestItems
+    if isBin:
+      s.world.state.shippingBin = inventoryToBin(chestItems)
+    else:
+      s.world.state.chests[s.grab.chestIndex].items = chestItems
     s.world.state.farmer.inventory = playerItems
     case action
     of gaChanged: s.playSfx(sfxSelect)
@@ -4712,6 +4763,12 @@ proc initSession*(s: Session): bool =
         false, false, world.state.date.year, s.content.buildings)
       if finished.len > 0:
         s.setStatus(finished.join(", ")))
+    # Fence.minutesElapsed runs from GameLocation.passTimeForObjects every ten
+    # minutes (GameLocation.cs:13661-13676): fences decay by minutes/1440 and
+    # the Gold Clock stops it (Fence.cs:516-532).
+    s.world.registerTenMinuteHandler(proc(world: FarmWorld) =
+      discard world.state.farm.fenceMinutesElapsed(
+        10, hasGoldenClock(world.state.buildings), gClock.timeOfDay))
     # Mine progress lives in the save (lowest level, per-level MineInfo); the
     # host floor state is seeded from it here and written back in saveNow.
     loadMineProgress(s.world.state)

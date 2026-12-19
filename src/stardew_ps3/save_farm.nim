@@ -9,7 +9,7 @@
 import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
 import ./save_player
-import ./sim/[animals, crops, items, machines, model, terrain_features]
+import ./sim/[animals, crops, items, machines, model, placement, terrain_features]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -90,13 +90,17 @@ proc createCropNode*(crop: CropState): XmlNode =
   newXmlTree("crop", children)
 
 proc createObjectNode*(obj: MapObjectState): XmlNode =
-  ## XmlSerializer shape vanilla writes for a Paths-layer litter Object
-  ## (Object.cs:700-810 field order, constructor defaults at :880-945). The
-  ## save loader only reads name/itemId/parentSheetIndex/category/tile/
-  ## minutesUntilReady/flipped back, but the full payload keeps the file
-  ## loadable by the PC client too.
+  ## XmlSerializer shape vanilla writes for a simple Object
+  ## (Object.cs:700-810 field order, constructor defaults at :880-945), plus
+  ## the Fence fields (Fence.cs:64-82) and Torch.isOn (Torch.cs:11-19). The
+  ## save loader only reads the fields it types back, but the full payload
+  ## keeps the file loadable by the PC client too.
   let sprite = int(parseIntOrZero(obj.spriteIndex))
   let fragility = if obj.name == "Weeds" or obj.name == "Twig": 2 else: 0
+  let isFence = obj.kind == pkFence or obj.kind == pkGate
+  let objectType =
+    if isFence or obj.kind == pkTorch or obj.kind == pkSprinkler: "Crafting"
+    else: "Litter"
   var children: seq[XmlNode]
   children.add newItemText("isLostItem", "false")
   children.add newIntText("category", obj.category)
@@ -114,23 +118,29 @@ proc createObjectNode*(obj: MapObjectState): XmlNode =
   tileLocation.add newIntText("Y", obj.tileY)
   children.add tileLocation
   children.add newIntText("owner", 0)
-  children.add newItemText("type", "Litter")
+  children.add newItemText("type", objectType)
   children.add newItemText("canBeSetDown", "true")
   children.add newItemText("canBeGrabbed", "true")
   children.add newItemText("isSpawnedObject", "false")
   children.add newItemText("questItem", "false")
-  children.add newItemText("isOn", "true")
+  children.add newItemText("isOn", $obj.isOn)
   children.add newIntText("fragility", fragility)
-  children.add newIntText("price", 0)
+  children.add newIntText("price", obj.price)
   children.add newIntText("edibility", -300)
-  children.add newItemText("bigCraftable", "false")
-  children.add newItemText("setOutdoors", "false")
+  children.add newItemText("bigCraftable", $obj.bigCraftable)
+  children.add newItemText("setOutdoors", $obj.bigCraftable)
   children.add newItemText("setIndoors", "false")
   children.add newItemText("readyForHarvest", "false")
   children.add newItemText("showNextIndex", "false")
   children.add newItemText("flipped", $obj.flipped)
   children.add newItemText("isLamp", "false")
   children.add newIntText("minutesUntilReady", obj.health)
+  if isFence:
+    children.add newItemText("health", $obj.fenceHealth)
+    children.add newItemText("maxHealth", $obj.fenceMaxHealth)
+    children.add newIntText("gatePosition",
+      if obj.kind == pkGate: GateOpenedPosition else: GateClosedPosition)
+    children.add newItemText("isGate", $(obj.kind == pkGate))
   let box = newElement("boundingBox")
   box.add newIntText("X", obj.tileX * 64)
   box.add newIntText("Y", obj.tileY * 64)

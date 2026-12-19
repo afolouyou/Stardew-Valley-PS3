@@ -54,20 +54,37 @@ type
     nearWaterForPaddy*: int
     paddyChecked*: bool
 
+  PlaceableKind* = enum
+    ## Discriminator for MapObjectState. The default 0 keeps every litter
+    ## fixture (weeds/twigs/stones) valid without a constructor change.
+    pkLitter = 0
+    pkSprinkler
+    pkTorch
+    pkFence
+    pkGate
+
   MapObjectState* = object
-    ## One litter object placed on the Farm (`GameLocation.objects` in
-    ## vanilla). Only the resource litter spawned by the Paths layer is typed
-    ## today: weeds, twigs and breakable stones. Every other object (chests,
-    ## machines, forage) stays byte-for-byte in the save DOM and is not
-    ## simulated yet.
+    ## One object placed on the Farm (`GameLocation.objects` in vanilla).
+    ## Litter (weeds, twigs, breakable stones) and the simple placeables the
+    ## placement lane types (sprinklers, torches, fences, gates) live here.
+    ## Chests, machines and forage keep their own typed views / DOM nodes.
     tileX*: int
     tileY*: int
-    itemId*: string        ## <itemId>: "676", "343", "294", ...
+    itemId*: string        ## <itemId>: "676", "343", "294", "599", "325", ...
     spriteIndex*: string   ## <parentSheetIndex>, used for drawing
-    name*: string          ## internal Name: "Weeds", "Twig", "Stone"
+    name*: string          ## internal Name: "Weeds", "Twig", "Stone", "Gate"
     category*: int         ## <category>; litter is -999
     health*: int           ## Object.minutesUntilReady
     flipped*: bool
+    ## Placement fields (Object.cs:6194-7065, Fence.cs:14-136,
+    ## Torch.cs:11-119). Litter leaves them at their defaults.
+    kind*: PlaceableKind
+    price*: int            ## Object.price, persisted for newly placed objects
+    bigCraftable*: bool    ## (BC) torches (278) are big craftables
+    isOn*: bool            ## Torch.isOn
+    gateOpen*: bool        ## Fence.gatePosition != 0 (open = 88)
+    fenceHealth*: float    ## Fence.health, separate from Object.minutesUntilReady
+    fenceMaxHealth*: float
 
   FarmState* = object
     terrain*: seq[HoeDirtState]
@@ -388,8 +405,15 @@ proc hydrateCrops*(farm: var FarmState, content: ContentData) =
 
 
 proc objectIndexAt*(farm: FarmState, x, y: int): int =
+  ## Movement's object check goes through this lookup (movement.nim), so an
+  ## open gate (Fence.gatePosition 88) is deliberately skipped: vanilla's
+  ## Fence.isPassable is true while the gate is open. Explicit interaction and
+  ## tool use find gates through sim/placement.gateIndexAt, which ignores the
+  ## skip so an open gate can still be closed or removed.
   for i, obj in farm.objects:
     if obj.tileX == x and obj.tileY == y:
+      if obj.kind == pkGate and obj.gateOpen:
+        continue
       return i
   -1
 
