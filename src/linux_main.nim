@@ -55,13 +55,14 @@ var
   ## the session use.
 
 proc usage() =
-  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--menu-at N] [--clock HHMM] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
+  stderr.writeLine "usage: sdv_linux [--frames N] [--render-frames N] [--ppm FILE] [--window] [--title] [--size WxH] [--ui-scale auto|100|150] [--menu-at N] [--clock HHMM] [--shop SHOP_ID] [--fishing] [--fish ID] [--fishing-hold N] [--pad-script SCRIPT] [--screenshot FILE.ppm] [--write-save] [--spawn] [--save FILE] [--assets DIR] [--expect-identical] [--verify-present]"
   stderr.writeLine "  defaults: frames=" & $DefaultFrames &
     ", assets resolved from SDV_ASSETS/XDG/./assets/build/ps3/run/assets"
   stderr.writeLine "  save resolved from SDV_SAVE/XDG/save.xml beside the assets"
   stderr.writeLine "  --render-frames/--window need the Vulkan build (buildlinuxvk)"
   stderr.writeLine "  --title starts on the title screen (window mode); New enters the world, Exit quits"
   stderr.writeLine "  --fishing opens the BobberBar minigame; --fishing-hold N holds Cross for N frames (offscreen PPM evidence)"
+  stderr.writeLine "  --ui-scale overrides the Options UI Scale choice for this run (default auto: 100% at 720p, 150% at 1080p)"
 
 proc fnv1a64(s: string): uint64 =
   ## Stable content hash for the gate output (not persisted).
@@ -103,11 +104,12 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt, clock: int,
                         padScript: seq[(int, int, bool)],
                         sizeW, sizeH: int,
                         expect, window, writeSave, spawn, showTitle,
-                        verifyPresent, fishing: bool] =
+                        verifyPresent, fishing: bool,
+                        uiScale: string] =
   result = (DefaultFrames, 0, -1, 0, "", "", "build/linux/frame.ppm", "",
             "", "130", 0,
             @[], DefaultHostWidth, DefaultHostHeight,
-            false, false, false, false, false, false, false)
+            false, false, false, false, false, false, false, "")
   var i = 1
   while i <= paramCount():
     case paramStr(i)
@@ -211,6 +213,14 @@ proc parseArgs(): tuple[frames, renderFrames, menuAt, clock: int,
              "; Vulkan accepts it but texture pitch is friendlier aligned"
       result.sizeW = parsedW
       result.sizeH = parsedH
+    of "--ui-scale":
+      if i + 1 > paramCount():
+        usage(); quit 2
+      inc i
+      result.uiScale = paramStr(i).toLowerAscii
+      if result.uiScale notin ["auto", "100", "150"]:
+        stderr.writeLine "--ui-scale must be auto, 100 or 150"
+        usage(); quit 2
     of "--shop":
       if i + 1 > paramCount():
         usage(); quit 2
@@ -611,6 +621,16 @@ when isMainModule:
   # The Linux harness starts in the world unless --title asks for the title.
   game.introActive = false
   game.titleActive = false
+  # --ui-scale overrides the Options page choice for this run; the page itself
+  # (Return -> Options tab -> UI Scale) still changes uiScaleMode live.
+  if args.uiScale == "100":
+    game.gameMenu.options.uiScaleMode = 1
+  elif args.uiScale == "150":
+    game.gameMenu.options.uiScaleMode = 2
+  if args.uiScale.len > 0 and args.uiScale != "auto":
+    game.applyMenuOptions()
+    echo "ui scale ", uiScaleNum * 100 div uiScaleDen, "% (", hostHeight,
+         " lines, --ui-scale ", args.uiScale, ")"
   var farmWorld = game.world
   let content = game.content
   let document = game.saveDocument
