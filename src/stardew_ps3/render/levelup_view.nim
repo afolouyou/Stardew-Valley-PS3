@@ -5,6 +5,8 @@
 
 import bones_rhi
 
+import std/strutils
+
 import ../ui/ui_scale
 import ./font
 
@@ -16,6 +18,22 @@ type
     cursor*: int
     leftName*, leftDesc*, rightName*, rightDesc*: string
     xpText*: string
+
+proc wrapLines(text: string, maxWidth, size: int): seq[string] =
+  ## Greedy word wrap for the profession descriptions, which are full
+  ## sentences and would otherwise run out of their card into the other one.
+  if maxWidth <= 0 or text.len == 0:
+    return @[text]
+  var line = ""
+  for word in text.splitWhitespace():
+    let candidate = if line.len == 0: word else: line & " " & word
+    if line.len > 0 and textWidth(fontSmall, candidate, size) > maxWidth:
+      result.add line
+      line = word
+    else:
+      line = candidate
+  if line.len > 0:
+    result.add line
 
 proc drawLevelUp*(commands: ptr RhiCmd, count, maxCommands: cint,
                   view: LevelUpView): cint =
@@ -56,18 +74,25 @@ proc drawLevelUp*(commands: ptr RhiCmd, count, maxCommands: cint,
                       leftX + cint(uiPx(12)), cardY + cint(uiPx(10)),
                       view.leftName, cint(vanillaScale(fontSprite, 2)),
                       0xFFFFFFFF'u32)
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      leftX + cint(uiPx(12)), cardY + cint(uiPx(44)),
-                      view.leftDesc, cint(vanillaScale(fontSmall, 1)),
-                      0xFFD8D0C0'u32)
+    let descMaxW = int(cardW) - int(uiPx(24))
+    let descSize = vanillaScale(fontSmall, 1)
+    let descStep = lineHeight(fontSmall, descSize)
+    var leftY = cardY + cint(uiPx(44))
+    for line in wrapLines(view.leftDesc, descMaxW, descSize):
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        leftX + cint(uiPx(12)), leftY, line,
+                        cint(descSize), 0xFFD8D0C0'u32)
+      leftY += cint(descStep)
     result = textCmds(commands, result, maxCommands, fontSprite,
                       rightX + cint(uiPx(12)), cardY + cint(uiPx(10)),
                       view.rightName, cint(vanillaScale(fontSprite, 2)),
                       0xFFFFFFFF'u32)
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      rightX + cint(uiPx(12)), cardY + cint(uiPx(44)),
-                      view.rightDesc, cint(vanillaScale(fontSmall, 1)),
-                      0xFFD8D0C0'u32)
+    var rightY = cardY + cint(uiPx(44))
+    for line in wrapLines(view.rightDesc, descMaxW, descSize):
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        rightX + cint(uiPx(12)), rightY, line,
+                        cint(descSize), 0xFFD8D0C0'u32)
+      rightY += cint(descStep)
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(24)), py + panelH - cint(uiPx(30)),
                       "Left/Right choose   Cross confirm",

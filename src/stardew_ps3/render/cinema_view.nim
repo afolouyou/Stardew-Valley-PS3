@@ -7,6 +7,8 @@
 
 import bones_rhi
 
+import std/strutils
+
 import ../ui/ui_scale
 import ./font
 
@@ -23,6 +25,34 @@ type
     ## screening page.
     showScreen*: bool
     screenLine*: string
+
+proc wrapLines(text: string, maxWidth, size: int): seq[string] =
+  ## Greedy word wrap, measured with the same layout the draw uses. The movie
+  ## title can be a full sentence, so it must not run past the panel.
+  if maxWidth <= 0 or text.len == 0:
+    return @[text]
+  var line = ""
+  for word in text.splitWhitespace():
+    let candidate = if line.len == 0: word else: line & " " & word
+    if line.len > 0 and textWidth(fontSprite, candidate, size) > maxWidth:
+      result.add line
+      line = word
+    else:
+      line = candidate
+  if line.len > 0:
+    result.add line
+
+proc fit(text: string, maxWidth, size: int): string =
+  ## One line trimmed to the panel with an ASCII ellipsis.
+  if maxWidth <= 0 or text.len == 0:
+    return ""
+  if textWidth(fontSmall, text, size) <= maxWidth:
+    return text
+  var shortened = text
+  while shortened.len > 1 and
+      textWidth(fontSmall, shortened & "..", size) > maxWidth:
+    shortened.setLen(shortened.len - 1)
+  shortened & ".."
 
 proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                      view: CinemaView): cint =
@@ -41,21 +71,32 @@ proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   discard beginText(fontSprite)
   let titleSize = vanillaScale(fontSprite, 2)
   let rowSize = vanillaScale(fontSmall, 2)
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(uiPx(24)), py + cint(uiPx(14)), view.title,
-                    cint(titleSize), 0xFFFFE0A0'u32)
+  let innerW = int(panelW) - int(uiPx(48))
+  # Wrap the title instead of letting it run over the panel; when it needs a
+  # second line, push the subtitle and rows down by one line height.
+  let titleLines = wrapLines(view.title, innerW, titleSize)
+  var titleY = py + cint(uiPx(14))
+  for line in titleLines:
+    result = textCmds(commands, result, maxCommands, fontSprite,
+                      px + cint(uiPx(24)), titleY, line, cint(titleSize),
+                      0xFFFFE0A0'u32)
+    titleY += cint(lineHeight(fontSprite, titleSize))
+  let headBottom = py + cint(uiPx(48)) +
+    cint(lineHeight(fontSprite, titleSize) * max(0, titleLines.len - 1))
   if view.subtitle.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(uiPx(24)), py + cint(uiPx(48)), view.subtitle,
+                      px + cint(uiPx(24)), headBottom,
+                      fit(view.subtitle, innerW, vanillaScale(fontSmall, 1)),
                       cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
-  var y = py + cint(uiPx(78))
+  var y = max(py + cint(uiPx(78)), headBottom + cint(uiPx(30)))
   if view.showScreen:
     result = cint(uiFill(commands, int(result), int(maxCommands),
                          px + cint(uiPx(24)), y, panelW - cint(uiPx(48)),
                          cint(uiPx(56)), 0xFF101820'u32))
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(36)), y + cint(uiPx(16)),
-                      view.screenLine,
+                      fit(view.screenLine, innerW - int(uiPx(24)),
+                          vanillaScale(fontSmall, 2)),
                       cint(vanillaScale(fontSmall, 2)), 0xFFF0F0E8'u32)
     y += cint(uiPx(74))
   for index, row in view.rows:
@@ -64,16 +105,17 @@ proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
       else: 0xFFFFFFFF'u32
     let prefix = if index == view.selected: "> " else: "  "
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(uiPx(26)), y, prefix & row, cint(rowSize),
-                      color)
+                      px + cint(uiPx(26)), y,
+                      fit(prefix & row, innerW - int(uiPx(2)), rowSize),
+                      cint(rowSize), color)
     y += cint(uiPx(44))
   if view.notice.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(24)), py + panelH - cint(uiPx(64)),
-                      view.notice, cint(vanillaScale(fontSmall, 1)),
-                      0xFFFFC0C0'u32)
+                      fit(view.notice, innerW, vanillaScale(fontSmall, 1)),
+                      cint(vanillaScale(fontSmall, 1)), 0xFFFFC0C0'u32)
   if view.footer.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(24)), py + panelH - cint(uiPx(34)),
-                      view.footer, cint(vanillaScale(fontSmall, 1)),
-                      0xFFB0A898'u32)
+                      fit(view.footer, innerW, vanillaScale(fontSmall, 1)),
+                      cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)

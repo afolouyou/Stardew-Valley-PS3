@@ -362,16 +362,18 @@ proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
           fit(fontSmall, refItem.text, rw - 8, small), 1,
           if refIndex == page.nav.cursor: TextColor else: DimText)
     y += 24
-  label(commands, index, maxCommands, rx, exitsTop,
-        fit(fontSmall, "Warps from this map:", rw, small), 1, TextColor)
-  y = exitsTop + 22
-  if data.mapExits.len == 0:
-    label(commands, index, maxCommands, rx + 8, y,
-          "No warp exits on this map.", 1, DimText)
-  for i in 0 ..< min(4, data.mapExits.len):
-    label(commands, index, maxCommands, rx + 8, y,
-          fit(fontSmall, data.mapExits[i], rw - 16, small), 1, DimText)
-    y += 22
+  if page.showExits:
+    let exits = page.visibleExits(data)
+    label(commands, index, maxCommands, rx, exitsTop,
+          fit(fontSmall, "Warps from this map:", rw, small), 1, TextColor)
+    y = exitsTop + 22
+    if exits.len == 0:
+      label(commands, index, maxCommands, rx + 8, y,
+            "No warp exits on this map.", 1, DimText)
+    for i in 0 ..< min(4, exits.len):
+      label(commands, index, maxCommands, rx + 8, y,
+            fit(fontSmall, exits[i], rw - 16, small), 1, DimText)
+      y += 22
   pageFooter(commands, index, maxCommands, menu,
              "Left/Right region   Up/Down location   Cross " &
              (if page.showExits: "hide" else: "show") & " warps" &
@@ -415,7 +417,7 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
     label(commands, index, maxCommands, r.x, y,
           "No " & collectionTabName(pages.collections.tab) &
           " data is tracked in this save yet.", 2, DimText)
-  let visible = max(1, (r.y + r.h - y - 52) div PageRowPitch)
+  let visible = CollectionsVisibleRows
   let first = max(0, min(pages.collections.nav.scroll,
                         max(0, entries.len - 1)))
   for i in 0 ..< min(visible, entries.len - first):
@@ -549,11 +551,10 @@ proc drawOptions(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawCrafting(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                   menu: layout.Rect, selected: int, data: MenuData) =
   let r = contentRect(menu)
-  let entries = data.collections.crafting
+  let entries = data.learnedCrafting
   let small = vanillaScale(fontSmall, 1)
   label(commands, index, maxCommands, r.x, r.y,
-        "Known recipes: " & $gotCount(entries) & "/" & $entries.len, 2,
-        TextColor)
+        "Known recipes: " & $entries.len, 2, TextColor)
   let listTop = r.y + PageRowPitch
   let visible = max(1, (r.y + r.h - listTop) div PageRowPitch)
   let first = max(0, selected - visible + 1)
@@ -577,18 +578,24 @@ proc drawCrafting(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
               menu: layout.Rect, cursor: int) =
-  ## ExitPage keeps no confirmation in 1.6.15; the two rows are title and
-  ## desktop, and Cross acts on the highlighted one.
-  const ExitPitch = 68
-  const ExitRowH = 56
+  ## ExitPage keeps no confirmation in 1.6.15; the two buttons are title and
+  ## desktop, centred horizontally, and Cross acts on the highlighted one.
+  ## Vanilla places them at y+256-32 and y+384+8-32 with 96 px tall boxes
+  ## (ExitPage.cs:20-32), i.e. 74 and 210 below the page body origin here.
+  const ExitPitch = 136
+  const ExitRowH = 96
+  const ExitRowW = 360
   let r = contentRect(menu)
-  let rows = ["Exit to Title", "Quit Game"]
-  var y = r.y + 40
-  for i, name in rows:
+  let rowX = r.x + (r.w - ExitRowW) div 2
+  var y = r.y + 74
+  for i, name in ExitRowLabels:
     let focused = i == cursor
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w, ExitRowH,
-                     focused))
-    label(commands, index, maxCommands, r.x + 16, y + 6, name, 2,
+    index = cint(row(commands, index, maxCommands, rowX, y, ExitRowW,
+                     ExitRowH, focused))
+    let textW = textUi(fontSprite, name, vanillaScale(fontSprite, 2))
+    label(commands, index, maxCommands,
+          rowX + (ExitRowW - textW) div 2,
+          y + (ExitRowH - 42) div 2, name, 2,
           if focused: TextColor else: DimText)
     y += ExitPitch
   pageFooter(commands, index, maxCommands, menu,

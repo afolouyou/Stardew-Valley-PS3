@@ -4083,9 +4083,12 @@ proc museumView(s: Session): museum_view.MuseumView =
 proc cinemaMovieTitle(s: Session, id: string): string =
   let movie = s.cinemaData.movieData(id)
   if movie.isSome:
-    resolveLocalizedText(movie.get.title, s.content.strings)
-  else:
-    id
+    let resolved = resolveLocalizedText(movie.get.title, s.content.strings)
+    # The string table may not carry the title key; show the movie id instead
+    # of the raw "[LocalizedText ...]" token.
+    if resolved.len > 0 and not resolved.startsWith("[LocalizedText"):
+      return resolved
+  id
 
 proc cinemaTheaterBuilt(s: Session): GameDate =
   ## TheaterBuildDate is not typed in the port's save model yet, so the
@@ -7196,7 +7199,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     volumeSfxPercent: sfxPercent)
   # The festival screen has no HUD or hotbar (the map sheets occupy the slots
   # the item atlas would use). The exit confirmation below is the only chrome.
-  if s.world.festival.phase == fpInactive:
+  # The cinema panel is a modal overlay too: its 820-wide panel would sit under
+  # the clock/money column, so the HUD is skipped while it is open.
+  if s.world.festival.phase == fpInactive and not s.cinemaMenu.open:
     count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
     count = int(drawBuffHud(commands, cint(count), maxCommands,
       buffHudEntries(s.world.state.farmer.buffs),

@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave11_ui_scale
 import ./wave10_skull
 import ./wave11_minigames
+import ./wave11_menus_ui
 import ./wave9_audio3
 import ./wave10_npcworld
 import ./wave9_familia2
