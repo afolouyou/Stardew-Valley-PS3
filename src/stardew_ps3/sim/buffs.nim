@@ -53,6 +53,9 @@ type
     glowColor*: uint32       ## 0 = no glow (vanilla Color.White disables it)
     iconSheetIndex*: int
     visible*: bool
+    ## Data/Buffs ActionsOnApply lines, run by the host through
+    ## sim/trigger_actions when the buff is applied (Buff.cs data row).
+    actionsOnApply*: seq[string]
 
   BuffManager* = object
     ## AppliedBuffs / AppliedBuffIds reduced to one ordered sequence. Vanilla

@@ -35,8 +35,8 @@ import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
                   craft_view, cooking_view, customize_view, cutscene_view,
                   dialogue_view, fishing_view, font, forge_view, hud_view,
                   intro_view, item_grab_view, levelup_view, loadgame_view,
-                  letter_view as letter_render, mine_view, menu_draw,
-                  menu_view, minigame_view, museum_view, pages_menu,
+                  letter_view as letter_render, mastery_view, mine_view,
+                  menu_draw, menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv, volcano_view]
 import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
@@ -50,13 +50,13 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                mastery, minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
-               volcano, weather, world]
+               trigger_actions, volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../sim/minigames/cranegame
 import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
-              machine_adapter, machine_ui, menu_data, museum_ui, new_game_ui,
-              pages_map, pages_options,
+              machine_adapter, machine_ui, mastery_ui, menu_data, museum_ui,
+              new_game_ui, pages_map, pages_options,
               question_ui, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page,
               shop_session,
@@ -181,6 +181,9 @@ type
     ## Museum donation/reward/collection panel (ui/museum_ui), opened from the
     ## Town museum door. Runtime only; the donations live in the save.
     museumMenu*: MuseumMenuState
+    ## MasteryTrackerMenu panel (ui/mastery_ui), opened by the Mastery Cave
+    ## pedestals. Runtime only; claimed tracks live in the farmer stats.
+    masteryMenu*: MasteryMenuState
     ## Movie theater panel (ui/cinema_ui) plus the pure visit state
     ## (sim/cinema). The visit is runtime only; lastSeenMovieWeek and
     ## theaterBuildDate are typed on the farmer and saved.
@@ -1706,6 +1709,13 @@ proc tryEatSelected*(s: Session): bool =
   of eatOk:
     s.consumeSelectedItems(1)
     s.playSfx(sfxSelect)
+    # Data/Buffs ActionsOnApply (e.g. Statue of Blessings' IncrementStat). The
+    # pure trigger_actions module runs the verbs it owns and reports the rest.
+    if outcome.appliedActions.len > 0:
+      let unhandled = applyTriggerActions(outcome.appliedActions,
+                                          s.world.state.farmer)
+      if unhandled.len > 0:
+        platformLog(("unhandled buff action: " & unhandled[0]).cstring)
     let verb = if isDrink: "Drank " else: "Ate "
     s.setStatus(verb & item.name)
     true
@@ -2482,6 +2492,20 @@ proc tryMapActionAt*(s: Session,
     else:
       s.showActionNotice("The mastery cave door is sealed (" &
                          $masteries & "/5 masteries).")
+    return true
+  of mapActionMasteryPedestal:
+    # GameLocation.cs:8769-8773: the centre stone opens the overview menu.
+    s.masteryMenu.openMasteryMenu()
+    s.playSfx(sfxSelect)
+    return true
+  of mapActionMasteryTrack:
+    # GameLocation.cs:8774-8798: each pedestal opens its track's menu behind
+    # `stats.Get(StatKeys.Mastery(skill)) >= 0`, which a save always satisfies
+    # because the stat defaults to 0.
+    let skill = masterySkillFromName(action.targetName)
+    if s.world.state.farmer.playerStats.getOrDefault(masteryStatKey(skill), 0) >= 0:
+      s.masteryMenu.openMasteryMenu(ord(skill))
+      s.playSfx(sfxSelect)
     return true
   of mapActionSkullDoor:
     # GameLocation.cs:9388-9408. hasSkullKey is mail "HasSkullKey"
@@ -3917,7 +3941,8 @@ proc startLocalEvent(s: Session): bool =
   if s.eventActive or s.world.festival.phase != fpInactive:
     return false
   if s.gameMenu.open or s.shop.open or s.carpentry.open or s.animalShop.open or
-     s.animalQuery.open or s.forge.open or s.craftOpen or s.cookPage.open or
+     s.animalQuery.open or s.forge.open or s.masteryMenu.open or
+     s.craftOpen or s.cookPage.open or
      s.world.fishing.phase notin {fpIdle, fpDone}:
     return false
   if gMineFloorActive:  # generated mine floors have no scripted events
@@ -4399,6 +4424,100 @@ proc museumView(s: Session): museum_view.MuseumView =
   let last = min(result.rows.len, first + MuseumVisibleRows)
   if first < last:
     result.rows = result.rows[first ..< last]
+
+# --- mastery menu ---------------------------------------------------------
+
+proc masteryData(s: Session): MasteryMenuData =
+  masteryMenuData(s.world.state.farmer.playerStats)
+
+proc masteryRewardItem(id: string): ItemStack =
+  ## ItemRegistry.Create for the ids the reward table uses: "(W)66" is a
+  ## melee weapon, "(T)AdvancedIridiumRod" a fishing rod, everything else an
+  ## object/big craftable that itemFromId already splits.
+  if id.startsWith("(W)"):
+    initItemStack("MeleeWeapon", id[3 .. ^1], 1)
+  elif id.startsWith("(T)"):
+    initItemStack("FishingRod", id[3 .. ^1], 1)
+  else:
+    itemFromId(id)
+
+proc masteryClaim(s: Session): bool =
+  ## MasteryTrackerMenu.claimReward (MasteryTrackerMenu.cs:251-309) without
+  ## the plaques and candles: the caller grants the items and recipes. Vanilla
+  ## drops leftovers as debris; the port refuses the claim when the whole
+  ## reward does not fit so nothing is lost.
+  let data = s.masteryData()
+  let track = s.masteryMenu.track
+  if not canClaimTrack(data, track):
+    s.masteryMenu.notice =
+      if track in data.state.claimed: masterySkillName(track) & " is already claimed"
+      else: "No mastery level available"
+    s.masteryMenu.noticeTicks = 120
+    s.playSfx(sfxCancel)
+    return false
+  var stacks: seq[ItemStack]
+  for reward in masteryRewards(track):
+    if reward.kind == mrItem:
+      stacks.add masteryRewardItem(reward.id)
+  if not s.world.state.farmer.inventory.canAddAll(stacks):
+    s.masteryMenu.notice = "Inventory full"
+    s.masteryMenu.noticeTicks = 120
+    s.playSfx(sfxCancel)
+    return false
+  let claim = claimMastery(s.world.state.farmer.playerStats, track)
+  if not claim.ok:
+    return false
+  for reward in claim.rewards:
+    case reward.kind
+    of mrItem:
+      discard s.world.state.farmer.inventory.add(masteryRewardItem(reward.id))
+    of mrCraftingRecipe:
+      # Game1.player.craftingRecipes.TryAdd(hoverText, 0) (:258).
+      s.world.state.farmer.knownRecipes.incl reward.id
+    of mrPerk:
+      discard
+  s.masteryMenu.notice = "Claimed " & masterySkillName(track) & " mastery"
+  s.masteryMenu.noticeTicks = 180
+  s.playSfx(sfxBigSelect)
+  true
+
+proc masteryTick(s: Session, up, down, left, right, use, back: bool): bool =
+  ## One tick of the mastery panel. Returns true while it owns the pad.
+  if not s.masteryMenu.open:
+    return false
+  let action = s.masteryMenu.handle(
+    MasteryMenuInput(up: up, down: down, left: left, right: right,
+                     confirm: use, back: back),
+    s.masteryData())
+  case action
+  of mmaClose:
+    s.playSfx(sfxCancel)
+  of mmaChanged, mmaOpenTrack:
+    s.playSfx(sfxSelect)
+  of mmaClaim:
+    discard s.masteryClaim()
+  of mmaNone:
+    discard
+  s.masteryMenu.tickNotice()
+  true
+
+proc masteryView(s: Session): mastery_view.MasteryView =
+  let data = s.masteryData()
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.page = s.masteryMenu.page
+  result.track = s.masteryMenu.track
+  result.cursor = s.masteryMenu.cursor
+  result.exp = data.state.exp
+  result.levelsSpent = data.state.levelsSpent
+  result.available = data.available
+  result.currentLevel = currentMasteryLevel(data.state.exp)
+  result.claimed = data.state.claimed
+  result.notice = s.masteryMenu.notice
+
+proc drawMasteryPanel(s: Session, commands: ptr RhiCmd, count,
+                      maxCommands: cint): cint =
+  mastery_view.drawMasteryPanel(commands, count, maxCommands, s.masteryView())
 
 proc cinemaMovieTitle(s: Session, id: string): string =
   let movie = s.cinemaData.movieData(id)
@@ -6981,6 +7100,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Mastery panel opened from a Mastery Cave pedestal. It owns the pad while
+  # open; shouldTimePass() freezes the clock under it like vanilla.
+  if s.masteryTick(upPressed, downPressed, leftPressed, rightPressed,
+                   use, menu or openCraft):
+    advanceClockAndTickNpcs()
+    return
+
   # Museum panel opened from the Town museum door. It owns the pad while open,
   # like the progression panel below.
   if s.museumTick(upPressed, downPressed, leftPressed, rightPressed,
@@ -7752,6 +7878,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawCinemaPanel(commands, cint(count), maxCommands))
   if s.museumMenu.open:
     count = int(s.drawMuseumPanel(commands, cint(count), maxCommands))
+  if s.masteryMenu.open:
+    count = int(s.drawMasteryPanel(commands, cint(count), maxCommands))
   if s.letterView.open:
     # Mailbox letter viewer, above the journal like LetterViewerMenu.
     count = int(letter_render.drawLetterView(commands, cint(count), maxCommands,
@@ -8228,7 +8356,7 @@ proc initSession*(s: Session): bool =
     clockHooks.otherModalsOpen = proc(): bool =
       s.titleActive or s.shop.open or s.craftOpen or s.cookPage.open or
         s.gameMenu.open or s.minigame.open or s.forge.open or
-        machineUxBlocksTime(s.machineUx)
+        s.masteryMenu.open or machineUxBlocksTime(s.machineUx)
     installWeatherReroll()
     # Pass-out fee cap: LocationContexts.Default.MaxPassOutCost, now emitted by
     # the assetdump. A dump without it leaves none and passOut charges nothing.

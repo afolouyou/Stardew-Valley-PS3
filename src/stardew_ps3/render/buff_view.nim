@@ -2,11 +2,23 @@
 ## appends rsx2d commands, exactly like hud_view does for the clock.
 ##
 ## Vanilla draws Data/Buffs icons from TileSheets/BuffsIcons through
-## BuffsDisplay (BuffsDisplay.cs). That sheet is not part of the staged assets,
-## so the port draws a compact text list instead: one row per applied buff with
-## a coloured marker, the display name and the remaining time. The layout
-## helpers are pure and unit-tested; the draw pass reuses the shared UI font
-## slot, so it adds no texture binding.
+## BuffsDisplay (BuffsDisplay.cs). The sheet IS staged now
+## (build/ps3/run/assets/textures/TileSheets_BuffsIcons.rgba, 49 KiB), but the
+## HUD still draws the compact text list: one row per applied buff with a
+## coloured marker, the display name and the remaining time.
+##
+## Why no icons yet (slot policy, RHI_CONTRACT §8): a world scene already owns
+## slots 0..11 (Town even uses 5), and 12/13/14 are the overlay pool with one
+## owner at a time - MenuChromeSlot 12 while a menu is open, ShopPortraitSlot
+## 13 for a shop, FestivalNpcSlot 13 in festivals. The buff HUD draws in every
+## one of those states, so binding BuffsIcons there would either fight the
+## overlay owner or need a dedicated per-frame slot manager (and a rebind on
+## every menu open/close). Until that exists, text keeps the HUD legible and
+## costs no texture binding. Buff.iconSheetIndex is already carried for the
+## future icon pass.
+##
+## The layout helpers are pure and unit-tested; the draw pass reuses the
+## shared UI font slot.
 
 import bones_rhi
 import ../sim/[buffs, mastery]

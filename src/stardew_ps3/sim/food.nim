@@ -27,6 +27,10 @@ type
     staminaGained*: int
     ## Ids of the buffs applied by this meal, in data order.
     buffIds*: seq[string]
+    ## ActionsOnApply lines of the named buffs this meal applied, in the same
+    ## order as buffIds. The host runs them through sim/trigger_actions; they
+    ## are kept out of this pure module's side effects.
+    appliedActions*: seq[string]
 
 proc unqualifiedId(item: ItemStack): string =
   let qualified = item.qualifiedId
@@ -105,6 +109,7 @@ proc eatFood*(item: ItemStack, farmer: var FarmerState,
     var displayName = data.id
     var isDebuff = data.isDebuff
     var iconSheetIndex = data.iconSheetIndex
+    var actionsOnApply: seq[string] = @[]
     if named:
       # Buff constructor (Buff.cs:160-180): Data/Buffs seeds name, glow,
       # duration, icon and effects; the inline CustomAttributes are added
@@ -127,6 +132,7 @@ proc eatFood*(item: ItemStack, farmer: var FarmerState,
       # the HUD colour when the inline entry left it at its false default.
       if row.isDebuff:
         isDebuff = true
+      actionsOnApply = row.actionsOnApply
     if not named and
        (not (duration > 0 or duration == BuffEndless) or
         not effects.hasAnyValue()):
@@ -140,12 +146,14 @@ proc eatFood*(item: ItemStack, farmer: var FarmerState,
       effects: effects,
       isDebuff: isDebuff,
       iconSheetIndex: iconSheetIndex,
-      visible: true)
+      visible: true,
+      actionsOnApply: actionsOnApply)
     if sturdy and buff.isDebuff and buff.durationMs != BuffEndless:
       buff.durationMs = buff.durationMs div 2
       buff.totalDurationMs = buff.durationMs
     if farmer.buffs.applyBuff(buff):
       result.buffIds.add buffId
+      result.appliedActions.add actionsOnApply
 
   let effectiveMaxStamina = farmer.effectiveMaxStamina()
 
