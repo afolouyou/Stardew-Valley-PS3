@@ -56,6 +56,35 @@ type
     sfxRainSound     # rainsound: outdoor rain ambience
     sfxSandyStep     # sandyStep: Dirt terrain / indoor dust
     sfxThudStep      # thudStep: indoors or a tile with no Type property
+    # Wave 9: the rest of the wave8 audio set. Names follow the XACT cue so the
+    # generator join and event scripts stay one-to-one (docs/AUDIO.md).
+    sfxSnowStep      # snowyStep: winter grass footsteps (FarmerSprite.cs:916)
+    sfxWaterSlosh    # waterSlosh: footsteps on water (GameLocation.cs:7600)
+    sfxAxe           # axchop: axe on twigs/fences (Object.cs:1185)
+    sfxHammer        # hammer: pickaxe on stones (Pickaxe.cs:135)
+    sfxThunder       # thunder: big lightning flash (Farm.cs:1619)
+    sfxThunderSmall  # thunder_small: small flash (Farm.cs:1613)
+    sfxSwordSwipe    # swordswipe (MeleeWeapon.cs:1165)
+    sfxDaggerSwipe   # daggerswipe (MeleeWeapon.cs:980)
+    sfxClubSwipe     # clubswipe (MeleeWeapon.cs:1071)
+    sfxHitEnemy      # hitEnemy: melee landed (Farmer.cs:1048)
+    sfxMonsterDead   # monsterdead: generic kill
+    sfxSlimeHit      # slimeHit (GreenSlime.cs:398)
+    sfxSlimeDead     # slimedead (GreenSlime.cs:403)
+    sfxShadowHit     # shadowHit (ShadowBrute.cs:28)
+    sfxShadowDie     # shadowDie (ShadowBrute.cs:54)
+    sfxSkeletonHit   # skeletonHit (Skeleton.cs:66)
+    sfxSkeletonDie   # skeletonDie (Skeleton.cs:107)
+    sfxSerpentHit    # serpentHit (Serpent.cs:169)
+    sfxSerpentDie    # serpentDie (Serpent.cs:197)
+    sfxMagmaHit      # magma_sprite_hit (Bat.cs:347)
+    sfxMagmaDie      # magma_sprite_die (Bat.cs:365)
+    sfxRockGolemHit  # rockGolemHit (RockGolem.cs:198)
+    sfxRockGolemDie  # rockGolemDie (RockGolem.cs:212)
+    sfxClubHit       # clubhit (MeleeWeapon.cs:1379)
+    sfxDirtyHit      # dirtyHit: soil/tree/object hit (HoeDirt.cs:547)
+    sfxCowboyHit     # cowboy_monsterhit
+    sfxCowboyDie     # Cowboy_monsterDie
 
   WarpEntry* = object
     sourceX, sourceY*: int

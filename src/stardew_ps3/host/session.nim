@@ -932,8 +932,8 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   of locationBackwoods: placeBackwoods
   of locationSeedShop: placeSeedShop
   of locationFarmCave: placeFarmCave
-  # The mine lobby has no track yet; a non-outdoor place is silent, like the
-  # farm cave, until the mine music is extracted and mapped.
+  # Mine shafts get their area ambience (MineShaft.cs:3290-3313); the lobby
+  # (level 0) stays silent like the farm cave.
   of locationMine: placeMine
   of locationMountain: placeMountain
   of locationBeach: placeBeach
@@ -953,7 +953,9 @@ proc musicInput*(s: Session): MusicInput =
   MusicInput(place: s.musicPlace(gLocation), season: s.world.state.date.season,
              timeOfDay: gClock.timeOfDay, raining: s.world.state.isRaining,
              inIslandContext:
-               isIslandMapFile(locationDef(gLocation).mapFile))
+               isIslandMapFile(locationDef(gLocation).mapFile),
+             mineLevel: (if gLocation == locationMine: gMineState.mineLevel
+                         else: 0))
 
 proc driveMusic*(s: Session) =
   ## One director update applied to the backend only where it changed: the
@@ -2134,8 +2136,8 @@ proc footstepSfx(s: Session): Sfx =
   ## The step cue for the farmer's current tile. FarmerSprite.cs:905-925 reads
   ## the Buildings layer's Type first and the Back layer as a fallback, and
   ## treats mines/caves as terrain-aware even though they are interiors.
-  ## Winter's snowyStep and water's waterSlosh have no extracted WAV yet, so
-  ## they fall back to the closest staged cue (documented in docs/AUDIO.md).
+  ## Winter grass is snowyStep (FarmerSprite.cs:916) and water without a Type
+  ## property is waterSlosh (GameLocation.cs:7598-7601).
   let farmer = s.world.state.farmer
   let tileX = int(farmer.positionX) div 64
   let tileY = int(farmer.positionY) div 64
@@ -2151,9 +2153,9 @@ proc footstepSfx(s: Session): Sfx =
   of fsSandy: sfxSandyStep
   of fsStone: sfxStoneStep
   of fsGrass: sfxGrassStep
-  of fsSnow: sfxGrassStep
+  of fsSnow: sfxSnowStep
   of fsWood: sfxWoodStep
-  of fsWaterSlosh: sfxThudStep
+  of fsWaterSlosh: sfxWaterSlosh
 
 proc updateFootsteps*(s: Session, oldX, oldY: float32) =
   ## Integrate actual movement instead of counting ticks.  The test harness
@@ -2385,6 +2387,35 @@ proc eventSfx(name: string): Sfx =
   of "springbirds": sfxBirds
   of "crickets": sfxCrickets
   of "rainsound": sfxRainSound
+  # Wave 9: the rest of the wave8 bank. Event scripts name these directly
+  # (`playSound thunder`, `hammer`, `waterSlosh`, combat cues).
+  of "snowystep": sfxSnowStep
+  of "waterslosh": sfxWaterSlosh
+  of "axchop": sfxAxe
+  of "hammer": sfxHammer
+  of "thunder": sfxThunder
+  of "thunder_small": sfxThunderSmall
+  of "swordswipe": sfxSwordSwipe
+  of "daggerswipe": sfxDaggerSwipe
+  of "clubswipe": sfxClubSwipe
+  of "hitenemy": sfxHitEnemy
+  of "monsterdead": sfxMonsterDead
+  of "slimehit": sfxSlimeHit
+  of "slimedead": sfxSlimeDead
+  of "shadowhit": sfxShadowHit
+  of "shadowdie": sfxShadowDie
+  of "skeletonhit": sfxSkeletonHit
+  of "skeletondie": sfxSkeletonDie
+  of "serpenthit": sfxSerpentHit
+  of "serpentdie": sfxSerpentDie
+  of "magma_sprite_hit": sfxMagmaHit
+  of "magma_sprite_die": sfxMagmaDie
+  of "rockgolemhit": sfxRockGolemHit
+  of "rockgolemdie": sfxRockGolemDie
+  of "clubhit": sfxClubHit
+  of "dirtyhit": sfxDirtyHit
+  of "cowboy_monsterhit": sfxCowboyHit
+  of "cowboy_monsterdie": sfxCowboyDie
   else: sfxNone
 
 proc resolveEventScript(s: Session, key: string): Option[string] =
@@ -3150,11 +3181,17 @@ proc attackMineMonstersWithQuests(s: Session, x, y: int): bool =
   result = attackMineMonsters(s.world, x, y)
   if not result:
     return
+  # A landed melee hit plays hitEnemy (Farmer.cs:1048-1074); each monster that
+  # left the roster gets the generic death cue (monsterdead). Per-monster
+  # classes have their own cue in the bank, but MonsterState carries no class
+  # sound field, so the generic pair is the honest mapping for now.
+  s.playSfx(sfxHitEnemy)
   for monster in gMineMonsters:
     let index = before.find(monster.dataName)
     if index >= 0:
       before.delete(index)
   for name in before:
+    s.playSfx(sfxMonsterDead)
     s.progressQuests(QuestEvent(kind: qeMonsterSlain, monsterName: name,
                                 count: 1))
 
@@ -5454,10 +5491,12 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     for item in action.items:
       s.progressQuests(QuestEvent(kind: qeItemReceived, itemId: item.itemId,
                                   category: item.category, count: item.stack))
-  of actionChopped, actionMined:
-    # Dedicated axchop/hammer cues are not extracted yet; the hoe hit is the
-    # closest thud in the current bank.
-    s.playSfx(sfxHoe)
+  of actionChopped:
+    # Axe on a twig/fence: Object.cs:1185 playNearbySoundAll("axchop").
+    s.playSfx(sfxAxe)
+  of actionMined:
+    # Pickaxe on a stone: Pickaxe.cs:135 location.playSound("hammer").
+    s.playSfx(sfxHammer)
   of actionShipped:
     s.playSfx(sfxShip)
     # Vanilla has no shipping quest type; expose the event without advancing
@@ -5744,10 +5783,15 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       # (Game1.cs:5897); the roll is visual-only here.
       s.climate.lastStrikeTime = gClock.timeOfDay
       if sky == skyStorm and outdoors:
-        discard strikeLightning(s.climate,
-                                s.world.state.uniqueIdForThisGame,
-                                s.world.state.daysPlayed, gClock.timeOfDay,
-                                s.world.state.dailyLuck)
+        if strikeLightning(s.climate,
+                           s.world.state.uniqueIdForThisGame,
+                           s.world.state.daysPlayed, gClock.timeOfDay,
+                           s.world.state.dailyLuck):
+          # A big flash plays "thunder" immediately; a small flash schedules
+          # "thunder_small" after 0.5-1.5 s (Farm.cs:1606-1619). The port's
+          # single strike roll has no delayed-action queue, so the big cue is
+          # used for every hit and the small one stays for event scripts.
+          s.playSfx(sfxThunder)
     case climateSoundEvent(previousSky, sky, outdoors)
     of csRainStart:
       # sfxRainSound is the staged rain-ambience cue hook; on installs whose

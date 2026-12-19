@@ -41,14 +41,19 @@ else:
   export bones_audio
 
   const
-    AttenuatedBase = 32
-      ## First free cue id for the half-gain duplicates. The Sfx enum ends well
-      ## below it and bones_audio allows 0..63 (BA_MAX_CUES), so this stays
-      ## inside the table with room to spare.
+    AttenuatedBase = ord(high(Sfx)) + 1
+      ## First free cue id for the half-gain duplicates. It follows the Sfx
+      ## enum so a new cue can never silently overlap a duplicate id. With the
+      ## wave8 set the enum ends at 55 and the eight duplicates fill 56..63,
+      ## the last ids bones_audio allows (BA_MAX_CUES = 64).
     PositionalCues = [sfxGrassStep, sfxStoneStep, sfxWoodStep, sfxSandyStep,
                       sfxThudStep, sfxCoin, sfxPickup, sfxHoe]
       ## Cues the game plays positionally. Only these get a duplicate, which
       ## keeps the extra predecoded PCM buffers small.
+
+  static:
+    doAssert AttenuatedBase + PositionalCues.len <= 64,
+      "the Sfx enum plus positional duplicates no longer fit BA_MAX_CUES"
 
   proc attenuatedCueIndex*(sfx: Sfx): int =
     ## The half-gain duplicate registered for a positional cue, or -1 when the

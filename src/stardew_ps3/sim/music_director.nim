@@ -53,6 +53,8 @@ type
     ## Ginger Island context: daylight is season-independent there
     ## (Game1.getStartingToGetDarkTime, Game1.cs:4501-4513).
     inIslandContext*: bool
+    ## Mine shaft depth when place is placeMine; 0 means the lobby.
+    mineLevel*: int
 
   MusicPhase* = enum
     musicIdle, musicFadingOut, musicFadingIn
@@ -115,6 +117,22 @@ proc isOutdoor*(place: MusicPlace): bool =
   place in {placeFarm, placeTown, placeBusStop, placeForest, placeBackwoods,
             placeMountain, placeBeach, placeWoods, placeRailroad, placeIsland}
 
+proc mineAmbience*(mineLevel: int): string =
+  ## MineShaft.checkForMusic (MineShaft.cs:3290-3313) picks an ambient loop by
+  ## getMineArea(): 0/10/121/77377 -> Upper_Ambient, 40 -> Frost_Ambient,
+  ## 80 -> Lava_Ambient. It runs only when `mineLevel != 120` (MineShaft.cs
+  ## :3292), and the lobby (level 0) is not a shaft, so both are silence. The
+  ## separate mine-song playlist (getMineSong, MineShaft.cs:3315-3342) is not
+  ## modelled: the backend has one music track and the ambience is the layer
+  ## the port can reproduce without a second channel.
+  if mineLevel <= 0 or mineLevel == 120:
+    return TrackSilence
+  if mineLevel >= 40 and mineLevel < 80:
+    return "Frost_Ambient"
+  if mineLevel >= 80 and mineLevel < 120:
+    return "Lava_Ambient"
+  "Upper_Ambient"
+
 proc startingToGetDarkTime*(season: Season, inIslandContext = false): int =
   ## Game1.getStartingToGetDarkTime (Game1.cs:4501-4513): the island context
   ## is always 18:00.
@@ -139,6 +157,8 @@ proc isSilent(track: string): bool =
 proc chooseTrack*(input: MusicInput): Option[string] =
   ## The decision table. `none` means "keep whatever is playing" (after 2am);
   ## `some("")` means silence.
+  if input.place == placeMine:
+    return some(mineAmbience(input.mineLevel))
   if not input.place.isOutdoor:
     return some(TrackSilence)
   if input.raining:

@@ -88,8 +88,12 @@ ambience reuse `spring_night_ambient`, and winter night is `none`
 falls back to `winter_day_ambient`. The extractor warns instead of silently
 substituting.
 
-The expanded set adds 27 SFX cues. With the 29 in use today that is 56 of the
-`BA_MAX_CUES` 64 budget, before any new enum entry.
+The expanded set adds 27 SFX cues on top of the 28 already in use: 55 named
+cues plus `sfxNone`. The eight positional half-gain duplicates are registered
+after the enum (ids 56..63), which fills the `BA_MAX_CUES` 64-cue budget
+exactly; `platform/audio.nim` has a static assert so a new cue cannot silently
+overlap a duplicate. Adding another cue needs a positional-duplicate cut or a
+larger `bones_audio` budget.
 
 ### Sound effects
 
@@ -113,14 +117,36 @@ The expanded set adds 27 SFX cues. With the 29 in use today that is 56 of the
 | Town footsteps | `stoneStep` | 16 |
 | Dirt footsteps | `sandyStep` | 17 |
 | Indoor / unknown terrain footsteps | `thudStep` | 18 |
+| Winter grass footsteps | `snowyStep` | 29 |
+| Water footsteps | `waterSlosh` (3 variants) | 30 |
+| Axe on twig/fence | `axchop` | 31 |
+| Pickaxe / hammer | `hammer` | 32 |
+| Thunder (big flash) | `thunder` | 33 |
+| Thunder (small flash) | `thunder_small` (2 variants) | 34 |
+| Sword / dagger / club swing | `swordswipe`, `daggerswipe`, `clubswipe` | 35-37 |
+| Melee hit / monster death | `hitEnemy`, `monsterdead` | 38-39 |
+| Slime hit/death | `slimeHit`, `slimedead` | 40-41 |
+| Shadow hit/death | `shadowHit`, `shadowDie` | 42-43 |
+| Skeleton hit/death | `skeletonHit`, `skeletonDie` | 44-45 |
+| Serpent hit/death | `serpentHit`, `serpentDie` | 46-47 |
+| Magma sprite hit/death | `magma_sprite_hit`, `magma_sprite_die` | 48-49 |
+| Rock golem hit/death | `rockGolemHit`, `rockGolemDie` | 50-51 |
+| Club hit / dirty hit | `clubhit`, `dirtyHit` | 52-53 |
+| Cowboy monster hit/death | `cowboy_monsterhit`, `Cowboy_monsterDie` | 54-55 |
 
 The farmer's step cue is terrain-aware (FarmerSprite.cs:905-925): the
 Buildings layer's `Type` property wins over Back, mines and caves count as
 terrain-aware interiors, and a location that is indoors and not a mine/cave
 always plays `thudStep`. Dirt plays `sandyStep`, Stone `stoneStep`, Grass
-`grassyStep` (winter requests `snowyStep`), Wood `woodyStep`. `snowyStep`,
-`waterSlosh` and the winter town theme are not extracted yet; winter grass and
-water fall back to `grassyStep`/`thudStep`.
+`grassyStep` (winter requests `snowyStep`, FarmerSprite.cs:916), Wood
+`woodyStep`, and water without a Type property plays `waterSlosh`
+(GameLocation.cs:7598-7601).
+
+Axe work plays `axchop` (Object.cs:1185), pickaxe work plays `hammer`
+(Pickaxe.cs:135), and a successful melee hit plays `hitEnemy`
+(Farmer.cs:1048-1074) followed by `monsterdead` for each monster removed.
+Event scripts resolve the same names through `eventSfx`, including
+`thunder`/`thunder_small`, `waterSlosh`, and the combat cues.
 
 ### Music and ambience
 
@@ -138,12 +164,19 @@ The extractor writes 17 MP3s under `build/audio/music`:
   `summer_night_ambient`/`fall_night_ambient`/`winter_night_ambient` so a
   missing cue is reported instead of silently substituted.
 
-`sim/music_director.nim` owns the decision table (place, season, time, rain)
-and the 0.01-per-update fade envelope from `UpdateRequestedMusicTrack`
-(Game1.cs:6852-6926); the host only applies the returned frame. The FarmHouse
-has no music. Festival music is not extracted: during a festival the event
-script's `playMusic` command drives the track through `Session.eventMusic`,
-which is the only festival-music path today.
+`sim/music_director.nim` owns the decision table (place, season, time, rain,
+mine level) and the 0.01-per-update fade envelope from
+`UpdateRequestedMusicTrack` (Game1.cs:6852-6926); the host only applies the
+returned frame. The FarmHouse has no music. Festival music during a festival
+is driven by the event script's `playMusic` command through
+`Session.eventMusic`.
+
+Mine shafts play their area ambience: `Upper_Ambient` for levels 1-39 and
+skull-cavern levels, `Frost_Ambient` for 40-79 and `Lava_Ambient` for 80-119
+(MineShaft.cs:3290-3313 `checkForMusic` + `getMineArea`, MineShaft.cs:3787).
+Level 120 and the lobby stay silent (MineShaft.cs:3292). The separate mine-song
+playlist (`getMineSong`, MineShaft.cs:3315-3342) is not modelled yet: the
+backend has one music track, so the ambience layer wins.
 
 ## Staging and building
 
@@ -249,14 +282,17 @@ is the single place that would forward it.
 
 ## Current limitations
 
-- No weather particles/rain ambience layering beyond the `rain` music track:
-  the one-shot `rainsound` cue is driven by the vanilla random ambience roll.
-- No festival music extracted; festival tracks rely on event scripts.
-- No mine music, beach/woods ambience, or indoor ambience loops (fire,
-  crackle) extracted yet.
-- `snowyStep`, `waterSlosh`, `axchop`, `hammer`, monster hit/death and weapon
-  swing cues are missing from the staged bank; the host substitutes
-  `grassyStep`/`thudStep`/`hoeHit` where it must make a sound.
+- Rain keeps the `rain` music track plus the one-shot `rainsound` cue from the
+  vanilla random ambience roll; there is no separate layered rain hiss.
+- Festival themes are staged but only event scripts trigger them; there is no
+  festival-day playlist in the director.
+- Mine *songs* are not modelled (only area ambience); beach/woods ambience and
+  indoor loops (fire, crackle) are staged but not selected by the director.
+- Per-monster cues exist in the bank, but `MonsterState` carries no monster
+  class or sound field, so mine kills use the generic `hitEnemy`/`monsterdead`
+  pair. Event scripts can still request any specific cue by name.
+- The port has one music track: ambience and a song cannot play together, so
+  the mine ambience replaces the song rather than layering under it.
 - The cellAudio backend and music decoder have been validated in RPCS3 with
   the port. They have not yet run on a physical PS3.
 - Extracted WAV/MP3 files are local-only and are intentionally excluded from
