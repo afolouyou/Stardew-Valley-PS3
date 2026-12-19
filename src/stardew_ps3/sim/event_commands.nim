@@ -256,6 +256,11 @@ type
     advancedWaypoints*: seq[tuple[x, y: int]]
     advancedIndex*: int
     advancedLoop*: bool
+    ## `end <behavior>` argument (Event.endBehaviors, Event.cs:4480+). The host
+    ## decides what bed/newDay/warpOut mean; dialogue behaviors are handled in
+    ## the VM so the final line is still shown before the event exits.
+    endBehavior*: string
+    endAfterDialogue*: bool
     errors*: seq[string]
     effects*: seq[EventEffect]
 
@@ -593,12 +598,18 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       inc vm.commandIndex
       return true
     var started = false
+    var missing = false
     var i = 1
     while i + 3 < args.len:
       let index = vm.findActor(args[i])
       if index < 0:
+        # A missing actor is logged and the command skipped, never a stall
+        # (Event.DefaultCommands.Move -> EventContext.LogErrorAndSkip,
+        # Event.cs:99-106, EventContext.cs:44-47).
         vm.errors.add "move: no actor named '" & args[i] & "'"
-        return false       # vanilla stalls on a missing required NPC
+        missing = true
+        i += 4
+        continue
       if vm.moveActorTo(args[i],
                         vm.actors[index].actorTileX + parseIntOr(args[i + 1], 0),
                         vm.actors[index].actorTileY + parseIntOr(args[i + 2], 0),
@@ -607,8 +618,14 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       i += 4
     if continueFlag.isSome:
       if continueFlag.get:
+        ## Move advances its own command when the continue flag is true, but
+        ## the next command still waits for the walk to finish
+        ## (Event.cs:108-130, UpdateBeforeNextCommand Event.cs:5240-5275).
         vm.continueAfterMove = true
         inc vm.commandIndex
+        if started:
+          vm.phase = epWaitingMove
+          return false
         return true
       vm.continueAfterMove = false
       if args.len == 2 and not started:
@@ -617,6 +634,9 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     if started:
       vm.phase = epWaitingMove
       return false
+    if missing:
+      inc vm.commandIndex
+      return true
     return false
 
   of ecMoveTo:
@@ -629,7 +649,8 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     let index = vm.findActor(args[1])
     if index < 0:
       vm.errors.add "moveTo: no actor named '" & args[1] & "'"
-      return false
+      inc vm.commandIndex
+      return true
     discard vm.moveActorTo(args[1], parseIntOr(args[2], 0),
                            parseIntOr(args[3], 0), parseIntOr(args[4], 2))
     if args.len > 5 and args[5].toLowerAscii == "true":
@@ -703,11 +724,16 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     var index = vm.findActor(name)
     if index < 0 and name.contains("spouse"):
       index = vm.findActor("spouse")
+    if index < 0 and isFarmerActorId(name):
+      index = vm.findActor("farmer")
     if index >= 0:
       vm.actors[index].facing = facing
       vm.actors[index].hasTarget = false
+    else:
+      # Missing NPC: log and skip (Event.cs:543-560).
+      vm.errors.add "faceDirection: no actor named '" & name & "'"
     let continueImmediate = args.len > 3 and args[3].toLowerAscii == "true"
-    if continueImmediate:
+    if continueImmediate or index < 0:
       inc vm.commandIndex
       return true
     vm.waitMs = 500
@@ -735,6 +761,7 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return false
 
   of ecViewport:
+    ## DefaultCommands.Viewport (Event.cs:3508-3611).
     let args = command.args
     if args.len > 1 and args[1] == "move":
       if args.len >= 5:
@@ -748,42 +775,47 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       return true
     var tx = 0
     var ty = 0
-    var cursor = 1
-    if parseIntOr(args[1], -99999) == -99999:
+    var action = ""
+    var shouldFade = false
+    var option = ""
+    let isNumeric = parseIntOr(args[1], -99999) != -99999
+    if not isNumeric:
       let target = args[1]
-      cursor = 2
       if target == "player":
         vm.viewportFollowsPlayer = true
-        let farmer = vm.actors[vm.findActor("farmer")]
-        tx = farmer.actorTileX
-        ty = farmer.actorTileY
+        let farmerIndex = vm.findActor("farmer")
+        if farmerIndex >= 0:
+          tx = vm.actors[farmerIndex].actorTileX
+          ty = vm.actors[farmerIndex].actorTileY
       else:
         let index = vm.findActor(target)
         if index >= 0:
           tx = vm.actors[index].actorTileX
           ty = vm.actors[index].actorTileY
+      if args.len > 2: action = args[2]
+      let fadeIndex = if action == "clamp": 3 else: 2
+      if args.len > fadeIndex: shouldFade = args[fadeIndex].toLowerAscii == "true"
+      let optionIndex = if action == "clamp": 4 else: 2
+      if args.len > optionIndex and optionIndex != fadeIndex: option = args[optionIndex]
+      elif args.len > optionIndex and action != "clamp": option = ""
     else:
       tx = parseIntOr(args[1], 0)
       ty = parseIntOr(args[2], 0)
-      cursor = 3
+      if args.len > 3: action = args[3]
+      let fadeIndex = if action == "clamp": 4 else: 3
+      if args.len > fadeIndex: shouldFade = args[fadeIndex].toLowerAscii == "true"
+      let optionIndex = if action == "clamp": 5 else: 4
+      if args.len > optionIndex: option = args[optionIndex]
+    let clamp = action == "clamp"
+    let unfreeze = option == "unfreeze"
     vm.viewportX = tx
     vm.viewportY = ty
-    var clamp = false
-    var fade = false
-    var unfreeze = false
-    for i in cursor ..< args.len:
-      case args[i]
-      of "clamp": clamp = true
-      of "unfreeze": unfreeze = true
-      else:
-        if args[i].toLowerAscii == "true":
-          fade = true
     vm.viewportClamp = clamp
     vm.viewportFrozen = not unfreeze
     updateViewportPixels(vm, tx, ty, clamp)
     vm.pushEffect EventEffect(kind: efViewport, x: tx, y: ty,
                               clampViewport: clamp, unfreezeViewport: unfreeze,
-                              fadeViewport: fade)
+                              fadeViewport: shouldFade)
     inc vm.commandIndex
     return true
 
@@ -814,6 +846,7 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       inc vm.commandIndex
       return true
     vm.fadeTarget = 1.0'f32
+    vm.fadeSpeed = 0.02'f32   # Game1.fadeToBlackAlpha += 0.02 per frame
     vm.pushEffect EventEffect(kind: efFade)
     if vm.fadeLevel >= 0.97'f32:
       inc vm.commandIndex
@@ -960,36 +993,86 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecShowFrame:
-    if command.args.len >= 3:
-      let index = vm.findActor(command.args[1])
-      if index >= 0:
-        vm.actors[index].frame = parseIntOr(command.args[2], 0)
+    ## showFrame [actor] <frame> [flip] (Event.cs:801-865): with one argument
+    ## the frame applies to the farmer, which is how most scripts use it.
+    var name = "farmer"
+    var frame = 0
+    if command.args.len == 2:
+      frame = parseIntOr(command.args[1], 0)
+    elif command.args.len >= 3:
+      name = command.args[1]
+      frame = parseIntOr(command.args[2], 0)
+    let index = actorIndex(vm, name)
+    if index >= 0:
+      vm.actors[index].frame = frame
+      vm.actors[index].animated = false
+    else:
+      vm.errors.add "showFrame: no actor named '" & name & "'"
     inc vm.commandIndex
     return true
 
   of ecAnimate:
+    ## animate <actor> <flip> <loop> <frameDuration> <frames...> (Event.cs:900-943).
     if command.args.len >= 2:
-      let index = vm.findActor(command.args[1])
+      let index = actorIndex(vm, command.args[1])
       if index >= 0:
         vm.actors[index].animated = true
+        if command.args.len > 5:
+          vm.actors[index].frame = parseIntOr(command.args[5], vm.actors[index].frame)
+      else:
+        vm.errors.add "animate: no actor named '" & command.args[1] & "'"
     inc vm.commandIndex
     return true
 
   of ecStopAnimation:
-    for i in 0 ..< vm.actors.len:
-      vm.actors[i].animated = false
+    ## stopAnimation <actor> [endFrame] (Event.cs:945-1005): only the named
+    ## actor stops; the old code stopped every actor in the scene.
+    if command.args.len >= 2:
+      let index = actorIndex(vm, command.args[1])
+      if index >= 0:
+        vm.actors[index].animated = false
+        let endFrame = argInt(command.args, 2, -1)
+        if endFrame > -1:
+          vm.actors[index].frame = endFrame
+      else:
+        vm.errors.add "stopAnimation: no actor named '" & command.args[1] & "'"
     inc vm.commandIndex
     return true
 
   of ecEnd:
-    let args = remainderAfter(command.args, 1)
-    ## EndBehaviors (Event.cs:4750-4867): "warpOut" sends the farmer home,
-    ## "invisible" hides them, "bed" leaves them in bed. The host performs the
-    ## real warp; the VM only reports what the script asked for.
-    if args.splitWhitespace().len > 0 and
-       cmpIgnoreCase("warpOut", args.splitWhitespace()[0]) == 0:
+    ## EndBehaviors (Event.cs:4480-4740). The VM records the behavior and the
+    ## host performs the world changes; dialogue behaviors keep the event alive
+    ## until the final line is dismissed.
+    let behavior = if command.args.len > 1: command.args[1] else: ""
+    vm.endBehavior = behavior
+    let rawArgs = remainderAfter(command.args, 1)
+    case behavior
+    of "position":
+      ## end position <x> <y>: put the player on the tile before exiting.
+      if command.args.len >= 4:
+        let tx = parseIntOr(command.args[2], 0)
+        let ty = parseIntOr(command.args[3], 0)
+        let farmerIndex = vm.findActor("farmer")
+        if farmerIndex >= 0:
+          setActorTile(vm.actors[farmerIndex], tx, ty)
+        vm.pushEffect EventEffect(kind: efWarp, text: "farmer", x: tx, y: ty)
+    of "dialogue", "dialogueWarpOut":
+      ## end dialogue <npc> <text>: the last line is shown, then the event
+      ## exits when the player dismisses it.
+      let text = if command.args.len > 3:
+                   command.args[3 .. ^1].join(" ")
+                 else: ""
+      vm.pushEffect EventEffect(kind: efDialogue, text: text)
+      vm.dialogueUp = true
+      vm.endAfterDialogue = true
+      vm.phase = epWaitingDialogue
+      return false
+    else:
+      discard
+    if behavior in ["warpOut", "invisibleWarpOut", "dialogueWarpOut"]:
+      ## The host performs the real warp; the VM only reports it.
       vm.pushEffect EventEffect(kind: efWarpOut, text: "farmer")
-    vm.pushEffect EventEffect(kind: efEnd, text: args)
+    vm.pushEffect EventEffect(kind: efEnd, text: rawArgs)
     vm.phase = epAwaitingEnd
     if vm.isFestival:
       ## Event.exitEvent (Event.cs:4775-4781): festivals end at 22:00, except
@@ -1039,10 +1122,11 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecPositionOffset:
-    ## DefaultCommands.PositionOffset <actor> <x> <y>: a pixel nudge on top of
-    ## the tile position.
+    ## DefaultCommands.PositionOffset (Event.cs:2913-2945) advances the command
+    ## twice: the following command (in practice almost always a pause) is
+    ## intentionally skipped. Reproduce the quirk so waits match vanilla.
     if command.args.len >= 4:
-      let index = vm.findActor(command.args[1])
+      let index = actorIndex(vm, command.args[1])
       if index >= 0:
         let dx = parseIntOr(command.args[2], 0)
         let dy = parseIntOr(command.args[3], 0)
@@ -1050,6 +1134,9 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
         vm.actors[index].py += float32(dy)
         vm.pushEffect EventEffect(kind: efPositionOffset, text: command.args[1],
                                   x: dx, y: dy)
+      else:
+        vm.errors.add "positionOffset: no actor named '" & command.args[1] & "'"
+    inc vm.commandIndex
     inc vm.commandIndex
     return true
 
@@ -1072,13 +1159,24 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecEmote:
-    ## DefaultCommands.Emote <actor> <emoteId>.
-    vm.pushEffect EventEffect(
-      kind: efEmote,
-      text: (if command.args.len > 1: command.args[1] else: ""),
-      durationMs: (if command.args.len > 2: parseIntOr(command.args[2], 0) else: 0))
-    inc vm.commandIndex
-    return true
+    ## DefaultCommands.Emote (Event.cs:326-356): the emote runs for about a
+    ## second (Character.updateEmote: 4 frames in + 4 at 250 ms + fade) and
+    ## advances the command when it ends, unless nextCommandImmediate is set.
+    let name = if command.args.len > 1: command.args[1] else: ""
+    let emoteId = argInt(command.args, 2, 0)
+    let immediate = boolArg(command.args, 3, false)
+    let index = actorIndex(vm, name)
+    if index < 0:
+      vm.errors.add "emote: no actor named '" & name & "'"
+      inc vm.commandIndex
+      return true
+    vm.pushEffect EventEffect(kind: efEmote, text: name, durationMs: emoteId)
+    if immediate:
+      inc vm.commandIndex
+      return true
+    vm.waitMs = 1080
+    vm.phase = epWaitingPause
+    return false
 
   of ecDoAction:
     ## DefaultCommands.DoAction <x> <y>: touches the map action under the tile.
@@ -1110,10 +1208,23 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     ## (Event.cs:1796-1904). The VM cannot read Data/Events or festival data,
     ## so it asks the host for the script and waits: the host calls
     ## supplyScript (found) or declineScriptRequest (missing/invalid).
-    let key = if command.args.len > 1: command.args[1] else: ""
-    let newKey = if command.args.len > 2 and command.kind == ecFork:
-                   command.args[2] else: key
-    let required = if command.args.len > 2 and command.kind == ecFork: key else: ""
+    if command.kind == ecSwitchEvent:
+      let key = if command.args.len > 1: command.args[1] else: ""
+      vm.pushEffect EventEffect(kind: efScriptRequest, text: key, flipped: true)
+      vm.phase = epWaitingScript
+      return false
+    ## fork <requiredId> [newKey] or fork <newKey> gated on
+    ## specialEventVariable1 (Event.cs:1798-1830).
+    if command.args.len <= 2:
+      if not vm.specialEventVariable1:
+        inc vm.commandIndex
+        return true
+      let key = if command.args.len > 1: command.args[1] else: ""
+      vm.pushEffect EventEffect(kind: efScriptRequest, text: key)
+      vm.phase = epWaitingScript
+      return false
+    let required = command.args[1]
+    let newKey = command.args[2]
     ## Fork with a required id only branches when that id was seen as mail or
     ## as an answered question; otherwise vanilla just advances
     ## (Event.cs:1811-1830). playerFlagsKnown guards against skipping on an
@@ -1123,7 +1234,6 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       inc vm.commandIndex
       return true
     vm.pushEffect EventEffect(kind: efScriptRequest, text: newKey,
-                              flipped: command.kind == ecSwitchEvent,
                               choices: (if required.len > 0: @[required] else: @[]))
     vm.phase = epWaitingScript
     return false
@@ -1214,13 +1324,16 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecJump:
-    ## Jump plays a hop and waits for it (Event.cs:3089-3121). The VM has no
-    ## sprite animation, so it emits the effect and waits a short beat.
-    vm.pushEffect EventEffect(kind: efJump,
-                              text: (if command.args.len > 1: command.args[1] else: ""))
-    vm.waitMs = 500
-    vm.phase = epWaitingPause
-    return false
+    ## Jump starts the hop and advances immediately (Event.cs:3089-3121); the
+    ## animation plays while the following commands run.
+    let name = if command.args.len > 1: command.args[1] else: ""
+    let index = actorIndex(vm, name)
+    if index < 0:
+      vm.errors.add "jump: no actor named '" & name & "'"
+    else:
+      vm.pushEffect EventEffect(kind: efJump, text: name)
+    inc vm.commandIndex
+    return true
 
   of ecScreenFlash:
     vm.pushEffect EventEffect(kind: efScreenFlash)
@@ -1746,7 +1859,12 @@ proc closeDialogue*(vm: var EventVm) =
   if vm.phase == epWaitingDialogue:
     vm.dialogueUp = false
     inc vm.commandIndex
-    vm.phase = epRunning
+    if vm.endAfterDialogue:
+      ## `end dialogue`: the final line was dismissed, now exit.
+      vm.endAfterDialogue = false
+      vm.phase = epAwaitingEnd
+    else:
+      vm.phase = epRunning
 
 proc answerQuestion*(vm: var EventVm, choice: int) =
   ## Event.answerDialogue (Event.cs:12810-12830) plus the dialogue close that

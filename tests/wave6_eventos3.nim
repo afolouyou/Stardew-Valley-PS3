@@ -38,6 +38,8 @@ suite "wave6 event command parsing":
 suite "wave6 event VM script hand-off":
   test "fork asks the host and resumes with the supplied script":
     var vm = newVm("none/-1000 -1000/farmer 1 1 2/fork sub/message after")
+    # fork <key> is gated on specialEventVariable1 (Event.cs:1798-1830).
+    vm.specialEventVariable1 = true
     let effects = vm.stepEvent(16)
     check effects.len == 1
     check effects[0].kind == efScriptRequest
@@ -63,6 +65,7 @@ suite "wave6 event VM script hand-off":
 
   test "a missing script request is declined and skipped":
     var vm = newVm("none/-1000 -1000/farmer 1 1 2/fork missing/end")
+    vm.specialEventVariable1 = true
     discard vm.stepEvent(16)
     check vm.requestScriptPending
     vm.declineScriptRequest("no script")

@@ -2140,13 +2140,12 @@ proc cinemaTodayMovieId(s: Session): string
 proc cinemaTheaterBuilt(s: Session): GameDate
 proc cinemaMovieTitle(s: Session, id: string): string
 
-proc tryMapAction*(s: Session, ): bool =
-  ## GameLocation.checkAction resolves Buildings.Action on the tile in front
-  ## of the farmer. Layer-tile properties take precedence over tilesheet
-  ## properties, matching GameLocation's PickTile/doesTileHaveProperty path.
-  let target = frontTile(int(s.world.state.farmer.positionX),
-                         int(s.world.state.farmer.positionY),
-                         movement.facing(s.world))
+proc tryMapActionAt*(s: Session,
+                     target: tuple[x, y: int]): bool =
+  ## GameLocation.checkAction resolves Buildings.Action on one tile. Layer-tile
+  ## properties take precedence over tilesheet properties, matching
+  ## GameLocation's PickTile/doesTileHaveProperty path. tryMapAction uses the
+  ## tile in front of the farmer; event `doAction x y` passes the script tile.
   # A farm building's human door owns the tile before any Buildings.Action
   # lookup (Building.checkAction, Building.cs:947-963).
   if s.tryBuildingDoor(target.x, target.y):
@@ -2658,6 +2657,12 @@ proc tryMapAction*(s: Session, ): bool =
     s.showActionNotice("Unavailable: " & action.name)
     return true
 
+proc tryMapAction*(s: Session): bool =
+  ## The ordinary use-button path: act on the tile in front of the farmer.
+  s.tryMapActionAt(frontTile(int(s.world.state.farmer.positionX),
+                             int(s.world.state.farmer.positionY),
+                             movement.facing(s.world)))
+
 proc tryTouchAction*(s: Session, ) =
   let standing = tileForStanding(int(s.world.state.farmer.positionX),
                                  int(s.world.state.farmer.positionY))
@@ -3143,8 +3148,24 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         elif effect.text notin s.world.state.farmer.mail.received:
           s.world.state.farmer.mail.received.add effect.text
     of efQuest:
-      s.setStatus((if effect.flipped: "Quest removed: " else: "Quest: ") &
-                  effect.text)
+      if effect.flipped:
+        var index = -1
+        for i, quest in s.world.state.farmer.questLog:
+          if quest.id == effect.text:
+            index = i
+            break
+        if index >= 0:
+          s.world.state.farmer.questLog.delete(index)
+        s.setStatus("Quest removed: " & effect.text)
+      else:
+        if s.questEngine.accept(s.world.state.farmer.questLog, effect.text):
+          s.setStatus("Quest: " & effect.text)
+        else:
+          s.setStatus("Quest already active: " & effect.text)
+    of efDoAction:
+      ## DefaultCommands.DoAction (Event.cs:757-780): run the map action on the
+      ## script tile exactly like the player pressing use there.
+      discard s.tryMapActionAt((x: effect.x, y: effect.y))
     of efEventSeen:
       ## EventSeen toggles Farmer.eventsSeen (Event.cs:3684-3689); flipped
       ## means the optional bool argument was false.
@@ -3216,7 +3237,7 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         s.world.state.farmer.positionY =
           float32(marriage.WeddingExitTileY * PixelsPerTile)
         s.world.state.farmer.facing = 2
-    of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote, efDoAction,
+    of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote,
        efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
        efSkip, efNone, efStopSound,
@@ -3791,6 +3812,28 @@ proc startLocalEvent(s: Session): bool =
                                 py: float32(actor.tileY * PixelsPerTile),
                                 facing: actor.direction, speed: 2,
                                 visible: true)
+  # Event.setUpCharacters attaches the location's existing NPCs by name when
+  # the header uses x == -1, and move/speak address them directly
+  # (Event.cs:5846-5856). The VM has no character database, so seed the actor
+  # layer with where those NPCs actually stand right now.
+  if int(s.npcHandle) != -1:
+    for i in 0 ..< npcCount(s.npcHandle):
+      if npcLocationName(s.npcHandle, i) != s.world.map.name:
+        continue
+      let name = npcName(s.npcHandle, i)
+      if name.len == 0:
+        continue
+      var present = false
+      for actor in actorLayer:
+        if actor.name == name:
+          present = true
+          break
+      if present:
+        continue
+      actorLayer.add EventActor(name: name, kind: akNpc,
+                                px: float32(npcTileX(s.npcHandle, i) * PixelsPerTile),
+                                py: float32(npcTileY(s.npcHandle, i) * PixelsPerTile),
+                                facing: 2, speed: 2, visible: true)
   s.eventVm = initEventVm(row.script, tileX, tileY,
                           int(s.world.state.farmer.facing),
                           actorLayer = actorLayer)
