@@ -15,12 +15,13 @@
 ##   Farmer.cs:5581-5595  changeFriendship clamps to [0, (hearts+1)*250-1]
 ##   DataLoader.cs:395-405  Data/NPCGiftTastes is a Dictionary<npc, string>
 
-import std/options
+import std/[options, sets]
 
 import ./gift_data
 import ./marriage
 import ./model
 import ./items
+import ./calendar
 
 export gift_data
 
@@ -40,6 +41,7 @@ type
     grNone
     grDailyLimit
     grWeeklyLimit
+    grDivorced
 
   GiftOutcome* = object
     accepted*: bool
@@ -157,15 +159,55 @@ proc tasteFor*(table: GiftTable, npcName: string, item: ItemStack,
       return gtDislike
   gtNeutral
 
+proc qualifiedItemId*(item: ItemStack): string =
+  ## Item.QualifiedItemId for the two giftable namespaces. Objects and big
+  ## craftables are both "(O)" in 1.6 (Object.QualifiedItemId); other types
+  ## keep the object prefix because only objects are gifted anyway.
+  "(O)" & item.itemId
+
+proc giftTasteTags*(taste: GiftTaste): seq[string] =
+  ## The taste tags NPC.TryGetDialogueByGiftTaste probes, in order
+  ## (NPC.cs:3975-3991): a specific tag first, then its positive/negative
+  ## fallback.
+  case taste
+  of gtLove, gtStardropTea: @["Loved", "Positive"]
+  of gtLike: @["Liked", "Positive"]
+  of gtDislike: @["Disliked", "Negative"]
+  of gtHate: @["Hated", "Negative"]
+  of gtNeutral: @["Neutral", "Positive"]
+
+proc giftReactionKeys*(taste: GiftTaste, itemId: string,
+                       tags: openArray[string] = [],
+                       birthday = false): seq[string] =
+  ## Candidate dialogue keys of NPC.GetGiftReaction (NPC.cs:4993-5059), in
+  ## vanilla lookup order: the exact item id, then per context tag each taste
+  ## tag, then each context tag alone, then each taste tag, then the generic
+  ## key. The caller returns the first key present in the NPC's dialogue
+  ## sheet; no key means the taste-string fallback line.
+  let prefix = if birthday: "AcceptBirthdayGift_" else: "AcceptGift_"
+  result.add prefix & itemId
+  let tasteTags = giftTasteTags(taste)
+  for tag in tags:
+    for tasteTag in tasteTags:
+      result.add prefix & tasteTag & "_" & tag
+  for tag in tags:
+    result.add prefix & tag
+  for tasteTag in tasteTags:
+    result.add prefix & tasteTag
+  result.add (if birthday: "AcceptBirthdayGift" else: "AcceptGift")
+
 proc canReceiveGift*(friendship: FriendshipState, birthday = false,
                      stardropTea = false,
                      spouseOrChild = false): GiftRefusal =
   ## NPC.cs:2383-2397: at most two gifts a week unless the receiver is the
   ## spouse/a child, it is their birthday or the item is Stardrop Tea; at
-  ## most one a day unless Stardrop Tea.
+  ## most one a day unless Stardrop Tea. A divorced NPC refuses after the
+  ## weekly check and before the daily one (NPC.cs:2390-2396).
   if friendship.giftsThisWeek >= 2 and
      not (spouseOrChild or birthday or stardropTea):
     return grWeeklyLimit
+  if friendship.status == friendDivorced:
+    return grDivorced
   if friendship.giftsToday >= 1 and not stardropTea:
     return grDailyLimit
   grNone
@@ -174,7 +216,8 @@ proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
                   npcName: string, item: ItemStack, quality = -1,
                   birthday = false, stardropTea = false,
                   spouse = false, datable = false,
-                  bookFriendship = false): GiftOutcome =
+                  bookFriendship = false,
+                  today: Option[GameDate] = none(GameDate)): GiftOutcome =
   ## Applies one gift to a friendship entry: taste, limits, points and the
   ## daily/weekly counters. The item is not touched here (see giveGift);
   ## `stardropTea` gifts do not count against the limits (NPC.cs:4926-4931
@@ -200,6 +243,60 @@ proc receiveGift*(friendship: var FriendshipState, table: GiftTable,
   if not stardropTea:
     inc friendship.giftsToday
     inc friendship.giftsThisWeek
+    # receiveGift stamps LastGiftDate under updateGiftLimitInfo
+    # (NPC.cs:4918-4924); the caller passes the current date.
+    if today.isSome:
+      friendship.lastGiftDate = today
+
+proc refusalDialogueKey*(refusal: GiftRefusal): string =
+  ## Dialogue key the host shows for a refused gift. Only the divorce branch
+  ## has a dedicated key (NPC.cs:2392: RejectGift_Divorced, with the
+  ## Strings\Characters:Divorced_gift fallback).
+  if refusal == grDivorced: "RejectGift_Divorced" else: ""
+
+# --- spouse interaction (NPC.checkAction) ----------------------------------
+#
+# The state-changing part of NPC.checkAction's spouse branch
+# (NPC.cs:2560-2645), separated from the kiss animation and event timing.
+
+const
+  ## Mail flag that latches the one-time spouse stardrop (NPC.cs:2571).
+  SpouseStardropMail* = "CF_Spouse"
+  ## Friendship points needed for it (NPC.cs:2571).
+  SpouseStardropPoints* = 3125
+  ## Item the stardrop is delivered as (Object 434, NPC.cs:2574).
+  SpouseStardropItemId* = "434"
+  ## One kiss a day is worth 10 points (NPC.cs:2628).
+  KissFriendshipPoints* = 10
+
+type
+  SpouseInteraction* = enum
+    ## What talking to the spouse does, in vanilla's order.
+    siNone
+    siStardrop       # points >= 3125 and the mail flag is not set yet
+    siKiss           # slept in bed, > 9 hearts, not kissed today
+    siKissAlready    # same, but already kissed today (only an emote)
+
+proc spouseInteraction*(friendship: FriendshipState,
+                        mailReceived: HashSet[string],
+                        sleptInBed: bool,
+                        kissedToday: bool): SpouseInteraction =
+  ## NPC.cs:2571-2645 reduced to state changes. The stardrop wins over the
+  ## kiss and is granted once (mailReceived.Add returns true only the first
+  ## time). A kiss needs the spouse to have slept in bed and more than nine
+  ## hearts.
+  if friendship.points >= SpouseStardropPoints and
+     SpouseStardropMail notin mailReceived:
+    return siStardrop
+  if sleptInBed and friendship.points div 250 > 9:
+    if kissedToday: return siKissAlready
+    return siKiss
+  siNone
+
+proc applyKiss*(friendship: var FriendshipState, datable = false): int =
+  ## The +10 of a first kiss that day (NPC.cs:2628-2633), through
+  ## changeFriendship so the heart cap still applies.
+  applyFriendshipChange(friendship, KissFriendshipPoints, datable)
 
 proc consumeOne*(inventory: var Inventory, slot: int): bool =
   ## One unit from `slot`, clearing it at zero
@@ -216,7 +313,8 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
                slot: int, table: GiftTable, npcName: string,
                quality = -1, birthday = false, stardropTea = false,
                spouse = false, datable = false,
-               bookFriendship = false): GiftOutcome =
+               bookFriendship = false,
+               today: Option[GameDate] = none(GameDate)): GiftOutcome =
   ## The whole action for one inventory slot: a gift that the NPC accepts is
   ## consumed by one unit; a refused one leaves the inventory untouched.
   ## `quality` < 0 uses the item's own quality field.
@@ -224,6 +322,7 @@ proc giveGift*(friendship: var FriendshipState, inventory: var Inventory,
     return
   let item = inventory.slots[slot].get
   result = receiveGift(friendship, table, npcName, item, quality,
-                       birthday, stardropTea, spouse, datable, bookFriendship)
+                       birthday, stardropTea, spouse, datable, bookFriendship,
+                       today)
   if result.accepted:
     result.consumed = consumeOne(inventory, slot)

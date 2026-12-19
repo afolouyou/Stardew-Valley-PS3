@@ -159,7 +159,12 @@ proc pullNextEntry(npc: NpcEntity,
   if effectiveTime > currentTime:
     # Not yet scheduled to depart; idle here.
     return
-  npc.lastEntryTime = effectiveTime
+  # Vanilla's `val` (NPC.cs:5695-5724) is only updated for entries with a
+  # non-zero time: a time-0 command warps immediately and `continue`s before
+  # `val = num5`. Keeping 610 there matters because the next 'a' entry clamps
+  # against `val` with Math.Max.
+  if entry.time != 0:
+    npc.lastEntryTime = effectiveTime
   if entry.instant or entry.locationName != npc.locationName or offScreen:
     # Instantaneous ('a'-prefixed) or cross-map: teleport directly.
     npc.locationName = entry.locationName
