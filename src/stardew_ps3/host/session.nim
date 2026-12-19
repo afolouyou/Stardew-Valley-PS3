@@ -22,13 +22,15 @@ import ../platform/[audio, services]
 import ./services as host_services
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
-                   cc_data, cooking_data, data, events_data, festival_data,
+                   cc_data, cinema_data, cooking_data, data, events_data,
+                   festival_data,
                    fish_data, forge_data, island_data, map, monster_data,
                    museum_data, quests_data, special_orders_data, tv_data,
                    warps, world_data, world_map_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[buff_view, carpenter_view, climate_view, craft_view,
+import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
+                  craft_view,
                   cooking_view, cutscene_view, dialogue_view, fishing_view,
                   font, forge_view, hud_view, intro_view, item_grab_view,
                   levelup_view,
@@ -36,7 +38,8 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv]
-import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
+import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
+               collision,
                husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
                cutscenes,
@@ -47,7 +50,8 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, sound, tailoring, weather, world]
 import ../sim/[achievements, special_orders, tv]
-import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
+import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
+              item_grab,
               levelup_ui, letter_view as letter_ui, machine_adapter,
               machine_ui, menu_data, museum_ui, pages_map, pages_options,
               question_ui, quest_log,
@@ -173,6 +177,17 @@ type
     ## Museum donation/reward/collection panel (ui/museum_ui), opened from the
     ## Town museum door. Runtime only; the donations live in the save.
     museumMenu*: MuseumMenuState
+    ## Movie theater panel (ui/cinema_ui) plus the pure visit state
+    ## (sim/cinema). Runtime only; nothing here is saved yet (the save DOM
+    ## keeps vanilla's lastSeenMovieWeek/theaterBuildDate untouched).
+    cinemaData*: CinemaData
+    cinemaMenu*: CinemaMenuState
+    cinemaVisit*: CinemaVisit
+    cinemaConcessionIds*: seq[string]
+    cinemaNoticeTicks*: int
+    ## Temporary Town-Theater map for the `cinema` debug start; false when the
+    ## regular Town map is in use.
+    cinemaVenueActive*: bool
     ## Data/Bundles definitions, keyed by bundle index. Empty when the dump
     ## has no bundles.json.
     bundles*: Table[int, BundleDef]
@@ -2009,6 +2024,10 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
   s.playSfx(sfxCoin)
   true
 
+proc cinemaTodayMovieId(s: Session): string
+proc cinemaTheaterBuilt(s: Session): GameDate
+proc cinemaMovieTitle(s: Session, id: string): string
+
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -2040,6 +2059,24 @@ proc tryMapAction*(s: Session, ): bool =
   let value = s.world.map.effectiveTileProperty("Buildings", target.x,
                                                 target.y, "Action")
   let action = parseMapAction(value)
+  # Movie theater tiles (Town-Theater Buildings layer, staged map). The
+  # theater interior is not ported, so the actions open the console panel
+  # instead of warping: Theater_Entrance spends a ticket, Theater_BoxOffice
+  # sells one (GameLocation.cs:10100-10147) and the posters preview the movie.
+  if action.name in ["Theater_Entrance", "Theater_BoxOffice",
+                     "Theater_Poster", "Theater_PosterComingSoon"]:
+    if action.name == "Theater_Poster" or
+       action.name == "Theater_PosterComingSoon":
+      let movieId =
+        if action.name == "Theater_Poster": s.cinemaTodayMovieId()
+        else: upcomingMovieForDate(s.cinemaData, s.world.state.date,
+                                   s.cinemaTheaterBuilt(),
+                                   int(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF))
+      s.showActionNotice("Now showing: " & s.cinemaMovieTitle(movieId))
+    else:
+      s.cinemaMenu.openCinemaMenu()
+    s.playSfx(sfxSelect)
+    return true
   # Parrot perches are vanilla entities, not Action tiles: facing the perch
   # tile and pressing use buys the next unbought upgrade
   # (ParrotUpgradePerch.cs:627-637, :801-807). Several perches share a tile, so
@@ -3794,6 +3831,199 @@ proc museumView(s: Session): museum_view.MuseumView =
   let last = min(result.rows.len, first + MuseumVisibleRows)
   if first < last:
     result.rows = result.rows[first ..< last]
+
+proc cinemaMovieTitle(s: Session, id: string): string =
+  let movie = s.cinemaData.movieData(id)
+  if movie.isSome:
+    resolveLocalizedText(movie.get.title, s.content.strings)
+  else:
+    id
+
+proc cinemaTheaterBuilt(s: Session): GameDate =
+  ## TheaterBuildDate is not typed in the port's save model yet, so the
+  ## relative-year math starts at year 1 (documented deviation). The field
+  ## survives the DOM round-trip untouched.
+  initGameDate(1, Spring, 1)
+
+proc cinemaTodayMovieId(s: Session): string =
+  movieForDate(s.cinemaData, s.world.state.date, s.cinemaTheaterBuilt(),
+               int(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF))
+
+proc cinemaGuestNames(s: Session): seq[string] =
+  for name in s.world.state.friendships.keys:
+    result.add name
+  result.sort()
+
+proc cinemaRows(s: Session): seq[string] =
+  case s.cinemaMenu.page
+  of cipLobby:
+    result.add "Buy a movie ticket (" & $MovieTicketPrice & "g)"
+    result.add "Invite a guest" & (if s.cinemaVisit.guest.len > 0:
+      ": " & s.cinemaVisit.guest else: "")
+    result.add "Buy a concession"
+    result.add "Watch the movie: " & s.cinemaMovieTitle(s.cinemaTodayMovieId())
+    result.add "Crane game"
+    result.add "Leave"
+  of cipGuest:
+    for name in s.cinemaGuestNames():
+      let points = s.world.state.friendships.getOrDefault(name).points
+      result.add name & " (" & $(points div 100) & " hearts)"
+  of cipConcessions:
+    for id in s.cinemaConcessionIds:
+      let concession = s.cinemaData.concessionData(id)
+      if concession.isNone:
+        continue
+      let taste = concessionTasteFor(s.cinemaData, s.cinemaVisit.guest,
+                                     concession.get)
+      result.add concession.get.name & " - " & $concession.get.price & "g (" &
+        taste & ")"
+  of cipScreening:
+    let movie = s.cinemaData.movieData(s.cinemaVisit.movieId)
+    if movie.isSome:
+      for scene in movie.get.scenes:
+        let text = resolveLocalizedText(scene.text, s.content.strings)
+        result.add(if text.len > 0: text else: "(The screen is silent.)")
+    if result.len == 0:
+      result.add "(The screen is dark.)"
+  of cipAfter:
+    for plan in s.cinemaVisit.plans:
+      result.add plan.npcName & ": " & plan.response & " (+" &
+        $plan.movieFriendship & " friendship)"
+      if plan.concessionId.len > 0:
+        result.add "  concession: " & plan.concessionTaste & " (+" &
+          $plan.concessionFriendship & ")"
+
+proc cinemaView(s: Session): cinema_view.CinemaView =
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.title = "Movie Theater"
+  result.subtitle = seasonName(s.world.state.date.season) & " " &
+    $s.world.state.date.day & " - " & s.cinemaMovieTitle(s.cinemaTodayMovieId())
+  result.rows = s.cinemaRows()
+  result.selected = s.cinemaMenu.cursor - s.cinemaMenu.scroll
+  result.notice = s.cinemaMenu.notice
+  case s.cinemaMenu.page
+  of cipLobby:
+    result.footer = "Cross: choose   Circle: leave"
+  of cipGuest, cipConcessions:
+    result.footer = "Cross: confirm   Circle: back"
+  of cipScreening:
+    result.showScreen = true
+    let movie = s.cinemaData.movieData(s.cinemaVisit.movieId)
+    if movie.isSome and s.cinemaMenu.cursor < movie.get.scenes.len:
+      result.screenLine = movieText(movie.get.scenes[s.cinemaMenu.cursor].text)
+    result.footer = "Cross: next scene   Circle: skip"
+  of cipAfter:
+    result.footer = "Cross: finish   Circle: leave"
+  let first = max(0, min(s.cinemaMenu.scroll, max(0, result.rows.len - 1)))
+  let last = min(result.rows.len, first + CinemaVisibleRows)
+  if first < last:
+    result.rows = result.rows[first ..< last]
+
+proc cinemaTick(s: Session, up, down, left, right, use, prevSlot,
+                nextSlot, back: bool): bool =
+  ## One tick of the movie theater panel. Returns true while it owns the pad.
+  if not s.cinemaMenu.open:
+    return false
+  if s.cinemaMenu.page == cipConcessions and
+     s.cinemaConcessionIds.len == 0 and s.cinemaVisit.guest.len > 0:
+    # Same deterministic day seed the vanilla shop uses; the guest's list is
+    # 1 love + 2 like + 1 dislike + filler, shuffled
+    # (MovieTheater.cs:1721-1803).
+    var rng = createRandom(float(s.world.state.uniqueIdForThisGame),
+                           float(cinemaTotalDays(s.world.state.date)), 23.0)
+    s.cinemaConcessionIds =
+      concessionsForGuest(s.cinemaData, s.cinemaVisit.guest, rng)
+  let action = s.cinemaMenu.handle(
+    CinemaMenuInput(up: up, down: down, left: left, right: right,
+                    confirm: use, back: back),
+    s.cinemaGuestNames().len, s.cinemaConcessionIds.len,
+    s.cinemaRows().len, s.cinemaVisit.plans.len)
+  case action
+  of cmaNone:
+    discard
+  of cmaChanged:
+    s.playSfx(sfxSelect)
+  of cmaClose:
+    s.playSfx(sfxCancel)
+  of cmaBuyTicket:
+    if s.cinemaVisit.ticketBought:
+      s.cinemaMenu.setNotice("You already have a ticket.")
+    elif s.world.state.farmer.money < MovieTicketPrice:
+      s.cinemaMenu.setNotice("You need " & $MovieTicketPrice & "g.")
+    else:
+      s.world.state.farmer.money -= MovieTicketPrice
+      s.cinemaVisit.ticketBought = true
+      s.playSfx(sfxCoin)
+      s.cinemaMenu.setNotice("Ticket bought (O)809.")
+  of cmaInvite:
+    let names = s.cinemaGuestNames()
+    if s.cinemaMenu.cursor < names.len:
+      s.cinemaVisit.guest = names[s.cinemaMenu.cursor]
+      s.cinemaConcessionIds = @[]
+      s.cinemaMenu.page = cipLobby
+      s.cinemaMenu.cursor = 0
+      s.cinemaMenu.scroll = 0
+      s.playSfx(sfxSelect)
+  of cmaBuyConcession:
+    if s.cinemaVisit.guest.len == 0:
+      s.cinemaMenu.setNotice("Invite a guest first.")
+    elif s.cinemaMenu.cursor < s.cinemaConcessionIds.len:
+      let id = s.cinemaConcessionIds[s.cinemaMenu.cursor]
+      let concession = s.cinemaData.concessionData(id)
+      if concession.isSome:
+        if s.cinemaVisit.concessions.hasKey(s.cinemaVisit.guest):
+          s.cinemaMenu.setNotice("Your guest already has a concession.")
+        elif s.world.state.farmer.money < concession.get.price:
+          s.cinemaMenu.setNotice("You need " & $concession.get.price & "g.")
+        else:
+          s.world.state.farmer.money -= concession.get.price
+          s.cinemaVisit.concessions[s.cinemaVisit.guest] = id
+          s.playSfx(sfxCoin)
+          s.cinemaMenu.setNotice("Bought " & concession.get.name & ".")
+  of cmaWatch:
+    if not theaterOpen(gClock.timeOfDay):
+      s.cinemaMenu.setNotice("The theater is closed (9:00 - 21:00).")
+    elif not s.cinemaVisit.ticketBought:
+      s.cinemaMenu.setNotice("You need a movie ticket.")
+    else:
+      s.cinemaVisit.ticketBought = false
+      s.cinemaVisit.movieId = s.cinemaTodayMovieId()
+      s.cinemaVisit.patrons = @[]
+      if s.cinemaVisit.guest.len > 0:
+        s.cinemaVisit.patrons.add s.cinemaVisit.guest
+      var guests: seq[string]
+      if s.cinemaVisit.guest.len > 0:
+        guests.add s.cinemaVisit.guest
+      s.cinemaVisit.plans = planScreening(
+        s.cinemaData, s.cinemaData.movieData(s.cinemaVisit.movieId).get(
+          MovieDef()), guests, s.cinemaVisit.patrons,
+        s.cinemaVisit.concessions)
+      # The friendship is granted when the screening starts; the event
+      # script grants it scene by scene (MovieTheaterScreeningEvent.cs:754-
+      # 851), but the panel has no cutscene VM.
+      for plan in s.cinemaVisit.plans:
+        var state = s.world.state.friendships.getOrDefault(plan.npcName)
+        state.points = min(2500, state.points + plan.movieFriendship +
+                           plan.concessionFriendship)
+        s.world.state.friendships[plan.npcName] = state
+      s.cinemaVisit.sceneIndex = 0
+      s.cinemaMenu.page = cipScreening
+      s.cinemaMenu.cursor = 0
+      s.cinemaMenu.scroll = 0
+      s.playSfx(sfxSelect)
+  of cmaAdvance:
+    s.playSfx(sfxSelect)
+  of cmaCrane:
+    # The crane minigame (CraneGame.cs) is not ported; the movie's prize
+    # catalogue is exposed by sim/cinema.cranePrizeItemIds.
+    s.cinemaMenu.setNotice("The crane game is not available in this build.")
+  s.cinemaMenu.tickNotice()
+  true
+
+proc drawCinemaPanel(s: Session, commands: ptr RhiCmd, count,
+                     maxCommands: cint): cint =
+  cinema_view.drawCinemaMenu(commands, count, maxCommands, s.cinemaView())
 
 proc achievementStats(s: Session): AchievementStats =
   ## Snapshot of the counters the achievement checks can read.
@@ -5872,6 +6102,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Movie theater panel opened from the Town-Theater tile actions. It owns the
+  # pad while open, like the museum panel below.
+  if s.cinemaTick(upPressed, downPressed, leftPressed, rightPressed,
+                  use, prevSlot, nextSlot, menu or openCraft):
+    advanceClockAndTickNpcs()
+    return
+
   # Museum panel opened from the Town museum door. It owns the pad while open,
   # like the progression panel below.
   if s.museumTick(upPressed, downPressed, leftPressed, rightPressed,
@@ -6561,6 +6798,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   if s.questLog.open:
     # Same topmost layer as the GameMenu; the two never open together.
     count = int(s.drawQuestLogPanel(commands, cint(count), maxCommands))
+  if s.cinemaMenu.open:
+    count = int(s.drawCinemaPanel(commands, cint(count), maxCommands))
   if s.museumMenu.open:
     count = int(s.drawMuseumPanel(commands, cint(count), maxCommands))
   if s.letterView.open:
@@ -6706,6 +6945,11 @@ proc initSession*(s: Session): bool =
     # which is why pre-dump installs still get correct early-game skies.
     s.festivals = loadFestivals(s.assetRoot & "/data/festivals.json")
     s.festivalDataset = loadFestivalData(s.assetRoot & "/data/festivals.json")
+    # Movie theater tables (Data/Movies, Concessions, ConcessionTastes,
+    # MoviesReactions). Optional like every dump artifact.
+    s.cinemaData = loadCinemaData(s.assetRoot & "/data")
+    platformLog(("cinema loaded: " & $s.cinemaData.movies.len & " movies, " &
+            $s.cinemaData.concessions.len & " concessions").cstring)
     s.passiveFestivals = loadPassiveFestivals(s.assetRoot & "/data/passive_festivals.json")
     s.eventsData = loadEventsData(s.assetRoot & "/data/events.json")
     s.eventsLoaded = true
@@ -6737,12 +6981,14 @@ proc initSession*(s: Session): bool =
     let debugGeneric = locationForDebugName(debugStart)
     let debugCraftMenu = debugStart == "craftmenu"
     let debugCookingMenu = debugStart == "cooking"
+    ## Movie theater smoke start: Town-Theater map + the cinema panel.
+    let debugCinema = debugStart == "cinema"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
     let savedLocation = locationFromName(
       s.saveDocument.summary.currentLocation)
     var startLocation = locationFarm
     if debugTown or debugTownBridge or debugTownWater or debugTownPierre or
-       debugFestival:
+       debugFestival or debugCinema:
       startLocation = locationTown
     elif debugSeedShop:
       startLocation = locationSeedShop
@@ -7050,6 +7296,24 @@ proc initSession*(s: Session): bool =
     if debugTownPierre:
       gClock.timeOfDay = 900
     useLocation(s.world, startLocation, finalX, finalY, initial = true)
+    if debugCinema:
+      # Town-Theater is the Town variant with the theater built (same map
+      # family as Town.json). It is loaded as a temporary map exactly like a
+      # festival map, so gLocation stays Town and every Town system keeps
+      # working. The interior (MovieTheater.json) and screen map are not
+      # staged in this checkout, so the cinema itself is the text panel.
+      let venuePath = s.assetRoot & "/maps/Town-Theater.json"
+      if fileExists(venuePath):
+        let venue = loadMap(venuePath)
+        let spawn = safeSpawn(venue, 95 * 64, 52 * 64,
+                              defaultSpawn(locationTown).x,
+                              defaultSpawn(locationTown).y)
+        useFestivalMap(s.world, venue, spawn.x, spawn.y)
+        s.cinemaVenueActive = true
+        platformLog("cinema venue: Town-Theater")
+      else:
+        platformLog("cinema venue: Town-Theater map missing")
+      s.cinemaMenu.openCinemaMenu()
     platformLog("view built")
     if s.introActive:
       # The intro owns the first frames; load its atlas into the spare slot and
