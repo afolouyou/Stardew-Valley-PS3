@@ -130,6 +130,15 @@ type
     ## Data/Locations forage rows and counters for this location
     ## (GameLocation.spawnObjects, GameLocation.cs:15162-15225).
     forageSettings*: LocationForageSettings
+    ## Farm.DayUpdate gates the host resolves from the loaded Farm map:
+    ## ShouldSpawnBeachFarmForage (Farm.cs:380, :1683-1690), the
+    ## SpawnMountainFarmOreRect property (Farm.cs:1658-1665), the running
+    ## beachFarmSpawns stat (Farm.cs:397) and the Meadowlands grass check
+    ## (GameLocation.cs:2064-2067). All runtime-only.
+    spawnsBeachForage*: bool
+    mountainOreRect*: tuple[x, y, width, height: int]
+    beachFarmSpawns*: int
+    meadowlandsFarm*: bool
 
   HarvestResult* = object
     items*: seq[ItemStack]

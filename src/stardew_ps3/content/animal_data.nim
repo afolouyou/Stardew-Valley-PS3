@@ -25,6 +25,8 @@ type
     deluxeProduceItemIds*: seq[string]
     friendshipForFasterProduce*: int
     deluxeProduceMinimumFriendship*: int
+    deluxeProduceCareDivisor*: float64
+    deluxeProduceLuckMultiplier*: float64
     happinessDrain*: int
     texture*: string
     spriteWidth*, spriteHeight*: int
@@ -40,6 +42,18 @@ proc jsonInt(node: JsonNode, key: string, default = 0): int =
   of JFloat: int(value.getFloat)
   of JString:
     try: parseInt(value.getStr)
+    except ValueError: default
+  else: default
+
+proc jsonFloat(node: JsonNode, key: string, default = 0.0): float64 =
+  if node.isNil or not node.hasKey(key):
+    return default
+  let value = node[key]
+  case value.kind
+  of JFloat: value.getFloat
+  of JInt: float64(value.getInt)
+  of JString:
+    try: parseFloat(value.getStr)
     except ValueError: default
   else: default
 
@@ -87,6 +101,10 @@ proc parseAnimal(id: string, node: JsonNode): FarmAnimalData =
   result.friendshipForFasterProduce = jsonInt(node, "FriendshipForFasterProduce", -1)
   result.deluxeProduceMinimumFriendship =
     jsonInt(node, "DeluxeProduceMinimumFriendship", -1)
+  result.deluxeProduceCareDivisor =
+    jsonFloat(node, "DeluxeProduceCareDivisor", -1.0)
+  result.deluxeProduceLuckMultiplier =
+    jsonFloat(node, "DeluxeProduceLuckMultiplier", 0.0)
   result.happinessDrain = jsonInt(node, "HappinessDrain")
   result.texture = jsonString(node, "Texture")
   result.spriteWidth = jsonInt(node, "SpriteWidth")
