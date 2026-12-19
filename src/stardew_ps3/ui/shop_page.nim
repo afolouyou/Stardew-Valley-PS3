@@ -7,8 +7,9 @@
 ## attributed rather than re-verified here). The purchase arithmetic reuses
 ## `sim/shop` so money, stock and stack limits stay single-sourced.
 ##
-## Scope 4a-1: gold only, buy/sell and the held stack. Buyback, currencies and
-## trade are 4b (docs/SHOPMENU_PLAN.md §7) and are intentionally absent here.
+## Scope: gold, currencies, trade items, buyback rows and the held stack. The
+## session (ui/shop_session) resolves the active currency and owns the buyback
+## list; this page only navigates them and returns intents.
 ##
 ## Held stack, per Catadora B (ShopMenu.cs:1352-1353): the only way to hold an
 ## item in the shop is buying one. There is no drag-from-backpack pickup, and
@@ -49,6 +50,10 @@ type
     inventoryCursor*: int
     held*: Option[ItemStack]
     rowScale*: seq[float32]
+    ## ShopMenu.safetyTimer (:264, 250 ms) in fixed 60 Hz ticks. Clicks are
+    ## ignored while it runs, so the same Cross press that opened the menu
+    ## cannot also buy the first row.
+    safetyTimer*: int
 
   ShopPageInput* = object
     ## Press edges for one fixed tick, derived by the host from the pad.
@@ -62,6 +67,7 @@ type
     siSellAll      ## sell the whole stack in inventory `slot`
     siSellOne      ## sell one unit from inventory `slot`
     siCollectOrDrop ## put the held stack into inventory `slot`
+    siDiscardHeld  ## Square on the stock pane with a held stack: delete it
     siClose        ## only when the hand is empty
     siRefused      ## action had no valid target (empty slot, no money, full bag)
 
@@ -72,9 +78,10 @@ type
 
   ShopContext* = object
     ## Everything the rules need about the outside world for one tick.
-    stockLen*: int          ## purchasable rows (buyback arrives in 4b)
+    stockLen*: int          ## purchasable rows, including buyback rows
+    buybackLen*: int        ## trailing rows that are buyback entries
     inventorySlots*: int
-    money*: int64
+    money*: int64           ## the active shop currency, already resolved
     modifier*: ShopModifier
     focusedEntry*: Option[StockEntry]
     buySpace*: int          ## inventorySpaceFor(inv, focused item); recipes pass 0
@@ -84,6 +91,8 @@ const
   RowGrowStep* = 0.03'f32   ## observed hover growth per frame (to confirm)
   RowMaxScale* = 1.1'f32
   RowMinScale* = 1.0'f32
+  ## ShopMenu.safetyTimer starts at 250 ms (:264); the fixed step is 1/60 s.
+  SafetyTimerTicks* = 15
 
 proc modifierFor*(l1, r1: bool): ShopModifier =
   ## L1 alone 5x, R1 alone 25x, both 999x (Shift / Shift+Ctrl / Shift+Ctrl+1).
@@ -231,6 +240,14 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
   clampStock(state, ctx.stockLen)
   clampInventory(state, ctx.inventorySlots)
 
+  # ShopMenu.safetyTimer (:264, :1022): clicks are ignored for the first
+  # 250 ms after the menu opens. Navigation and Back still work.
+  var pressed = input
+  if state.safetyTimer > 0:
+    dec state.safetyTimer
+    pressed.confirm = false
+    pressed.secondary = false
+
   if input.back:
     if state.held.isSome:
       result.kind = siCollectOrDrop
@@ -257,20 +274,20 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
         state.inventoryCursor = 0
         return ShopIntent(kind: siChanged, slot: -1)
       return ShopIntent(kind: siNone, slot: -1)
-    if input.confirm:
-      if state.held.isSome:
-        result.kind = siCollectOrDrop
-        result.slot = state.inventoryCursor
-        return
+    if pressed.confirm:
       if ctx.focusedEntry.isNone:
         return ShopIntent(kind: siRefused, slot: state.stockCursor)
       let entry = ctx.focusedEntry.get
-      let qty = buyQuantity(entry, ctx.money, ctx.buySpace, ctx.modifier)
-      # tick stays free of a mutable bag copy: the host supplies the free space
-      # for the focused item and applies the purchase through sim/shop.
+      # The 1.6 purchase lands in the hand, so the clamp is hand room, never
+      # backpack space (ShopMenu.cs:1352-1353, :1431-1458).
+      let qty = buyQuantityHeld(entry, ctx.money, ctx.modifier, state.held)
       if qty <= 0:
         return ShopIntent(kind: siRefused, slot: state.stockCursor)
       return ShopIntent(kind: siBuy, units: qty, slot: state.stockCursor)
+    if pressed.secondary and state.held.isSome:
+      # Square on the stock pane has no other meaning; it is the trash can
+      # escape for a held stack that the bag cannot take.
+      return ShopIntent(kind: siDiscardHeld, slot: -1)
     return result
 
   # sfInventory
@@ -296,13 +313,13 @@ proc tickShopPage*(state: var ShopPageState, input: ShopPageInput,
     return ShopIntent(kind: (if moveInventoryCursor(state, ctx.inventorySlots,
                                                     1, 0): siChanged
                              else: siNone), slot: -1)
-  if input.confirm:
+  if pressed.confirm:
     if state.held.isSome:
       return ShopIntent(kind: siCollectOrDrop, slot: state.inventoryCursor)
     if ctx.inventorySlots <= 0 or ctx.focusedStack <= 0:
       return ShopIntent(kind: siRefused, slot: state.inventoryCursor)
     return ShopIntent(kind: siSellAll, slot: state.inventoryCursor)
-  if input.secondary:
+  if pressed.secondary:
     if ctx.focusedStack <= 0:
       return ShopIntent(kind: siRefused, slot: state.inventoryCursor)
     return ShopIntent(kind: siSellOne, slot: state.inventoryCursor)
@@ -360,6 +377,35 @@ proc collectOrDrop*(state: var ShopPageState, inventory: var Inventory): bool =
   let item = state.held.get
   if inventory.add(item) > 0: return false
   state.held = none(ItemStack)
+  true
+
+proc collectOrDrop*(state: var ShopPageState, inventory: var Inventory,
+                    slot: int): bool =
+  ## Circle over a focused backpack slot. InventoryMenu.leftClick with a held
+  ## item places, merges or swaps into that slot before falling back to any
+  ## free space, which is what lets a full bag be rearranged instead of
+  ## dead-locking the menu. Returns true when something changed; the hand may
+  ## still hold the swapped-out item.
+  if state.held.isNone:
+    return false
+  if slot < 0 or slot >= inventory.slots.len:
+    return collectOrDrop(state, inventory)
+  var item = state.held.get
+  if inventory.slots[slot].isNone:
+    inventory.slots[slot] = some(item)
+    state.held = none(ItemStack)
+    return true
+  var target = inventory.slots[slot].get
+  if target.sameItem(item) and target.stack < MaxItemStack:
+    let moved = min(MaxItemStack - target.stack, item.stack)
+    target.stack += moved
+    inventory.slots[slot] = some(target)
+    item.stack -= moved
+    state.held = if item.stack <= 0: none(ItemStack) else: some(item)
+    return true
+  # Different item: swap the whole stacks.
+  inventory.slots[slot] = some(item)
+  state.held = some(target)
   true
 
 proc tickRowAnimation*(state: var ShopPageState, rowCount, focusedRow: int) =

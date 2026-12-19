@@ -55,20 +55,26 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
   # ShopMenu.updatePosition reserves the merchant column only when a portrait
   # is drawn; the owner is what decides that (the texture is bound by the host).
   let hasPortrait = session.ownerName.len > 0
+  let wallet = session.sessionWallet(world)
+  let totalRows = session.entries.len + session.buyback.len
   result = ShopPageView(
     layout: shopLayout(screenWidth, screenHeight, hasPortrait),
     focusInventory: page.focus == sfInventory,
     focusedRow: (if page.focus == sfStock: page.stockCursor - page.stockScroll
                  else: -1),
     focusedSlot: (if page.focus == sfInventory: page.inventoryCursor else: -1),
-    moneyText: $world.state.farmer.money,
-    currencyText: "g",
+    moneyText: $currencyAmount(wallet, session.currency),
+    currencyText: (case session.currency
+                   of 1: "stars"
+                   of 2: "coins"
+                   of 4: "Qi"
+                   else: "g"),
     hintText: "Q/E " & modifierLabel(modifier),
     hasPrev: page.stockScroll > 0,
-    hasNext: page.stockScroll + ShopVisibleRows < session.entries.len,
-    empty: session.entries.len == 0,
+    hasNext: page.stockScroll + ShopVisibleRows < totalRows,
+    empty: totalRows == 0,
     scrollRow: page.stockScroll,
-    totalRows: session.entries.len,
+    totalRows: totalRows,
     ownerName: session.ownerName,
     welcome: session.welcome,
     cursors: ShopTex(slot: CursorsSlot, width: bank[CursorsSlot].width,
@@ -79,17 +85,28 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
                             height: bank[MenuChromeSlot].height))
   for i in 0 ..< ShopVisibleRows:
     let index = page.stockScroll + i
-    if index >= session.entries.len:
+    if index >= totalRows:
       break
-    let entry = session.entries[index]
-    result.rows.add ShopRowView(
-      name: entry.item.name,
-      priceText: $entry.price & "g",
-      stockText: (if entry.stock == HighValueStock: "" else: "x" & $entry.stock),
-      icon: some(itemIcon(bank, entry.item)),
-      isRecipe: entry.isRecipe,
-      iconScale: (if entry.isRecipe: 0.75'f32 else: 1.0'f32),
-      scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
+    if index < session.entries.len:
+      let entry = session.entries[index]
+      result.rows.add ShopRowView(
+        name: entry.item.name,
+        priceText: $entry.price & "g",
+        stockText: (if entry.stock == HighValueStock: "" else: "x" & $entry.stock),
+        icon: some(itemIcon(bank, entry.item)),
+        isRecipe: entry.isRecipe,
+        iconScale: (if entry.isRecipe: 0.75'f32 else: 1.0'f32),
+        scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
+    else:
+      let bb = session.buyback[index - session.entries.len]
+      result.rows.add ShopRowView(
+        name: bb.item.name,
+        priceText: $bb.price & "g",
+        stockText: "x" & $bb.stock,
+        icon: some(itemIcon(bank, bb.item)),
+        isRecipe: false,
+        iconScale: 1.0'f32,
+        scale: (if i < page.rowScale.len: page.rowScale[i] else: 1.0'f32))
   for i in 0 ..< min(world.state.farmer.inventory.slots.len,
                     layout.InventoryColumns * layout.InventoryRows):
     let slot = world.state.farmer.inventory.slots[i]
@@ -98,7 +115,10 @@ proc shopPageView*(session: ShopSession, world: FarmWorld,
                                     count: slot.get.stack)
     else:
       result.slots.add ShopSlotView()
-  if page.focus == sfStock and page.stockCursor >= 0 and
-     page.stockCursor < session.entries.len:
-    let entry = session.entries[page.stockCursor]
-    result.tooltip = some(entry.item.name & "   " & $entry.price & "g")
+  if page.focus == sfStock and page.stockCursor >= 0:
+    if page.stockCursor < session.entries.len:
+      let entry = session.entries[page.stockCursor]
+      result.tooltip = some(entry.item.name & "   " & $entry.price & "g")
+    elif page.stockCursor - session.entries.len < session.buyback.len:
+      let bb = session.buyback[page.stockCursor - session.entries.len]
+      result.tooltip = some(bb.item.name & "   " & $bb.price & "g")

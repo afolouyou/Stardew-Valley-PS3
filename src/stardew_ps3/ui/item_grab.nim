@@ -20,6 +20,8 @@ type
     gaChanged      ## cursor/held stack/moved item: the host plays a cue
     gaOrganized    ## the chest was sorted (Square)
     gaTookAll      ## chest contents moved to the bag (R1)
+    gaFilled       ## bag stacks merged into the chest (FillOutStacks)
+    gaTrashed      ## the held stack was deleted through the trash can
     gaClose        ## menu closed
 
   ItemGrabInput* = object
@@ -28,6 +30,8 @@ type
     secondary*: bool    ## Square on the world, right click semantics: one item
     organize*: bool     ## the organize button
     takeAll*: bool      ## fill the bag from the chest
+    fillStacks*: bool   ## merge the bag into matching chest stacks
+    trash*: bool        ## Delete / trash can: delete the held stack
     back*: bool         ## Circle / Start
     prevPage*, nextPage*: bool  ## L1/R1 switch between the two grids
 
@@ -111,6 +115,12 @@ proc handleGrab*(state: var ItemGrabState, chest, player: var Inventory,
   if not state.open:
     return gaNone
   state.clampCursor(chest, player)
+  if input.fillStacks:
+    # Checked before the page switch: the host maps it to L1+R1, which would
+    # otherwise be read as a grid change first.
+    if fillOutStacks(chest, player) > 0:
+      return gaFilled
+    return gaNone
   if input.prevPage or input.nextPage:
     state.focus = if state.focus == gfChest: gfInventory else: gfChest
     state.cursor = 0
@@ -120,6 +130,10 @@ proc handleGrab*(state: var ItemGrabState, chest, player: var Inventory,
       return gaChanged
     state.closeGrab()
     return gaClose
+  if input.trash:
+    if trashHeld(state.held):
+      return gaTrashed
+    return gaNone
   if input.organize:
     organize(chest)
     return gaOrganized
