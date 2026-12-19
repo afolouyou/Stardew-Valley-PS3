@@ -45,7 +45,8 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                forage, forge, geode, island, items, mines, mine_loot, machines,
                minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
-               quests, rng, shop, skills, sound, tailoring, weather, world]
+               quests, rng, shop, skills, skull_cavern, sound, tailoring,
+               weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
               levelup_ui, letter_view as letter_ui, machine_adapter,
@@ -1057,6 +1058,11 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   of locationWoods: placeWoods
   of locationRailroad: placeRailroad
   of locationTunnel: placeTunnel
+  # Calico Desert is outdoor; no desert track was extracted, so it uses the
+  # generic outdoor ambience. The Skull Cave and altar are cave interiors and
+  # stay silent like the FarmCave.
+  of locationDesert: placeBusStop
+  of locationSkullCave, locationSkullCaveAltar: placeInterior
   of locationIslandS, locationIslandEast, locationIslandWest,
      locationIslandNorth, locationIslandSouthEast, locationIslandShrine,
      locationIslandResort, locationIslandSecret, locationIslandBridgeBroken,
@@ -2070,6 +2076,22 @@ proc tryMapAction*(s: Session, ): bool =
     return true
   case action.kind
   of mapActionNone:
+    if gLocation == locationBusStop:
+      # BusStop.checkAction (BusStop.cs:69-104): Buildings tile 1057 is the
+      # bus door. Vanilla asks to buy a 500g ticket and animates the ride; the
+      # port charges and fades straight to the Desert arrival tile
+      # (busLeftToDesert warps to Desert 16,24, BusStop.cs:302-306).
+      let tile = s.world.map.tileAt("Buildings", target.x, target.y)
+      if tile.present and tile.index == 1057:
+        if "ccVault" notin s.world.state.farmer.mail.received:
+          s.showActionNotice("The bus is out of service.")
+        elif s.world.state.farmer.money < 500:
+          s.showActionNotice("You need 500g for a ticket to the desert.")
+        else:
+          s.world.state.farmer.money -= 500
+          s.playSfx(sfxCoin)
+          beginWarp(locationDesert, 16, 24)
+        return true
     # Location-specific shop tiles that are not Action properties.
     if gLocation == locationForest:
       let tile = s.world.map.tileAt("Buildings", target.x, target.y)
@@ -2147,6 +2169,27 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("Unsupported destination: " & action.targetName)
       return true
     beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionSkullDoor:
+    # GameLocation.cs:9388-9408. hasSkullKey is mail "HasSkullKey"
+    # (Farmer.cs:1404); the Desert Festival bypass is not modelled.
+    if "HasSkullKey" notin s.world.state.farmer.mail.received:
+      s.showActionNotice("The door is sealed by a skull. A key is needed.")
+      return true
+    if "HasUnlockedSkullDoor" notin s.world.state.farmer.mail.received:
+      s.world.state.farmer.mail.received.add("HasUnlockedSkullDoor")
+      s.showActionNotice("The skull door unlocked.")
+      s.playSfx(sfxBigSelect)
+      return true
+    # Entering the Skull Cavern is a warp to UndergroundMine121 (the shaft
+    # lives in the Mine location in the port).
+    useLocation(s.world, locationMine, 6 * 64, 6 * 64)
+    enterMineLevel(s.world, SkullCavernFirstLevel)
+    s.playSfx(sfxDoorClose)
+    return true
+  of mapActionDesertBus:
+    # Desert.cs:410-427 is a TouchAction; the answer dialogue is skipped.
+    beginWarp(locationBusStop, 22, 10, sfxDoorClose)
     return true
   of mapActionCommunityCenter:
     # GameLocation.cs:9484-9494: the door only opens after ccDoorUnlock or a
@@ -2414,6 +2457,11 @@ proc tryTouchAction*(s: Session, ) =
       # IslandSouth dock (IslandSouth.cs:749-760): the departure event returns
       # the farmer to Willy's shop. The yes/no prompt is not modelled.
       beginWarp(locationFishShop, 5, 9, sfxDoorClose)
+      return
+    if action.kind == mapActionDesertBus:
+      # Desert.cs:410-427: ride back to the valley. busLeftToValley warps to
+      # BusStop 22,10 (Desert.cs:452-457); the prompt is skipped.
+      beginWarp(locationBusStop, 22, 10, sfxDoorClose)
       return
     if action.kind == mapActionWarp or action.kind == mapActionMagicWarp:
       if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and

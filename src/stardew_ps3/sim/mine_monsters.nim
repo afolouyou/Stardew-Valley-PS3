@@ -35,6 +35,11 @@ type
   MonsterSpawn* = object
     ## One monster placed on a generated mine floor.
     kind*: MonsterKind
+    ## Data/Monsters key when it differs from monsterDataName(kind, level).
+    ## Skull Cavern reuses a ported AI for creatures whose own AI is not
+    ## ported yet (sim/skull_cavern); the host looks stats and the atlas sheet
+    ## up by this name. Empty means "derive from kind and level".
+    dataName*: string
     tileX*, tileY*: int
     level*: int
 

@@ -22,6 +22,7 @@ import std/[math, options, strutils, tables]
 import ./rng
 import ./mine_monsters
 import ./mine_loot
+import ./skull_cavern
 export mine_monsters, mine_loot
 
 const
@@ -431,7 +432,9 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
   ## draws vanilla does for the type selection. `diggable` is the optional
   ## Back-layer Diggable mask and `startX/startY` the ladder tile used by
   ## getDistanceFromStart.
-  doAssert level >= 1 and level <= MineBottomLevel
+  # Skull Cavern levels (121+) use the same generator; the Quarry is a
+  # hand-authored map, not a generated floor (MineShaft.cs:2714-2719).
+  doAssert level >= 1 and level != QuarryArea
   doAssert clear.len == width * height
   result.level = level
   result.area = mineAreaForLevel(level)
@@ -475,13 +478,30 @@ proc generateMineLevel*(level: int, width, height: int, clear: openArray[bool],
                                         (k - startY) * (k - startY)))
             let isDiggable = diggable.len > k * width + j and
               diggable[k * width + j]
-            let kind = monsterKindTracked(rng, level, distance,
-                                          result.area, ghostAdded,
-                                          diggable = isDiggable)
+            var kind: MonsterKind
+            var dataName = ""
+            if result.area == DesertArea:
+              # Skull Cavern roster (MineShaft.cs:4222-4260). The layout is
+              # deterministic from the port seed, so the dark-area flag is
+              # reproducible here and matches enterMineLevel's map choice.
+              let layout = skullCavernLayout(level, daysPlayed,
+                                             uniqueIdForThisGame,
+                                             dailyLuck = dailyLuck)
+              let pick = skullCavernMonsterTracked(
+                rng, level, distance,
+                loadedDarkArea = skullCavernDarkArea(layout),
+                hasBackTile = true, hasFrontTile = false)
+              kind = pick.kind
+              dataName = pick.dataName
+            else:
+              kind = monsterKindTracked(rng, level, distance,
+                                        result.area, ghostAdded,
+                                        diggable = isDiggable)
             # MineShaft caps a level at 30 monsters (:68). The kind draw above
             # still runs so the RNG stream does not depend on the cap.
             if result.monsters.len < 30:
-              result.monsters.add MonsterSpawn(kind: kind, tileX: j, tileY: k,
+              result.monsters.add MonsterSpawn(kind: kind, dataName: dataName,
+                                               tileX: j, tileY: k,
                                                level: level)
           if monsterRoll > monsterChance:
             let itemRoll = rng.nextDouble()                  # :1593
