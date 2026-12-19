@@ -1382,6 +1382,29 @@ proc tryEatSelected*(s: Session): bool =
   of eatNotEdible:
     false
 
+proc machineContext*(s: Session): MachineContext =
+  ## The world facts sim/machines resolves outputs against. The tables come
+  ## from the loaded Data assets; features the session does not model keep the
+  ## neutral default (no nearby flower, no trees, no geode table, ...).
+  var harvestToSeed = initTable[string, string]()
+  for seedId, crop in s.content.crops:
+    if crop.harvestItemId.len > 0 and
+       not harvestToSeed.hasKey(crop.harvestItemId):
+      harvestToSeed[crop.harvestItemId] = seedId
+  var objectNames = initTable[string, string]()
+  var objectPrices = initTable[string, int]()
+  for id, data in s.content.objects:
+    objectNames[id] = data.name
+    objectPrices[id] = data.price
+  MachineContext(
+    rng: s.world.rng,
+    timeOfDay: gClock.timeOfDay,
+    harvestToSeed: harvestToSeed,
+    isRaining: s.world.state.isRaining,
+    inventory: s.world.state.farmer.inventory,
+    objectNames: objectNames,
+    objectPrices: objectPrices)
+
 proc machineUxContext*(s: Session, index: int): MachineUxContext =
   s.hydrateMachineHeld(index)
   MachineUxContext(
@@ -1404,19 +1427,20 @@ proc applyMachineUxEvent*(s: Session, index: int, event: MachineUxEvent): string
     let held = s.world.selectedItem
     if held.isNone:
       return
-    var harvestToSeed = initTable[string, string]()
-    for seedId, crop in s.content.crops:
-      if crop.harvestItemId.len > 0 and
-         not harvestToSeed.hasKey(crop.harvestItemId):
-        harvestToSeed[crop.harvestItemId] = seedId
-    var context = MachineContext(rng: s.world.rng,
-                                 timeOfDay: gClock.timeOfDay,
-                                 harvestToSeed: harvestToSeed)
+    var context = s.machineContext()
     let load = loadIntoMachine(s.world.state.machines[index], held.get,
                                s.machineRules, context)
     s.world.rng = context.rng
     if load.status == machineUseSuccess:
       s.consumeSelectedItems(event.itemCount)
+      # PlaceInMachine reduces AdditionalConsumedItems (:2496-2502) and
+      # MachineDataUtility.UpdateStats increments the load stats (:295-312).
+      consumeAdditionalItems(s.world.state.farmer.inventory,
+                             s.machineRules.machineFlags(
+                               s.world.state.machines[index].kind))
+      for stat in load.stats:
+        s.world.state.farmer.playerStats[stat] =
+          s.world.state.farmer.playerStats.getOrDefault(stat) + 1
     else:
       result = machineStatusNotice(load.status,
         requiredCount = event.itemCount,
@@ -1427,10 +1451,17 @@ proc applyMachineUxEvent*(s: Session, index: int, event: MachineUxEvent): string
     # into the inventory verbatim.
     s.hydrateMachineHeld(index)
     let collected = collectMachineOutput(s.world.state.machines[index],
-                                         s.world.state.farmer.inventory)
+                                         s.world.state.farmer.inventory,
+                                         s.machineRules.machineFlags(
+                                           s.world.state.machines[index].kind))
     if collected.status != machineUseSuccess:
       result = machineStatusNotice(collected.status,
         machineName = s.world.state.machines[index].name)
+    else:
+      for stat in collected.stats:
+        s.world.state.farmer.playerStats[stat] =
+          s.world.state.farmer.playerStats.getOrDefault(stat) +
+          collected.item.get.stack
   of machineUxDismiss, machineUxNothing:
     discard
 
@@ -5195,6 +5226,15 @@ proc initSession*(s: Session): bool =
         false, false, world.state.date.year, s.content.buildings)
       if finished.len > 0:
         s.setStatus(finished.join(", ")))
+    # Object.DayUpdate machine pass (Object.cs:1757-1771): DayUpdate-triggered
+    # rules (Solar Panel, Statue Of Endless Fortune/Perfection, Bee House,
+    # Mushroom Log, Coffee Maker) produce on a new day, consuming the shared
+    # world stream exactly like the ten-minute pass.
+    s.world.registerDayStartHandler(proc(world: FarmWorld) =
+      var context = s.machineContext()
+      context.rng = world.rng
+      dayUpdateMachines(world.state.machines, s.machineRules, context)
+      world.rng = context.rng)
     # Fence.minutesElapsed runs from GameLocation.passTimeForObjects every ten
     # minutes (GameLocation.cs:13661-13676): fences decay by minutes/1440 and
     # the Gold Clock stops it (Fence.cs:516-532).
