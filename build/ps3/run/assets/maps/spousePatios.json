@@ -1,0 +1,2299 @@
+{
+  "format": "sdv-map-1",
+  "width": 20,
+  "height": 12,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {
+    "Warp": "80 15 BusStop 0 23 80 18 BusStop 0 24 80 16 BusStop 0 23 80 17 BusStop 0 23 40 65 Forest 68 0 41 65 Forest 68 0 42 65 Forest 68 0 40 -1 Backwoods 14 39 41 -1 Backwoods 14 39 34 5 FarmCave 8 11",
+    "Outdoors": "T"
+  },
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "Paths",
+      "image": "Maps/paths",
+      "sheetWidth": 4,
+      "sheetHeight": 8,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 32,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "untitled tile sheet",
+      "image": "Maps/spring_outdoorsTileSheet",
+      "sheetWidth": 25,
+      "sheetHeight": 79,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 1975,
+      "tileProperties": {
+        "150": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "151": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "152": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "153": {
+          "Diggable": "T"
+        },
+        "156": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "175": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "176": {
+          "Diggable": "T"
+        },
+        "177": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Dirt"
+        },
+        "178": {
+          "Buildable": "True"
+        },
+        "179": {
+          "NoSpawn": "T",
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "180": {
+          "NoSpawn": "T",
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "181": {
+          "Buildable": "True",
+          "Type": "Dirt"
+        },
+        "182": {
+          "Buildable": "True",
+          "Type": "Dirt"
+        },
+        "200": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "201": {
+          "NoSpawn": "T",
+          "Buildable": "True"
+        },
+        "202": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Dirt"
+        },
+        "203": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "204": {
+          "Buildable": "True"
+        },
+        "205": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "206": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "207": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "209": {
+          "Water": "T"
+        },
+        "225": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Dirt"
+        },
+        "226": {
+          "Diggable": "T"
+        },
+        "227": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "228": {
+          "Buildable": "True",
+          "NoSpawn": "T",
+          "Type": "Dirt"
+        },
+        "229": {
+          "Buildable": "True"
+        },
+        "230": {
+          "Buildable": "True"
+        },
+        "231": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "234": {
+          "Water": "T"
+        },
+        "250": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "251": {
+          "Buildable": "True",
+          "Type": "Dirt"
+        },
+        "252": {
+          "Buildable": "True"
+        },
+        "253": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "254": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "255": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "256": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "261": {
+          "Buildable": "True"
+        },
+        "275": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "276": {
+          "Buildable": "True"
+        },
+        "277": {
+          "Buildable": "True"
+        },
+        "278": {
+          "Buildable": "True"
+        },
+        "279": {
+          "Buildable": "True"
+        },
+        "281": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "286": {
+          "Buildable": "True"
+        },
+        "288": {
+          "NoSpawn": "All"
+        },
+        "289": {
+          "NoSpawn": "All"
+        },
+        "300": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "301": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "302": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "303": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "304": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "305": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "306": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "311": {
+          "Buildable": "True"
+        },
+        "312": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "313": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "314": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "322": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "325": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "326": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "327": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "328": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "329": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "331": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "332": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "337": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "338": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "339": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "347": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "350": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "351": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "352": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "353": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "354": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "355": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "356": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "357": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "375": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "376": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "377": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "378": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "379": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "380": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "381": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "382": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "397": {
+          "Type": "Wood",
+          "NoSpawn": "All"
+        },
+        "400": {
+          "Buildable": "True"
+        },
+        "401": {
+          "Type": "Grass",
+          "NoSpawn": "T",
+          "Buildable": "True"
+        },
+        "402": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "403": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "404": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "405": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "406": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "407": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "420": {
+          "Buildable": "True"
+        },
+        "421": {
+          "Buildable": "True"
+        },
+        "422": {
+          "Buildable": "True"
+        },
+        "423": {
+          "Buildable": "True"
+        },
+        "436": {
+          "Type": "Wood"
+        },
+        "456": {
+          "Type": "Dirt"
+        },
+        "460": {
+          "NoSpawn": "True"
+        },
+        "463": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "471": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "472": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "473": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "480": {
+          "Type": "Dirt"
+        },
+        "481": {
+          "Type": "Dirt"
+        },
+        "482": {
+          "Type": "Dirt"
+        },
+        "488": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "499": {
+          "Type": "Dirt"
+        },
+        "505": {
+          "Type": "Dirt"
+        },
+        "506": {
+          "Type": "Dirt"
+        },
+        "509": {
+          "NoSpawn": "T"
+        },
+        "512": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "Tree"
+        },
+        "513": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "524": {
+          "Type": "Dirt"
+        },
+        "530": {
+          "Type": "Dirt"
+        },
+        "531": {
+          "Type": "Dirt"
+        },
+        "532": {
+          "Type": "Dirt"
+        },
+        "534": {
+          "NoSpawn": "T"
+        },
+        "536": {
+          "Buildable": "T"
+        },
+        "537": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "Tree"
+        },
+        "538": {
+          "Buildable": "T"
+        },
+        "549": {
+          "Type": "Dirt"
+        },
+        "555": {
+          "Type": "Dirt"
+        },
+        "556": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "557": {
+          "Type": "Dirt"
+        },
+        "558": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "560": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "561": {
+          "Buildable": "T",
+          "Type": "Dirt",
+          "NoSpawn": "Tree"
+        },
+        "562": {
+          "NoSpawn": "Tree",
+          "Type": "Dirt",
+          "Buildable": "T"
+        },
+        "563": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "Trees"
+        },
+        "564": {
+          "Diggable": "T"
+        },
+        "565": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "T"
+        },
+        "566": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "Tree"
+        },
+        "571": {
+          "Type": "Dirt"
+        },
+        "572": {
+          "Type": "Dirt"
+        },
+        "573": {
+          "Type": "Dirt"
+        },
+        "574": {
+          "Type": "Dirt"
+        },
+        "580": {
+          "Type": "Dirt"
+        },
+        "581": {
+          "Type": "Dirt"
+        },
+        "582": {
+          "Type": "Dirt"
+        },
+        "583": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "585": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "586": {
+          "Buildable": "T"
+        },
+        "587": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "588": {
+          "Buildable": "T",
+          "Type": "Dirt"
+        },
+        "589": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "591": {
+          "Type": "Dirt",
+          "Buildable": "T",
+          "NoSpawn": "Tree"
+        },
+        "596": {
+          "Type": "Dirt"
+        },
+        "597": {
+          "Type": "Dirt"
+        },
+        "598": {
+          "Type": "Stone"
+        },
+        "599": {
+          "Type": "Stone"
+        },
+        "606": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "607": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "608": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "610": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "611": {
+          "Buildable": "T"
+        },
+        "612": {
+          "Buildable": "T",
+          "Type": "Dirt"
+        },
+        "613": {
+          "Buildable": "True"
+        },
+        "614": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "615": {
+          "Buildable": "T"
+        },
+        "616": {
+          "Type": "Dirt",
+          "Buildable": "T"
+        },
+        "618": {
+          "Buildable": "T",
+          "Type": "Dirt"
+        },
+        "621": {
+          "Type": "Dirt"
+        },
+        "622": {
+          "Type": "Dirt"
+        },
+        "623": {
+          "Type": "Dirt"
+        },
+        "624": {
+          "Type": "Dirt"
+        },
+        "633": {
+          "Buildable": "True",
+          "Type": "Grass"
+        },
+        "634": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "635": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "636": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "645": {
+          "NoSpawn": "Tree",
+          "Buildable": "T",
+          "Type": "Dirt"
+        },
+        "654": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "655": {
+          "Buildable": "True"
+        },
+        "656": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "657": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "658": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "659": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "670": {
+          "Type": "Dirt",
+          "NoSpawn": "Tree",
+          "Buildable": "T"
+        },
+        "680": {
+          "Type": "Dirt"
+        },
+        "681": {
+          "Type": "Dirt"
+        },
+        "682": {
+          "Buildable": "True"
+        },
+        "683": {
+          "Buildable": "True"
+        },
+        "684": {
+          "Buildable": "True"
+        },
+        "685": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "704": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "705": {
+          "Buildable": "True"
+        },
+        "706": {
+          "Type": "Dirt",
+          "Buildable": "True"
+        },
+        "707": {
+          "Type": "Grass",
+          "Buildable": "True"
+        },
+        "720": {
+          "Type": "Dirt"
+        },
+        "745": {
+          "Type": "Dirt"
+        },
+        "779": {
+          "Type": "Wood",
+          "Passable": "T",
+          "NoSpawn": "All"
+        },
+        "780": {
+          "Type": "Wood",
+          "Passable": "T",
+          "NoSpawn": "All"
+        },
+        "781": {
+          "Type": "Wood",
+          "Passable": "T",
+          "NoSpawn": "All"
+        },
+        "782": {
+          "Type": "Wood",
+          "Passable": "T",
+          "NoSpawn": "All"
+        },
+        "809": {
+          "NPCBarrier": "T",
+          "NoSpawn": "All",
+          "Type": "Wood"
+        },
+        "812": {
+          "NoSpawn": "All",
+          "Type": "Stone"
+        },
+        "834": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "838": {
+          "NoSpawn": "All",
+          "Type": "Stone"
+        },
+        "859": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "860": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "884": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "885": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "910": {
+          "Type": "Wood",
+          "Passable": "T"
+        },
+        "1186": {
+          "Water": "T"
+        },
+        "1187": {
+          "Water": "T"
+        },
+        "1188": {
+          "Water": "T"
+        },
+        "1211": {
+          "Water": "T"
+        },
+        "1212": {
+          "Water": "T"
+        },
+        "1213": {
+          "Water": "T"
+        },
+        "1227": {
+          "Water": "T"
+        },
+        "1228": {
+          "Water": "T"
+        },
+        "1229": {
+          "Water": "T"
+        },
+        "1230": {
+          "Water": "T"
+        },
+        "1231": {
+          "Water": "T"
+        },
+        "1237": {
+          "Water": "T"
+        },
+        "1238": {
+          "Water": "T"
+        },
+        "1239": {
+          "Water": "T"
+        },
+        "1240": {
+          "Water": "T"
+        },
+        "1241": {
+          "Water": "T"
+        },
+        "1242": {
+          "Water": "T"
+        },
+        "1243": {
+          "Water": "T"
+        },
+        "1244": {
+          "Water": "T"
+        },
+        "1245": {
+          "Water": "T"
+        },
+        "1246": {
+          "Passable": "F",
+          "Water": "T"
+        },
+        "1247": {
+          "Water": "T"
+        },
+        "1248": {
+          "Water": "T"
+        },
+        "1249": {
+          "Water": "T",
+          "Passable": "F"
+        },
+        "1252": {
+          "Water": "T"
+        },
+        "1253": {
+          "Water": "T"
+        },
+        "1254": {
+          "Water": "T"
+        },
+        "1255": {
+          "Water": "T"
+        },
+        "1256": {
+          "Water": "T"
+        },
+        "1263": {
+          "Water": "T"
+        },
+        "1264": {
+          "Water": "T"
+        },
+        "1265": {
+          "Water": "T"
+        },
+        "1266": {
+          "Passable": "F",
+          "Water": "T"
+        },
+        "1267": {
+          "Passable": "F",
+          "Water": "T"
+        },
+        "1268": {
+          "Water": "T"
+        },
+        "1269": {
+          "Water": "T"
+        },
+        "1270": {
+          "Water": "T"
+        },
+        "1271": {
+          "Passable": "F",
+          "Water": "T"
+        },
+        "1272": {
+          "Water": "T"
+        },
+        "1273": {
+          "Water": "T"
+        },
+        "1274": {
+          "Water": "T"
+        },
+        "1277": {
+          "Water": "T"
+        },
+        "1278": {
+          "Water": "T"
+        },
+        "1279": {
+          "Water": "T"
+        },
+        "1280": {
+          "Water": "T"
+        },
+        "1281": {
+          "Water": "T"
+        },
+        "1297": {
+          "Water": "T"
+        },
+        "1298": {
+          "Water": "T"
+        },
+        "1299": {
+          "Passable": "F",
+          "Water": "T"
+        },
+        "1302": {
+          "Water": "T"
+        },
+        "1303": {
+          "Water": "T"
+        },
+        "1304": {
+          "Water": "T"
+        },
+        "1305": {
+          "Water": "T"
+        },
+        "1306": {
+          "Water": "T"
+        },
+        "1322": {
+          "Water": "T"
+        },
+        "1323": {
+          "Water": "T"
+        },
+        "1324": {
+          "Water": "T"
+        },
+        "1637": {
+          "Type": "Wood"
+        },
+        "1638": {
+          "Type": "Wood"
+        },
+        "1639": {
+          "Type": "Wood"
+        },
+        "1662": {
+          "Type": "Wood"
+        },
+        "1663": {
+          "Type": "Wood"
+        },
+        "1664": {
+          "Type": "Wood"
+        },
+        "1687": {
+          "Type": "Wood"
+        },
+        "1688": {
+          "Type": "Wood"
+        },
+        "1689": {
+          "Type": "Wood"
+        },
+        "1937": {
+          "NoFurniture": "T",
+          "NoSpawn": "All"
+        },
+        "1957": {
+          "Type": "Wood"
+        },
+        "1958": {
+          "Type": "Wood"
+        },
+        "1962": {
+          "NoFurniture": "T",
+          "NoSpawn": "All"
+        },
+        "1963": {
+          "NoFurniture": "T",
+          "NoSpawn": "All"
+        },
+        "1964": {
+          "NoSpawn": "All",
+          "Type": "Stone",
+          "placeable": "F",
+          "NoFurniture": "T"
+        },
+        "1965": {
+          "Type": "Stone",
+          "NoFurniture": "T",
+          "placeable": "f",
+          "NoSpawn": "All"
+        },
+        "1966": {
+          "Type": "Stone",
+          "NoFurniture": "T",
+          "placeable": "f",
+          "NoSpawn": "All"
+        }
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 20,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Buildings",
+      "width": 20,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        66635,
+        66660,
+        0,
+        66635,
+        66635,
+        66660,
+        0,
+        66635,
+        0,
+        66659,
+        0,
+        0,
+        66611,
+        0,
+        0,
+        66611,
+        0,
+        0,
+        66661,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67464,
+        67465,
+        67466,
+        66636,
+        0,
+        0,
+        0,
+        66635,
+        66660,
+        0,
+        66635,
+        66635,
+        66660,
+        0,
+        66635,
+        66710,
+        66735,
+        66736,
+        66711,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67452,
+        67453,
+        67454,
+        67404,
+        67504,
+        67403,
+        67404,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67477,
+        67478,
+        67479,
+        67403,
+        0,
+        0,
+        67504,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Paths",
+      "width": 20,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 20,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        66634,
+        0,
+        0,
+        66586,
+        0,
+        0,
+        66586,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67439,
+        67440,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        66685,
+        0,
+        0,
+        66686,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67309,
+        67310,
+        67311,
+        67379,
+        0,
+        0,
+        67379,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "AlwaysFront",
+      "width": 20,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        66561,
+        0,
+        0,
+        66561,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        67284,
+        67285,
+        67286,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

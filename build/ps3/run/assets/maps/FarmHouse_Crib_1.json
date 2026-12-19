@@ -1,0 +1,137 @@
+{
+  "format": "sdv-map-1",
+  "width": 3,
+  "height": 4,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "indoor",
+      "image": "Maps/townInterior",
+      "sheetWidth": 32,
+      "sheetHeight": 68,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 2176,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "untitled tile sheet",
+      "image": "Maps/farmhouse_tiles",
+      "sheetWidth": 12,
+      "sheetHeight": 20,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 240,
+      "tileProperties": {}
+    },
+    {
+      "index": 2,
+      "id": "walls_and_floors",
+      "image": "Maps/walls_and_floors",
+      "sheetWidth": 16,
+      "sheetHeight": 32,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 512,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 3,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        131246,
+        131246,
+        131246,
+        131262,
+        131262,
+        131262,
+        131520,
+        131519,
+        131520,
+        131536,
+        131535,
+        131536
+      ],
+      "tileProperties": {
+        "6": {
+          "FloorID": "Nursery"
+        },
+        "7": {
+          "FloorID": "Nursery"
+        },
+        "8": {
+          "FloorID": "Nursery"
+        },
+        "9": {
+          "FloorID": "Nursery"
+        },
+        "10": {
+          "FloorID": "Nursery"
+        },
+        "11": {
+          "FloorID": "Nursery"
+        }
+      }
+    },
+    {
+      "id": "Buildings",
+      "width": 3,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        65734,
+        65735,
+        65736,
+        65746,
+        65747,
+        65748,
+        65758,
+        65759,
+        65760
+      ],
+      "tileProperties": {
+        "9": {
+          "Action": "Crib"
+        },
+        "10": {
+          "Action": "Crib"
+        },
+        "11": {
+          "Action": "Crib"
+        }
+      }
+    },
+    {
+      "id": "Front",
+      "width": 3,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        65722,
+        65723,
+        65724,
+        65761,
+        65762,
+        65763,
+        65773,
+        65774,
+        65775,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

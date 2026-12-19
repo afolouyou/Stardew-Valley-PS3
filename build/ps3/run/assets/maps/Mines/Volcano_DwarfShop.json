@@ -1,0 +1,117 @@
+{
+  "format": "sdv-map-1",
+  "width": 5,
+  "height": 4,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "untitled tile sheet",
+      "image": "Maps/Mines/volcano_dungeon",
+      "sheetWidth": 16,
+      "sheetHeight": 36,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 576,
+      "tileProperties": {
+        "110": {
+          "Water": "T"
+        },
+        "142": {
+          "Water": "T"
+        }
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 5,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Buildings",
+      "width": 5,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        500,
+        501,
+        472,
+        488,
+        0,
+        111,
+        0,
+        112,
+        456,
+        0,
+        0,
+        0,
+        0,
+        452,
+        0,
+        0,
+        0,
+        0,
+        484
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 5,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        95,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

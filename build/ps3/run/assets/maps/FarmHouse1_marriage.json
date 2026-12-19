@@ -1,0 +1,2208 @@
+{
+  "format": "sdv-map-1",
+  "width": 36,
+  "height": 12,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {
+    "ViewportFollowPlayer": "True",
+    "Warp": "9 12 Farm 64 15",
+    "WallIDs": "LivingRoom, Hallway_Bedroom Bedroom, Bedroom",
+    "FloorIDs": "Kitchen 22, LivingRoom Bedroom, Hallway_Bedroom Bedroom, Bedroom"
+  },
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "indoor",
+      "image": "Maps/townInterior",
+      "sheetWidth": 32,
+      "sheetHeight": 68,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 2176,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "sewer",
+      "image": "Maps/SewerTiles",
+      "sheetWidth": 8,
+      "sheetHeight": 11,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 88,
+      "tileProperties": {}
+    },
+    {
+      "index": 2,
+      "id": "untitled tile sheet",
+      "image": "Maps/farmhouse_tiles",
+      "sheetWidth": 12,
+      "sheetHeight": 22,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 264,
+      "tileProperties": {}
+    },
+    {
+      "index": 3,
+      "id": "walls_and_floors",
+      "image": "Maps/walls_and_floors",
+      "sheetWidth": 16,
+      "sheetHeight": 35,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 560,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 36,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131073,
+        131073,
+        131073,
+        3,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        131073,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        1,
+        0,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        196609,
+        0,
+        1,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        1,
+        2,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        196625,
+        0,
+        1,
+        197021,
+        197022,
+        197021,
+        197022,
+        197021,
+        197022,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        607,
+        608,
+        607,
+        608,
+        607,
+        608,
+        2080,
+        1,
+        197037,
+        197038,
+        197037,
+        197038,
+        197037,
+        197038,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        575,
+        576,
+        575,
+        576,
+        575,
+        576,
+        2080,
+        1,
+        197021,
+        197022,
+        197021,
+        197022,
+        197021,
+        197022,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        607,
+        608,
+        607,
+        608,
+        607,
+        608,
+        2080,
+        1,
+        197037,
+        197038,
+        197037,
+        197038,
+        197037,
+        197038,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196609,
+        196609,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        639,
+        640,
+        639,
+        640,
+        639,
+        640,
+        2080,
+        1,
+        197021,
+        197022,
+        197021,
+        197022,
+        197021,
+        197022,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196625,
+        196625,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        607,
+        608,
+        607,
+        608,
+        607,
+        608,
+        2080,
+        1,
+        197037,
+        197038,
+        197037,
+        197038,
+        197037,
+        197038,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        639,
+        640,
+        639,
+        640,
+        639,
+        640,
+        2080,
+        1,
+        197021,
+        197022,
+        197021,
+        197022,
+        197021,
+        197022,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        607,
+        608,
+        607,
+        608,
+        607,
+        608,
+        2080,
+        1,
+        197037,
+        197038,
+        197037,
+        197038,
+        197037,
+        197038,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        196961,
+        196962,
+        639,
+        640,
+        639,
+        640,
+        639,
+        640,
+        2080,
+        1,
+        197021,
+        197022,
+        197021,
+        197022,
+        197021,
+        197022,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196945,
+        196946,
+        196961,
+        196962,
+        196945,
+        196946,
+        196945,
+        196946,
+        0
+      ],
+      "tileProperties": {
+        "37": {
+          "WallID": "LivingRoom"
+        },
+        "38": {
+          "WallID": "LivingRoom"
+        },
+        "39": {
+          "WallID": "LivingRoom"
+        },
+        "40": {
+          "WallID": "LivingRoom"
+        },
+        "41": {
+          "WallID": "LivingRoom"
+        },
+        "42": {
+          "WallID": "LivingRoom"
+        },
+        "43": {
+          "WallID": "LivingRoom"
+        },
+        "44": {
+          "WallID": "LivingRoom"
+        },
+        "45": {
+          "WallID": "LivingRoom"
+        },
+        "46": {
+          "WallID": "LivingRoom"
+        },
+        "47": {
+          "WallID": "LivingRoom"
+        },
+        "48": {
+          "WallID": "LivingRoom"
+        },
+        "49": {
+          "WallID": "LivingRoom"
+        },
+        "50": {
+          "WallID": "LivingRoom"
+        },
+        "51": {
+          "WallID": "LivingRoom"
+        },
+        "52": {
+          "WallID": "LivingRoom"
+        },
+        "53": {
+          "WallID": "LivingRoom"
+        },
+        "56": {
+          "WallID": "Bedroom"
+        },
+        "57": {
+          "WallID": "Bedroom"
+        },
+        "58": {
+          "WallID": "Bedroom"
+        },
+        "59": {
+          "WallID": "Bedroom"
+        },
+        "60": {
+          "WallID": "Bedroom"
+        },
+        "61": {
+          "WallID": "Bedroom"
+        },
+        "62": {
+          "WallID": "Bedroom"
+        },
+        "63": {
+          "WallID": "Bedroom"
+        },
+        "109": {
+          "FloorID": "Kitchen"
+        },
+        "110": {
+          "FloorID": "Kitchen"
+        },
+        "111": {
+          "FloorID": "Kitchen"
+        },
+        "112": {
+          "FloorID": "Kitchen"
+        },
+        "113": {
+          "FloorID": "Kitchen"
+        },
+        "114": {
+          "FloorID": "Kitchen"
+        },
+        "115": {
+          "FloorID": "LivingRoom"
+        },
+        "116": {
+          "FloorID": "LivingRoom"
+        },
+        "117": {
+          "FloorID": "LivingRoom"
+        },
+        "118": {
+          "FloorID": "LivingRoom"
+        },
+        "119": {
+          "FloorID": "LivingRoom"
+        },
+        "120": {
+          "FloorID": "LivingRoom"
+        },
+        "121": {
+          "FloorID": "LivingRoom"
+        },
+        "122": {
+          "FloorID": "LivingRoom"
+        },
+        "123": {
+          "FloorID": "LivingRoom"
+        },
+        "124": {
+          "FloorID": "LivingRoom"
+        },
+        "125": {
+          "FloorID": "LivingRoom"
+        },
+        "128": {
+          "FloorID": "Bedroom"
+        },
+        "129": {
+          "DefaultBedPosition": "T",
+          "FloorID": "Bedroom"
+        },
+        "130": {
+          "FloorID": "Bedroom"
+        },
+        "131": {
+          "FloorID": "Bedroom"
+        },
+        "132": {
+          "FloorID": "Bedroom"
+        },
+        "133": {
+          "FloorID": "Bedroom"
+        },
+        "134": {
+          "FloorID": "Bedroom"
+        },
+        "135": {
+          "FloorID": "Bedroom"
+        },
+        "136": {
+          "FloorID": "Bedroom"
+        },
+        "145": {
+          "FloorID": "Kitchen"
+        },
+        "146": {
+          "FloorID": "Kitchen"
+        },
+        "147": {
+          "FloorID": "Kitchen"
+        },
+        "148": {
+          "FloorID": "Kitchen"
+        },
+        "149": {
+          "FloorID": "Kitchen"
+        },
+        "150": {
+          "FloorID": "Kitchen"
+        },
+        "151": {
+          "FloorID": "LivingRoom"
+        },
+        "152": {
+          "FloorID": "LivingRoom"
+        },
+        "153": {
+          "FloorID": "LivingRoom"
+        },
+        "154": {
+          "FloorID": "LivingRoom"
+        },
+        "155": {
+          "FloorID": "LivingRoom"
+        },
+        "156": {
+          "FloorID": "LivingRoom"
+        },
+        "157": {
+          "FloorID": "LivingRoom"
+        },
+        "158": {
+          "FloorID": "LivingRoom"
+        },
+        "159": {
+          "FloorID": "LivingRoom"
+        },
+        "160": {
+          "FloorID": "LivingRoom"
+        },
+        "161": {
+          "FloorID": "LivingRoom"
+        },
+        "164": {
+          "FloorID": "Bedroom"
+        },
+        "165": {
+          "FloorID": "Bedroom"
+        },
+        "166": {
+          "FloorID": "Bedroom"
+        },
+        "167": {
+          "FloorID": "Bedroom"
+        },
+        "168": {
+          "FloorID": "Bedroom"
+        },
+        "169": {
+          "FloorID": "Bedroom"
+        },
+        "170": {
+          "FloorID": "Bedroom"
+        },
+        "171": {
+          "FloorID": "Bedroom"
+        },
+        "172": {
+          "FloorID": "Bedroom"
+        },
+        "181": {
+          "FloorID": "Kitchen"
+        },
+        "182": {
+          "FloorID": "Kitchen"
+        },
+        "183": {
+          "FloorID": "Kitchen"
+        },
+        "184": {
+          "NoFurniture": "T",
+          "FloorID": "Kitchen"
+        },
+        "185": {
+          "FloorID": "Kitchen"
+        },
+        "186": {
+          "FloorID": "Kitchen"
+        },
+        "187": {
+          "FloorID": "LivingRoom"
+        },
+        "188": {
+          "FloorID": "LivingRoom"
+        },
+        "189": {
+          "FloorID": "LivingRoom"
+        },
+        "190": {
+          "FloorID": "LivingRoom"
+        },
+        "191": {
+          "FloorID": "LivingRoom"
+        },
+        "192": {
+          "FloorID": "LivingRoom"
+        },
+        "193": {
+          "FloorID": "LivingRoom"
+        },
+        "194": {
+          "FloorID": "LivingRoom"
+        },
+        "195": {
+          "FloorID": "LivingRoom"
+        },
+        "196": {
+          "FloorID": "LivingRoom"
+        },
+        "197": {
+          "FloorID": "LivingRoom"
+        },
+        "200": {
+          "FloorID": "Bedroom"
+        },
+        "201": {
+          "FloorID": "Bedroom"
+        },
+        "202": {
+          "FloorID": "Bedroom"
+        },
+        "203": {
+          "FloorID": "Bedroom"
+        },
+        "204": {
+          "FloorID": "Bedroom"
+        },
+        "205": {
+          "FloorID": "Bedroom"
+        },
+        "206": {
+          "FloorID": "Bedroom"
+        },
+        "207": {
+          "FloorID": "Bedroom"
+        },
+        "208": {
+          "FloorID": "Bedroom"
+        },
+        "217": {
+          "FloorID": "Kitchen"
+        },
+        "218": {
+          "FloorID": "Kitchen"
+        },
+        "219": {
+          "FloorID": "Kitchen"
+        },
+        "220": {
+          "FloorID": "Kitchen"
+        },
+        "221": {
+          "FloorID": "Kitchen"
+        },
+        "222": {
+          "FloorID": "Kitchen"
+        },
+        "223": {
+          "FloorID": "LivingRoom"
+        },
+        "224": {
+          "FloorID": "LivingRoom"
+        },
+        "225": {
+          "FloorID": "LivingRoom"
+        },
+        "226": {
+          "FloorID": "LivingRoom"
+        },
+        "227": {
+          "FloorID": "LivingRoom"
+        },
+        "228": {
+          "FloorID": "LivingRoom"
+        },
+        "229": {
+          "FloorID": "LivingRoom"
+        },
+        "230": {
+          "FloorID": "LivingRoom"
+        },
+        "231": {
+          "FloorID": "LivingRoom"
+        },
+        "232": {
+          "FloorID": "LivingRoom"
+        },
+        "233": {
+          "FloorID": "LivingRoom"
+        },
+        "234": {
+          "WallID": "Hallway_Bedroom"
+        },
+        "235": {
+          "WallID": "Hallway_Bedroom"
+        },
+        "236": {
+          "FloorID": "Bedroom"
+        },
+        "237": {
+          "FloorID": "Bedroom"
+        },
+        "238": {
+          "FloorID": "Bedroom"
+        },
+        "239": {
+          "FloorID": "Bedroom"
+        },
+        "240": {
+          "FloorID": "Bedroom"
+        },
+        "241": {
+          "FloorID": "Bedroom"
+        },
+        "242": {
+          "FloorID": "Bedroom"
+        },
+        "243": {
+          "FloorID": "Bedroom"
+        },
+        "244": {
+          "FloorID": "Bedroom"
+        },
+        "253": {
+          "FloorID": "Kitchen"
+        },
+        "254": {
+          "FloorID": "Kitchen"
+        },
+        "255": {
+          "FloorID": "Kitchen"
+        },
+        "256": {
+          "FloorID": "Kitchen"
+        },
+        "257": {
+          "FloorID": "Kitchen"
+        },
+        "258": {
+          "FloorID": "Kitchen"
+        },
+        "259": {
+          "FloorID": "LivingRoom"
+        },
+        "260": {
+          "FloorID": "LivingRoom"
+        },
+        "261": {
+          "FloorID": "LivingRoom"
+        },
+        "262": {
+          "FloorID": "LivingRoom"
+        },
+        "263": {
+          "FloorID": "LivingRoom"
+        },
+        "264": {
+          "FloorID": "LivingRoom"
+        },
+        "265": {
+          "FloorID": "LivingRoom"
+        },
+        "266": {
+          "FloorID": "LivingRoom"
+        },
+        "267": {
+          "FloorID": "LivingRoom"
+        },
+        "268": {
+          "FloorID": "LivingRoom"
+        },
+        "269": {
+          "FloorID": "LivingRoom"
+        },
+        "272": {
+          "FloorID": "Bedroom"
+        },
+        "273": {
+          "FloorID": "Bedroom"
+        },
+        "274": {
+          "FloorID": "Bedroom"
+        },
+        "275": {
+          "FloorID": "Bedroom"
+        },
+        "276": {
+          "FloorID": "Bedroom"
+        },
+        "277": {
+          "FloorID": "Bedroom"
+        },
+        "278": {
+          "FloorID": "Bedroom"
+        },
+        "279": {
+          "FloorID": "Bedroom"
+        },
+        "280": {
+          "FloorID": "Bedroom"
+        },
+        "289": {
+          "FloorID": "Kitchen"
+        },
+        "290": {
+          "FloorID": "Kitchen"
+        },
+        "291": {
+          "FloorID": "Kitchen"
+        },
+        "292": {
+          "FloorID": "Kitchen"
+        },
+        "293": {
+          "FloorID": "Kitchen"
+        },
+        "294": {
+          "FloorID": "Kitchen"
+        },
+        "295": {
+          "FloorID": "LivingRoom"
+        },
+        "296": {
+          "FloorID": "LivingRoom"
+        },
+        "297": {
+          "FloorID": "LivingRoom"
+        },
+        "298": {
+          "FloorID": "LivingRoom"
+        },
+        "299": {
+          "FloorID": "LivingRoom"
+        },
+        "300": {
+          "FloorID": "LivingRoom"
+        },
+        "301": {
+          "FloorID": "LivingRoom"
+        },
+        "302": {
+          "FloorID": "LivingRoom"
+        },
+        "303": {
+          "FloorID": "LivingRoom"
+        },
+        "304": {
+          "FloorID": "LivingRoom"
+        },
+        "305": {
+          "FloorID": "LivingRoom"
+        },
+        "306": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "307": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "308": {
+          "FloorID": "Bedroom"
+        },
+        "309": {
+          "FloorID": "Bedroom"
+        },
+        "310": {
+          "FloorID": "Bedroom"
+        },
+        "311": {
+          "FloorID": "Bedroom"
+        },
+        "312": {
+          "FloorID": "Bedroom"
+        },
+        "313": {
+          "FloorID": "Bedroom"
+        },
+        "314": {
+          "FloorID": "Bedroom"
+        },
+        "315": {
+          "FloorID": "Bedroom"
+        },
+        "316": {
+          "FloorID": "Bedroom"
+        },
+        "325": {
+          "FloorID": "Kitchen"
+        },
+        "326": {
+          "FloorID": "Kitchen"
+        },
+        "327": {
+          "FloorID": "Kitchen"
+        },
+        "328": {
+          "FloorID": "Kitchen"
+        },
+        "329": {
+          "FloorID": "Kitchen"
+        },
+        "330": {
+          "FloorID": "Kitchen"
+        },
+        "331": {
+          "FloorID": "LivingRoom"
+        },
+        "332": {
+          "FloorID": "LivingRoom"
+        },
+        "333": {
+          "FloorID": "LivingRoom"
+        },
+        "334": {
+          "FloorID": "LivingRoom"
+        },
+        "335": {
+          "FloorID": "LivingRoom"
+        },
+        "336": {
+          "FloorID": "LivingRoom"
+        },
+        "337": {
+          "FloorID": "LivingRoom"
+        },
+        "338": {
+          "FloorID": "LivingRoom"
+        },
+        "339": {
+          "FloorID": "LivingRoom"
+        },
+        "340": {
+          "FloorID": "LivingRoom"
+        },
+        "341": {
+          "FloorID": "LivingRoom"
+        },
+        "342": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "343": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "344": {
+          "FloorID": "Bedroom"
+        },
+        "345": {
+          "FloorID": "Bedroom"
+        },
+        "346": {
+          "FloorID": "Bedroom"
+        },
+        "347": {
+          "FloorID": "Bedroom"
+        },
+        "348": {
+          "FloorID": "Bedroom"
+        },
+        "349": {
+          "FloorID": "Bedroom"
+        },
+        "350": {
+          "FloorID": "Bedroom"
+        },
+        "351": {
+          "FloorID": "Bedroom"
+        },
+        "352": {
+          "FloorID": "Bedroom"
+        },
+        "361": {
+          "FloorID": "Kitchen"
+        },
+        "362": {
+          "FloorID": "Kitchen"
+        },
+        "363": {
+          "FloorID": "Kitchen"
+        },
+        "364": {
+          "FloorID": "Kitchen"
+        },
+        "365": {
+          "FloorID": "Kitchen"
+        },
+        "366": {
+          "FloorID": "Kitchen"
+        },
+        "367": {
+          "FloorID": "LivingRoom"
+        },
+        "368": {
+          "FloorID": "LivingRoom"
+        },
+        "369": {
+          "FloorID": "LivingRoom"
+        },
+        "370": {
+          "FloorID": "LivingRoom"
+        },
+        "371": {
+          "FloorID": "LivingRoom"
+        },
+        "372": {
+          "FloorID": "LivingRoom"
+        },
+        "373": {
+          "FloorID": "LivingRoom"
+        },
+        "374": {
+          "FloorID": "LivingRoom"
+        },
+        "375": {
+          "FloorID": "LivingRoom"
+        },
+        "376": {
+          "FloorID": "LivingRoom"
+        },
+        "377": {
+          "FloorID": "LivingRoom"
+        },
+        "378": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "379": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "380": {
+          "FloorID": "Bedroom"
+        },
+        "381": {
+          "FloorID": "Bedroom"
+        },
+        "382": {
+          "FloorID": "Bedroom"
+        },
+        "383": {
+          "FloorID": "Bedroom"
+        },
+        "384": {
+          "FloorID": "Bedroom"
+        },
+        "385": {
+          "FloorID": "Bedroom"
+        },
+        "386": {
+          "FloorID": "Bedroom"
+        },
+        "387": {
+          "FloorID": "Bedroom"
+        },
+        "388": {
+          "FloorID": "Bedroom"
+        },
+        "397": {
+          "FloorID": "Kitchen"
+        },
+        "398": {
+          "FloorID": "Kitchen"
+        },
+        "399": {
+          "FloorID": "Kitchen"
+        },
+        "400": {
+          "FloorID": "Kitchen"
+        },
+        "401": {
+          "FloorID": "Kitchen"
+        },
+        "402": {
+          "FloorID": "Kitchen"
+        },
+        "403": {
+          "FloorID": "LivingRoom"
+        },
+        "404": {
+          "FloorID": "LivingRoom"
+        },
+        "405": {
+          "NoFurniture": "T",
+          "FloorID": "LivingRoom"
+        },
+        "406": {
+          "FloorID": "LivingRoom"
+        },
+        "407": {
+          "FloorID": "LivingRoom"
+        },
+        "408": {
+          "FloorID": "LivingRoom"
+        },
+        "409": {
+          "FloorID": "LivingRoom"
+        },
+        "410": {
+          "FloorID": "LivingRoom"
+        },
+        "411": {
+          "FloorID": "LivingRoom"
+        },
+        "412": {
+          "FloorID": "LivingRoom"
+        },
+        "413": {
+          "FloorID": "LivingRoom"
+        },
+        "414": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "415": {
+          "FloorID": "Hallway_Bedroom"
+        },
+        "416": {
+          "FloorID": "Bedroom"
+        },
+        "417": {
+          "FloorID": "Bedroom"
+        },
+        "418": {
+          "FloorID": "Bedroom"
+        },
+        "419": {
+          "FloorID": "Bedroom"
+        },
+        "420": {
+          "FloorID": "Bedroom"
+        },
+        "421": {
+          "FloorID": "Bedroom"
+        },
+        "422": {
+          "FloorID": "Bedroom"
+        },
+        "423": {
+          "FloorID": "Bedroom"
+        },
+        "424": {
+          "FloorID": "Bedroom"
+        }
+      }
+    },
+    {
+      "id": "Buildings",
+      "width": 36,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        2,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        4,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        131160,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        4,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131172,
+        35,
+        226,
+        35,
+        35,
+        226,
+        35,
+        69,
+        65,
+        131264,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131184,
+        67,
+        258,
+        67,
+        67,
+        258,
+        67,
+        69,
+        65,
+        131276,
+        99,
+        99,
+        99,
+        99,
+        99,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        69,
+        65,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        196641,
+        131196,
+        99,
+        99,
+        99,
+        99,
+        99,
+        99,
+        69,
+        65,
+        131288,
+        131242,
+        131243,
+        131244,
+        131245,
+        131246,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131208,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        131301,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        194,
+        195,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        131288,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131253,
+        131255,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        131300,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131265,
+        131267,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        131312,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131277,
+        131279,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        161,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        131,
+        97,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131073,
+        65,
+        0,
+        69,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "tileProperties": {
+        "146": {
+          "Action": "kitchen"
+        },
+        "147": {
+          "Action": "kitchen"
+        },
+        "148": {
+          "Action": "kitchen"
+        },
+        "149": {
+          "Action": "kitchen"
+        }
+      }
+    },
+    {
+      "id": "Front",
+      "width": 36,
+      "height": 12,
+      "properties": {},
+      "tiles": [
+        10,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        12,
+        10,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        131160,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        12,
+        65,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        69,
+        65,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        131172,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        1427,
+        69,
+        65,
+        0,
+        131218,
+        131219,
+        131220,
+        131221,
+        131222,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        131230,
+        131231,
+        131232,
+        131233,
+        131234,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        194,
+        195,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        69,
+        65,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        164,
+        163,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        164,
+        166,
+        166,
+        166,
+        166,
+        167,
+        168,
+        161,
+        162,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        163,
+        0,
+        164,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        131,
+        97,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        166,
+        167,
+        168,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        131073,
+        97,
+        166,
+        131,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

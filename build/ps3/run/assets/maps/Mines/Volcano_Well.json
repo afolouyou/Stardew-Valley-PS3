@@ -1,0 +1,178 @@
+{
+  "format": "sdv-map-1",
+  "width": 6,
+  "height": 4,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "untitled tile sheet",
+      "image": "Maps/Mines/volcano_dungeon",
+      "sheetWidth": 16,
+      "sheetHeight": 36,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 576,
+      "tileProperties": {
+        "110": {
+          "Water": "T"
+        },
+        "142": {
+          "Water": "T"
+        }
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 6,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        127,
+        127,
+        127,
+        127,
+        189,
+        0,
+        143,
+        142,
+        143,
+        142,
+        189,
+        0,
+        159,
+        158,
+        159,
+        158,
+        0,
+        0,
+        173,
+        174,
+        175,
+        176
+      ],
+      "tileProperties": {
+        "2": {
+          "WaterSource": "T"
+        },
+        "3": {
+          "WaterSource": "T"
+        },
+        "4": {
+          "WaterSource": "T"
+        },
+        "5": {
+          "WaterSource": "T"
+        },
+        "8": {
+          "WaterSource": "T"
+        },
+        "9": {
+          "WaterSource": "T"
+        },
+        "10": {
+          "WaterSource": "T"
+        },
+        "11": {
+          "WaterSource": "T"
+        },
+        "14": {
+          "WaterSource": "T"
+        },
+        "15": {
+          "WaterSource": "T"
+        },
+        "16": {
+          "WaterSource": "T"
+        },
+        "17": {
+          "WaterSource": "T"
+        },
+        "20": {
+          "WaterSource": "T"
+        },
+        "21": {
+          "WaterSource": "T"
+        },
+        "22": {
+          "WaterSource": "T"
+        },
+        "23": {
+          "WaterSource": "T"
+        }
+      }
+    },
+    {
+      "id": "Buildings",
+      "width": 6,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        125,
+        126,
+        126,
+        128,
+        124,
+        189,
+        141,
+        0,
+        0,
+        144,
+        124,
+        189,
+        157,
+        0,
+        0,
+        160,
+        0,
+        0,
+        173,
+        174,
+        175,
+        176
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 6,
+      "height": 4,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}
