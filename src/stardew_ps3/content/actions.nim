@@ -27,6 +27,20 @@ type
     ## JojaMart's shop counter (GameLocation.performAction "JojaShop",
     ## GameLocation.cs:9251-9253).
     mapActionJojaShop
+    ## Ginger Island interaction tiles (wave 8). The host decides how much of
+    ## each is playable; the parser only names them so they never fall into the
+    ## generic "Unavailable" branch.
+    mapActionParrot          ## Island_Hut walnut hint (IslandHut.cs:61-280)
+    mapActionBananaShrine    ## IslandEast/IslandSecret shrine (IslandEast.cs:161)
+    mapActionGourmand        ## IslandFarmCave requests (IslandFarmCave.cs:431)
+    mapActionFieldOfficeSurvey
+    mapActionFieldOfficeDesk
+    mapActionCrystal         ## IslandWestCave1 crystal notes
+    mapActionCrystalActivate ## Simon's puzzle start
+    mapActionResortSign      ## IslandSouth resort toggle (IslandSouth.cs:738)
+    mapActionFarmObelisk     ## Island_W_Obelisk teleport home
+    mapActionBoatTunnel      ## FishShop's Willy boat tile
+    mapActionLeaveIsland     ## IslandSouth dock TouchAction
     mapActionUnsupported
 
   MapAction* = object
@@ -163,6 +177,28 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionDoor
     if parts.len > 1:
       result.npcName = parts[1]
+  of "Parrot":
+    result.kind = mapActionParrot
+  of "BananaShrine":
+    result.kind = mapActionBananaShrine
+  of "Gourmand":
+    result.kind = mapActionGourmand
+  of "FieldOfficeSurvey":
+    result.kind = mapActionFieldOfficeSurvey
+  of "FieldOfficeDesk":
+    result.kind = mapActionFieldOfficeDesk
+  of "Crystal":
+    result.kind = mapActionCrystal
+    if parts.len > 1:
+      result.targetName = parts[1]
+  of "CrystalCaveActivate":
+    result.kind = mapActionCrystalActivate
+  of "ResortSign":
+    result.kind = mapActionResortSign
+  of "FarmObelisk":
+    result.kind = mapActionFarmObelisk
+  of "WarpBoatTunnel":
+    result.kind = mapActionBoatTunnel
   else:
     result.kind = mapActionUnsupported
 
@@ -186,6 +222,11 @@ proc parseTouchAction*(value: string): MapAction =
     result.targetName = parts[1]
     if parts.len > 4:
       result.mailRequired = parts[4]
+    return
+  if result.name == "LeaveIsland":
+    # IslandSouth dock (IslandSouth.cs:749-760): the vanilla path asks a yes/no
+    # question and runs the departure event; the host handles the warp.
+    result.kind = mapActionLeaveIsland
     return
   if result.name != "Warp" or parts.len < 4 or
      not parseIntAt(parts, 2, result.targetX) or

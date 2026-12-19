@@ -23,7 +23,8 @@ import ./services as host_services
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
-                   fish_data, map, monster_data, museum_data, quests_data,
+                   fish_data, island_data, map, monster_data, museum_data,
+                   quests_data,
                    special_orders_data, tv_data, warps]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
@@ -39,7 +40,7 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crab_pot, crafting,
                event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               items, mines, mine_loot, machines, minigames,
+               island, items, mines, mine_loot, machines, minigames,
                model, movement, museum, music_director, npc_facade, placement,
                progression,
                quests, rng, shop, sound, weather, world]
@@ -867,14 +868,20 @@ proc musicPlace*(s: Session, location: LocationKind): MusicPlace =
   of locationWoods: placeWoods
   of locationRailroad: placeRailroad
   of locationTunnel: placeTunnel
-  of locationIslandS: placeIsland
+  of locationIslandS, locationIslandEast, locationIslandWest,
+     locationIslandNorth, locationIslandSouthEast, locationIslandShrine,
+     locationIslandResort, locationIslandSecret, locationIslandBridgeBroken,
+     locationIslandBridgeRepaired, locationIslandTrader:
+    placeIsland
   # Town interiors share one silent indoor bucket until their tracks are
   # extracted and mapped (SeedShop and FarmCave are silent the same way).
   else: placeInterior
 
 proc musicInput*(s: Session): MusicInput =
   MusicInput(place: s.musicPlace(gLocation), season: s.world.state.date.season,
-             timeOfDay: gClock.timeOfDay, raining: s.world.state.isRaining)
+             timeOfDay: gClock.timeOfDay, raining: s.world.state.isRaining,
+             inIslandContext:
+               isIslandMapFile(locationDef(gLocation).mapFile))
 
 proc driveMusic*(s: Session) =
   ## One director update applied to the backend only where it changed: the
@@ -1637,6 +1644,30 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
   else:
     return false
 
+proc tryIslandInteraction*(s: Session, tx, ty: int): bool =
+  ## Ginger Island tiles resolved by location code rather than the generic
+  ## Action parser.
+  let mapFile = locationDef(gLocation).mapFile
+  if not isIslandMapFile(mapFile):
+    return false
+  # IslandLocation.checkForBuriedItem/diggable override (IslandLocation.cs:
+  # 66-73, :298-307): a buried-nut tile drops (O)73, and Farmer.receiveItem
+  # turns that into foundWalnut (Farmer.cs:4938-4942). The port requires the
+  # hoe and collects the walnut directly.
+  if buriedNutAt(mapFile, tx, ty):
+    let item = s.world.selectedItem
+    if item.isSome and item.get.itemType == "Hoe":
+      let key = buriedNutKey(mapFile, tx, ty)
+      if key.len > 0 and key notin s.world.state.island.foundBuriedNuts:
+        s.world.state.island.foundBuriedNuts.incl key
+        discard s.world.state.island.markCollectedNut("Buried_" & key)
+        if s.world.state.island.addWalnuts(1):
+          s.showActionNotice("Golden walnut! " &
+            $s.world.state.island.goldenWalnutsFound & "/130")
+          s.playSfx(sfxCoin)
+        return true
+  false
+
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
   ## of the farmer. Layer-tile properties take precedence over tilesheet
@@ -1668,6 +1699,26 @@ proc tryMapAction*(s: Session, ): bool =
   let value = s.world.map.effectiveTileProperty("Buildings", target.x,
                                                 target.y, "Action")
   let action = parseMapAction(value)
+  # Parrot perches are vanilla entities, not Action tiles: facing the perch
+  # tile and pressing use buys the next unbought upgrade
+  # (ParrotUpgradePerch.cs:627-637, :801-807). Several perches share a tile, so
+  # the first still-unbought one wins (mailbox before house on IslandWest).
+  for index in perchIndicesAt(locationDef(gLocation).mapFile,
+                              target.x, target.y):
+    if perchPurchased(s.world.state.island, s.world.state.farmer.mail,
+                      index):
+      continue
+    let perch = ParrotPerches[index]
+    if s.world.state.island.buyPerch(s.world.state.farmer.mail, index):
+      s.showActionNotice("Parrot upgrade: " & perch.key)
+      s.playSfx(sfxCoin)
+    else:
+      s.showActionNotice(
+        if perch.cost < 0:
+          "The golden parrot is waiting for all 130 walnuts."
+        else:
+          "You need " & $perch.cost & " golden walnuts.")
+    return true
   case action.kind
   of mapActionNone:
     # Location-specific shop tiles that are not Action properties.
@@ -1838,6 +1889,59 @@ proc tryMapAction*(s: Session, ): bool =
       return false
     s.openShopMenu(shopId)
     return true
+  of mapActionLeaveIsland:
+    # Only reachable through parseTouchAction; kept explicit because Nim
+    # requires every enum case in this dispatch.
+    beginWarp(locationFishShop, 5, 9, sfxDoorClose)
+    return true
+  of mapActionBoatTunnel:
+    # FishShop's Willy boat tile. BoatTunnel is not staged, so the repaired
+    # boat sails straight to the island dock (Island_S); its LeaveIsland tile
+    # returns to the shop. Repair mails are BoatTunnel.cs:267-275.
+    let mail = s.world.state.farmer.mail
+    if "willyBoatTicketMachine" in mail.received and
+       "willyBoatHull" in mail.received and
+       "willyBoatAnchor" in mail.received:
+      beginWarp(locationIslandS, 20, 42, sfxDoorClose)
+    else:
+      s.showActionNotice("The boat is still being repaired.")
+    return true
+  of mapActionParrot:
+    # IslandHut parrot hint (IslandHut.cs:61-280). The full per-category hint
+    # is future work; the counters are the useful part today.
+    s.showActionNotice(walnutHint(s.world.state.island))
+    return true
+  of mapActionResortSign:
+    # IslandSouth.cs:738-745 opens a yes/no dialogue that flips
+    # shouldToggleResort; the port does not persist that location state yet.
+    let restored = "Island_Resort" in s.world.state.farmer.mail.received
+    s.showActionNotice(if restored:
+                         "Resort sign: the open/close toggle is not available yet."
+                       else: "The resort is not restored yet.")
+    return true
+  of mapActionFarmObelisk:
+    # Island_W_Obelisk's FarmObelisk tile teleports back to the farmhouse
+    # porch (IslandWest.cs:436-444 applies the override).
+    beginWarp(locationFarm, 64, 16, sfxDoorClose)
+    return true
+  of mapActionBananaShrine:
+    s.showActionNotice("The shrine hungers for bananas.")
+    return true
+  of mapActionGourmand:
+    s.showActionNotice("The Gourmand wants island crops.")
+    return true
+  of mapActionFieldOfficeSurvey:
+    s.showActionNotice("Professor Snail's survey desk.")
+    return true
+  of mapActionFieldOfficeDesk:
+    s.showActionNotice("Professor Snail's fossil collection.")
+    return true
+  of mapActionCrystal:
+    s.showActionNotice("A crystal hums at " & action.targetName & ".")
+    return true
+  of mapActionCrystalActivate:
+    s.showActionNotice("The crystal cave puzzle is not available yet.")
+    return true
   of mapActionMailbox:
     # GameLocation.mailbox: consume one queued letter and show its Data/Mail
     # body (GameLocation.cs:10570-10614). The full viewer is simulated: the
@@ -1868,6 +1972,11 @@ proc tryTouchAction*(s: Session, ) =
     let value = s.world.map.effectiveTileProperty("Back", standing.x,
                                                   standing.y, "TouchAction")
     let action = parseTouchAction(value)
+    if action.kind == mapActionLeaveIsland:
+      # IslandSouth dock (IslandSouth.cs:749-760): the departure event returns
+      # the farmer to Willy's shop. The yes/no prompt is not modelled.
+      beginWarp(locationFishShop, 5, 9, sfxDoorClose)
+      return
     if action.kind == mapActionWarp or action.kind == mapActionMagicWarp:
       if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and
          action.mailRequired notin s.world.state.farmer.mail.received:
@@ -4770,6 +4879,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif doorAhead(s.world):
       beginDoorWarp(s.world)
     elif s.tryObjectAction(dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif s.tryIslandInteraction(dialogueTarget.x, dialogueTarget.y):
       discard
     elif gLocation == locationFarmHouse and s.world.canSleep():
       # Vanilla turns the bed action into a Yes/No QuestionDialogue

@@ -2,7 +2,8 @@
 
 import std/[options, sets, tables]
 import ./[animals, buffs, calendar, community_center, containers, crab_pot,
-          crops, equipment, items, machines, mines, museum, progression, rng,
+          crops, equipment, island, items, machines, mines, museum,
+          progression, rng,
           shipping, special_orders]
 # The UI reads GameSave.shippingSummary, so expose the fixed ShippedLine /
 # ShippingSummary surface through model (the state module callers already use).
@@ -327,6 +328,10 @@ type
     ## orders. The save layer keeps each <SpecialOrder> node and syncs only
     ## the fields this typed view owns; unknown fields stay verbatim.
     specialOrders*: seq[ActiveSpecialOrder]
+    ## Ginger Island root counters and trackers (SaveGame.cs:78-80, :165,
+    ## :214). Kept in one record so the save layer syncs them together and
+    ## the island progression reads them from one place.
+    island*: IslandState
 
 proc hasProfession*(farmer: FarmerState, id: int): bool =
   ## Farmer.professions.Contains(id).
@@ -334,6 +339,7 @@ proc hasProfession*(farmer: FarmerState, id: int): bool =
 
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
+  result.island = initIslandState()
   result.farmer.maxItems = 36
   result.farmer.maxStamina = 270
   result.farmer.stamina = 270

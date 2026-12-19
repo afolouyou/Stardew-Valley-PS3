@@ -85,6 +85,32 @@ type
     locationIslandFarmHouse
     locationIslandHut
     locationIslandS
+    # Wave 8 Ginger Island maps. Appended so every existing ordinal (and the
+    # warp table indices in saves/tests) stays stable. The warp-target
+    # spellings are the LocationDef names (IslandEast, IslandWest, ...);
+    # Island_S and Island_Hut keep their older names and are reached through
+    # the alias table below.
+    locationIslandEast
+    locationIslandWest
+    locationIslandNorth
+    locationIslandSouthEast
+    locationIslandShrine
+    locationIslandFieldOffice
+    locationIslandCaptainRoom
+    locationIslandNorthCave1
+    locationIslandWestCave1
+    locationIslandSouthEastCave
+    locationIslandPirateCave
+    locationIslandResort
+    locationIslandSecret
+    locationIslandHouseBin
+    locationIslandHouseCave
+    locationIslandHouseRestored
+    locationIslandBridgeBroken
+    locationIslandBridgeRepaired
+    locationIslandTrader
+    locationIslandObelisk
+    locationIslandFarmCave
 
   LocationDef* = object
     id*: LocationKind
@@ -349,7 +375,103 @@ const
     # renderer season-swaps like any other seasonal sheet.
     LocationDef(id: locationIslandS, name: "Island_S",
                 mapFile: "Island_S.json", interior: false,
-                seasonalSheets: true, spawnX: 19 * 64, spawnY: 42 * 64,
+                seasonalSheets: true, spawnX: 20 * 64, spawnY: 42 * 64,
+                debugStart: true, lazyLoad: true),
+    # --- wave 8: the rest of Ginger Island -----------------------------------
+    # Every map here is already staged. Spawns are the arrival tile another
+    # island map warps to (checked passable with the port's own collision),
+    # so a debug/R2 jump lands where a real warp would.
+    LocationDef(id: locationIslandEast, name: "IslandEast",
+                mapFile: "Island_E.json", interior: false,
+                seasonalSheets: true, spawnX: 22 * 64, spawnY: 10 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandWest, name: "IslandWest",
+                mapFile: "Island_W.json", interior: false,
+                seasonalSheets: true, spawnX: 77 * 64, spawnY: 40 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandNorth, name: "IslandNorth",
+                mapFile: "Island_N.json", interior: false,
+                seasonalSheets: true, spawnX: 35 * 64, spawnY: 89 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandSouthEast, name: "IslandSouthEast",
+                mapFile: "Island_SE.json", interior: false,
+                seasonalSheets: true, spawnX: 30 * 64, spawnY: 19 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandShrine, name: "IslandShrine",
+                mapFile: "Island_Shrine.json", interior: false,
+                seasonalSheets: true, spawnX: 13 * 64, spawnY: 28 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandFieldOffice, name: "IslandFieldOffice",
+                mapFile: "Island_FieldOffice.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 10 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandCaptainRoom, name: "CaptainRoom",
+                mapFile: "Island_CaptainRoom.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 5 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandNorthCave1, name: "IslandNorthCave1",
+                mapFile: "IslandNorthCave1.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 11 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandWestCave1, name: "IslandWestCave1",
+                mapFile: "IslandWestCave1.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 11 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandSouthEastCave, name: "IslandSouthEastCave",
+                mapFile: "IslandSouthEastCave.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    # The pirates variant is a map override on the same vanilla location; a
+    # separate row keeps it reachable for debugging without touching the
+    # normal cave.
+    LocationDef(id: locationIslandPirateCave,
+                name: "IslandSouthEastCave_pirates",
+                mapFile: "IslandSouthEastCave_pirates.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandResort, name: "Island_Resort",
+                mapFile: "Island_Resort.json", interior: false,
+                seasonalSheets: true, spawnX: 12 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandSecret, name: "Island_Secret",
+                mapFile: "Island_Secret.json", interior: false,
+                seasonalSheets: true, spawnX: 47 * 64, spawnY: 60 * 64,
+                debugStart: true, lazyLoad: true),
+    # Map-override fragments applied onto IslandWest/IslandSouth in vanilla;
+    # registered as debug views so the staged art is reachable and checked.
+    LocationDef(id: locationIslandHouseBin, name: "Island_House_Bin",
+                mapFile: "Island_House_Bin.json", interior: true,
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandHouseCave, name: "Island_House_Cave",
+                mapFile: "Island_House_Cave.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 2 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandHouseRestored,
+                name: "Island_House_Restored",
+                mapFile: "Island_House_Restored.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 1 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandBridgeBroken, name: "Island_Bridge_Broken",
+                mapFile: "Island_Bridge_Broken.json", interior: false,
+                seasonalSheets: true, spawnX: 1 * 64, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandBridgeRepaired,
+                name: "Island_Bridge_Repaired",
+                mapFile: "Island_Bridge_Repaired.json", interior: false,
+                seasonalSheets: true, spawnX: 1 * 64, spawnY: 1 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandTrader, name: "Island_N_Trader",
+                mapFile: "Island_N_Trader.json", interior: false,
+                seasonalSheets: true, spawnX: 4 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandObelisk, name: "Island_W_Obelisk",
+                mapFile: "Island_W_Obelisk.json", interior: true,
+                seasonalSheets: false, spawnX: 1 * 64, spawnY: 4 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationIslandFarmCave, name: "IslandFarmCave",
+                mapFile: "Island_FarmCave.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 10 * 64,
                 debugStart: true, lazyLoad: true)
   ]
 
@@ -388,11 +510,24 @@ proc debugKey*(def: LocationDef): string =
     name.setLen(name.len - 5)
   name.toLowerAscii()
 
+const IslandAliases* = [
+  ## Warp-target spellings that predate the wave-8 rows. The rows themselves
+  ## keep their historical names so the enum ordinals and wave-6 tests stay
+  ## untouched.
+  ("IslandSouth", locationIslandS),
+  ("IslandHut", locationIslandHut)
+]
+
 proc locationForName*(name: string): Option[LocationKind] =
   ## Warp target name -> location ("FarmCave", "SeedShop", ...).
   for def in LocationDefs:
     if def.name == name:
       return some(def.id)
+  # Older island rows keep their historical names; warp targets use the
+  # vanilla location names. Aliases avoid renumbering the enum.
+  for (alias, kind) in IslandAliases:
+    if alias == name:
+      return some(kind)
   none(LocationKind)
 
 proc locationForDebugName*(name: string): Option[LocationKind] =

@@ -457,7 +457,16 @@ proc switchLocation*(world: FarmWorld) =
       locationScienceHouse, locationSebastianRoom, locationMarnieBarn,
       locationCoop, locationCoop2, locationCoop3, locationBarn,
       locationBarn2, locationBarn3, locationGreenhouse, locationCellar,
-      locationIslandFarmHouse, locationIslandHut, locationIslandS]
+      locationIslandFarmHouse, locationIslandHut, locationIslandS,
+      locationIslandEast, locationIslandWest, locationIslandNorth,
+      locationIslandSouthEast, locationIslandShrine,
+      locationIslandFieldOffice, locationIslandCaptainRoom,
+      locationIslandNorthCave1, locationIslandWestCave1,
+      locationIslandSouthEastCave, locationIslandPirateCave,
+      locationIslandResort, locationIslandSecret, locationIslandHouseBin,
+      locationIslandHouseCave, locationIslandHouseRestored,
+      locationIslandBridgeBroken, locationIslandBridgeRepaired,
+      locationIslandTrader, locationIslandObelisk, locationIslandFarmCave]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
