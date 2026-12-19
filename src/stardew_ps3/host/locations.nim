@@ -20,8 +20,8 @@ import ../render/scene
 import ../render/texture
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
                items, mines, model, monster, monster_data, projectiles_player,
-               resources, rng, slingshot, trinkets_runtime, types, weapon_data,
-               world]
+               resources, rng, skills, slingshot, trinkets_runtime, types,
+               weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -687,11 +687,11 @@ proc applyMineDeath*(world: FarmWorld) =
 proc gainCombatXp*(world: FarmWorld, xp: int) =
   if xp <= 0:
     return
-  world.state.farmer.combatXp += xp
-  let newLevel = combatLevelForXp(world.state.farmer.combatXp)
-  if newLevel > world.state.farmer.combatLevel:
+  let oldLevel = world.state.farmer.combatLevel
+  discard world.state.farmer.gainExperience(skCombat, xp)
+  let newLevel = world.state.farmer.combatLevel
+  if newLevel > oldLevel:
     let oldMax = world.state.farmer.maxHealth
-    world.state.farmer.combatLevel = newLevel
     world.state.farmer.maxHealth = maxHealthForCombatLevel(newLevel)
     world.state.farmer.health +=
       max(0, world.state.farmer.maxHealth - oldMax)

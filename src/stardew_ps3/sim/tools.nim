@@ -11,7 +11,7 @@
 import std/[options, sets, strutils]
 import ../content/[data, map]
 import ./[collision, crops, fatigue, forage, interaction, items, model, movement,
-          placement, resources, terrain_features, types]
+          placement, resources, skills, terrain_features, types]
 
 ## Vanilla stamina formulas. toolPower is pinned to 0 until charge/AoE lands
 ## (Wave 1 follow-up); FarmingLevel scales cost down at 0.1 per level.
@@ -157,6 +157,8 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
     if drops.len > 0:
       if not world.collectDrops(terrainDrops(drops), result):
         return
+      # Bush.cs:436 grants one foraging XP per shaken berry.
+      discard world.state.farmer.gainExperience(skForaging, drops.len)
       result.kind = actionHarvested
       result.message = "Shook the bush"
       return
@@ -187,6 +189,10 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   for item in harvested.items:
     discard world.state.farmer.inventory.add(item)
     result.items.add item
+  # Farming XP from the harvested item's value (Crop.cs:685-694).
+  if harvested.items.len > 0:
+    discard world.state.farmer.gainExperience(
+      skFarming, farmingXpForHarvest(harvested.items[0].price))
   result.kind = actionHarvested
   result.message = "Harvested"
 
@@ -261,6 +267,10 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
       return
     result.kind = actionChopped
     result.message = if chop.becameStump: "Tree felled" else: "Chopped"
+    # Foraging XP: 14 for felling, 2 for clearing the stump
+    # (Tree.cs:1500, :1516).
+    discard world.state.farmer.gainExperience(
+      skForaging, if chop.becameStump: 14 elif chop.destroyed: 2 else: 0)
     return
   let bushIndex = world.state.farm.bushIndexAt(tx, ty)
   if bushIndex >= 0:
@@ -298,6 +308,10 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     drops = cutWeedDrops(world.state.date.season, world.rng)
   if not world.collectDrops(drops, result):
     return
+  if obj.isTwig:
+    # Object.performToolAction twig branch grants 1 foraging XP
+    # (Object.cs:1189).
+    discard world.state.farmer.gainExperience(skForaging, 1)
   world.state.farm.objects.delete(index)
   result.kind = actionChopped
   result.message = if obj.isTwig: "Chopped" else: "Cut"
@@ -354,6 +368,8 @@ proc usePickaxe*(world: FarmWorld, item: ItemStack,
   world.state.farm.objects.delete(index)
   result.kind = actionMined
   result.message = "Stone broken"
+  # Mining XP per broken stone node (GameLocation.cs:15123).
+  discard world.state.farmer.gainExperience(skMining, 1)
 
 proc isFertilizer*(item: ItemStack): bool =
   ## Object.hasTypeObject("fertilizer")-style check reduced to the ids HoeDirt
@@ -444,6 +460,8 @@ proc useScythe*(world: FarmWorld, item: ItemStack,
         for harvestedItem in harvested.items:
           discard world.state.farmer.inventory.add(harvestedItem)
           result.items.add harvestedItem
+        # Scythe-harvested crops grant 3 foraging XP (Crop.cs:496, :533).
+        discard world.state.farmer.gainExperience(skForaging, 3)
         result.kind = actionHarvested
         result.message = "Harvested with scythe"
         return
@@ -468,10 +486,16 @@ proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
   let data = world.content.objectById(spawned.itemId)
   if data.isSome:
     item.applyObjectData(data.get)
+  # Botanist (16) forces iridium forage quality (GameLocation.cs:7851).
+  if world.state.farmer.hasProfession(16):
+    item.quality = 4
   if not world.state.farmer.inventory.canAddAll([item]):
     result.message = "Inventory full"
     return
   discard world.state.farmer.inventory.add(item)
+  # GameLocation.OnHarvestedForage grants 7 foraging XP
+  # (GameLocation.cs:8002-8008).
+  discard world.state.farmer.gainExperience(skForaging, 7)
   world.state.farm.forage.delete(index)
   world.state.farm.otherObjectTiles.excl((tx, ty))
   result.kind = actionHarvested
