@@ -155,6 +155,57 @@ proc birthDue*(state: GameSave): bool =
   friendship.nextBirthingDate.isSome and
     daysUntilBirthing(friendship.nextBirthingDate, state.date) <= 0
 
+proc childQuestionText*(spouseName: string, adoption: bool): string =
+  ## Prompt shown by QuestionEvent(1) (QuestionEvent.cs:31-49). Vanilla loads
+  ## Strings\Events:HaveBabyQuestion(_Adoption); that asset is not staged, so
+  ## this is plain port text with the same meaning.
+  let who = if spouseName.len > 0: spouseName else: "your spouse"
+  if adoption:
+    "Would you like to adopt a child with " & who & "?"
+  else:
+    "Would you like to have a child with " & who & "?"
+
+proc answerChildQuestion*(state: var GameSave, accepted: bool,
+                          today: GameDate): bool =
+  ## QuestionEvent.answerPregnancyQuestion (QuestionEvent.cs:104-111): Yes
+  ## sets NextBirthingDate = today + 14, No changes nothing. Returns whether a
+  ## birth was scheduled.
+  if not accepted:
+    return false
+  scheduleBirth(state, today)
+  true
+
+proc wanderChild*(child: var ChildState, rng: var CompatRandom,
+                  passable: proc(tx, ty: int): bool,
+                  minX, maxX, minY, maxY: int): bool =
+  ## One bounded step for a crawler/toddler (Child.cs:348-356 walks to a
+  ## random open house tile). Newborn/baby stay in the crib.
+  if child.ageStage < ChildCrawler:
+    return false
+  const dx = [0, 1, 0, -1]
+  const dy = [-1, 0, 1, 0]
+  let dir = int(rng.nextInt(4))
+  let nx = int(child.positionX / 64.0) + dx[dir]
+  let ny = int(child.positionY / 64.0) + dy[dir]
+  if nx < minX or nx > maxX or ny < minY or ny > maxY:
+    return false
+  if not passable(nx, ny):
+    return false
+  child.positionX = float32(nx * 64)
+  child.positionY = float32(ny * 64)
+  true
+
+proc childSpriteKey*(child: ChildState): string =
+  ## Texture name Child.reloadSprite picks for this stage
+  ## (Child.cs:107-131): Toddler<"_girl">[_dark] once walking, otherwise
+  ## Baby[_dark]. The port has no Kids atlas yet, so the host uses this key to
+  ## choose a documented fallback and can bind the real sheet later.
+  if child.ageStage >= ChildCrawler:
+    "Toddler" & (if child.isMale: "" else: "_girl") &
+      (if child.darkSkinned: "_dark" else: "")
+  else:
+    "Baby" & (if child.darkSkinned: "_dark" else: "")
+
 proc birthChild*(state: var GameSave, rng: var CompatRandom,
                  childName: string, farmerDark = false): bool =
   ## BirthingEvent's state change: append the baby to the FarmHouse children,

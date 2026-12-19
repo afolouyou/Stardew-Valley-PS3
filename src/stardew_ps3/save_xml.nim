@@ -1106,6 +1106,16 @@ proc storeWorldDate(node: XmlNode, date: GameDate) =
   discard setChildText(node, "Season", seasonKey(date.season))
   discard setChildText(node, "DayOfMonth", $date.day)
 
+proc newWorldDateNode(name: string, date: GameDate): XmlNode =
+  ## A fresh WorldDate element in the same child order as a PC save
+  ## (WorldDate.cs:26-80). Only used when the family system sets a date on a
+  ## save that had no such node.
+  newXmlTree(name, [
+    newItemText("Year", $date.year),
+    newItemText("Season", seasonKey(date.season)),
+    newItemText("DayOfMonth", $date.day)
+  ])
+
 proc loadFriendships(save: SaveDocument) =
   ## Reads <friendshipData> from the player node into state.friendships.
   ## Format confirmed against the committed real save and Farmer.cs:771-772
@@ -2016,21 +2026,33 @@ proc syncFriendships(save: SaveDocument) =
     if state.roommateMarriage != before.roommateMarriage:
       discard setChildText(node, "RoommateMarriage",
                            if state.roommateMarriage: "true" else: "false")
-    # WorldDate fields are edited only when they already exist in the DOM and
-    # the new value is present: clearing a date would mean deleting a node, and
-    # the byte-preserving contract prefers leaving an unknown node untouched.
+    # WorldDate fields: a new value is written in place when the node exists,
+    # and the node is created when the family system sets a date for the first
+    # time (engagement sets WeddingDate, accepting the baby question sets
+    # NextBirthingDate). Clearing a date still means deleting a node, which
+    # the byte-preserving contract refuses to do.
     if state.lastGiftDate != before.lastGiftDate and state.lastGiftDate.isSome:
-      let dateNode = childNamed(node, "LastGiftDate")
-      if not dateNode.isNil:
+      var dateNode = childNamed(node, "LastGiftDate")
+      if dateNode.isNil:
+        dateNode = newWorldDateNode("LastGiftDate", state.lastGiftDate.get)
+        node.add dateNode
+      else:
         storeWorldDate(dateNode, state.lastGiftDate.get)
     if state.weddingDate != before.weddingDate and state.weddingDate.isSome:
-      let dateNode = childNamed(node, "WeddingDate")
-      if not dateNode.isNil:
+      var dateNode = childNamed(node, "WeddingDate")
+      if dateNode.isNil:
+        dateNode = newWorldDateNode("WeddingDate", state.weddingDate.get)
+        node.add dateNode
+      else:
         storeWorldDate(dateNode, state.weddingDate.get)
     if state.nextBirthingDate != before.nextBirthingDate and
        state.nextBirthingDate.isSome:
-      let dateNode = childNamed(node, "NextBirthingDate")
-      if not dateNode.isNil:
+      var dateNode = childNamed(node, "NextBirthingDate")
+      if dateNode.isNil:
+        dateNode = newWorldDateNode("NextBirthingDate",
+                                    state.nextBirthingDate.get)
+        node.add dateNode
+      else:
         storeWorldDate(dateNode, state.nextBirthingDate.get)
 
 proc newChildNode(child: ChildState): XmlNode =

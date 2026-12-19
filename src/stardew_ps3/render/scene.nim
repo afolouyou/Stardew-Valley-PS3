@@ -74,6 +74,25 @@ type
     srcX*, srcY*, srcW*, srcH*: int
     flipX*: bool
 
+  ChildDrawInfo* = object
+    ## One Child in the FarmHouse. The real art lives on Characters/Baby* and
+    ## Characters/Toddler* sheets (Child.cs:107-131), neither staged in the
+    ## port, so scene draws a documented silhouette instead: `color` is the
+    ## body fill and the head is a lighter square above it. When a Kids atlas
+    ## is staged, srcX/srcY/srcW/srcH already describe the cell and can replace
+    ## the fallback without changing this record.
+    tileX*, tileY*: int
+    srcX*, srcY*, srcW*, srcH*: int
+    color*: uint32
+
+  PetDrawInfo* = object
+    ## One Pet in the FarmHouse. Pet art is Animals/cat or Animals/dog from
+    ## Data/Pets (Pet.cs:293-300), not staged; same silhouette fallback.
+    tileX*, tileY*: int
+    srcX*, srcY*, srcW*, srcH*: int
+    color*: uint32
+    flipX*: bool
+
   FarmView* = object
     quads*: seq[SceneQuad]
     bank*: TextureBank
@@ -459,6 +478,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         machines: openArray[MachineDrawInfo] = [],
                         chests: openArray[ChestDrawInfo] = [],
                         animals: openArray[AnimalDrawInfo] = [],
+                        children: openArray[ChildDrawInfo] = [],
+                        pets: openArray[PetDrawInfo] = [],
                         farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
@@ -492,6 +513,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     machineIndex: int
     chestIndex: int
     animalIndex: int
+    childIndex: int
+    petIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -596,6 +619,23 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         order: 2, dirtIndex: -1, furnitureIndex: -1,
                         buildingIndex: -1, npcIndex: -1, objectIndex: -1,
                         machineIndex: -1, animalIndex: i + 1)
+  # Children and pets are NPCs in the FarmHouse, so they sort on the same
+  # character layer as villagers and farm animals (Character.cs:346-355).
+  # Stage-2+ children walk around the house (Child.cs:348-356); babies sit in
+  # the crib, but their Position is already saved, so one depth rule covers
+  # both. Entries are 1-based like chests so an omitted field (0) means none.
+  for i, child in children:
+    let footY = float(child.tileY * 64 + 64)
+    entries.add Entry(depth: footY / DepthScale + NpcDepthBias, order: 2,
+                      dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                      npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                      childIndex: i + 1)
+  for i, pet in pets:
+    let footY = float(pet.tileY * 64 + 64)
+    entries.add Entry(depth: footY / DepthScale + NpcDepthBias, order: 2,
+                      dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                      npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                      petIndex: i + 1)
   # Player sort point is StandingPixel.Y, the bounding-box centre
   # (Character.cs:346-355). No extra bias beyond the default 0 disambiguator.
   let playerY = float(farmerStandingPixelY(int(state.farmer.positionY)))
@@ -703,6 +743,27 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                      drawW, drawH,
                      animal.srcX, animal.srcY, animal.srcW, animal.srcH,
                      flipX = animal.flipX)
+      continue
+    if entry.childIndex > 0:
+      let child = children[entry.childIndex - 1]
+      # Fallback silhouette: head above a small body, feet on the tile base.
+      # The real 22x16 baby / 16x32 toddler cells (Child.cs:107-131) replace
+      # these two fills once a Kids atlas owns a texture slot.
+      let body = if child.color != 0: child.color else: 0xFFE8B98A'u32
+      let head = 0xFFF3D2B0'u32
+      view.addFill(child.tileX * 64 + 18 - camX,
+                   child.tileY * 64 + 30 - camY, 28, 34, body)
+      view.addFill(child.tileX * 64 + 24 - camX,
+                   child.tileY * 64 + 14 - camY, 16, 16, head)
+      continue
+    if entry.petIndex > 0:
+      let pet = pets[entry.petIndex - 1]
+      let body = if pet.color != 0: pet.color else: 0xFFB08040'u32
+      let headX = if pet.flipX: pet.tileX * 64 + 8 else: pet.tileX * 64 + 34
+      view.addFill(pet.tileX * 64 + 14 - camX,
+                   pet.tileY * 64 + 38 - camY, 36, 22, body)
+      view.addFill(headX - camX, pet.tileY * 64 + 24 - camY, 18, 18,
+                   0xFFD8A868'u32)
       continue
     if entry.objectIndex >= 0:
       let obj = state.farm.objects[entry.objectIndex]
@@ -918,6 +979,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      machines: openArray[MachineDrawInfo] = [],
                      chests: openArray[ChestDrawInfo] = [],
                      animals: openArray[AnimalDrawInfo] = [],
+                     children: openArray[ChildDrawInfo] = [],
+                     pets: openArray[PetDrawInfo] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
   view.quads.setLen(0)
@@ -935,7 +998,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
     view.drawTerrainFills(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
-                          chests, animals, farmerWalkFrame)
+                          chests, animals, children, pets, farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:
