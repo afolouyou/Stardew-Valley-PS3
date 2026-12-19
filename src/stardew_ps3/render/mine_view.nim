@@ -18,7 +18,7 @@
 import std/[options, strutils, tables]
 import bones_rhi
 import ../content/[map, monster_data]
-import ../sim/[mines, model, monster, monster_sprite]
+import ../sim/[mines, model, monster, monster_sprite, projectiles_player]
 import ../ui/ui_scale
 import ./[font, scene, slots]
 
@@ -66,7 +66,8 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
                      monsters: seq[MonsterState] = @[],
                      monsterAtlas: MonsterAtlas = MonsterAtlas(),
                      viewportWidth = 1280, viewportHeight = 720,
-                     projectiles: seq[MonsterProjectile] = @[]) =
+                     projectiles: seq[MonsterProjectile] = @[],
+                     playerProjectiles: seq[PlayerProjectile] = @[]) =
   ## Builds the quad list for one floor: map layers in vanilla draw order,
   ## then generated stones/ores, the ladder marker, and a farmer marker.
   view.quads.setLen(0)
@@ -165,6 +166,19 @@ proc buildMineScene*(view: var FarmView, map: GameMap, floor: MineFloor,
       else: 0xD0F0C040'u32
     view.addBlend(int(projectile.x) - view.cameraX,
                   int(projectile.y) - view.cameraY, 8, 8, tint)
+
+  # Player projectiles: same 8x8 placeholder until TileSheets/Projectiles is
+  # packed. Slingshot shots are stone grey, Magic Quiver arrows cyan and Ice
+  # Orb orbs pale blue.
+  for projectile in playerProjectiles:
+    let tint =
+      case projectile.kind
+      of ppkSlingshot: 0xD0C8C0A0'u32
+      of ppkMagicQuiver: 0xD040E0E0'u32
+      of ppkIceOrb: 0xD0A0D0FF'u32
+    view.addBlend(int(projectile.x) - view.cameraX,
+                  int(projectile.y) - view.cameraY,
+                  PlayerProjectileSize, PlayerProjectileSize, tint)
 
   # Farmer marker: the full farmer atlas draw lives in the host scene path;
   # the mine preview only needs to show where the player stands.

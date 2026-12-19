@@ -4794,7 +4794,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     gView.buildMineScene(gMineMap, gMineFloor, s.world.state.farmer,
                          gMineMonsters, s.monsterAtlas,
                          s.screenWidth, s.screenHeight,
-                         projectiles = gMineProjectiles)
+                         projectiles = gMineProjectiles,
+                         playerProjectiles = gMinePlayerProjectiles)
   else:
     s.monsterAtlasBound = false
     # Farm animals inside a Coop/Barn. Slot 7 is free there (no furniture is

@@ -19,8 +19,9 @@ export locations_data
 import ../render/scene
 import ../render/texture
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
-               items, mines, model, monster, monster_data, resources, rng,
-               types, weapon_data, world]
+               items, mines, model, monster, monster_data, projectiles_player,
+               resources, rng, slingshot, trinkets_runtime, types, weapon_data,
+               world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -111,6 +112,12 @@ var
   gMineMonsters*: seq[MonsterState]
   ## Monster projectiles in flight (Shadow Shaman, Skeleton, Squid Kid).
   gMineProjectiles*: seq[MonsterProjectile]
+  ## Player-owned projectiles: slingshot shots, Magic Quiver arrows and Ice
+  ## Orb orbs. Pure data from sim/projectiles_player.
+  gMinePlayerProjectiles*: seq[PlayerProjectile]
+  ## Per-tick state of the equipped trinket (timers, rolled stats).
+  gTrinketRuntime*: TrinketRuntime
+  gTrinketRuntimeKey* = ""
   gMineMonsterRng*: CompatRandom
   gPlayerInvulnerabilityMs* = 0
   ## Which houseUpgradeLevel the currently loaded FarmHouse map belongs to.
@@ -566,6 +573,7 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
   gMineState.closeElevatorMenu()
   gMineMonsters.setLen(0)
   gMineProjectiles.setLen(0)
+  gMinePlayerProjectiles.setLen(0)
   gPlayerInvulnerabilityMs = 0
   if target >= 1:
     gMineState.reachMineLevel(target)
@@ -696,11 +704,133 @@ proc addMonsterDrops(world: FarmWorld, monster: MonsterState) =
       item.applyObjectData(data.get)
     discard world.state.farmer.inventory.add(item)
 
+proc applyRingSlay(world: FarmWorld) =
+  ## Stat side of Ring.onMonsterSlay (Ring.cs:336-394). Napalm's explosion is
+  ## left to the location explosion system, which the mine MVP does not have.
+  let effects = world.state.farmer.equipment.ringSlayEffects(
+    world.rng, world.state.farmer.effectiveLuckLevel())
+  world.state.farmer.health = min(
+    world.state.farmer.maxHealth,
+    world.state.farmer.health + effects.healthGain)
+  world.state.farmer.stamina = min(
+    world.state.farmer.maxStamina,
+    world.state.farmer.stamina + effects.staminaGain)
+  for buff in effects.buffs:
+    discard world.state.farmer.buffs.applyBuff(buff)
+  for drop in effects.drops:
+    discard world.state.farmer.inventory.add(
+      initItemStack("Object", drop, 1))
+
+proc refreshTrinketRuntime(world: FarmWorld) =
+  ## Rebuild the per-tick trinket state only when the equipped trinket (or its
+  ## generation seed) changes; otherwise the timers would reset every frame.
+  let item = world.state.farmer.equipment.trinket
+  let key =
+    if item.isSome: item.get.itemId & ":" & $trinketSeed(item.get)
+    else: ""
+  if key != gTrinketRuntimeKey:
+    gTrinketRuntimeKey = key
+    gTrinketRuntime =
+      if item.isSome: initTrinketRuntime(item.get)
+      else: TrinketRuntime()
+
+proc debuffForProjectile(id: string): Buff =
+  ## The two debuffs the mine's ranged monsters carry. Buff data mirrors
+  ## Data/Buffs: 14 "Darkness" 8000 ms Defense -8, 19 "Frozen" 2000 ms
+  ## Speed -8 (buffs.json; Buff.cs). Applied only when the immunity roll and
+  ## the Basilisk Paw check allow it.
+  if id == "19":
+    Buff(id: "19", displayName: "Frozen", durationMs: 2000,
+         totalDurationMs: 2000, isDebuff: true,
+         effects: BuffAttributes(speed: -8'f32), visible: true)
+  elif id == "14":
+    Buff(id: "14", displayName: "Darkness", durationMs: 8000,
+         totalDurationMs: 8000, isDebuff: true,
+         effects: BuffAttributes(defense: -8'f32), visible: true)
+  else:
+    Buff()
+
+proc tickTrinketEffects(world: FarmWorld, dtMs: int) =
+  ## Magic Quiver / Ice Orb spawning and Fairy Box healing, once per fixed
+  ## step. Targets are the live monsters' centres.
+  refreshTrinketRuntime(world)
+  if gTrinketRuntime.kind in {tkMagicQuiver, tkIceRod}:
+    var targets: seq[TrinketTarget]
+    for monster in gMineMonsters:
+      if monster.hidden or monster.health <= 0 or monster.deathMs > 0:
+        continue
+      let c = monster.center
+      targets.add TrinketTarget(x: c.x, y: c.y)
+    let farmerX = int(world.state.farmer.positionX)
+    let farmerY = int(world.state.farmer.positionY)
+    gMinePlayerProjectiles.add gTrinketRuntime.tickTrinkets(
+      dtMs, farmerX, farmerY, targets, world.rng)
+  elif gTrinketRuntime.kind == tkFairyBox:
+    let heal = gTrinketRuntime.tickFairyHeal(
+      dtMs, world.state.farmer.health, world.state.farmer.maxHealth,
+      world.rng)
+    if heal > 0:
+      world.state.farmer.health = min(world.state.farmer.maxHealth,
+                                     world.state.farmer.health + heal)
+
+proc updatePlayerProjectiles*(world: FarmWorld, dtMs: int) =
+  ## Advance player projectiles and resolve them against the mine monsters.
+  ## Slingshot ammo goes through the same damageMonster core as melee
+  ## (BasicProjectile.cs:184-247); Ice Orb only sets the frozen stun time
+  ## (DebuffingProjectile.cs:139-164).
+  updatePlayerProjectiles(gMinePlayerProjectiles, dtMs)
+  var pIndex = 0
+  while pIndex < gMinePlayerProjectiles.len:
+    var projectile = gMinePlayerProjectiles[pIndex]
+    if not projectile.alive:
+      gMinePlayerProjectiles.delete(pIndex)
+      continue
+    var mIndex = 0
+    while mIndex < gMineMonsters.len and projectile.alive:
+      var monster = gMineMonsters[mIndex]
+      let box = monster.monsterBox
+      if monster.health > 0 and monster.deathMs <= 0 and not monster.hidden and
+         projectile.playerProjectileHitsBox(box.x, box.y, box.w, box.h):
+        if projectile.kind == ppkIceOrb:
+          # Frozen stuns for debuffIntensity; a monster already stunned for
+          # longer keeps its timer (DebuffingProjectile.cs:148-162).
+          if monster.stunMs < projectile.freezeMs - 1000:
+            monster.stunMs = projectile.freezeMs
+          dec projectile.pierceLeft
+        else:
+          let reduced = max(1, projectile.damage - monster.resilience)
+          monster.health -= reduced
+          if monster.stunMs < 50:
+            monster.stunMs = 0
+          if gTrinketRuntime.kind == tkFairyBox:
+            gTrinketRuntime.onTrinketDamageDealt(reduced)
+          if monster.health <= 0:
+            gainCombatXp(world, monster.experience)
+            addMonsterDrops(world, monster)
+            # Parrot Egg's OnDamageMonster adds GoldCoin drops on the killing
+            # hit (TrinketEffect.cs:74-84). The port has no GoldCoin object, so
+            # each coin becomes one gold directly.
+            let trinket = world.state.farmer.equipment.trinket
+            if trinket.isSome:
+              let coins = trinketParrotExtraCoins(world.rng, trinket.get)
+              world.state.farmer.money += int64(coins)
+            applyRingSlay(world)
+            monster.beginDeath()
+          projectile.pierceHit()
+        gMineMonsters[mIndex] = monster
+      inc mIndex
+    gMinePlayerProjectiles[pIndex] = projectile
+    if not projectile.alive:
+      gMinePlayerProjectiles.delete(pIndex)
+    else:
+      inc pIndex
+
 proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
   ## Per-tick monster AI and farmer contact damage. Called by the session only
   ## while a generated mine floor is active.
   if not gMineFloorActive:
     return
+  refreshTrinketRuntime(world)
   tickInvulnerability(gPlayerInvulnerabilityMs, dtMs)
   let farmerX = int(world.state.farmer.positionX)
   let farmerY = int(world.state.farmer.positionY)
@@ -725,13 +855,26 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
         bookDefense = if world.state.farmer.playerStats.getOrDefault(
                            "Book_Defense") != 0: 1 else: 0)
       if hit.damage > 0 and monster.kind == mkGreenSlime:
-        discard slimeAppliesDebuff(world.rng)  # buff 13 is out of MVP
+        # GreenSlime.onDealContactDamage draws before the immunity/paw gates;
+        # the draw always happens so the shared RNG stream stays vanilla.
+        let slime = slimeAppliesDebuff(world.rng)
+        if slime and not world.state.farmer.equipment.basiliskPawEquipped():
+          discard world.state.farmer.buffs.applyBuff(Buff(
+            id: "13", displayName: "Slimed", durationMs: 2500,
+            totalDurationMs: 3000, isDebuff: true,
+            effects: BuffAttributes(speed: -4'f32), visible: true))
+      if hit.damage > 0:
+        gTrinketRuntime.onTrinketDamageTaken(hit.damage)
       if hit.died:
         gMineMonsters.del(index)
         applyMineDeath(world)
         continue
     gMineMonsters[index] = monster
     inc index
+  # Trinket effects (Magic Quiver / Ice Orb / Fairy Box) and the player-owned
+  # projectiles they and the slingshot spawn.
+  tickTrinketEffects(world, dtMs)
+  updatePlayerProjectiles(world, dtMs)
   # Ranged attacks: advance the projectiles the monsters just spawned and
   # apply their damage through the same farmer-take-damage rule as contact.
   updateProjectiles(gMineProjectiles, dtMs)
@@ -746,6 +889,15 @@ proc updateMineMonsters*(world: FarmWorld, dtMs: int) =
         invulnerabilityMs = gPlayerInvulnerabilityMs,
         bookDefense = if world.state.farmer.playerStats.getOrDefault(
                            "Book_Defense") != 0: 1 else: 0)
+      if projectile.debuffId.len > 0:
+        # BasicProjectile.cs:123 / DebuffingProjectile.cs:102: the immunity
+        # roll is always drawn, then buff 28 and the Basilisk Paw can block.
+        let resisted = world.rng.nextInt(11) >=
+          world.state.farmer.effectiveImmunity()
+        if resisted and not world.state.farmer.equipment.basiliskPawEquipped():
+          let debuff = debuffForProjectile(projectile.debuffId)
+          if debuff.id.len > 0:
+            discard world.state.farmer.buffs.applyBuff(debuff)
       if hit.died:
         applyMineDeath(world)
       gMineProjectiles.delete(projectileIndex)
@@ -772,9 +924,26 @@ proc weaponFromSlot(world: FarmWorld, slot: int): Option[WeaponData] =
 proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
   ## Action-button melee hit. The MVP uses the tile in front as the weapon
   ## area: 64x64 for sword/club and 74x48 for a dagger (MeleeWeapon.cs:694-800).
+  ## A selected slingshot fires instead (Slingshot.cs:120-167).
   ## Returns true when a weapon was swung, even if nothing was hit.
+  if not gMineFloorActive:
+    return false
+  refreshTrinketRuntime(world)
+  let selected = world.selectedItem
+  if selected.isSome and selected.get.isSlingshot():
+    let effects = world.state.farmer.farmerEffects()
+    let shot = fireSlingshot(
+      world.state.farmer.inventory, selected.get,
+      int(world.state.farmer.positionX), int(world.state.farmer.positionY),
+      targetX, targetY, world.rng, effects.attackMultiplier,
+      effects.weaponSpeedMultiplier)
+    if shot.isSome:
+      gMinePlayerProjectiles.add shot.get
+    else:
+      notifyStatus("Out of slingshot ammo")
+    return true
   let weaponOpt = weaponFromSlot(world, world.selectedSlot)
-  if weaponOpt.isNone or not gMineFloorActive:
+  if weaponOpt.isNone:
     return false
   let weapon = weaponOpt.get
   var areaX = targetX * 64
@@ -825,9 +994,17 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
       monster.setInvincible(invulnerabilityMs(weapon.kind))
       if hit.appliedDamage > 0 and monster.stunMs < 50:
         monster.stunMs = 0
+      if hit.appliedDamage > 0:
+        gTrinketRuntime.onTrinketDamageDealt(hit.appliedDamage)
       if monster.health <= 0:
         gainCombatXp(world, monster.experience)
         addMonsterDrops(world, monster)
+        let trinket = world.state.farmer.equipment.trinket
+        if trinket.isSome:
+          # Parrot Egg: each GoldCoin is one gold in the port.
+          world.state.farmer.money +=
+            int64(trinketParrotExtraCoins(world.rng, trinket.get))
+        applyRingSlay(world)
         # Keep the corpse for the 500 ms fade instead of deleting it at once;
         # updateMineMonsters removes it when deathMs runs out.
         monster.beginDeath()

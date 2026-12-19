@@ -407,3 +407,68 @@ proc sturdyRingEquipped*(state: EquipmentState): bool =
 
 proc hasRingEffect*(state: EquipmentState, effect: RingEffect): bool =
   effect in state.equipmentEffects().ringEffects
+
+proc basiliskPawEquipped*(state: EquipmentState): bool =
+  ## Trinket effect consumed by BasicProjectile.cs:123 and
+  ## DebuffingProjectile.cs:102: the paw blocks incoming debuffs.
+  state.hasTrinket(tkBasiliskPaw)
+
+proc prismaticHair*(state: EquipmentState): bool =
+  ## RainbowHairTrinketEffect.Apply (RainbowHairTrinketEffect.cs:13-22).
+  state.hasTrinket(tkMagicHairDye)
+
+type
+  RingSlayResult* = object
+    ## The stat half of Ring.onMonsterSlay (Ring.cs:336-394): direct heals,
+    ## temporary buffs and bonus drops. Napalm's explosion is a location
+    ## concern and is only flagged.
+    healthGain*: int
+    staminaGain*: int
+    buffs*: seq[Buff]
+    drops*: seq[string]
+    napalm*: bool
+
+proc equippedRingIds*(state: EquipmentState): seq[string] =
+  ## Left then right ring, each combined ring expanded through the flattened
+  ## nested tags (CombinedRing.cs:44-52). Order matches GetEquippedItems.
+  for slot in [state.leftRing, state.rightRing]:
+    if slot.isNone:
+      continue
+    let item = slot.get
+    result.add item.itemId
+    if unqualified(item.itemId) == "880":
+      for tag in item.contextTags:
+        if tag.startsWith(CombinedRingTag) and
+           tag[CombinedRingTag.len .. ^1] != "880":
+          result.add tag[CombinedRingTag.len .. ^1]
+
+proc ringSlayEffects*(state: EquipmentState, rng: var CompatRandom,
+                      luckLevel = 0): RingSlayResult =
+  ## Ring.onMonsterSlay for one slain monster (Ring.cs:336-394). Draw order is
+  ## per equipped ring in slot order; only rings with a random branch draw.
+  for id in state.equippedRingIds():
+    case unqualified(id)
+    of "811":
+      result.napalm = true
+    of "860":
+      if rng.nextBool(0.25):
+        result.drops.add "395"
+      elif rng.nextBool(0.1):
+        result.drops.add "253"
+    of "521":
+      if rng.nextBool(0.1 + float64(luckLevel) / 100.0):
+        result.buffs.add Buff(
+          id: "20", displayName: "Warrior Energy", durationMs: 5000,
+          totalDurationMs: 5000, effects: BuffAttributes(attack: 10'f32),
+          visible: true)
+    of "522":
+      result.healthGain += 2
+    of "523":
+      result.buffs.add Buff(
+        id: "22", displayName: "Savage", durationMs: 3000,
+        totalDurationMs: 3000, effects: BuffAttributes(speed: 2'f32),
+        visible: true)
+    of "862":
+      result.staminaGain += 4
+    else:
+      discard
