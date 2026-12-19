@@ -5352,7 +5352,7 @@ proc initSession*(s: Session): bool =
         if building.animals.len > 0:
           s.openAnimalQueryMenu(bi, 0)
           break
-    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame"]:
+    if debugStart in ["slots", "calicojack", "darts", "target", "targetgame", "minecart"]:
       # Pad-driven full-screen games: skip the splash/title and open directly.
       s.introActive = false
       s.titleActive = false
@@ -5360,6 +5360,7 @@ proc initSession*(s: Session): bool =
         of "slots": mgkSlots
         of "calicojack": mgkCalicoJack
         of "darts": mgkDarts
+        of "minecart": mgkMineCart
         else: mgkTargetGame
       discard s.openMinigame(kind, 500)
       platformLog(("minigame: " & $kind).cstring)

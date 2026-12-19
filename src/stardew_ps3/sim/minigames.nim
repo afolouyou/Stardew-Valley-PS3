@@ -12,7 +12,7 @@
 ## Leaf module: imports ../rng and the game modules, never render or platform.
 
 import ./rng
-import ./minigames/[core, slots, calicojack, darts, target]
+import ./minigames/[core, slots, calicojack, darts, target, minecart]
 export core
 
 type
@@ -31,6 +31,7 @@ type
     calico*: CalicoJackGame
     darts*: DartsGame
     target*: TargetGame
+    minecart*: MineCartGame
     message*: string
     ## Internal Calico Jack counters, mirroring Club's statics.
     calicoTimesPlayed*: int
@@ -62,6 +63,8 @@ proc startMinigame*(kind: MinigameKind; seed: CompatRandom; clubCoins = 0;
     result.darts = initDarts(result.rng)
   of mgkTargetGame:
     result.target = initTargetGame(result.rng)
+  of mgkMineCart:
+    result.minecart = initMineCart(result.rng)
 
 proc availableActions*(s: MinigameSession): seq[MinigameAction] =
   ## The rows the current screen offers, in draw order.
@@ -84,7 +87,7 @@ proc availableActions*(s: MinigameSession): seq[MinigameAction] =
       rows
     else:
       @[]
-  of mgkDarts, mgkTargetGame:
+  of mgkDarts, mgkTargetGame, mgkMineCart:
     @[]
 
 proc moveCursor*(count, cursor: int; delta: int): int =
@@ -120,7 +123,7 @@ proc performAction*(s: var MinigameSession; action: MinigameAction;
       s.calicoTimesPlayed = s.calico.timesPlayed
     of maQuit: quit(s.calico, ev)
     else: discard
-  of mgkDarts, mgkTargetGame:
+  of mgkDarts, mgkTargetGame, mgkMineCart:
     discard
 
 proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
@@ -156,6 +159,8 @@ proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
     tickDarts(s.darts, dtMs, input, result)
   of mgkTargetGame:
     tickTarget(s.target, dtMs, input, result)
+  of mgkMineCart:
+    tickMineCart(s.minecart, dtMs, input, result)
 
   s.clubCoins = max(0, s.clubCoins + result.coinsDelta)
   s.tokens += result.tokensDelta
