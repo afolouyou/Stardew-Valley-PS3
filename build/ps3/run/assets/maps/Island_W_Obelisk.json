@@ -1,0 +1,190 @@
+{
+  "format": "sdv-map-1",
+  "width": 3,
+  "height": 9,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "untitled tile sheet",
+      "image": "Maps/Farm Obelisk",
+      "sheetWidth": 3,
+      "sheetHeight": 9,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 27,
+      "tileProperties": {
+        "24": {
+          "Passable": "T",
+          "Shadow": "T"
+        },
+        "25": {
+          "Passable": "T",
+          "Shadow": "T"
+        },
+        "26": {
+          "Passable": "T",
+          "Shadow": "T"
+        }
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 3,
+      "height": 9,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Buildings",
+      "width": 3,
+      "height": 9,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27
+      ],
+      "tileProperties": {
+        "21": {
+          "Action": "FarmObelisk"
+        },
+        "22": {
+          "Action": "FarmObelisk"
+        },
+        "23": {
+          "Action": "FarmObelisk"
+        }
+      }
+    },
+    {
+      "id": "Front",
+      "width": 3,
+      "height": 9,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16,
+        17,
+        18,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "AlwaysFront",
+      "width": 3,
+      "height": 9,
+      "properties": {},
+      "tiles": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

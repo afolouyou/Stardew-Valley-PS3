@@ -1,0 +1,75 @@
+{
+  "format": "sdv-map-1",
+  "width": 2,
+  "height": 2,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {},
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "untitled tile sheet",
+      "image": "Maps/island_tilesheet_1",
+      "sheetWidth": 32,
+      "sheetHeight": 47,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 1504,
+      "tileProperties": {}
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 2,
+      "height": 2,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Buildings",
+      "width": 2,
+      "height": 2,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        1485,
+        1486
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 2,
+      "height": 2,
+      "properties": {},
+      "tiles": [
+        1453,
+        1454,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "AlwaysFront",
+      "width": 2,
+      "height": 2,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}

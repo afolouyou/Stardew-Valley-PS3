@@ -1,0 +1,1211 @@
+{
+  "format": "sdv-map-1",
+  "width": 4,
+  "height": 3,
+  "tileWidth": 64,
+  "tileHeight": 64,
+  "properties": {
+    "Outdoors": "T",
+    "Warp": "35 90 IslandSouth 17 0 36 90 IslandSouth 18 0 37 90 IslandSouth 19 0"
+  },
+  "tileSheets": [
+    {
+      "index": 0,
+      "id": "p",
+      "image": "Maps/paths",
+      "sheetWidth": 4,
+      "sheetHeight": 9,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 36,
+      "tileProperties": {}
+    },
+    {
+      "index": 1,
+      "id": "untitled tile sheet",
+      "image": "Maps/island_tilesheet_1",
+      "sheetWidth": 32,
+      "sheetHeight": 40,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 1280,
+      "tileProperties": {
+        "7": {
+          "Water": "T"
+        },
+        "8": {
+          "Water": "T"
+        },
+        "33": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "34": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "35": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "36": {
+          "Type": "Dirt"
+        },
+        "37": {
+          "Type": "Dirt"
+        },
+        "38": {
+          "Type": "Dirt"
+        },
+        "39": {
+          "Type": "Dirt"
+        },
+        "40": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "41": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "64": {
+          "Type": "Dirt"
+        },
+        "65": {
+          "Type": "Dirt"
+        },
+        "66": {
+          "Type": "Dirt"
+        },
+        "67": {
+          "Type": "Dirt"
+        },
+        "71": {
+          "Type": "Dirt"
+        },
+        "72": {
+          "Diggable": "T",
+          "Type": "Dirt"
+        },
+        "73": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "74": {
+          "Type": "Dirt"
+        },
+        "75": {
+          "Type": "Dirt"
+        },
+        "76": {
+          "Type": "Dirt"
+        },
+        "96": {
+          "Type": "Dirt"
+        },
+        "97": {
+          "Type": "Dirt"
+        },
+        "98": {
+          "Type": "Dirt"
+        },
+        "99": {
+          "Type": "Dirt"
+        },
+        "101": {
+          "Type": "Stone"
+        },
+        "103": {
+          "Type": "Dirt"
+        },
+        "104": {
+          "Type": "Dirt"
+        },
+        "128": {
+          "Type": "Dirt"
+        },
+        "129": {
+          "Type": "Dirt"
+        },
+        "130": {
+          "Type": "Dirt"
+        },
+        "131": {
+          "Type": "Dirt"
+        },
+        "135": {
+          "Water": "T"
+        },
+        "160": {
+          "Water": "T"
+        },
+        "161": {
+          "Water": "T"
+        },
+        "162": {
+          "Water": "T"
+        },
+        "163": {
+          "Water": "T"
+        },
+        "164": {
+          "Water": "T"
+        },
+        "165": {
+          "Water": "T"
+        },
+        "166": {
+          "Water": "T"
+        },
+        "167": {
+          "Water": "T"
+        },
+        "168": {
+          "Water": "T"
+        },
+        "192": {
+          "Water": "T"
+        },
+        "193": {
+          "Water": "T"
+        },
+        "197": {
+          "Water": "T"
+        },
+        "198": {
+          "Water": "T"
+        },
+        "199": {
+          "Water": "T"
+        },
+        "200": {
+          "Water": "T"
+        },
+        "201": {
+          "Type": "Stone"
+        },
+        "202": {
+          "Type": "Stone"
+        },
+        "203": {
+          "Type": "Stone"
+        },
+        "225": {
+          "Water": "T"
+        },
+        "229": {
+          "Water": "T"
+        },
+        "230": {
+          "Water": "T"
+        },
+        "231": {
+          "Water": "T"
+        },
+        "232": {
+          "Water": "T"
+        },
+        "234": {
+          "Water": "T"
+        },
+        "235": {
+          "Water": "T"
+        },
+        "236": {
+          "Water": "T"
+        },
+        "256": {
+          "Water": "T"
+        },
+        "257": {
+          "Water": "T"
+        },
+        "261": {
+          "Passable": "T"
+        },
+        "262": {
+          "Passable": "T"
+        },
+        "263": {
+          "Passable": "T"
+        },
+        "264": {
+          "Passable": "T"
+        },
+        "265": {
+          "Passable": "T"
+        },
+        "266": {
+          "Passable": "T"
+        },
+        "267": {
+          "Passable": "T"
+        },
+        "268": {
+          "Water": "T"
+        },
+        "288": {
+          "Water": "T"
+        },
+        "289": {
+          "Water": "T"
+        },
+        "293": {
+          "Passable": "T"
+        },
+        "294": {
+          "Passable": "T"
+        },
+        "295": {
+          "Passable": "T"
+        },
+        "296": {
+          "Passable": "T"
+        },
+        "297": {
+          "Passable": "T"
+        },
+        "298": {
+          "Passable": "T"
+        },
+        "299": {
+          "Passable": "T"
+        },
+        "300": {
+          "Water": "T"
+        },
+        "320": {
+          "Water": "T"
+        },
+        "321": {
+          "Water": "T"
+        },
+        "325": {
+          "Passable": "T"
+        },
+        "326": {
+          "Passable": "T"
+        },
+        "327": {
+          "Passable": "T"
+        },
+        "328": {
+          "Passable": "T"
+        },
+        "329": {
+          "Passable": "T"
+        },
+        "330": {
+          "Passable": "T"
+        },
+        "331": {
+          "Passable": "T"
+        },
+        "335": {
+          "Water": "T"
+        },
+        "357": {
+          "Passable": "T"
+        },
+        "358": {
+          "Passable": "T"
+        },
+        "359": {
+          "Passable": "T"
+        },
+        "360": {
+          "Passable": "T"
+        },
+        "361": {
+          "Passable": "T"
+        },
+        "362": {
+          "Passable": "T"
+        },
+        "363": {
+          "Passable": "T"
+        },
+        "368": {
+          "Water": "T"
+        },
+        "389": {
+          "Passable": "T"
+        },
+        "390": {
+          "Passable": "T"
+        },
+        "391": {
+          "Passable": "T"
+        },
+        "392": {
+          "Passable": "T"
+        },
+        "393": {
+          "Passable": "T"
+        },
+        "394": {
+          "Passable": "T"
+        },
+        "395": {
+          "Passable": "T"
+        },
+        "421": {
+          "Passable": "T"
+        },
+        "422": {
+          "Passable": "T"
+        },
+        "423": {
+          "Passable": "T"
+        },
+        "424": {
+          "Passable": "T"
+        },
+        "425": {
+          "Passable": "T"
+        },
+        "426": {
+          "Passable": "T"
+        },
+        "427": {
+          "Passable": "T"
+        },
+        "453": {
+          "Passable": "T"
+        },
+        "454": {
+          "Passable": "T"
+        },
+        "455": {
+          "Passable": "T"
+        },
+        "456": {
+          "Passable": "T"
+        },
+        "457": {
+          "Passable": "T"
+        },
+        "458": {
+          "Passable": "T"
+        },
+        "459": {
+          "Passable": "T"
+        },
+        "485": {
+          "Passable": "T"
+        },
+        "486": {
+          "Passable": "T"
+        },
+        "487": {
+          "Passable": "T"
+        },
+        "488": {
+          "Passable": "T"
+        },
+        "489": {
+          "Passable": "T"
+        },
+        "490": {
+          "Passable": "T"
+        },
+        "491": {
+          "Passable": "T"
+        },
+        "517": {
+          "Type": "Wood"
+        },
+        "518": {
+          "Type": "Wood"
+        },
+        "519": {
+          "Type": "Wood"
+        },
+        "549": {
+          "Type": "Wood"
+        },
+        "550": {
+          "Type": "Wood"
+        },
+        "551": {
+          "Type": "Wood"
+        },
+        "552": {
+          "Type": "Wood"
+        },
+        "553": {
+          "Type": "Wood"
+        },
+        "554": {
+          "Type": "Wood"
+        },
+        "581": {
+          "Type": "Wood"
+        },
+        "582": {
+          "Type": "Wood"
+        },
+        "583": {
+          "Type": "Wood"
+        },
+        "584": {
+          "Type": "Wood"
+        },
+        "585": {
+          "Type": "Wood"
+        },
+        "586": {
+          "Type": "Wood"
+        },
+        "610": {
+          "Type": "Dirt"
+        },
+        "611": {
+          "Type": "Dirt"
+        },
+        "613": {
+          "Type": "Grass"
+        },
+        "620": {
+          "Water": "T"
+        },
+        "621": {
+          "Water": "T"
+        },
+        "624": {
+          "Water": "T"
+        },
+        "640": {
+          "Type": "Grass"
+        },
+        "642": {
+          "Type": "Dirt"
+        },
+        "643": {
+          "Type": "Grass"
+        },
+        "660": {
+          "Type": "Dirt"
+        },
+        "673": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "674": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "692": {
+          "Type": "Dirt"
+        },
+        "693": {
+          "Type": "Dirt"
+        },
+        "704": {
+          "Type": "Grass"
+        },
+        "706": {
+          "Type": "Dirt"
+        },
+        "707": {
+          "Type": "Grass"
+        },
+        "768": {
+          "Type": "Grass"
+        },
+        "992": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "993": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "994": {
+          "Passable": "T"
+        },
+        "995": {
+          "Passable": "T"
+        },
+        "996": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "997": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "1115": {
+          "Type": "Stone"
+        },
+        "1116": {
+          "Type": "Stone"
+        },
+        "1117": {
+          "Type": "Stone"
+        },
+        "1118": {
+          "Type": "Stone"
+        },
+        "1147": {
+          "Type": "Stone"
+        },
+        "1148": {
+          "Type": "Stone"
+        },
+        "1149": {
+          "Type": "Stone"
+        },
+        "1150": {
+          "Type": "Stone"
+        },
+        "1179": {
+          "Type": "Stone"
+        },
+        "1180": {
+          "Type": "Stone"
+        },
+        "1181": {
+          "Type": "Stone"
+        },
+        "1182": {
+          "Type": "Stone"
+        },
+        "1216": {
+          "Type": "Wood"
+        },
+        "1217": {
+          "Type": "Wood"
+        },
+        "1218": {
+          "Type": "Wood"
+        },
+        "1219": {
+          "Type": "Wood"
+        },
+        "1220": {
+          "Type": "Wood"
+        },
+        "1221": {
+          "Type": "Wood"
+        },
+        "1222": {
+          "Type": "Wood"
+        },
+        "1250": {
+          "Type": "Wood"
+        },
+        "1251": {
+          "Type": "Wood"
+        },
+        "1252": {
+          "Type": "Wood"
+        }
+      }
+    },
+    {
+      "index": 2,
+      "id": "untitled tile sheet2",
+      "image": "Maps/summer_outdoorsTileSheet",
+      "sheetWidth": 25,
+      "sheetHeight": 79,
+      "tileWidth": 16,
+      "tileHeight": 16,
+      "tileCount": 1975,
+      "tileProperties": {
+        "150": {
+          "Type": "Grass"
+        },
+        "153": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "175": {
+          "Type": "Grass"
+        },
+        "176": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "177": {
+          "NoSpawn": "T"
+        },
+        "178": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "179": {
+          "NoSpawn": "T"
+        },
+        "180": {
+          "NoSpawn": "T"
+        },
+        "200": {
+          "NoSpawn": "T"
+        },
+        "201": {
+          "NoSpawn": "T"
+        },
+        "202": {
+          "NoSpawn": "T",
+          "Type": "Dirt"
+        },
+        "203": {
+          "NoSpawn": "T"
+        },
+        "204": {
+          "NoSpawn": "T"
+        },
+        "205": {
+          "NoSpawn": "T"
+        },
+        "206": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "207": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "225": {
+          "NoSpawn": "T"
+        },
+        "226": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "227": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "228": {
+          "NoSpawn": "T"
+        },
+        "229": {
+          "NoSpawn": "T"
+        },
+        "230": {
+          "NoSpawn": "T"
+        },
+        "231": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "250": {
+          "NoSpawn": "T"
+        },
+        "251": {
+          "NoSpawn": "T"
+        },
+        "252": {
+          "Type": "Dirt",
+          "NoSpawn": "T"
+        },
+        "253": {
+          "NoSpawn": "T"
+        },
+        "261": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "275": {
+          "Type": "Grass"
+        },
+        "276": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "277": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "278": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "279": {
+          "Type": "Grass"
+        },
+        "281": {
+          "Type": "Grass",
+          "NoSpawn": "T"
+        },
+        "286": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "301": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "302": {
+          "Type": "Grass",
+          "NoSpawn": "T"
+        },
+        "303": {
+          "Type": "Grass",
+          "NoSpawn": "T"
+        },
+        "306": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "311": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "312": {
+          "Type": "Wood"
+        },
+        "313": {
+          "Type": "Wood"
+        },
+        "314": {
+          "Type": "Wood"
+        },
+        "325": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "326": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "327": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "328": {
+          "NoSpawn": "T"
+        },
+        "331": {
+          "Type": "Grass",
+          "NoSpawn": "T"
+        },
+        "337": {
+          "Type": "Wood"
+        },
+        "338": {
+          "Type": "Wood"
+        },
+        "339": {
+          "Type": "Wood"
+        },
+        "350": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "351": {
+          "Type": "Grass"
+        },
+        "352": {
+          "Type": "Grass",
+          "NoSpawn": "T"
+        },
+        "353": {
+          "NoSpawn": "T"
+        },
+        "375": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "376": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "377": {
+          "NoSpawn": "T",
+          "Type": "Grass"
+        },
+        "378": {
+          "NoSpawn": "T"
+        },
+        "403": {
+          "NoSpawn": "T"
+        },
+        "463": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "488": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "490": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "513": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "524": {
+          "Type": "Dirt"
+        },
+        "560": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "564": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "571": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "572": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "573": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "574": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "585": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "589": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "596": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "597": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "598": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "599": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "610": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "614": {
+          "Type": "Dirt",
+          "Diggable": "T"
+        },
+        "621": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "622": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "623": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "624": {
+          "Type": "Dirt",
+          "Spawnable": "F",
+          "NoSpawn": "T"
+        },
+        "779": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "780": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "781": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "782": {
+          "Passable": "T",
+          "Type": "Wood"
+        },
+        "1227": {
+          "Water": "T"
+        },
+        "1228": {
+          "Water": "T"
+        },
+        "1229": {
+          "Water": "T"
+        },
+        "1230": {
+          "Water": "T"
+        },
+        "1231": {
+          "Water": "T"
+        },
+        "1240": {
+          "Water": "T"
+        },
+        "1241": {
+          "Water": "T"
+        },
+        "1242": {
+          "Water": "T"
+        },
+        "1243": {
+          "Water": "T"
+        },
+        "1244": {
+          "Water": "T"
+        },
+        "1245": {
+          "Water": "T"
+        },
+        "1246": {
+          "Water": "T"
+        },
+        "1247": {
+          "Water": "T"
+        },
+        "1248": {
+          "Water": "T"
+        },
+        "1249": {
+          "Water": "T"
+        },
+        "1252": {
+          "Water": "T"
+        },
+        "1253": {
+          "Water": "T"
+        },
+        "1254": {
+          "Water": "T"
+        },
+        "1255": {
+          "Water": "T"
+        },
+        "1256": {
+          "Water": "T"
+        },
+        "1265": {
+          "Water": "T"
+        },
+        "1266": {
+          "Water": "T"
+        },
+        "1267": {
+          "Water": "T"
+        },
+        "1268": {
+          "Water": "T"
+        },
+        "1269": {
+          "Water": "T"
+        },
+        "1270": {
+          "Water": "T"
+        },
+        "1271": {
+          "Water": "T"
+        },
+        "1272": {
+          "Water": "T"
+        },
+        "1273": {
+          "Water": "T"
+        },
+        "1274": {
+          "Water": "T"
+        },
+        "1277": {
+          "Water": "T"
+        },
+        "1278": {
+          "Water": "T"
+        },
+        "1279": {
+          "Water": "T"
+        },
+        "1280": {
+          "Water": "T"
+        },
+        "1281": {
+          "Water": "T"
+        },
+        "1297": {
+          "Water": "T"
+        },
+        "1298": {
+          "Water": "T"
+        },
+        "1299": {
+          "Water": "T"
+        },
+        "1302": {
+          "Water": "T"
+        },
+        "1303": {
+          "Water": "T"
+        },
+        "1304": {
+          "Water": "T"
+        },
+        "1305": {
+          "Water": "T"
+        },
+        "1306": {
+          "Water": "T"
+        },
+        "1322": {
+          "Water": "T"
+        },
+        "1323": {
+          "Water": "T"
+        },
+        "1324": {
+          "Water": "T"
+        },
+        "1818": {
+          "Water": "T"
+        },
+        "1819": {
+          "Water": "T"
+        },
+        "1843": {
+          "Water": "T"
+        },
+        "1844": {
+          "Water": "T"
+        },
+        "1868": {
+          "Water": "T"
+        },
+        "1869": {
+          "Water": "T"
+        }
+      }
+    }
+  ],
+  "layers": [
+    {
+      "id": "Back",
+      "width": 4,
+      "height": 3,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Buildings",
+      "width": 4,
+      "height": 3,
+      "properties": {},
+      "tiles": [
+        0,
+        131175,
+        131175,
+        0,
+        131852,
+        131853,
+        131854,
+        131855,
+        0,
+        131175,
+        131175,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Front",
+      "width": 4,
+      "height": 3,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "AlwaysFront",
+      "width": 4,
+      "height": 3,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    },
+    {
+      "id": "Paths",
+      "width": 4,
+      "height": 3,
+      "properties": {},
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "tileProperties": {}
+    }
+  ]
+}
