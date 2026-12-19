@@ -209,18 +209,24 @@ proc drawCalico(commands: ptr RhiCmd; index, maxCommands: cint;
                     "CALICO JACK", InkGold, 2)
   result = label(commands, result, maxCommands, uiW - 280, 28,
                  "COINS " & $s.clubCoins, InkGold, 2)
-  result = drawCards(commands, result, maxCommands, s.calico.dealerCards,
-                     160, 96)
-  result = label(commands, result, maxCommands, 160, 96 - lineStep(1),
-                 "DEALER " & $s.calico.dealerTotal(), InkWhite)
-  result = drawCards(commands, result, maxCommands, s.calico.playerCards,
-                     160, uiH - 320)
-  result = label(commands, result, maxCommands, 160,
-                 uiH - 320 - lineStep(1),
-                 "YOU " & $s.calico.playerTotal(), InkWhite)
-  result = centered(commands, result, maxCommands, uiW div 2,
-                    uiH div 2 - 80,
-                    "BET " & $s.calico.currentBet, InkWhite, 2)
+  result = label(commands, result, maxCommands, uiW - 280,
+                 28 + lineStep(2),
+                 "BET " & $s.calico.currentBet, InkWhite)
+  if not s.calico.showingResults:
+    # The hand rows sit above the button column (layoutActions starts at
+    # uiH/2 + 40 = 400 at 720p): the old player row at uiH - 320 overlapped
+    # every HIT/STAND button. Labels move to the left margin so the rows need
+    # no extra vertical band, and the results screen drops the table.
+    result = drawCards(commands, result, maxCommands, s.calico.dealerCards,
+                       160, 96)
+    result = label(commands, result, maxCommands, 24,
+                   96 + (144 - fontLineHeight(fontSmall)) div 2,
+                   "DEALER " & $s.calico.dealerTotal(), InkWhite)
+    result = drawCards(commands, result, maxCommands, s.calico.playerCards,
+                       160, 252)
+    result = label(commands, result, maxCommands, 24,
+                   252 + (144 - fontLineHeight(fontSmall)) div 2,
+                   "YOU " & $s.calico.playerTotal(), InkWhite)
   if s.calico.showingResults:
     result = centered(commands, result, maxCommands, uiW div 2, 200,
                       s.calico.endTitle, InkGold, 2)
@@ -763,11 +769,17 @@ proc drawWheelSpin(commands: ptr RhiCmd; index, maxCommands: cint;
   ## texture (mouseCursors 128,1184,160,112) and the arrow cell
   ## (120,1234,8,16) scaled 4x. Until they are staged the wheel is four
   ## coloured quadrants and the arrow is a dotted radius at the exact angle.
-  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
-                screenHeight, 0x80000000'u32)
-  let cx = screenWidth div 2
-  let cy = screenHeight div 2
-  let radius = min(screenWidth, screenHeight) div 3
+  ##
+  ## Every layout value below is 720p UI space because fill/label map through
+  ## ui_scale; deriving the centre from the real screenWidth put the wheel at
+  ## 1.5x its true centre at 1080p.
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  result = fill(commands, index, maxCommands, 0, 0, uiW,
+                uiH, 0x80000000'u32)
+  let cx = uiW div 2
+  let cy = uiH div 2
+  let radius = min(uiW, uiH) div 3
   ## Quadrants: the paying half is highlighted (lower half for the normal
   ## event, upper half when specialEventVariable2 flips it).
   for q in 0 .. 3:
@@ -797,7 +809,7 @@ proc drawWheelSpin(commands: ptr RhiCmd; index, maxCommands: cint;
     result = centered(commands, result, maxCommands, cx, cy + radius + 32,
                       s.wheel.resultText,
                       if s.wheel.won: InkGreen else: InkRed, 3)
-  result = centered(commands, result, maxCommands, cx, screenHeight - 28,
+  result = centered(commands, result, maxCommands, cx, uiH - 28,
                     hintLine(mgkWheelSpin), InkDim)
 
 proc drawStrength(commands: ptr RhiCmd; index, maxCommands: cint;
@@ -805,10 +817,15 @@ proc drawStrength(commands: ptr RhiCmd; index, maxCommands: cint;
   ## StrengthGame.draw (StrengthGame.cs:342-364). The vanilla bar is
   ## 20x136 at the hammer's screen position; the port centres it and keeps
   ## the same fill-from-bottom rule, colour and fade.
-  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
-                screenHeight, 0xFF203040'u32)
-  let barX = screenWidth div 2 - StrengthBarW div 2
-  let barY = screenHeight div 2 - StrengthBarH div 2
+  ##
+  ## Layout in 720p UI space: fill/label map through ui_scale, so the real
+  ## screen centre at 1080p would place the bar 1.5x off centre.
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  result = fill(commands, index, maxCommands, 0, 0, uiW,
+                uiH, 0xFF203040'u32)
+  let barX = uiW div 2 - StrengthBarW div 2
+  let barY = uiH div 2 - StrengthBarH div 2
   result = panel(commands, result, maxCommands, barX - 4, barY - 4,
                  StrengthBarW + 8, StrengthBarH + 8, 0xFF101010'u32,
                  0xFF808080'u32)
@@ -818,17 +835,17 @@ proc drawStrength(commands: ptr RhiCmd; index, maxCommands: cint;
   result = fill(commands, result, maxCommands, barX,
                 barY + StrengthBarH - fillH, StrengthBarW, fillH,
                 (alpha shl 24) or (barColor and 0x00FFFFFF'u32))
-  result = centered(commands, result, maxCommands, screenWidth div 2, 32,
+  result = centered(commands, result, maxCommands, uiW div 2, 32,
                     "STRENGTH TEST", InkGold, 2)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
+  result = centered(commands, result, maxCommands, uiW div 2,
                     barY + StrengthBarH + 24,
                     "POWER " & $int(s.strength.power), InkWhite, 2)
   if s.strength.message.len > 0:
-    result = centered(commands, result, maxCommands, screenWidth div 2,
+    result = centered(commands, result, maxCommands, uiW div 2,
                       barY + StrengthBarH + 64, s.strength.message,
                       if s.strength.power >= StrengthWin: InkGreen else: InkWhite)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight - 28, hintLine(mgkStrength), InkDim)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiH - 28, hintLine(mgkStrength), InkDim)
 
 proc fairFishPhaseText(g: FairFishingGame): string =
   case g.phase
@@ -847,10 +864,15 @@ proc drawFairFishing(commands: ptr RhiCmd; index, maxCommands: cint;
   ## draws the pond, the contest HUD, the BobberBar and the exact result
   ## milestones instead.
   let g = s.fairFishing
-  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
-                screenHeight, 0xFF1E4A6A'u32)
-  result = fill(commands, result, maxCommands, 0, screenHeight div 2,
-                screenWidth, screenHeight div 2, 0xFF2A6088'u32)
+  ## All geometry is 720p UI space (fill/label map through ui_scale), so the
+  ## real 1080p screen must be converted once instead of being fed to uiPx
+  ## again and landing 1.5x off centre.
+  let uiW = uiScreenWidth(screenWidth)
+  let uiH = uiScreenHeight(screenHeight)
+  result = fill(commands, index, maxCommands, 0, 0, uiW,
+                uiH, 0xFF1E4A6A'u32)
+  result = fill(commands, result, maxCommands, 0, uiH div 2,
+                uiW, uiH div 2, 0xFF2A6088'u32)
   ## Vanilla draws the star token wallet top-left (:411-413).
   result = panel(commands, result, maxCommands, 16, 16, 180, 48,
                  0xB0000000'u32, 0xFF808080'u32, 1)
@@ -862,14 +884,14 @@ proc drawFairFishing(commands: ptr RhiCmd; index, maxCommands: cint;
                    "SCORE " & $g.score, InkWhite, 2)
     result = label(commands, result, maxCommands, 220, 56,
                    "TIME " & $(max(0, g.gameEndTimer) div 1000), InkWhite)
-    result = centered(commands, result, maxCommands, screenWidth div 2,
-                      screenHeight div 2 - 40, fairFishPhaseText(g),
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      uiH div 2 - 40, fairFishPhaseText(g),
                       InkGold, 2)
     if g.phase == ffpMinigame:
       ## BobberBar field is 568 tall (BarTrackHeight, BobberBar.cs:237).
       const trackH = 400
       const trackTop = 120
-      let barX = screenWidth div 2 - 24
+      let barX = uiW div 2 - 24
       result = panel(commands, result, maxCommands, barX - 8, trackTop - 8,
                      48, trackH + 16, 0xFF102030'u32, 0xFF808080'u32)
       let barY = trackTop + int(g.bar.barPos / 568.0 * float64(trackH))
@@ -887,42 +909,42 @@ proc drawFairFishing(commands: ptr RhiCmd; index, maxCommands: cint;
                     trackTop + trackH + 18,
                     int(44.0 * max(0.0, min(1.0, g.bar.progress))), 12,
                     InkGreen)
-      result = centered(commands, result, maxCommands, screenWidth div 2,
+      result = centered(commands, result, maxCommands, uiW div 2,
                         trackTop + trackH + 44,
                         g.fish.name & "  (" & $g.bar.fishSize & ")", InkWhite)
     if g.message.len > 0:
-      result = centered(commands, result, maxCommands, screenWidth div 2,
-                        screenHeight - 72, g.message, InkDim)
+      result = centered(commands, result, maxCommands, uiW div 2,
+                        uiH - 72, g.message, InkDim)
   else:
     ## The same milestone reveal as FishingGame.cs:370-410.
-    var y = screenHeight div 2 - 120
+    var y = uiH div 2 - 120
     if g.showResultsTimer <= 11000:
-      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+      result = centered(commands, result, maxCommands, uiW div 2, y,
                         "SCORE " & $g.score,
                         if g.showResultsTimer <= 7000 and
                            g.perfectionBonus > 0: InkGreen else: InkWhite, 2)
     if g.showResultsTimer <= 9000:
       y += 48
-      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+      result = centered(commands, result, maxCommands, uiW div 2, y,
                         "FISH CAUGHT " & $g.fishCaught, InkWhite)
     if g.showResultsTimer <= 7000:
       y += 48
       if g.perfectionBonus > 1:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "PERFECTION BONUS " & $g.perfectionBonus, InkGold)
       else:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "NO PERFECTION BONUS", InkRed)
     if g.showResultsTimer <= 5000:
       y += 64
       if g.starTokensWon > 0:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "+" & $g.starTokensWon & " STAR TOKENS", InkBlue, 2)
       else:
-        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+        result = centered(commands, result, maxCommands, uiW div 2, y,
                           "NO STAR TOKENS", InkRed)
-  result = centered(commands, result, maxCommands, screenWidth div 2,
-                    screenHeight - 28, hintLine(mgkFairFishing), InkDim)
+  result = centered(commands, result, maxCommands, uiW div 2,
+                    uiH - 28, hintLine(mgkFairFishing), InkDim)
 
 proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
                    s: MinigameSession; screenWidth, screenHeight: int): cint =

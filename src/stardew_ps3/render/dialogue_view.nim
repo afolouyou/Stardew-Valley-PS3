@@ -9,6 +9,7 @@
 ## or lines would overlap.
 
 import bones_rhi
+import text
 
 import ../ui/ui_scale
 import ./font
@@ -21,7 +22,10 @@ const
   DialoguePanelMaxH* = 360
   DialoguePanelBottom* = 40
   DialoguePadX* = 28
-  DialogueHeaderH* = 40
+  ## The speaker line is drawn at py + 10 with SpriteFont1's 42 px line, so
+  ## the header must reserve 10 + 42 + a small gap before the first body line.
+  ## 40 px let the first body line overlap the speaker by 12 px.
+  DialogueHeaderH* = 56
   DialogueHintH* = 44
 
 type
@@ -122,7 +126,8 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
         $(view.pageIndex + 1) & "/" & $view.pageCount & "  Cross >>"
       else:
         "Cross >>"
+    let hintW = rhiTextWidth(fontOf(fontSmall), hint, hintSize, 1, 1)
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(px720 + DialoguePanelW - 160),
+                      cint(px720 + DialoguePanelW - DialoguePadX - hintW),
                       cint(py720 + panelH720 - 32), hint,
                       cint(hintSize), 0xFFB0A898'u32)

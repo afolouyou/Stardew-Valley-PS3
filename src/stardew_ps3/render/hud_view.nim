@@ -16,9 +16,10 @@ import ../ui/[hud, stamina_hud, ui_scale]
 import ./[font, scene, ui_metrics, uv]
 
 const
-  ## Clock text shadow offset in 720p UI units (unchanged from the old
-  ## pre-UI-space layout; textCmds maps it once).
-  ClockShadowDx = 3
+  ## Clock text shadow offset in 720p UI units. Utility.drawTextWithShadow
+  ## (Utility.cs:5341-5345) uses (-3, +3) for the dialogue font the clock
+  ## draws with; the pre-UI-space layout had the sign flipped.
+  ClockShadowDx = -3
   ClockShadowDy = 3
 
 type
@@ -157,7 +158,7 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   let dateY = clockUiY + int(DateAnchorY) - dateH div 2
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(dateX + ClockShadowDx), cint(dateY + ClockShadowDy),
-                    dateText, cint(clockSize), TextShadowColor)
+                    dateText, cint(clockSize), TextShadowDarkerColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(dateX), cint(dateY), dateText, cint(clockSize),
                     TextColor)
@@ -190,11 +191,12 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   let timeX = clockUiX + int(TimeAnchorX) - timeW div 2
   let timeY = clockUiY + int(TimeAnchorY) - timeH div 2
   let timeColor =
-    if state.timePassing: TextColor
+    if state.timeOfDay >= 2400: TimeLateColor
+    elif state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(timeX + ClockShadowDx), cint(timeY + ClockShadowDy),
-                    timeText, cint(clockSize), TextShadowColor)
+                    timeText, cint(clockSize), TextShadowDarkerColor)
   result = textCmds(commands, result, maxCommands, fontSmall,
                     cint(timeX), cint(timeY), timeText, cint(clockSize),
                     timeColor)
@@ -203,9 +205,18 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    clockX + uiPx(28), clockY + uiPx(172), MoneyBoxSrc,
                    0xFFFFFF'u32, 255)
-  for digit in moneyDigits(state.money):
+  # MoneyDial.draw advances the 24 px pitch for EVERY one of the numDigits
+  # positions, including the leading zeros it does not paint (MoneyDial.cs:
+  # 118-140: `num2 += 24` sits outside the `if (flag)`). moneyDigits returns the
+  # painted digits left-packed, so shift them into their real field column or
+  # the ones digit drifts left as the amount shrinks.
+  let digits = moneyDigits(state.money)
+  let fieldOffset = moneyFieldOffset(digits.len)
+  for digit in digits:
     emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW,
-                     texH, clockX + uiPx(68 + digit.xOffset), clockY + uiPx(196),
+                     texH,
+                     clockX + uiPx(68 + fieldOffset + digit.xOffset),
+                     clockY + uiPx(196),
                      moneyDigitSrc(digit.digit), 0x800000'u32, 255)
 
 proc emitStaminaBar(commands: ptr RhiCmd, count, maxCommands: cint,
@@ -379,12 +390,18 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let uiW = uiScreenWidth(state.screenWidth)
     let uiH = uiScreenHeight(state.screenHeight)
     let barH = 168 + (state.maxHealth - 100)
+    # Game1.cs:14534-14556 draws the health gauge from the stamina origin
+    # pushed 56 px left: stamina is at (right - 56), health at (right - 112).
+    # Its fill is 24 px wide, 12 px in from the frame, starting 48 px below the
+    # frame top. The old W-72 origin overlapped the stamina gauge and the fill
+    # sat at +4 with no 48 px header, so it slid up over the top cap.
     let barW = 24
-    let barX = uiW - 72
+    let frameW = 48
+    let barX = uiW - 112
     let barY = uiH - (224 + 16 + max(0, state.maxHealth - 100))
     result = cint(uiBlend(commands, int(result), int(maxCommands),
                          cint(uiPx(barX)), cint(uiPx(barY)),
-                         cint(uiPx(barW)), cint(uiPx(barH)),
+                         cint(uiPx(frameW)), cint(uiPx(barH)),
                          0x80202020'u32))
     let fraction = min(1.0, max(0.0,
       float(state.health) / float(state.maxHealth)))
@@ -392,9 +409,9 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let color = if fraction < 0.25: 0xFF6060D0'u32 else: 0xFF30C030'u32
     if fillH > 0:
       result = cint(uiBlend(commands, int(result), int(maxCommands),
-                           cint(uiPx(barX + 4)),
-                           cint(uiPx(barY + barH - fillH)),
-                           cint(uiPx(barW - 8)), cint(uiPx(fillH)), color))
+                           cint(uiPx(barX + 12)),
+                           cint(uiPx(barY + 48 + barH - fillH)),
+                           cint(uiPx(barW)), cint(uiPx(fillH)), color))
     # Numeric readout left of the gauge so combat damage is legible without a
     # monster HP bar (vanilla has none). The colour follows the same low-health
     # threshold as the fill.
