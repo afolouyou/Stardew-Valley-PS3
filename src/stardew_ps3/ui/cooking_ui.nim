@@ -46,9 +46,11 @@ proc recipeKnown*(known: HashSet[string], name: string,
   known.contains(name) or recipe.unlockCondition == "default"
 
 proc buildCookRows*(data: CookingData, known: HashSet[string],
-                    inventory: Inventory, content: ContentData): seq[CookRow] =
+                    inventory: Inventory, content: ContentData,
+                    extra: seq[ItemStack] = @[]): seq[CookRow] =
   ## CraftingPage.GetRecipesToDisplay cooking branch
   ## (CraftingPage.cs:121-146): every recipe, "Moss Soup" forced last.
+  ## `extra` is the fridge/mini-fridge material containers.
   var names: seq[string]
   for name in data.order:
     if name != "Moss Soup":
@@ -61,8 +63,8 @@ proc buildCookRows*(data: CookingData, known: HashSet[string],
     result.add CookRow(
       name: name,
       known: recipeKnown(known, name, recipe),
-      ready: hasIngredients(inventory, recipe, content),
-      craftable: craftableCount(inventory, recipe, content),
+      ready: hasIngredients(inventory, recipe, content, extra),
+      craftable: craftableCount(inventory, recipe, content, extra),
       produced: (if recipe.outputs.len > 0: recipe.outputs[0].count else: 1))
 
 proc rowCount*(state: CookingPageState, rows, fridge: int): int =

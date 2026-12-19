@@ -174,7 +174,7 @@ proc drawItemGrab*(commands: ptr RhiCmd, count, maxCommands: cint,
                    r.x, r.y, r.w, r.h)
   let footerY = py + panelH - 26
   label(commands, result, maxCommands, contentX, footerY,
-        "Cross move   Square one   R1 take all   L1+R1 fill   Tri+Square trash   L1/R1 grid   Circle close",
+        "Cross move   Square one   R1 take all   L1+R1 fill   Triangle sort   Tri+Square trash   L1/R1 grid   Circle close",
         1, DimText)
   if view.notice.len > 0:
     label(commands, result, maxCommands, contentX, footerY - 20,

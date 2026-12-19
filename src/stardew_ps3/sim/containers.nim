@@ -17,6 +17,9 @@ import ./items
 
 const
   ChestCapacity* = 36        ## Chest.capacity (Chest.cs:34)
+  FridgeCapacity* = ChestCapacity
+    ## FarmHouse fridge is a plain player Chest, so Chest.GetActualCapacity
+    ## returns the default 36 (Chest.cs:891-906; FarmHouse.cs:26-33).
   BigChestCapacity* = 70     ## SpecialChestTypes.BigChest (Chest.cs:900-901)
   MiniChestCapacity* = 9     ## MiniShippingBin / JunimoChest (Chest.cs:894-899)
   EnricherCapacity* = 1     ## SpecialChestTypes.Enricher (Chest.cs:902-903)
@@ -61,6 +64,21 @@ proc initChestState*(location: string, tileX, tileY: int,
   ChestState(location: location, tileX: tileX, tileY: tileY,
              itemId: itemId, name: name, special: special,
              items: initChestItems(special))
+
+proc fridgeToInventory*(fridge: seq[ItemStack]): Inventory =
+  ## FarmHouse's fridge as the 36-slot Chest grid the ItemGrabMenu edits
+  ## (FarmHouse.cs:26-33). The save keeps it as an ordered <items> list, so
+  ## slot i is the i-th saved stack and the tail stays empty.
+  result = initInventory(max(FridgeCapacity, fridge.len))
+  for i in 0 ..< min(fridge.len, result.slots.len):
+    result.slots[i] = some(fridge[i])
+
+proc inventoryToFridge*(items: Inventory): seq[ItemStack] =
+  ## Inverse of fridgeToInventory: compact the non-empty grid slots back into
+  ## the ordered list the save layer writes under <fridge><items>.
+  for slot in items.slots:
+    if slot.isSome:
+      result.add slot.get
 
 proc specialFromName*(value: string): ChestSpecial =
   ## Tolerant <specialChestType> reader: vanilla writes the enum name.

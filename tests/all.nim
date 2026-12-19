@@ -16,6 +16,7 @@ import ./wave12_dialogue
 import ./wave11_ui_scale
 import ./wave12_farm_animals
 import ./wave12_items
+import ./wave13_items
 import ./wave11_ui_fid
 import ./wave10_skull
 import ./wave11_minigames
