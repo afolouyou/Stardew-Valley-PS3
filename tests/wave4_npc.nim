@@ -190,7 +190,11 @@ suite "dialogue command interpreter":
     let lines = {"other": "Jumped#Page two"}.toTable
     let script = run("$q k/null#Before#$q k other", DialogueCommandContext(answers: answers),
                      lines)
-    check script.pages == @["Before{", "Jumped", "Page two"]
+    # Wave 12: the "{" vanilla appends is a continuation marker stripped before
+    # display (Dialogue.cs:830-839, :1497-1502); the script now carries it as
+    # script.continued instead of leaking the brace into the page text.
+    check script.pages == @["Before", "Jumped", "Page two"]
+    check script.continued
     let unseen = run("$q k other", DialogueCommandContext(), lines)
     check unseen.interactive
     check unseen.pages.len == 0
@@ -203,8 +207,14 @@ suite "dialogue command interpreter":
     let withMail = run("$1 flag#A#B#C", DialogueCommandContext(mailReceived: mail))
     check withMail.pages == @["C"]
     let without = run("$1 flag#A#B#C", DialogueCommandContext())
-    check without.pages == @["flag}A"]
-    check run("One#$b#Two", DialogueCommandContext()).pages == @["One{", "Two"]
+    # Wave 12: vanilla prefixes "flag}" only so display-time code can add the
+    # mail and strip it (Dialogue.cs:947-960). The port records the flag and
+    # shows the clean page.
+    check without.pages == @["A"]
+    check without.mailsToAdd == @["flag"]
+    let continued = run("One#$b#Two", DialogueCommandContext())
+    check continued.pages == @["One", "Two"]
+    check continued.continued
     check run("One#$k#Two", DialogueCommandContext()).pages == @["One"]
 
   test "$t queues a timed topic with the vanilla default of 4 days":

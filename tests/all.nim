@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave12_buffs_mastery
 import ./wave12_npc_schedules
 import ./wave12_locations
+import ./wave12_dialogue
 import ./wave11_ui_scale
 import ./wave12_farm_animals
 import ./wave11_ui_fid

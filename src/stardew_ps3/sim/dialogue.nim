@@ -44,6 +44,19 @@ import ./model
 import ./rng
 
 type
+  DialogueRandom* = ref object
+    ## Shared random stream for the %adj/%noun/%place/%name tokens. Vanilla
+    ## draws them from Game1.random, which is one long-lived generator; a ref
+    ## keeps that state shared across the pages decorated in one conversation
+    ## even though DialogueContext is passed by value.
+    rng*: CompatRandom
+
+  GiftTasteReveal* = object
+    ## One %revealtaste token parsed out of a line (Utility.ParseGiftReveals,
+    ## Utility.cs:1583-1640): the NPC whose taste is revealed and the item id.
+    npc*: string
+    itemId*: string
+
   DialogueContext* = object
     ## Everything the resolver needs to pick and decorate a line. Kept small
     ## and value-typed so callers never reach into GameSave directly.
@@ -80,6 +93,9 @@ type
     petName*: string         ## %pet, Farmer.getPetDisplayName().
     samBandName*: string     ## %band, Game1.samBandName (save root).
     elliottBookName*: string ## %book, Game1.elliottBookName (save root).
+    random*: Option[DialogueRandom]
+      ## Shared stream for %adj/%noun/%place/%name. None leaves those tokens
+      ## verbatim (they are random in vanilla and must never be invented).
 
 const
   NeutralKey* = "$neutral"
@@ -178,6 +194,220 @@ proc applyBareGenderToken(raw: string, female: bool): string =
     return raw
   if female: raw[sep + 1 .. ^1] else: raw[0 ..< sep]
 
+# --- random word tables (Dialogue.cs:141-184, English branch) ---------------
+#
+# Dialogue.loadRandomDialogueTables replaces these arrays with localized
+# Strings entries at runtime; the port has only the English dump, so the
+# English literals are reproduced here. %adj/%noun/%place/%name are drawn from
+# Game1.random, never from the day-seeded dialogue stream.
+
+const
+  RandomAdjectives* = ["Purple", "Gooey", "Chalky", "Green", "Plush", "Chunky",
+                       "Gigantic", "Greasy", "Gloomy", "Practical", "Lanky",
+                       "Dopey", "Crusty", "Fantastic", "Rubbery", "Silly",
+                       "Courageous", "Reasonable", "Lonely", "Bitter"]
+  RandomNouns* = ["Dragon", "Buffet", "Biscuit", "Robot", "Planet", "Pepper",
+                  "Tomb", "Hyena", "Lip", "Quail", "Cheese", "Disaster",
+                  "Raincoat", "Shoe", "Castle", "Elf", "Pump", "Chip", "Wig",
+                  "Mermaid", "Drumstick", "Puppet", "Submarine"]
+  RandomPlaces* = ["Castle Village", "Basket Town", "Pine Mesa City",
+                   "Point Drake", "Minister Valley", "Grampleton",
+                   "Zuzu City", "a small island off the coast", "Fort Josa",
+                   "Chestervale", "Fern Islands", "Tanker Grove"]
+
+proc replaceBadRandomName*(name: string): string
+
+proc randomName*(rng: var CompatRandom): string =
+  ## Dialogue.randomName, English branch (Dialogue.cs:1414-1460): a syllable
+  ## assembly followed by the "bad name" filter. Only the English tables are
+  ## ported (the port ships English); the exact draw order matches vanilla so a
+  ## given .NET seed produces the same name.
+  const onsets = ["B", "Br", "J", "F", "S", "M", "C", "Ch", "L", "P", "K", "W",
+                  "G", "Z", "Tr", "T", "Gr", "Fr", "Pr", "N", "Sn", "R", "Sh",
+                  "St"]
+  const middles = ["ll", "tch", "l", "m", "n", "p", "r", "s", "t", "c", "rt",
+                   "ts"]
+  const vowels = ["a", "e", "i", "o", "u"]
+  const endings = ["ie", "o", "a", "ers", "ley"]
+  const vowelEndsA = ["nie", "bell", "bo", "boo", "bella", "s"]
+  const vowelEndsE = ["ll", "llo", "", "o"]
+  const vowelEndsI = ["ck", "e", "bo", "ba", "lo", "la", "to", "ta", "no", "na",
+                     "ni", "a", "o", "zor", "que", "ca", "co", "mi"]
+  const vowelEndsO = ["nie", "ze", "dy", "da", "o", "ver", "la", "lo", "s",
+                     "ny", "mo", "ra"]
+  const vowelEndsU = ["rt", "mo", "", "s"]
+  const finalEndsA = ["nny", "sper", "trina", "bo", "-bell", "boo", "lbert",
+                      "sko", "sh", "ck", "ishe", "rk"]
+  const finalEndsE = ["lla", "llo", "rnard", "cardo", "ffe", "ppo", "ppa",
+                      "tch", "x"]
+  const finalEndsI = ["llard", "lly", "lbo", "cky", "card", "ne", "nnie",
+                      "lbert", "nono", "nano", "nana", "ana", "nsy", "msy",
+                      "skers", "rdo", "rda", "sh"]
+  const finalEndsO = ["nie", "zzy", "do", "na", "la", "la", "ver", "ng", "ngus",
+                      "ny", "-mo", "llo", "ze", "ra", "ma", "cco", "z"]
+  const finalEndsU = ["ssie", "bbie", "ffy", "bba", "rt", "s", "mby", "mbo",
+                      "mbus", "ngus", "cky"]
+  proc vowelEnds(c: char): seq[string] =
+    case c
+    of 'a': @vowelEndsA
+    of 'e': @vowelEndsE
+    of 'i': @vowelEndsI
+    of 'o': @vowelEndsO
+    of 'u': @vowelEndsU
+    else: @[]
+  proc finalEnds(c: char): seq[string] =
+    case c
+    of 'a': @finalEndsA
+    of 'e': @finalEndsE
+    of 'i': @finalEndsI
+    of 'o': @finalEndsO
+    of 'u': @finalEndsU
+    else: @[]
+  var target = int(rng.nextInt(3'i32, 6'i32))
+  var text = onsets[int(rng.nextInt(int32(onsets.len - 1)))]
+  var n = 1
+  while n < target - 1:
+    text.add(if n mod 2 != 0: rng.choose(vowels) else: rng.choose(middles))
+    if text.len >= target:
+      break
+    inc n
+  let last = $text[^1]
+  if rng.nextBool() and last notin vowels:
+    text.add rng.choose(endings)
+  elif last in vowels:
+    if rng.nextDouble() < 0.8:
+      let ends = if text.len > 3: finalEnds(last[0]) else: vowelEnds(last[0])
+      if ends.len > 0:
+        text.add rng.choose(ends)
+  else:
+    text.add rng.choose(vowels)
+  # Two vowels separated by one consonant get an orthographic fix-up.
+  var j = text.len - 1
+  while j > 2:
+    if $text[j] in vowels and $text[j - 2] in vowels:
+      case text[j - 1]
+      of 'c': text = text[0 ..< j] & "k" & text[j .. ^1]; dec j
+      of 'r': text = text[0 ..< j - 1] & "k" & text[j .. ^1]; dec j
+      of 'l': text = text[0 ..< j - 1] & "n" & text[j .. ^1]; dec j
+      else: discard
+    dec j
+  if text.len <= 3 and rng.nextDouble() < 0.1:
+    text = if rng.nextBool(): text & text else: text & "-" & text
+  if text.len <= 2 and text[^1] == 'e':
+    text.add rng.choose(['m', 'p', 'b'])
+  replaceBadRandomName(text)
+
+proc replaceBadRandomName*(name: string): string =
+  ## Dialogue.ReplaceBadRandomName (Dialogue.cs:1462-1516). The English
+  ## substring denylist returns one of two fixed replacements; the exact-match
+  ## switch maps the named cases. The random replacement in vanilla draws from
+  ## Game1.random, but the port has no rng parameter here, so the first fixed
+  ## option ("Bobo") is returned deterministically.
+  let text = name.toLowerAscii
+  for bad in ["bitch", "cock", "cum", "fuck", "goock", "gook", "kike", "nigg",
+              "pusie", "puss", "puta", "rape", "sex", "shart", "shit", "taboo",
+              "trann", "willy"]:
+    if text.contains(bad):
+      return "Bobo"
+  case text
+  of "boner", "boners": "Boneo"
+  of "bussie": "Busu"
+  of "cucka", "cucke", "cucko", "cucky", "cuckas", "cuckie", "cuckos",
+     "cuckers": "Cubbie"
+  of "grope", "gropers": "Gropello"
+  of "natsi": "Natsia"
+  of "packi", "packie": "Packina"
+  of "penos", "penus": "Penono"
+  of "rapie": "Rapimi"
+  of "trapi", "trani", "tranie", "trapie", "trananie": "Tranello"
+  else: name
+
+proc parseGiftReveals*(text: string): tuple[text: string, reveals: seq[GiftTasteReveal]] =
+  ## Utility.ParseGiftReveals (Utility.cs:1583-1640), English-only. Handles the
+  ## explicit `%revealtaste:NPC:itemId` form and the compact
+  ## `%revealtasteNPC123` form, removing the token from the displayed text and
+  ## reporting each reveal. Vanilla applies them through
+  ## Farmer.revealGiftTaste; the port has no revealed-taste set in the save
+  ## model yet, so the caller receives the pairs and decides.
+  result.text = text
+  result.reveals = @[]
+  var str = text
+  while true:
+    let num = str.find("%revealtaste")
+    if num < 0:
+      break
+    let num2 = num + "%revealtaste".len
+    var endIdx = num2 - 1
+    var i = num2
+    while i < str.len:
+      let c = str[i]
+      if c.isSpaceAscii or c in {'#', '%', '$', '{', '^', '*'}:
+        break
+      endIdx = i
+      inc i
+    let token = str[num .. endIdx]
+    let parts = token.split(':')
+    if parts.len == 3 and parts[0] == "%revealtaste":
+      result.reveals.add GiftTasteReveal(npc: parts[1].strip,
+                                        itemId: parts[2].strip)
+      str = str[0 ..< num] & str[num + token.len .. ^1]
+      continue
+    # Compact form: %revealtaste<NPC name><digits item id>.
+    var j = num + 1
+    if j >= str.len:
+      j = str.len - 1
+    while j < str.len and str[j] notin {'0'..'9'}:
+      inc j
+    let npc = str[num2 ..< j]
+    let itemStart = j
+    while j < str.len and str[j] in {'0'..'9'}:
+      inc j
+    let itemId = str[itemStart ..< j]
+    str = str[0 ..< num] & str[j .. ^1]
+    if npc.len > 0 or itemId.len > 0:
+      result.reveals.add GiftTasteReveal(npc: npc.strip, itemId: itemId)
+  result.text = str
+
+proc takeEmotion*(text: string): tuple[text: string, emotion: string] =
+  ## Dialogue.checkEmotions (Dialogue.cs:1509-1562): the mood markers win in
+  ## the fixed order $h, $s, $u, $l, $a; otherwise the first '$' followed by
+  ## digits is the portrait index. Returns the line with that one code removed.
+  result = (text: text, emotion: "")
+  if text.find('$') < 0:
+    return
+  for code in ["$h", "$s", "$u", "$l", "$a"]:
+    if text.contains(code):
+      result.emotion = code
+      result.text = text.replace(code, "")
+      return
+  let num = text.find('$')
+  var digits = 0
+  var i = num + 1
+  while i < text.len and text[i] in {'0'..'9'}:
+    inc digits
+    inc i
+  if digits > 0:
+    result.emotion = text[num ..< num + digits + 1]
+    result.text = text.replace(result.emotion, "")
+
+proc portraitIndex*(emotion: string): int =
+  ## Dialogue.getPortraitIndex (Dialogue.cs:554-583): the named moods map to
+  ## fixed portrait indices and "$<n>" parses as n. Unknown values fall back to
+  ## the neutral portrait.
+  case emotion
+  of "$neutral": 0
+  of "$h": 1
+  of "$s": 2
+  of "$u": 3
+  of "$l": 4
+  of "$a": 5
+  else:
+    if emotion.len > 1 and emotion[0] == '$':
+      try: parseInt(emotion[1 .. ^1])
+      except ValueError: 0
+    else:
+      0
+
 proc substituteTokens(raw: string, ctx: DialogueContext): string =
   ## ReplacePlayerEnteredStrings + the deterministic half of
   ## checkForSpecialCharacters (Dialogue.cs:1097-1166). Tokens whose
@@ -208,9 +438,26 @@ proc substituteTokens(raw: string, ctx: DialogueContext): string =
       if ctx.season.len > 1: ctx.season[0].toUpperAscii & ctx.season[1 .. ^1]
       else: $ctx.season[0].toUpperAscii
     result = result.replace("%season", seasonDisplay)
+  # checkForSpecialCharacters (Dialogue.cs:1141-1149) draws these from
+  # Game1.random. Without a random stream the tokens stay verbatim rather than
+  # inventing words; with one, the shared ref advances across pages.
+  if ctx.random.isSome:
+    let stream = ctx.random.get
+    if result.contains("%adj"):
+      result = result.replace("%adj", stream.rng.choose(RandomAdjectives).toLowerAscii)
+    if result.contains("%noun"):
+      result = result.replace("%noun", stream.rng.choose(RandomNouns).toLowerAscii)
+    if result.contains("%place"):
+      result = result.replace("%place", stream.rng.choose(RandomPlaces))
+    if result.contains("%name"):
+      result = result.replace("%name", randomName(stream.rng))
   result = result.replace("%time", formatTimeOfDay(ctx.timeOfDay))
   # %fork is an event flag, not text (Dialogue.cs:1127-1134).
   result = result.replace("%fork", "")
+  # %revealtaste is consumed by Utility.ParseGiftReveals before display
+  # (Utility.cs:1583); the host collects the reveal pairs separately.
+  let parsed = parseGiftReveals(result)
+  result = parsed.text
 
 proc pickCandidate(candidates: seq[string], daysPlayed: uint32): string =
   ## Vanilla splits multi-line values on "||" inside parseDialogueString and
@@ -268,6 +515,14 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # draw order (and therefore the rainy roll's outcome) against the PC.
   discard rng.nextDouble()
 
+  # %adj/%noun/%place/%name need a random stream. Prefer the shared one the
+  # caller supplied (Game1.random's stand-in across a conversation); otherwise
+  # borrow this resolver's day-seeded stream so a daily line is still
+  # deterministic across reloads.
+  var localCtx = ctx
+  if localCtx.random.isNone:
+    localCtx.random = some(DialogueRandom(rng: rng))
+
   # Each lookup may hold a "||" candidate list chosen by the day-seeded RNG.
   proc tryKey(key: string): Option[string] =
     if not dialogues.hasKey(key):
@@ -302,7 +557,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
       let parts = rainyLines[ctx.npcName].split("||")
       let picked = pickCandidate(parts, ctx.daysPlayed)
       if picked.len > 0:
-        return some(decorateLine(picked, ctx))
+        return some(decorateLine(picked, localCtx))
 
   # Empty-dictionary guard, positioned after the rainy override on purpose:
   # with no regular rows AND no rain line there is nothing to say, so callers
@@ -318,7 +573,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     for key in marriedDialogueKeys(ctx.spouseName):
       let marriedLine = tryKey(key)
       if marriedLine.isSome:
-        return some(decorateLine(marriedLine.get, ctx))
+        return some(decorateLine(marriedLine.get, localCtx))
 
   # Vanilla's daily greeting runs tryToRetrieveDialogue twice from
   # loadCurrentDialogue (NPC.cs:3881-3884): once with preface =
@@ -396,7 +651,7 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
   # Shared post-processing: gender block first so the chosen half participates
   # in token substitution, then %tokens, then strip mood codes last so $neutral
   # inside a candidate survives selection.
-  some(decorateLine(found.get, ctx))
+  some(decorateLine(found.get, localCtx))
 
 proc splitPages*(text: string): seq[string] =
   ## Split a resolved display line on '#' into the pages the DialogueBox shows
@@ -449,6 +704,14 @@ type
     hotkey*: int
     text*: string
     nextPage*: string
+    friendship*: int
+      ## $r's second argument, handed to Farmer.changeFriendship when chosen
+      ## (Dialogue.cs:1620).
+
+  QueryFn* = proc(condition: string): bool {.closure.}
+    ## GameStateQuery.CheckConditions stand-in for $query. The host wires the
+    ## real subset (sim/shop) plus its own relationship clauses; sim stays
+    ## free of content tables.
 
   DialogueCommandContext* = object
     ## World state the command interpreter may read.
@@ -458,6 +721,8 @@ type
     communityCenterAccessible*: bool ## $d cc/communitycenter.
     hasCcVaultMail*: bool      ## $d bus (mailReceived contains ccVault).
     year*: int                 ## $d kent (Game1.year >= 2).
+    daysPlayed*: uint32        ## seed for the "||" candidate rotation.
+    query*: QueryFn            ## $query evaluator; nil means "unknown = false".
 
   DialogueScript* = object
     pages*: seq[string]        ## Text pages, still carrying commands' raw text
@@ -468,7 +733,16 @@ type
     timedTopics*: seq[tuple[topic: string, days: int]] ## $t side effects.
     eventId*: string          ## $v target; "" when none. The event engine is
                                ## not in the port, so the script stops there.
+    eventCheckPreconditions*: bool ## $v's third argument (default true).
+    eventCheckSeen*: bool     ## $v's fourth argument (default true).
+    actions*: seq[string]     ## $action arguments, in page order. The host
+                               ## runs them when the dialogue is displayed.
+    mailsToAdd*: seq[string]   ## $1 flags whose "not received" branch was
+                               ## shown; vanilla adds them at display time.
     fork*: bool               ## %fork was present.
+    continued*: bool          ## $b: the last page continues on the next box.
+    dontFaceFarmer*: bool     ## %noturn: the speaker keeps its facing
+                               ## (Dialogue.cs:1498-1502).
 
 proc displayText*(response: DialogueResponse): string =
   ## Label drawn for one selectable answer.
@@ -516,7 +790,8 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
   var master = raw
   let candidates = master.split("||")
   if candidates.len > 1:
-    master = pickCandidate(candidates, 0)  # DaysPlayed is not needed for text
+    # Dialogue.cs:588-593: the weekly rotation, same rule as resolveLine.
+    master = pickCandidate(candidates, ctx.daysPlayed)
   var pages = master.split('#')
   var i = 0
   while i < pages.len:
@@ -525,6 +800,11 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
       inc i
       continue
     if text[0] != '$':
+      # checkForSpecialDialogueAttributes: %noturn means the speaker does not
+      # turn toward the farmer (Dialogue.cs:1498-1502).
+      if text.contains("%noturn"):
+        result.dontFaceFarmer = true
+        text = text.replace("%noturn", "")
       result.pages.add text
       inc i
       continue
@@ -535,8 +815,11 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
     let args = if text.len > cmd.len: text[cmd.len .. ^1].strip else: ""
     case cmd
     of "$b":
-      if result.pages.len > 0:
-        result.pages[^1].add "{"
+      # Vanilla appends "{" to the previous line, then
+      # checkForSpecialDialogueAttributes strips it and sets
+      # isCurrentStringContinuedOnNextScreen (Dialogue.cs:830-839, :1497-1502).
+      # The port records the flag directly so the marker can never reach the box.
+      result.continued = true
     of "$e":
       discard
     of "$k":
@@ -544,8 +827,9 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
       pages.setLen(i)
     of "$q":
       # $q <answerKey/answerKey> <dialogueKey|null> (Dialogue.cs:700-731).
+      # The "{" vanilla appends is the continuation marker; record it as a flag.
       if result.pages.len > 0:
-        result.pages[^1].add "{"
+        result.continued = true
       let qargs = args.splitWhitespace
       if qargs.len >= 2:
         let answerKeys = qargs[0].split('/')
@@ -574,6 +858,8 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
                                         text: rargs[2])
         try: response.hotkey = parseInt(rargs[1])
         except ValueError: response.hotkey = -1
+        try: response.friendship = parseInt(rargs[1])
+        except ValueError: response.friendship = 0
         if i + 1 < pages.len:
           response.nextPage = pages[i + 1]
         result.responses.add response
@@ -659,8 +945,13 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
           if i < pages.len:
             result.pages.add pages[i]
         else:
+          # Vanilla prefixes the page with "<mail>}" so that, at display
+          # time, prepareCurrentDialogueForDisplay adds the mail flag and
+          # strips the prefix (Dialogue.cs:947-960). Record the flag instead
+          # of leaking "Abigail1}Oh no..." into the text box.
           if i + 1 < pages.len:
-            result.pages.add flag[0] & "}" & pages[i + 1]
+            result.pages.add pages[i + 1]
+            result.mailsToAdd.add flag[0]
           i = 99999
     of "$t":
       # $t <topicId> [days]: queue an activeDialogueEvent (Dialogue.cs:895-923).
@@ -672,18 +963,37 @@ proc interpretDialogue*(raw: string, ctx: DialogueCommandContext,
           except ValueError: days = 4
         result.timedTopics.add((topic: targs[0], days: days))
     of "$v":
-      # $v <eventId> [checkPreconditions] [checkSeen]: the event engine is not
-      # in the port, so record the id and stop like exitCurrentDialogue
-      # (Dialogue.cs:939-960).
+      # $v <eventId> [checkPreconditions] [checkSeen]: Game1.PlayEvent then
+      # exitCurrentDialogue (Dialogue.cs:939-960). The event VM lives in the
+      # host, so the script records the request (including the two flags,
+      # which default to true) and stops; the host decides whether it can
+      # start the event.
       let vargs = args.splitWhitespace
       if vargs.len > 0:
         result.eventId = vargs[0]
+        result.eventCheckPreconditions = not (vargs.len > 1 and vargs[1] == "false")
+        result.eventCheckSeen = not (vargs.len > 2 and vargs[2] == "false")
       break
-    of "$action", "$query":
-      # TriggerActionManager / GameStateQuery engines are not in the port.
-      # $query also rewrites the page tail; without the query resolver the
-      # honest behavior is to drop the command page and keep parsing.
-      discard
+    of "$action":
+      # TriggerActionManager.TryRunAction (Dialogue.cs:625-655). The action
+      # registry is host-side, so the argument is queued in page order and the
+      # host runs it when the dialogue is displayed.
+      if args.len > 0:
+        result.actions.add args
+    of "$query":
+      # $query <condition>: branch on GameStateQuery.CheckConditions against
+      # the tail of the ORIGINAL master string, split into true|false by '|'
+      # (Dialogue.cs:657-670). A missing evaluator is the same as an unknown
+      # condition: false, which picks the second branch (defaulting to the
+      # first when there is only one).
+      let hash = master.find('#')
+      let tail = if hash >= 0: master[hash + 1 .. ^1] else: ""
+      let branches = tail.split('|')
+      let truePart = branches[0]
+      let falsePart = if branches.len > 1: branches[1] else: truePart
+      let matched = if ctx.query.isNil: false else: ctx.query(args)
+      pages = (if matched: truePart else: falsePart).split('#')
+      i = -1
     else:
       # Unknown command: vanilla marks it non-command and displays it. Keep
       # the historical port behavior of never leaking raw "$..." pages.
