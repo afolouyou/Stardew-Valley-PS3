@@ -3096,6 +3096,15 @@ proc stepEventVm(s: Session, dtMs = 16): bool =
   ## the pad (the VM is not done and has not handed control back).
   if not s.eventActive:
     return false
+  # Seed fork's flag sets from the save once per VM, mirroring the
+  # Game1.player.mailReceived/dialogueQuestionsAnswered lookups
+  # (Event.cs:1811-1827). questionsAnswered has no typed save field yet, so
+  # only mail is seeded; the command still tracks answers made this event.
+  if not s.eventVm.playerFlagsKnown:
+    var mail: seq[string] = @[]
+    for flag in s.world.state.farmer.mail.received:
+      mail.add flag
+    s.eventVm.seedPlayerFlags(mail)
   let effects = s.eventVm.stepEvent(dtMs)
   s.applyEventEffects(effects)
   ## The event owns the screen fade while it runs: globalFade/globalFadeToClear
@@ -3731,17 +3740,17 @@ proc attackMineMonstersWithQuests(s: Session, x, y: int): bool =
   result = attackMineMonsters(s.world, x, y)
   if not result:
     return
-  # A landed melee hit plays hitEnemy (Farmer.cs:1048-1074); each monster that
-  # left the roster gets the generic death cue (monsterdead). Per-monster
-  # classes have their own cue in the bank, but MonsterState carries no class
-  # sound field, so the generic pair is the honest mapping for now.
-  s.playSfx(sfxHitEnemy)
+  # A landed melee hit plays the struck monster family's hit cue, falling back
+  # to hitEnemy (Farmer.cs:1048-1074); each monster that left the roster gets
+  # its family death cue. The family comes from Data/Monsters name via
+  # MonsterState.dataName (host/locations.monsterDeathSfx).
   for monster in gMineMonsters:
     let index = before.find(monster.dataName)
     if index >= 0:
       before.delete(index)
+  s.playSfx(if before.len > 0: monsterHitSfx(before[0]) else: sfxHitEnemy)
   for name in before:
-    s.playSfx(sfxMonsterDead)
+    s.playSfx(monsterDeathSfx(name))
     s.progressQuests(QuestEvent(kind: qeMonsterSlain, monsterName: name,
                                 count: 1))
 
@@ -7282,6 +7291,14 @@ proc initSession*(s: Session): bool =
     # Data/Shops is deferred (10 MB of parsed tables on the PS3) and filled
     # by ensureShops the first time a shop menu opens.
     s.content = loadContent(s.assetRoot & "/data", lazyShops = true)
+    # strings.json is only the curated subset (shop lines); strings_all.json
+    # is the full dump (every asset's string table, e.g. Strings\Movies). Merge
+    # them so [LocalizedText Asset\Path:Key] tokens from any data asset resolve
+    # instead of leaking raw, with the curated subset winning on duplicates.
+    # ~8.3k entries parsed from 580 KB; the table lives for the whole session.
+    for key, value in loadStrings(s.assetRoot & "/data/strings_all.json"):
+      if not s.content.strings.hasKey(key):
+        s.content.strings[key] = value
     s.cooking = loadCookingData(s.assetRoot & "/data/cooking_recipes.json")
     # Data/WorldMap for the Map tab; optional, the page keeps its list
     # fallback when the dump is missing.

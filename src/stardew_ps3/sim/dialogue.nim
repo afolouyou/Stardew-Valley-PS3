@@ -27,7 +27,8 @@
 ##   $h/$s/$u/$l/$a/$neutral/$e mood/end markers - stripped from display text
 ##   %@ / @       player name substitution
 ##   %farm        farm name substitution
-##   %time        morning (<1200) / afternoon (1200..1700) / evening (>1700)
+##   %time        Game1.getTimeOfDayString (12-hour clock, e.g. "6:00 am",
+##                Dialogue.cs:1048), same formatter as the HUD clock
 ##   ${...}$      gender-switch block: male^female split on ^ or ¦
 ##   $b           dialogue-continuation marker (Dialogue.cs:34-37); '#', not
 ##                '$b', is the page separator, so $b is removed from display

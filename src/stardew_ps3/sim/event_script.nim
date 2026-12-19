@@ -253,7 +253,18 @@ proc splitArgs*(raw: string): seq[string] =
   var current = ""
   var quoted = false
   var hasToken = false
-  for ch in raw:
+  var i = 0
+  while i < raw.len:
+    let ch = raw[i]
+    # ArgUtility.SplitQuoteAware (keepQuotesAndEscapes: false): a backslash
+    # only escapes a following quote, and that quote then neither closes the
+    # run nor survives as a backslash. Every other backslash stays verbatim
+    # (asset paths like Strings\Movies).
+    if ch == '\\' and i + 1 < raw.len and raw[i + 1] == '"':
+      current.add '"'
+      hasToken = true
+      inc i, 2
+      continue
     if ch == '"':
       quoted = not quoted
       hasToken = true
@@ -265,6 +276,7 @@ proc splitArgs*(raw: string): seq[string] =
     else:
       current.add ch
       hasToken = true
+    inc i
   if hasToken:
     result.add current
 

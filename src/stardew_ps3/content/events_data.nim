@@ -227,13 +227,18 @@ proc evaluatePrecondition*(pre: EventPrecondition, ctx: EventContext,
   of "l", "NotLocalMail":
     value = pre.args.len > 0 and not ctx.mailReceived.contains(pre.args[0])
   of "*n", "HostOrLocalMail":
-    value = pre.args.len > 0 and (ctx.mailReceived.contains(pre.args[0]) or
-                                 ctx.mailForTomorrow.contains(pre.args[0]))
+    ## Preconditions.cs:101-112: host mail then local mail. This port is
+    ## single-player (host == local), and mailForTomorrow is NOT part of the
+    ## check, so only mailReceived matters.
+    value = pre.args.len > 0 and ctx.mailReceived.contains(pre.args[0])
   of "*l", "NotHostOrLocalMail":
+    ## Preconditions.cs:118-121 negates HostOrLocalMail.
     value = pre.args.len > 0 and not ctx.mailReceived.contains(pre.args[0])
   of "p", "NpcVisibleHere":
-    ## Preconditions.cs:488-505: the NPC is in this location and visible.
-    value = pre.args.len > 0 and ctx.npcsHere.contains(pre.args[0])
+    ## Preconditions.cs:489-503: the NPC is in this location AND not
+    ## invisible; npcsHere alone would accept a hidden NPC.
+    value = pre.args.len > 0 and ctx.npcsHere.contains(pre.args[0]) and
+      ctx.npcsVisible.contains(pre.args[0])
   of "v", "NpcVisible":
     ## Preconditions.cs:471-486: the NPC exists and is not invisible.
     value = pre.args.len > 0 and ctx.npcsVisible.contains(pre.args[0])

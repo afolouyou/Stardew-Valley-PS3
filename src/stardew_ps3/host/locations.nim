@@ -102,6 +102,34 @@ type
     ## released immediately instead of all being held until presentView.
     uploadSlot*: proc(slot: int, tex: var Texture)
 
+proc monsterHitSfx*(dataName: string): Sfx =
+  ## The hit cue for a monster, by its Data/Monsters name. Vanilla plays each
+  ## monster class's own sound (GreenSlime.cs:398, Skeleton.cs:66,
+  ## ShadowBrute.cs:28, Serpent.cs:169, Bat.cs:347, RockGolem.cs:198); the
+  ## port has the extracted cue only for those six families, so everything
+  ## else keeps the generic melee hit (Farmer.cs:1048).
+  let name = dataName.toLowerAscii
+  if "slime" in name or "jelly" in name or "sludge" in name: sfxSlimeHit
+  elif "skeleton" in name: sfxSkeletonHit
+  elif "shadow" in name: sfxShadowHit
+  elif "serpent" in name: sfxSerpentHit
+  elif "magma" in name: sfxMagmaHit
+  elif "golem" in name: sfxRockGolemHit
+  else: sfxHitEnemy
+
+proc monsterDeathSfx*(dataName: string): Sfx =
+  ## The death cue for a monster, same family split as monsterHitSfx
+  ## (GreenSlime.cs:403, Skeleton.cs:107, ShadowBrute.cs:54, Serpent.cs:197,
+  ## Bat.cs:365, RockGolem.cs:212). Unknown monsters use "monsterdead".
+  let name = dataName.toLowerAscii
+  if "slime" in name or "jelly" in name or "sludge" in name: sfxSlimeDead
+  elif "skeleton" in name: sfxSkeletonDie
+  elif "shadow" in name: sfxShadowDie
+  elif "serpent" in name: sfxSerpentDie
+  elif "magma" in name: sfxMagmaDie
+  elif "golem" in name: sfxRockGolemDie
+  else: sfxMonsterDead
+
 const
   FadeStep* = 16
 
