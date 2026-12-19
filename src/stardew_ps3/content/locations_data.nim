@@ -120,6 +120,13 @@ type
     locationSkullCave
     locationSkullCaveAltar
     locationCaldera
+    # Wave 12 movie theater. Appended so every existing ordinal stays stable.
+    # MovieTheater is the lobby (Maps/MovieTheater, two sheets) and
+    # MovieTheaterScreen the auditorium the screening event switches to
+    # (MovieTheaterScreeningEvent.cs:100). Both are interiors reached from the
+    # Town theater door (GameLocation.cs:10100-10147).
+    locationMovieTheater
+    locationMovieTheaterScreen
 
   LocationDef* = object
     id*: LocationKind
@@ -512,6 +519,21 @@ const
     LocationDef(id: locationCaldera, name: "Caldera",
                 mapFile: "Caldera.json", interior: false,
                 seasonalSheets: false, spawnX: 11 * 64, spawnY: 37 * 64,
+                debugStart: true, lazyLoad: true),
+    # --- wave 12: the movie theater -----------------------------------------
+    # Lobby. The entrance spawn is one row below the screen-map warp target
+    # (MovieTheaterScreen warps to MovieTheater 10 4), and the exit tiles
+    # (Theater_Exit) lead back to Town. Lazy like every other interior.
+    LocationDef(id: locationMovieTheater, name: "MovieTheater",
+                mapFile: "MovieTheater.json", interior: true,
+                seasonalSheets: false, spawnX: 10 * 64, spawnY: 5 * 64,
+                debugStart: true, lazyLoad: true),
+    # Auditorium. The exit warp at (1,16) returns to MovieTheater 10 4
+    # (MovieTheaterScreen.json Warp property), so the debug spawn sits in the
+    # aisle just above it.
+    LocationDef(id: locationMovieTheaterScreen, name: "MovieTheaterScreen",
+                mapFile: "MovieTheaterScreen.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 6 * 64,
                 debugStart: true, lazyLoad: true)
   ]
 

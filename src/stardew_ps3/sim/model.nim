@@ -118,6 +118,12 @@ type
     homeLocation*: string
     lastSleepLocation*: string
     lastSleepPointX*, lastSleepPointY*: int
+    ## Movie theater bookkeeping, both serialized on <Farmer>.
+    ## lastSeenMovieWeek is the TotalWeeks of the last screening (Farmer.cs:604,
+    ## -1 when never); theaterBuildDate is the theater's TotalDays build date
+    ## (Farmer.cs:1494-1503 proxies teamRoot.theaterBuildDate, -1 unbuilt).
+    lastSeenMovieWeek*: int
+    theaterBuildDate*: int
     shirtIndex*, pantsIndex*, hairIndex*: int
     shirtColor*, pantsColor*, hairColor*: uint32
     female*: bool

@@ -336,6 +336,76 @@ proc cranePrizeItemIds*(movie: MovieDef): seq[string] =
     if id.len > 0:
       result.add id
 
+const
+  ## Where the screening event draws the movie frame over MovieTheaterScreen:
+  ## `new Vector2(4f, 1f) * 64f + new Vector2(3f, 7f) * 4f` at 4x scale
+  ## (Event.cs:7937-7948). These are world pixels, not UI pixels.
+  MovieScreenX* = 4 * 64 + 3 * 4
+  MovieScreenY* = 1 * 64 + 7 * 4
+  MovieScreenScale* = 4
+  MovieScreenCellW* = 90   ## GetSourceRectForScreen width  (MovieTheater.cs:680)
+  MovieScreenCellH* = 61   ## GetSourceRectForScreen height
+
+proc screenSourceRect*(movie: MovieDef, frame: int):
+    tuple[x, y, w, h: int] =
+  ## MovieTheater.GetSourceRectForScreen (MovieTheater.cs:675-681): five
+  ## frames per 128px row, 96px apart, 90x61 each.
+  let f = max(0, frame)
+  (16 + (f mod 5) * 96, movie.sheetIndex * 128 + (f div 5) * 64,
+   MovieScreenCellW, MovieScreenCellH)
+
+proc posterSourceRect*(movie: MovieDef): tuple[x, y, w, h: int] =
+  ## MovieTheater.GetSourceRectForPoster (MovieTheater.cs:685-688).
+  (0, movie.sheetIndex * 128, 13, 19)
+
+proc sceneImage*(movie: MovieDef, sceneIndex: int): int =
+  ## The `Image` index of one scene, or -1 when the scene has no frame.
+  if sceneIndex < 0 or sceneIndex >= movie.scenes.len:
+    return -1
+  movie.scenes[sceneIndex].image
+
+type
+  ScreeningPhase* = enum
+    spIdle, spPlaying, spFinished
+
+  ScreeningState* = object
+    ## The auditorium session. Pure: the host advances it and reads the
+    ## frame to draw, but nothing here touches render or save.
+    phase*: ScreeningPhase
+    movieId*: string
+    sceneIndex*: int
+    tickInScene*: int
+    shake*: bool
+
+proc startScreening*(state: var ScreeningState, movieId: string) =
+  state = ScreeningState(phase: spPlaying, movieId: movieId, sceneIndex: 0)
+
+proc currentImage*(state: ScreeningState, data: CinemaData): int =
+  ## Frame index for the current scene, -1 when nothing should be drawn.
+  if state.phase == spIdle:
+    return -1
+  let movie = data.movieData(state.movieId)
+  if movie.isNone:
+    return -1
+  sceneImage(movie.get, state.sceneIndex)
+
+proc advanceScene*(state: var ScreeningState, data: CinemaData) =
+  ## Moves to the next scene; after the last one the screening is finished
+  ## (the vanilla event ends with /requestMovieEnd, MovieTheaterScreeningEvent
+  ## .cs:655-657).
+  if state.phase != spPlaying:
+    return
+  let movie = data.movieData(state.movieId)
+  if movie.isNone:
+    state.phase = spFinished
+    return
+  if state.sceneIndex + 1 < movie.get.scenes.len:
+    inc state.sceneIndex
+    state.tickInScene = 0
+    state.shake = movie.get.scenes[state.sceneIndex].shake
+  else:
+    state.phase = spFinished
+
 proc movieText*(text: string): string =
   ## Strip the [LocalizedText Asset:Key] wrapper down to its key so a caller
   ## without the string table still shows something readable. The host

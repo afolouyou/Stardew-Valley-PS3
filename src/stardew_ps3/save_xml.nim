@@ -1538,6 +1538,12 @@ proc loadSaveXml*(xml: string): SaveDocument =
   let sleepPoint = childNamed(result.playerNode, "lastSleepPoint")
   result.state.farmer.lastSleepPointX = parseIntOr(childNamed(sleepPoint, "X"), 0)
   result.state.farmer.lastSleepPointY = parseIntOr(childNamed(sleepPoint, "Y"), 0)
+  # Movie theater bookkeeping. Both default to -1 in vanilla (never seen /
+  # theater not built); a save from before the theater simply lacks the nodes.
+  result.state.farmer.lastSeenMovieWeek = parseIntOr(
+    childNamed(result.playerNode, "lastSeenMovieWeek"), -1)
+  result.state.farmer.theaterBuildDate = parseIntOr(
+    childNamed(result.playerNode, "theaterBuildDate"), -1)
   let position = childNamed(result.playerNode, "Position")
   result.state.farmer.positionX = parseFloatOr(childNamed(position, "X"), 0)
   result.state.farmer.positionY = parseFloatOr(childNamed(position, "Y"), 0)
@@ -3920,6 +3926,12 @@ proc syncState(save: SaveDocument) =
                             $save.state.farmer.lastSleepPointX)
   discard setGrandchildText(save.playerNode, "lastSleepPoint", "Y",
                             $save.state.farmer.lastSleepPointY)
+  # Update in place only: setChildText never invents a missing node, so an
+  # older save without these elements still round-trips byte-for-byte.
+  discard setChildText(save.playerNode, "lastSeenMovieWeek",
+                       $save.state.farmer.lastSeenMovieWeek)
+  discard setChildText(save.playerNode, "theaterBuildDate",
+                       $save.state.farmer.theaterBuildDate)
   discard setGrandchildText(save.playerNode, "Position", "X",
                             formatNumber(save.state.farmer.positionX))
   discard setGrandchildText(save.playerNode, "Position", "Y",
@@ -4425,6 +4437,9 @@ proc applyNewGameProfile*(xml: string, profile: NewGameProfile): string =
   putText(player, "lastSleepLocation", "FarmHouse")
   putGrandText(player, "lastSleepPoint", "X", "9")
   putGrandText(player, "lastSleepPoint", "Y", "9")
+  # Theater bookkeeping starts at vanilla's sentinels (never seen / unbuilt).
+  putText(player, "lastSeenMovieWeek", "-1")
+  putText(player, "theaterBuildDate", "-1")
   putGrandText(player, "Position", "X", "576")
   putGrandText(player, "Position", "Y", "576")
 
