@@ -22,6 +22,7 @@ import ./wave5_combat3
 import ./wave5_npc2
 import ./wave5_interiores
 import ./wave5_clima
+import ./wave7_clima2
 import ./wave5_farming2
 import ./wave5_uipolish
 import ./wave6_casa
