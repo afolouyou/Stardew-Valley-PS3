@@ -38,9 +38,14 @@
 ##
 ## Deferred contexts (documented seams, not silent gaps):
 ##   - NetWorldState.GetWeatherForLocation calls UpdateDailyWeather twice the
-##     first time a location's weather is created (NetWorldState.cs:842-849),
-##     burning an extra ladder pass on Game1.random. The port keeps one roll
-##     per day and does not reproduce that extra draw.
+##     first time a location *context*'s weather object is created
+##     (NetWorldState.cs:842-849), burning an extra ladder pass on
+##     Game1.random. It is not reproduced because LocationWeather itself is
+##     persisted in the save (SaveGame.cs:153, :400), so the extra pass happens
+##     only once per context for the whole playthrough, not once per day; the
+##     port has no per-context "was this initialized?" state to key it on, and
+##     adding a second pass every day would over-consume the stream. One roll
+##     per day is the documented approximation.
 ##   - Festival / passive-festival short-circuits (LocationWeather.cs:161-170)
 ##     run BEFORE the condition loop in vanilla; they belong to the festival
 ##     slice and are not part of this evaluator's contract.

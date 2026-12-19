@@ -134,14 +134,20 @@ proc indoorAmbient*(timeOfDay: int, gameTimeIntervalMs: float,
                      season: Season,
                      indoor: LightRgb = IndoorLight,
                      night: LightRgb = IndoorNightLight,
-                     inIslandContext = false): LightRgb =
+                     inIslandContext = false,
+                     lightLevel = 0.0): LightRgb =
   ## The indoor half of GameLocation._updateAmbientLighting
   ## (GameLocation.cs:7182-7195): from dusk on, blend day -> night over the
   ## 120 in-game minutes before truly-dark; otherwise the day colour.
   ## `startTime` adds the elapsed fraction of the current in-game minute
   ## (realMsPerGameMinute = 700, Game1.cs:185).
+  ##
+  ## `lightLevel` is GameLocation.lightLevel (GameLocation.cs:342-343, a
+  ## persisted NetFloat): vanilla blends when the clock says dusk OR the
+  ## location's own light is on (:7186). Before that light is modelled by the
+  ## runtime this stays 0, which is exactly the old behavior.
   let truly = trulyDarkTime(season, inIslandContext)
-  if isStartingToGetDarkOut(timeOfDay, season, inIslandContext):
+  if isStartingToGetDarkOut(timeOfDay, season, inIslandContext) or lightLevel > 0:
     let startTime = timeOfDay + int(gameTimeIntervalMs / 700.0)
     let minutesBetween = convertTimeToMinutes(truly) -
       convertTimeToMinutes(startTime)
@@ -154,13 +160,14 @@ proc ambientLight*(outdoors, ignoreOutdoorLighting, isRaining: bool,
                    timeOfDay: int, gameTimeIntervalMs: float, season: Season,
                    indoor: LightRgb = IndoorLight,
                    night: LightRgb = IndoorNightLight,
-                   inIslandContext = false): LightRgb =
+                   inIslandContext = false,
+                   lightLevel = 0.0): LightRgb =
   ## GameLocation._updateAmbientLighting (GameLocation.cs:7178-7201): an
   ## outdoor location gets rain-orange or white; any indoor location (or one
   ## ignoring outdoor light, like a mine entrance) blends its own palette.
   if not outdoors or ignoreOutdoorLighting:
     indoorAmbient(timeOfDay, gameTimeIntervalMs, season, indoor, night,
-                  inIslandContext)
+                  inIslandContext, lightLevel)
   elif isRaining:
     RainAmbientLight
   else:

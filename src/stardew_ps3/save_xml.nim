@@ -1501,6 +1501,9 @@ proc loadSaveXml*(xml: string): SaveDocument =
   # <clubCoins>; the casino wallet the minigames spend.
   result.state.farmer.clubCoins =
     parseIntOr(childNamed(result.playerNode, "clubCoins"), 0)
+  # Farmer.QiGems (Farmer.cs:854-855): persisted as <qiGems>.
+  result.state.farmer.qiGems =
+    parseIntOr(childNamed(result.playerNode, "qiGems"), 0)
   # <JOTPKProgress> (Farmer.cs:860): keep the node so sync can edit it in place.
   result.jotpkNode = childNamed(result.playerNode, "JOTPKProgress")
   if not result.jotpkNode.isNil and
@@ -3941,6 +3944,10 @@ proc syncState(save: SaveDocument) =
                         $save.state.farmer.clubCoins):
       save.playerNode.add newItemText("clubCoins",
                                       $save.state.farmer.clubCoins)
+  if save.state.farmer.qiGems != save.initialState.farmer.qiGems:
+    if not setChildText(save.playerNode, "qiGems",
+                        $save.state.farmer.qiGems):
+      save.playerNode.add newItemText("qiGems", $save.state.farmer.qiGems)
   save.syncJotpkProgress()
   discard setChildText(save.playerNode, "stamina", $save.state.farmer.stamina)
   discard setChildText(save.playerNode, "Speed", $save.state.farmer.speed)
@@ -4151,15 +4158,23 @@ proc syncState(save: SaveDocument) =
     if save.dirtNodes.hasKey(dirt.uid):
       save.syncCrop(dirt)
 
-proc toXml*(save: SaveDocument): string =
+proc toXml*(save: SaveDocument, compress = false): string =
   ## Preserve exact bytes for an unmodified PC save. Changed saves keep the
   ## original XML prolog and serialize the entire retained DOM.
+  ##
+  ## `compress` is opt-in and defaults to false: plain XML keeps the
+  ## byte-for-byte round-trip contract and SaveGame.Load reads both forms.
+  ## When true the result is wrapped in an RFC 1950 zlib stream by
+  ## save_zlib.deflateZlib (stored DEFLATE blocks, PS3-safe).
   if save.state == save.initialState:
-    return save.originalXml
-  save.syncState()
-  save.dirty = true
-  result = save.prolog
-  result.add save.root, 0, 0, false
+    result = save.originalXml
+  else:
+    save.syncState()
+    save.dirty = true
+    result = save.prolog
+    result.add save.root, 0, 0, false
+  if compress:
+    result = deflateZlib(result)
 
 # --- New Game profile -------------------------------------------------------
 #

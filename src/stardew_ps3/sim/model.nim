@@ -76,6 +76,11 @@ type
     ## Farmer.clubCoins (Farmer.cs:619): the casino's Qi-coin wallet. A plain
     ## public int, so XmlSerializer persists it as <clubCoins>.
     clubCoins*: int
+    ## Farmer.QiGems (Farmer.cs:854-855, :1976-1985): netQiGems is a public
+    ## NetIntDelta field tagged [XmlElement("qiGems")] and registered in
+    ## NetFields (:2207), so XmlSerializer persists it. The Qi Gem shop
+    ## currency (ShopMenu.currency_qiGems = 4) spends it.
+    qiGems*: int
     ## Journey of the Prairie King progress (Farmer.cs:860). None when the
     ## vanilla NetRef is null (fresh save, or cleared after a game over).
     jotpkProgress*: Option[JotpkProgressState]

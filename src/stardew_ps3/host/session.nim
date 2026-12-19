@@ -1382,6 +1382,9 @@ proc openShopMenu*(s: Session, shopId: string) =
   ## the current date/gold and take over input until the player backs out.
   ensureShops(s.content, s.assetRoot & "/data")
   if openShopSession(s.shop, shopId, s.world, s.content):
+    # Qi Gems live on the farmer (Farmer.cs:854-855); seed the shop's runtime
+    # wallet from the typed save value.
+    s.shop.qiGems = s.world.state.farmer.qiGems
     s.bindShopPortrait()
     s.playSfx(sfxSelect)
   elif s.shop.closedMessage.len > 0:
@@ -1433,6 +1436,9 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
     gView.bank[ShopPortraitSlot] = default(Texture)
   of seMoved, seNone:
     discard
+  # Keep the persisted Qi Gem balance in step with the shop wallet
+  # (Farmer.cs:854-855); saveNow serializes it from world.state.
+  s.world.state.farmer.qiGems = s.shop.qiGems
   if event.actions.len > 0:
     # ActionsOnPurchase (ShopMenu.cs:1406-1416) needs the trigger-action
     # engine, which the port does not have; keep the strings visible so the
