@@ -651,9 +651,23 @@ proc collectForage*(world: FarmWorld, tx, ty: int): ActionResult =
   result.items.add item
   result.message = "Found " & item.name
 
-proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
+const ToolChargeTierMs* = 600
+  ## Game1.cs:13040: toolHold starts at 600f * AnimationSpeedModifier and each
+  ## elapsed tier calls Farmer.toolPowerIncrease (Farmer.cs:6932).
+
+proc maxToolPower*(item: ItemStack): int =
+  ## Cap on Farmer.toolPower for the tools this port applies it to. Vanilla
+  ## caps at upgradeLevel (+1 with a ReachingTool enchantment, not modelled),
+  ## so a basic (level 0) tool never charges (Game1.cs:13033).
+  if item.itemType == "Hoe" or item.itemId.endsWith("Hoe") or
+     item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
+    return max(0, item.upgradeLevel)
+  0
+
+proc useSelectedItem*(world: FarmWorld, tx, ty: int,
+                      power = 0): ActionResult =
   ## Uses the selected inventory item on a tile. This is the action-button path;
-  ## walked-over crop harvesting and charged tools are added with the input map.
+  ## `power` is Farmer.toolPower accumulated by the charge timer (0 = tap).
   let slotIndex = world.selectedSlot
   if slotIndex < 0 or slotIndex >= world.state.farmer.inventory.slots.len:
     let found = world.collectForage(tx, ty)
@@ -696,11 +710,11 @@ proc useSelectedItem*(world: FarmWorld, tx, ty: int): ActionResult =
     # order documents that the two branches are mutually exclusive.
     result =
       if item.itemType == "Hoe" or item.itemId.endsWith("Hoe"):
-        # Farmer.toolPower is the held charge, not the upgrade level; the port
-        # has no charge timer yet, so a press is power 0 (Tool.cs:913-915).
-        world.useHoe(tx, ty, 0, facingOf(world))
+        # Farmer.toolPower is the held charge, not the upgrade level
+        # (Tool.cs:913-915; world.step owns the charge timer).
+        world.useHoe(tx, ty, power, facingOf(world))
       elif item.itemType == "WateringCan" or item.itemId.contains("WateringCan"):
-        world.useWateringCan(item, tx, ty, 0, facingOf(world))
+        world.useWateringCan(item, tx, ty, power, facingOf(world))
       elif item.itemType == "Pickaxe" or item.itemId.endsWith("Pickaxe"):
         world.usePickaxe(item, tx, ty)
       elif item.itemType == "Axe" or item.itemId.endsWith("Axe"):

@@ -11,6 +11,7 @@ import ./wave11_ui_scale
 import ./wave10_skull
 import ./wave11_minigames
 import ./wave11_menus_ui
+import ./wave11_world
 import ./wave9_audio3
 import ./wave10_npcworld
 import ./wave11_npc_fix

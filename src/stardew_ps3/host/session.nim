@@ -250,6 +250,13 @@ type
     ## the port does not type yet, so it restarts at 0.
     orePanPoint*: Option[tuple[x, y: int]]
     timesPanned*: int
+    ## Simon crystal cave state (IslandWestCave1.cs:101-124, :276-420). The
+    ## pure rules are sim/island; this holds the round between tiles.
+    crystalPuzzle*: CrystalPuzzle
+    ## Gem-bird pedestals already filled, in ShrinePedestals order
+    ## (IslandShrine.cs:55-58). Runtime only: the shrine puzzle state is not
+    ## typed into the save yet.
+    shrinePedestalsPlaced*: array[4, bool]
     ## Monotonic ids for animals and buildings created at runtime.
     nextAnimalSerial*: int
     nextBuildingSerial*: int
@@ -2033,6 +2040,39 @@ proc tryIslandInteraction*(s: Session, tx, ty: int): bool =
             $s.world.state.island.goldenWalnutsFound & "/130")
           s.playSfx(sfxCoin)
         return true
+  # Gem-bird pedestals (IslandShrine.cs:48-143). The pedestal wants the gem of
+  # the bird assigned to its location; four matches finish the shrine.
+  if gLocation == locationIslandShrine:
+    for index, pedestal in ShrinePedestals:
+      if tx != pedestal.x or ty != pedestal.y:
+        continue
+      if s.shrinePedestalsPlaced[index]:
+        s.showActionNotice("This pedestal already holds its gem.")
+        return true
+      let held = s.world.selectedItem
+      if held.isNone:
+        s.showActionNotice("The pedestal waits for a gem.")
+        return true
+      let expected = shrinePedestalItem(pedestal.location,
+                                        s.world.state.uniqueIdForThisGame)
+      if held.get.itemId != expected and
+         held.get.itemId != "(O)" & expected:
+        s.showActionNotice("The gem does not fit this pedestal.")
+        return true
+      s.consumeSelectedItems(1)
+      s.shrinePedestalsPlaced[index] = true
+      var placed = 0
+      for value in s.shrinePedestalsPlaced:
+        if value: inc placed
+      if placed >= 4:
+        let reward = s.world.state.islandProgress.solveShrine(
+          s.world.state.island, placed)
+        s.showActionNotice("The shrine awakens! +" & $reward & " walnuts")
+        s.playSfx(sfxCoin)
+      else:
+        s.showActionNotice("The gem settles into the pedestal (" &
+                           $placed & "/4).")
+      return true
   false
 
 proc tryReturnScepter*(s: Session): bool =
@@ -2068,12 +2108,20 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
   if not panSpotInReach(spot.x, spot.y, tileX, tileY):
     return false
   inc s.timesPanned
+  # Pan.cs:145 increments the saved stat before seeding the loot RNG with it
+  # (:146). syncStats rewrites only keys already in <stats><Values>, so a save
+  # that never panned keeps its DOM untouched.
+  s.world.state.farmer.playerStats["TimesPanned"] = s.timesPanned
   var rng = createRandom(1.0)
   let loot = panLoot(spot.x, spot.y, s.world.state.daysPlayed, s.timesPanned,
                      s.world.state.farmer.luckLevel, s.world.state.dailyLuck,
                      upgradeLevel = 1, rng = rng)
   for item in loot.items:
     discard s.world.state.farmer.inventory.add(item)
+  if loot.miningXp > 0:
+    discard s.world.state.farmer.gainExperience(skMining, loot.miningXp)
+  if loot.foragingXp > 0:
+    discard s.world.state.farmer.gainExperience(skForaging, loot.foragingXp)
   s.orePanPoint = none(tuple[x, y: int])
   s.setMessage("Panned " & $loot.items.len & " item(s)")
   s.playSfx(sfxCoin)
@@ -2524,7 +2572,24 @@ proc tryMapAction*(s: Session, ): bool =
     beginWarp(locationFarm, 64, 16, sfxDoorClose)
     return true
   of mapActionBananaShrine:
-    s.showActionNotice("The shrine hungers for bananas.")
+    # IslandEast.cs:287-300 / IslandSecret.cs:145-175: a held banana (O)91 is
+    # consumed, then the shrine's gorilla awards its nuts on DayUpdate. The
+    # port grants the three walnuts immediately (completeBananaShrine) instead
+    # of modelling the day-later debris spawn.
+    let heldBanana = s.world.selectedItem
+    if s.world.state.islandProgress.bananaShrineDone:
+      s.showActionNotice("The banana shrine is satisfied.")
+    elif heldBanana.isSome and heldBanana.get.itemId in ["91", "(O)91"]:
+      s.consumeSelectedItems(1)
+      let reward = s.world.state.islandProgress.completeBananaShrine(
+        s.world.state.island)
+      s.showActionNotice("The gorilla accepts the banana! +" & $reward &
+                         " walnuts (" &
+                         $s.world.state.island.goldenWalnutsFound & "/" &
+                         $TotalWalnuts & ")")
+      s.playSfx(sfxCoin)
+    else:
+      s.showActionNotice("The shrine hungers for bananas.")
     return true
   of mapActionGourmand:
     s.showActionNotice("The Gourmand wants island crops.")
@@ -2536,10 +2601,41 @@ proc tryMapAction*(s: Session, ): bool =
     s.showActionNotice("Professor Snail's fossil collection.")
     return true
   of mapActionCrystal:
-    s.showActionNotice("A crystal hums at " & action.targetName & ".")
+    # IslandWestCave1.cs:212-243: "Crystal <id>" is a repeat input while the
+    # sequence plays back. The pure state machine lives in sim/island.
+    if s.crystalPuzzle.completed:
+      s.showActionNotice("The crystals are quiet now.")
+    else:
+      var which = 0
+      try:
+        which = parseInt(action.targetName)
+      except ValueError:
+        which = 0
+      case s.crystalPuzzle.crystalEnter(s.world.state.islandProgress,
+                                        s.world.state.island, s.world.rng,
+                                        which)
+      of crystalWrong:
+        s.showActionNotice("The crystals flicker and reset.")
+      of crystalProgress:
+        s.showActionNotice("The crystal answers.")
+      of crystalRoundDone:
+        s.showActionNotice("A longer sequence begins...")
+      of crystalSolved:
+        s.showActionNotice("The cave lights up! Walnuts: " &
+          $s.world.state.island.goldenWalnutsFound & "/" & $TotalWalnuts)
+        s.playSfx(sfxCoin)
+      of crystalInvalid:
+        s.showActionNotice("A crystal hums at " & action.targetName & ".")
     return true
   of mapActionCrystalActivate:
-    s.showActionNotice("The crystal cave puzzle is not available yet.")
+    if s.crystalPuzzle.completed:
+      s.showActionNotice("The crystal cave is already solved.")
+    elif s.crystalPuzzle.sequence.len == 0:
+      # IslandWestCave1.cs:219-227: activate once, then the sequence plays.
+      s.crystalPuzzle.crystalStart(s.world.rng)
+      s.showActionNotice("The crystals begin to glow. Repeat the sequence!")
+    else:
+      s.showActionNotice("The crystals are still waiting for your answer.")
     return true
   of mapActionMailbox:
     # GameLocation.mailbox: consume one queued letter and show its Data/Mail
@@ -4688,6 +4784,12 @@ proc breakMineAndLoot(s: Session, x, y: int): bool =
   let broken = breakMineStoneAt(s.world, x, y)
   if broken.broke:
     s.playSfx(sfxStoneStep)
+    # Stone/ore drops and the mining experience breakStone awards
+    # (GameLocation.cs:14884-15114, MineShaft.cs:3614-3689).
+    if broken.loot.len > 0:
+      s.addMineLoot(broken.loot)
+    if broken.xp > 0:
+      discard s.world.state.farmer.gainExperience(skMining, broken.xp)
     return true
   if broken.containerBroken:
     s.playSfx(sfxStoneStep)
@@ -7625,6 +7727,11 @@ proc initSession*(s: Session): bool =
         int32(h) * 11'i32 + int32(s.saveDocument.state.date.day) *
             int32(s.saveDocument.state.date.year + 1)
     s.world = newFarmWorld(startMap, s.saveDocument.state, s.content, rngSeed)
+    # Pan.getPanItems seeds its RNG with the saved TimesPanned stat
+    # (Pan.cs:145-146). The stat lives in the generic <stats> table the port
+    # already loads into playerStats; absent means a save that never panned.
+    s.timesPanned =
+      s.world.state.farmer.playerStats.getOrDefault("TimesPanned", 0)
     # Data/Fish: the full extracted table replaces the built-in MvpFish subset.
     s.world.fishing.fishTable = loadFishData(s.assetRoot & "/data")
     # Data/Locations, Data/WildTrees and Data/FloorsAndPaths: typed tables for

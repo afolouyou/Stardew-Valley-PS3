@@ -570,6 +570,7 @@ type
     ladderSpawned*: bool
     containerBroken*: bool
     loot*: seq[MineLoot]
+    xp*: int              ## Mining experience for the hit (num in breakStone)
 
 proc createMineFloor*(level, width, height: int, clear: openArray[bool],
                       daysPlayed: uint32, uniqueIdForThisGame: uint64,
@@ -617,17 +618,163 @@ proc openChestAt*(floor: var MineFloor, x, y: int,
   floor.containers[index].opened = true
   result = rollChestLoot(x, y, floor.level, daysPlayed)
 
+proc hasId(ids: openArray[int], id: int): bool =
+  for value in ids:
+    if value == id:
+      return true
+  false
+
+proc oreIdForLevel*(mineLevel: int, rng: var CompatRandom): string =
+  ## MineShaft.getOreIdForLevel (:3690-3750) for the regular mine and the
+  ## Skull Cavern. The Desert Festival CalicoEgg branch is left out (no
+  ## passive-festival state here); every other draw keeps vanilla's order.
+  if mineAreaForLevel(mineLevel) == QuarryArea:
+    return "380"                                         # :3693-3696
+  if mineLevel < 40:
+    if mineLevel >= 20 and rng.nextDouble() < 0.1:
+      return "380"                                       # :3698-3701
+    return "378"
+  if mineLevel < 80:
+    if mineLevel >= 60 and rng.nextDouble() < 0.1:
+      return "384"                                       # :3705-3708
+    if not (rng.nextDouble() < 0.75):
+      return "378"
+    return "380"
+  if mineLevel < 120:
+    if not (rng.nextDouble() < 0.75):
+      if not (rng.nextDouble() < 0.75):
+        return "378"
+      return "380"
+    return "384"                                         # :3718-3731
+  if rng.nextDouble() < 0.01 + float64(mineLevel - 120) / 2000.0:
+    return "386"                                         # :3739-3742
+  if not (rng.nextDouble() < 0.75):
+    if not (rng.nextDouble() < 0.75):
+      return "378"
+    return "380"
+  "384"
+
+proc addLoot(loot: var seq[MineLoot], itemId: string, count: int) =
+  if count > 0:
+    loot.add MineLoot(kind: mlkObject, itemId: itemId, count: count)
+
+proc rollStoneDrops*(rng: var CompatRandom, stoneId: string, mineLevel: int,
+                     miningLevel = 0, luckLevel = 0, dailyLuck = 0.0,
+                     professions: openArray[int] = [],
+                     dwarfStatueBuffs: openArray[int] = []):
+    tuple[loot: seq[MineLoot], xp: int] =
+  ## Drops for one broken mine stone: the breakStone switch
+  ## (GameLocation.cs:14884-15114) followed by checkStoneForItems
+  ## (MineShaft.cs:3614-3689) when breakStone did not handle the id.
+  ## `rng` is the shared CreateDaySaveRandom(x*1000, y, mineLevel) stream after
+  ## the leading NextDouble the ladder roll consumed, exactly as vanilla.
+  let miner = if hasId(professions, 18): 1 else: 0
+  let dwarf0 = if hasId(dwarfStatueBuffs, 0): 1 else: 0
+  let extra = miner + dwarf0
+  let luckRoll = float64(luckLevel) / 100.0
+  let miningRoll = float64(miningLevel) / 100.0
+  var num = 0
+
+  case stoneId
+  of "751":                                              # :14989-14996
+    result.loot.addLoot("378", extra + int(rng.nextInt(1, 4)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+    num = 5
+  of "290":                                              # :14997-15005
+    result.loot.addLoot("380", extra + int(rng.nextInt(1, 4)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+    num = 12
+  of "764":                                              # :15006-15013
+    result.loot.addLoot("384", extra + int(rng.nextInt(1, 4)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+    num = 18
+  of "765":                                              # :15014-15022
+    result.loot.addLoot("386", extra + int(rng.nextInt(1, 4)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+    if rng.nextDouble() < 0.035:
+      result.loot.addLoot("74", 1)
+    num = 50
+  of "668", "670":                                       # :14966-14975
+    result.loot.addLoot("390", extra + int(rng.nextInt(1, 3)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+    num = 3
+    if rng.nextDouble() < 0.08:
+      result.loot.addLoot("382", 1 + extra)
+      num = 4
+  else:
+    discard
+
+  # Geologist (19) gem duplication (GameLocation.cs:15064-15100). The
+  # NextBool draw happens whenever the profession is owned, even when the id
+  # has no case in the inner switch.
+  if hasId(professions, 19) and rng.nextBool():
+    case stoneId
+    of "8": result.loot.addLoot("66", 1); num = 8
+    of "10": result.loot.addLoot("68", 1); num = 8
+    of "12": result.loot.addLoot("60", 1); num = 50
+    of "14": result.loot.addLoot("62", 1); num = 20
+    of "6": result.loot.addLoot("70", 1); num = 20
+    of "4": result.loot.addLoot("64", 1); num = 50
+    of "2": result.loot.addLoot("72", 1); num = 100
+    else: discard
+
+  result.xp = num
+  if num > 0:
+    return
+
+  # checkStoneForItems generic drops (:3638-3689). MineShaft is not outdoors,
+  # so the outdoor-only coal branch inside breakStone is skipped.
+  let luckBonus = dailyLuck / 2.0 + float64(miningLevel) * 0.005 +
+                  float64(luckLevel) * 0.001
+  let excavator = if hasId(professions, 22): 2 else: 1
+  let buff4 = if hasId(dwarfStatueBuffs, 4): 1.25 else: 1.0
+  let area = mineAreaForLevel(mineLevel)
+
+  if rng.nextDouble() < 0.022 * (1.0 + luckBonus) * float64(excavator) * buff4:
+    var id = $(535 + (if area == 40: 1 elif area == 80: 2 else: 0))
+    if area == DesertArea:
+      id = "749"
+    if hasId(professions, 19) and rng.nextBool():
+      result.loot.addLoot(id, 1)
+    result.loot.addLoot(id, 1)
+    result.xp += 20 * area
+
+  if mineLevel > 20 and
+     rng.nextDouble() < 0.005 * (1.0 + luckBonus) * float64(excavator) * buff4:
+    if hasId(professions, 19) and rng.nextBool():
+      result.loot.addLoot("749", 1)
+    result.loot.addLoot("749", 1)
+    result.xp += 40 * area
+
+  let stoneFactor = if stoneId == "40" or stoneId == "42": 1.2 else: 0.8
+  if rng.nextDouble() < 0.05 * (1.0 + luckBonus) * stoneFactor:
+    let prospector = if hasId(professions, 21): 2 else: 1
+    let buff2 = if hasId(dwarfStatueBuffs, 2): 0.1 else: 0.0
+    if rng.nextDouble() < 0.25 * float64(prospector) + buff2:
+      result.loot.addLoot("382", 1)
+    result.loot.addLoot(oreIdForLevel(mineLevel, rng), 1)
+    result.xp += 5
+  else:
+    discard rng.nextBool()   # Game1.createDebris(14, ...): visual only
+
 proc breakStoneAt*(floor: var MineFloor, x, y: int, daysPlayed: uint32,
                    uniqueIdForThisGame: uint64, luckLevel = 0,
                    dailyLuck = 0.0, noMonsters = true,
-                   dwarfStatueBuff = false): MineBreakResult =
+                   dwarfStatueBuff = false, miningLevel = 0,
+                   professions: openArray[int] = [],
+                   dwarfStatueBuffs: openArray[int] = []): MineBreakResult =
   ## Pickaxe hits one breakable stone or barrel. Mirrors checkStoneForItems
   ## (MineShaft.cs:3614-3637): the counter is decremented first, then the
   ## ladder roll uses the remaining count. Barrels use BreakableContainer's
   ## own loot roll and never affect the ladder.
   var index = -1
   for i, obj in floor.objects:
-    if obj.x == x and obj.y == y and obj.kind == moStone:
+    if obj.x == x and obj.y == y:
       index = i
       break
   if index < 0:
@@ -646,17 +793,32 @@ proc breakStoneAt*(floor: var MineFloor, x, y: int, daysPlayed: uint32,
   result.broke = true
   result.itemId = floor.objects[index].itemId
   floor.objects.delete(index)
+  # One CreateDaySaveRandom stream for the ladder roll and the drops, exactly
+  # like checkStoneForItems (:3621-3622). stonesLeftOnThisLevel is decremented
+  # for every breakable object, ore nodes included (vanilla quirk, :3624).
+  var rng = createDaySaveRandom(daysPlayed, uniqueIdForThisGame,
+                                float64(x * 1000), float64(y),
+                                float64(floor.level))
+  discard rng.nextDouble()                                  # :3622
   dec floor.stonesLeft
   if floor.ladder.isNone and
-     rollLadderFromStone(daysPlayed, uniqueIdForThisGame, x, y, floor.level,
-                         floor.stonesLeft, luckLevel, dailyLuck, noMonsters,
-                         dwarfStatueBuff):
+     (floor.stonesLeft == 0 or
+      rng.nextDouble() < ladderChance(floor.stonesLeft, luckLevel, dailyLuck,
+                                      noMonsters, dwarfStatueBuff)) and
+     shouldCreateLadderOnThisLevel(floor.level):             # :3634
     floor.ladder = some((x: x, y: y))
+    # MineShaft.createLadderDown uses the unseeded mineRandom for the shaft
+    # chance (:3589); the port derives it from the day-save stream instead.
     var kindRng = createDaySaveRandom(daysPlayed, uniqueIdForThisGame,
-                                     float64(x * 1000), float64(y),
-                                     float64(floor.level))
+                                      float64(x * 1000), float64(y),
+                                      float64(floor.level))
     floor.ladderKind = rollLadderKind(kindRng, floor.area)
     result.ladderSpawned = true
+  let drops = rollStoneDrops(rng, result.itemId, floor.level, miningLevel,
+                             luckLevel, dailyLuck, professions,
+                             dwarfStatueBuffs)
+  result.loot = drops.loot
+  result.xp = drops.xp
 
 proc descendMine*(state: var MineState): int =
   ## Ladder (173): Game1.enterMine(mineLevel + 1) (MineShaft.cs:3083-3086).
