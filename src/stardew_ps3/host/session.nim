@@ -2039,9 +2039,10 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("The boat is still being repaired.")
     return true
   of mapActionParrot:
-    # IslandHut parrot hint (IslandHut.cs:61-280). The full per-category hint
-    # is future work; the counters are the useful part today.
-    s.showActionNotice(walnutHint(s.world.state.island))
+    # IslandHut parrot hint (IslandHut.cs:61-280): the per-category summary
+    # from sim/island, gated by the same mail flags as vanilla.
+    s.showActionNotice(parrotHintText(s.world.state.island,
+                                      s.world.state.farmer.mail))
     return true
   of mapActionResortSign:
     # IslandSouth.cs:738-745 opens a yes/no dialogue that flips

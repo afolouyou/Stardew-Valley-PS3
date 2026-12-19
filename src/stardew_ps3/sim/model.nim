@@ -339,6 +339,11 @@ type
     ## :214). Kept in one record so the save layer syncs them together and
     ## the island progression reads them from one place.
     island*: IslandState
+    ## Ginger Island per-location progress (Field Office donations/surveys,
+    ## mermaid and crystal puzzles). Vanilla keeps these on the island
+    ## GameLocations; the save layer parses the nodes it owns and preserves
+    ## every other location field verbatim.
+    islandProgress*: IslandProgress
 
 proc hasProfession*(farmer: FarmerState, id: int): bool =
   ## Farmer.professions.Contains(id).
@@ -347,6 +352,7 @@ proc hasProfession*(farmer: FarmerState, id: int): bool =
 proc initGameSave*(): GameSave =
   result.date = initGameDate(1, Spring, 1)
   result.island = initIslandState()
+  result.islandProgress = initIslandProgress()
   result.farmer.maxItems = 36
   result.farmer.maxStamina = 270
   result.farmer.stamina = 270
