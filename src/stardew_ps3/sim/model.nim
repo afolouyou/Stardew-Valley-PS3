@@ -47,10 +47,38 @@ type
     tileX*, tileY*: int    ## Standing tile, kept in sync with <Position>.
     facing*: int
 
+  JotpkProgressState* = object
+    ## Typed view of Farmer.jotpkProgress (Farmer.cs:860, the
+    ## <JOTPKProgress> element; JOTPKProgress fields AbigailGame.cs:64-115).
+    ## The save layer keeps the original node so unknown fields round-trip;
+    ## this record carries exactly the fields LoadGame/SaveGame copy
+    ## (AbigailGame.cs:1677-1748).
+    bulletDamage*: int
+    fireSpeedLevel*: int
+    ammoLevel*: int
+    spreadPistol*: bool
+    runSpeedLevel*: int
+    lives*: int
+    coins*: int
+    score*: int
+    died*: bool
+    whichRound*: int
+    whichWave*: int
+    heldItem*: int
+    world*: int
+    waveTimer*: int
+    monsterChances*: seq[tuple[x, y: float64]]
+
   FarmerState* = object
     name*: string
     farmName*: string
     money*: int64
+    ## Farmer.clubCoins (Farmer.cs:619): the casino's Qi-coin wallet. A plain
+    ## public int, so XmlSerializer persists it as <clubCoins>.
+    clubCoins*: int
+    ## Journey of the Prairie King progress (Farmer.cs:860). None when the
+    ## vanilla NetRef is null (fresh save, or cleared after a game over).
+    jotpkProgress*: Option[JotpkProgressState]
     maxItems*: int
     maxStamina*: int
     stamina*: int

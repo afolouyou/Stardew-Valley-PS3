@@ -11,7 +11,9 @@
 ##
 ## Leaf module: imports ../rng and the game modules, never render or platform.
 
+import std/options
 import ./rng
+import ./model
 import ./minigames/[core, slots, calicojack, darts, target, minecart, prairieking,
                    wheelspin, strength, fishinggame]
 export core
@@ -198,3 +200,70 @@ proc tickMinigame*(s: var MinigameSession; input: MinigameInput;
     s.message = result.message
   if result.finished:
     s.open = false
+
+# --- save bridge -----------------------------------------------------------
+# The minigame layer never owns the save itself: host/session copies these
+# values in and out of FarmerState (clubCoins, jotpkProgress) at the points
+# vanilla does (SaveGame on death/wave change, AbigailGame.cs:1714-1748).
+
+proc toPkProgress*(j: JotpkProgressState): PkProgress =
+  result.bulletDamage = j.bulletDamage
+  result.fireSpeedLevel = j.fireSpeedLevel
+  result.ammoLevel = j.ammoLevel
+  result.spreadPistol = j.spreadPistol
+  result.runSpeedLevel = j.runSpeedLevel
+  result.lives = j.lives
+  result.coins = j.coins
+  result.score = j.score
+  result.died = j.died
+  result.whichRound = j.whichRound
+  result.whichWave = j.whichWave
+  result.heldItem = j.heldItem
+  result.world = j.world
+  result.waveTimer = j.waveTimer
+  for i in 0 ..< min(7, j.monsterChances.len):
+    result.monsterChances[i] =
+      PkVec2(x: j.monsterChances[i].x, y: j.monsterChances[i].y)
+
+proc toJotpkProgress*(p: PkProgress): JotpkProgressState =
+  result.bulletDamage = p.bulletDamage
+  result.fireSpeedLevel = p.fireSpeedLevel
+  result.ammoLevel = p.ammoLevel
+  result.spreadPistol = p.spreadPistol
+  result.runSpeedLevel = p.runSpeedLevel
+  result.lives = p.lives
+  result.coins = p.coins
+  result.score = p.score
+  result.died = p.died
+  result.whichRound = p.whichRound
+  result.whichWave = p.whichWave
+  result.heldItem = p.heldItem
+  result.world = p.world
+  result.waveTimer = p.waveTimer
+  for c in p.monsterChances:
+    result.monsterChances.add (x: c.x, y: c.y)
+
+proc seedFromSave*(s: var MinigameSession; clubCoins: int;
+                   jotpk: Option[JotpkProgressState]) =
+  ## Restore the persisted wallets/progress before a game starts. The casino
+  ## wallet is Farmer.clubCoins; Prairie King resumes from <JOTPKProgress>
+  ## exactly like the AbigailGame constructor's LoadGame (AbigailGame.cs:1754).
+  s.clubCoins = clubCoins
+  if s.kind == mgkPrairieKing and jotpk.isSome:
+    s.prairie.savedProgress = toPkProgress(jotpk.get)
+    s.prairie.hasSavedProgress = true
+    s.prairie.restartRun()
+    s.prairieHighScore = max(s.prairieHighScore, jotpk.get.coins)
+    s.prairie.highScore = s.prairieHighScore
+
+proc captureClubCoins*(s: MinigameSession): int =
+  ## Current Qi-coin wallet to write back to Farmer.clubCoins.
+  s.clubCoins
+
+proc captureJotpk*(s: MinigameSession): Option[JotpkProgressState] =
+  ## The progress vanilla would have in jotpkProgress right now. After the
+  ## final death the port mirrors AbigailGame.cs:2343 (NetRef cleared), so this
+  ## is None and the save writes xsi:nil.
+  if s.kind == mgkPrairieKing and s.prairie.hasSavedProgress:
+    return some(toJotpkProgress(s.prairie.savedProgress))
+  none(JotpkProgressState)

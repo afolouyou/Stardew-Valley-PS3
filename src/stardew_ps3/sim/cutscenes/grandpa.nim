@@ -6,13 +6,13 @@
 ## timeline, fades, pan and letter interaction; render/cutscene_view.nim owns
 ## the jojacorps sprite rectangles (each citing the draw lines).
 ##
-## The localized speech/letter strings are not in the port's asset set yet, so
-## the text here is a short English stand-in with the same dequeue cadence. The
-## timeline and every numeric constant come from the C# class.
+## The speech/letter strings are the real 1.6.15 localized entries from
+## Strings\StringsFromCSFiles (GrandpaStory.cs:84-91, :312); the port's staged
+## strings_all.json carries them. render/cutscene_view.nim owns layout.
 ##
 ## Leaf module: imports ../core only.
 
-import std/math
+import std/[math, strutils]
 import ./core
 
 const
@@ -58,11 +58,15 @@ type
     screenW*, screenH*: int
     pixelScale*: float
     playerName*, farmName*: string
+    ## Farmer.IsMale selects the grandson/granddaughter and "my boy"/"my dear"
+    ## variants (GrandpaStory.cs:84, :90, :312).
+    playerMale*: bool
 
 proc initGrandpaCutscene*(screenW = 480, screenH = 270,
                           pixelScale = 4.0,
                           playerName = "Farmer",
-                          farmName = "Stardew Farm"): GrandpaCutsceneState =
+                          farmName = "Stardew",
+                          playerMale = true): GrandpaCutsceneState =
   ## GrandpaStory constructor (GrandpaStory.cs:77-103).
   GrandpaCutsceneState(
     scene: GrandpaSceneBeforeGrandpa,
@@ -70,23 +74,42 @@ proc initGrandpaCutscene*(screenW = 480, screenH = 270,
     letterScale: 0.5,
     letterPositionX: 477.0, letterPositionY: 345.0,
     screenW: screenW, screenH: screenH, pixelScale: pixelScale,
-    playerName: playerName, farmName: farmName)
+    playerName: playerName, farmName: farmName, playerMale: playerMale)
+
+proc grandpaSpeechLines*(s: GrandpaCutsceneState): seq[string] =
+  ## The eight queued lines (GrandpaStory.cs:84-91), in dequeue order.
+  @[
+    (if s.playerMale: "...and for my very special grandson:"
+     else: "...and for my very special granddaughter:"),
+    "I want you to have this sealed envelope.",
+    "No, no, don't open it yet... have patience.",
+    "Now, listen close...",
+    "There will come a day when you feel crushed by the burden of modern life...",
+    "...and your bright spirit will fade before a growing emptiness.",
+    (if s.playerMale: "When that happens, my boy, you'll be ready for this gift."
+     else: "When that happens, my dear, you'll be ready for this gift."),
+    "Now, let Grandpa rest..."
+  ]
+
+proc expandGameText(text: string): seq[string] =
+  ## Stardew's `^` is a line break; runs of it are blank lines.
+  for line in text.split('^'):
+    result.add line
 
 proc grandpaLetterText*(s: GrandpaCutsceneState): seq[string] =
-  ## Stand-in for the LetterViewerMenu contents (GrandpaStory.cs:341-343
-  ## build it from Strings\StringsFromCSFiles:GrandpaStory.cs.12051/12055).
-  @[
-    "My dear " & s.playerName & ",",
-    "",
-    "If you're reading this, you must be in dire need of a change.",
-    "The same thing happened to me, long ago.",
-    "",
-    "I found my purpose in " & s.farmName & ".",
-    "Now I pass it on to you.",
-    "",
-    "Be good, and you'll do great things.",
-    "- Grandpa"
-  ]
+  ## LetterViewerMenu contents (GrandpaStory.cs:312-343) from the real
+  ## StringsFromCSFiles:GrandpaStory.cs.12051/12055 text, with {0} the player
+  ## name and {1} the farm name (vanilla appends the literal " Farm").
+  var farm = s.farmName
+  if farm.endsWith(" Farm"):
+    farm = farm[0 ..< farm.len - " Farm".len]
+  let letterTemplate =
+    if s.playerMale:
+      "Dear {0},^^If you're reading this, you must be in dire need of a change.^^The same thing happened to me, long ago. I'd lost sight of what mattered most in life... real connections with other people and nature. So I dropped everything and moved to the place I truly belong.^^^I've enclosed the deed to that place... my pride and joy: {1} Farm. It's located in Stardew Valley, on the southern coast. It's the perfect place to start your new life.^^This was my most precious gift of all, and now it's yours. I know you'll honor the family name, my boy. Good luck.^^Love, Grandpa^^P.S. If Lewis is still alive say hi to the old guy for me, will ya?"
+    else:
+      "Dear {0},^^If you're reading this, you must be in dire need of a change.^^The same thing happened to me, long ago. I'd lost sight of what mattered most in life... real connections with other people and nature. So I dropped everything and moved to the place I truly belong.^^^I've enclosed the deed to that place... my pride and joy: {1} Farm. It's located in Stardew Valley, on the southern coast. It's the perfect place to start your new life.^^This was my most precious gift of all, and now it's yours. I know you'll honor the family name, my dear. Good luck.^^Love, Grandpa^^P.S. If Lewis is still alive say hi to the old guy for me, will ya?"
+  let filled = letterTemplate.replace("{0}", s.playerName).replace("{1}", farm)
+  expandGameText(filled)
 
 proc grandpaSceneName*(scene: int): string =
   case scene

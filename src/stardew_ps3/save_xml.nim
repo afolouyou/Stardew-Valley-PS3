@@ -175,6 +175,9 @@ type
     # cribStyle, children and pet. Nodes are retained so sync edits only the
     # owned fields and unknown Child/Pet/NPC fields stay byte-for-byte.
     spouseNode: XmlNode
+    # <JOTPKProgress> (Farmer.cs:860) retained so sync edits only owned fields
+    # and every unknown JOTPKProgress member survives round-trip.
+    jotpkNode: XmlNode
     farmHouseNode: XmlNode
     charactersNode: XmlNode
     childNodes: seq[XmlNode]
@@ -1406,6 +1409,35 @@ proc loadFamily(save: SaveDocument) =
         facing: parseIntOr(childNamed(node, "FacingDirection"), 2)))
       save.petNode = node
 
+proc parseJotpkProgress(node: XmlNode): JotpkProgressState =
+  ## JOTPKProgress fields (AbigailGame.cs:64-115) from a <JOTPKProgress>
+  ## element. Absent fields keep the NetField defaults.
+  if node.isNil or node.kind != xnElement:
+    return
+  result.bulletDamage = parseIntOr(childNamed(node, "bulletDamage"), 0)
+  result.fireSpeedLevel = parseIntOr(childNamed(node, "fireSpeedLevel"), 0)
+  result.ammoLevel = parseIntOr(childNamed(node, "ammoLevel"), 0)
+  result.spreadPistol =
+    save_dom.parseBool(nodeText(childNamed(node, "spreadPistol")))
+  result.runSpeedLevel = parseIntOr(childNamed(node, "runSpeedLevel"), 0)
+  result.lives = parseIntOr(childNamed(node, "lives"), 0)
+  result.coins = parseIntOr(childNamed(node, "coins"), 0)
+  result.score = parseIntOr(childNamed(node, "score"), 0)
+  result.died = save_dom.parseBool(nodeText(childNamed(node, "died")))
+  result.whichRound = parseIntOr(childNamed(node, "whichRound"), 0)
+  result.whichWave = parseIntOr(childNamed(node, "whichWave"), 0)
+  result.heldItem = parseIntOr(childNamed(node, "heldItem"), -100)
+  result.world = parseIntOr(childNamed(node, "world"), 0)
+  result.waveTimer = parseIntOr(childNamed(node, "waveTimer"), 0)
+  let chances = childNamed(node, "monsterChances")
+  if not chances.isNil:
+    for child in chances:
+      if child.kind != xnElement:
+        continue
+      result.monsterChances.add(
+        (x: parseFloat64Or(childNamed(child, "X"), 0.0),
+         y: parseFloat64Or(childNamed(child, "Y"), 0.0)))
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -1465,6 +1497,17 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.state.farmer.name = nodeText(childNamed(result.playerNode, "name"))
   result.state.farmer.farmName = nodeText(childNamed(result.playerNode, "farmName"))
   result.state.farmer.money = parseIntOrZero(nodeText(childNamed(result.playerNode, "money")))
+  # Farmer.clubCoins (Farmer.cs:619) is a plain public int, serialized as
+  # <clubCoins>; the casino wallet the minigames spend.
+  result.state.farmer.clubCoins =
+    parseIntOr(childNamed(result.playerNode, "clubCoins"), 0)
+  # <JOTPKProgress> (Farmer.cs:860): keep the node so sync can edit it in place.
+  result.jotpkNode = childNamed(result.playerNode, "JOTPKProgress")
+  if not result.jotpkNode.isNil and
+     (result.jotpkNode.attrs.isNil or
+      not (result.jotpkNode.attrs.hasKey("xsi:nil") and
+           save_dom.parseBool(result.jotpkNode.attrs["xsi:nil"]))):
+    result.state.farmer.jotpkProgress = some(parseJotpkProgress(result.jotpkNode))
   # Farmer.achievements (Farmer.cs:243, :2158): a NetIntHashSet serialized as
   # <achievements><int>N</int>...</achievements>. Shop owner/stock conditions
   # read it (HatMouse requires at least one).
@@ -3796,6 +3839,60 @@ proc syncStats*(save: SaveDocument) =
           discard setChildText(valueNode, "long", text)
       break
 
+proc syncJotpkProgress(save: SaveDocument) =
+  ## Write Farmer.jotpkProgress (Farmer.cs:860) back into its retained node.
+  ## Only runs when the typed value differs from the loaded one, so an
+  ## untouched save keeps its exact bytes. A null NetRef (game over,
+  ## AbigailGame.cs:2343) is written as xsi:nil; a missing field is appended.
+  let desired = save.state.farmer.jotpkProgress
+  let before = save.initialState.farmer.jotpkProgress
+  if desired == before:
+    return
+  var node = save.jotpkNode
+  if node.isNil:
+    if desired.isNone:
+      return
+    node = newElement("JOTPKProgress")
+    save.playerNode.add node
+    save.jotpkNode = node
+  if desired.isNone:
+    for i in countdown(node.len - 1, 0):
+      node.delete(i)
+    node.attrs = {"xsi:nil": "true"}.toXmlAttributes
+    return
+  if not node.attrs.isNil and node.attrs.hasKey("xsi:nil"):
+    node.attrs.del("xsi:nil")
+  let p = desired.get
+  proc put(tag, value: string) =
+    if not setChildText(node, tag, value):
+      node.add newItemText(tag, value)
+  put "bulletDamage", $p.bulletDamage
+  put "fireSpeedLevel", $p.fireSpeedLevel
+  put "ammoLevel", $p.ammoLevel
+  put "spreadPistol", (if p.spreadPistol: "true" else: "false")
+  put "runSpeedLevel", $p.runSpeedLevel
+  put "lives", $p.lives
+  put "coins", $p.coins
+  put "score", $p.score
+  put "died", (if p.died: "true" else: "false")
+  put "whichRound", $p.whichRound
+  put "whichWave", $p.whichWave
+  put "heldItem", $p.heldItem
+  put "world", $p.world
+  put "waveTimer", $p.waveTimer
+  let oldChances = if before.isSome: before.get.monsterChances else: @[]
+  var chances = childNamed(node, "monsterChances")
+  if p.monsterChances != oldChances or chances.isNil:
+    if chances.isNil:
+      chances = newElement("monsterChances")
+      node.add chances
+    else:
+      for i in countdown(chances.len - 1, 0):
+        chances.delete(i)
+    for c in p.monsterChances:
+      chances.add newXmlTree("Vector2", [
+        newItemText("X", $c.x), newItemText("Y", $c.y)])
+
 proc syncState(save: SaveDocument) =
   save.syncAnimals()
   # Silo hay is a scalar GameLocation field; only an existing node is edited,
@@ -3807,6 +3904,12 @@ proc syncState(save: SaveDocument) =
   save.syncTerrainFeatures()
   save.syncFarmObjects()
   discard setChildText(save.playerNode, "money", $save.state.farmer.money)
+  if save.state.farmer.clubCoins != save.initialState.farmer.clubCoins:
+    if not setChildText(save.playerNode, "clubCoins",
+                        $save.state.farmer.clubCoins):
+      save.playerNode.add newItemText("clubCoins",
+                                      $save.state.farmer.clubCoins)
+  save.syncJotpkProgress()
   discard setChildText(save.playerNode, "stamina", $save.state.farmer.stamina)
   discard setChildText(save.playerNode, "Speed", $save.state.farmer.speed)
   discard setChildText(save.playerNode, "FacingDirection", $save.state.farmer.facing)

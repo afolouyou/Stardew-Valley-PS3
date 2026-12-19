@@ -39,7 +39,7 @@ proc startCutscene*(kind: CutsceneKind; rng: CompatRandom; season = 0;
     result.intro = initIntroCutscene(result.rng, screenW, screenH)
   of ckGrandpaStory:
     result.grandpa = initGrandpaCutscene(screenW, screenH, 4.0,
-                                        playerName, farmName)
+                                        playerName, farmName, playerMale)
   of ckBoatJourney:
     result.boat = initBoatJourney(result.rng, season, screenW, screenH)
 

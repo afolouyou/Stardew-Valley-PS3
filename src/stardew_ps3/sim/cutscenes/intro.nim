@@ -23,6 +23,9 @@ const
   IntroCloudLoopWidth* = 170
   IntroBusYRest* = 240
 
+  ## StringsFromCSFiles:Game1.cs.3689, drawn in state 1 (Intro.cs:596).
+  IntroLoadingString* = "Loading..."
+
   ## Intro.currentState (Intro.cs:39-44).
   IntroPanningFromClouds* = 1
   IntroPanningToRoad* = 2
@@ -294,3 +297,8 @@ proc introBusDestinationReached*(s: IntroCutsceneState): bool =
   ## The C# class warps the farmer to BusStop (22, 11) when the ride ends
   ## (Intro.cs:423-430, :523-528).
   s.finished
+
+proc introLoadingText*(s: IntroCutsceneState): string =
+  ## The only string Intro.cs draws, and only while panning from the clouds
+  ## (state 1, Intro.cs:588-599).
+  if s.state == IntroPanningFromClouds: IntroLoadingString else: ""

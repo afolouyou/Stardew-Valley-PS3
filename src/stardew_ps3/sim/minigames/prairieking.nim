@@ -1174,6 +1174,12 @@ proc restartRun*(g: var PrairieKingGame) =
   if had:
     discard g.applyProgress(saved)
     g.map = g.getMap(g.whichWave)
+    # LoadGame calls ApplyLevelSpecificStates after loading (AbigailGame.cs:
+    # 1703-1710): boss waves must respawn their boss and set shootoutLevel.
+    g.applyLevelSpecificStates()
+    if g.shootoutLevel:
+      g.playerX = float64(8 * PkTileSize)
+      g.playerY = float64(3 * PkTileSize)
   g.onStartMenu = false
 
 # --- the frame update -------------------------------------------------------
