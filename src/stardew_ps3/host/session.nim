@@ -1014,7 +1014,7 @@ proc openCutscene*(s: Session; kind: CutsceneKind; season = -1): bool =
                           float64(s.world.state.uniqueIdForThisGame div 2),
                           float64(s.tickCount))
   s.cutscene = startCutscene(kind, seed, useSeason,
-                             playerMale = true,
+                             playerMale = not s.world.state.farmer.female,
                              playerName = s.world.state.farmer.name,
                              farmName = s.world.state.farmer.farmName,
                              screenW = 480, screenH = 270)
@@ -1267,6 +1267,12 @@ proc openMinigame*(s: Session; kind: MinigameKind; coins = 500;
     daysPlayed = s.world.state.daysPlayed,
     uniqueId = int32(s.world.state.uniqueIdForThisGame and 0x7FFFFFFF'u64),
     wager = wager)
+  # Restore the persisted casino wallet and Prairie King progress
+  # (Farmer.clubCoins / <JOTPKProgress>). A zero wallet keeps the caller's
+  # seed so the debug entry points stay playable.
+  let farmer = s.world.state.farmer
+  let wallet = if farmer.clubCoins > 0: farmer.clubCoins else: coins
+  s.minigame.seedFromSave(wallet, farmer.jotpkProgress)
   true
 
 proc playSfxAt*(s: Session, sfx: Sfx, tileX, tileY: float) =
@@ -2630,6 +2636,12 @@ proc currentSaveMeta(s: Session): SaveSlotMeta
 proc saveNow*(s: Session, ) =
   if s.saveDocument.isNil or s.world.isNil:
     return
+  if s.minigame.open:
+    # A mid-game save keeps the wallet and the progress vanilla's SaveGame
+    # would have written (AbigailGame.cs:1714-1748).
+    s.world.state.farmer.clubCoins = s.minigame.captureClubCoins()
+    if s.minigame.kind == mgkPrairieKing:
+      s.world.state.farmer.jotpkProgress = s.minigame.captureJotpk()
   storeMineProgress(s.world.state)
   s.saveDocument.setGameState(s.world.state)
   # A legacy single save.xml is adopted into the first free slot on the first
@@ -6118,6 +6130,13 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
        events.tokensDelta != 0:
       # The fair games pay in festival star tokens (Game1.player.festivalScore).
       s.eventVm.addFestivalScore(events.tokensDelta)
+    if not s.minigame.open:
+      # Returning to the world: write the casino wallet and Prairie King
+      # progress back into the typed farmer state (vanilla keeps clubCoins on
+      # the Farmer and jotpkProgress in the player's NetFields).
+      s.world.state.farmer.clubCoins = s.minigame.captureClubCoins()
+      if s.minigame.kind == mgkPrairieKing:
+        s.world.state.farmer.jotpkProgress = s.minigame.captureJotpk()
     return
 
   if gDialogueNpcIndex >= 0:
