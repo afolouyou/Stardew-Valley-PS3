@@ -702,7 +702,7 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
       if target > MineBottomLevel:
         skullCavernLayout(target, uint32(world.state.daysPlayed),
                           world.state.uniqueIdForThisGame,
-                          dailyLuck = world.state.dailyLuck)
+                          dailyLuck = effectiveDailyLuck(world.state))
       else:
         -1
     let realMap = loadMineMap(AssetRoot, target, layout)
@@ -717,7 +717,7 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
     gMineFloor = createMineFloorForMap(target, floorMap,
                                       uint32(world.state.daysPlayed),
                                       world.state.uniqueIdForThisGame,
-                                      0, world.state.dailyLuck,
+                                      0, effectiveDailyLuck(world.state),
                                       spawnMonsters = true)
     gMineFloorActive = true
     gMineMonsterRng = createDaySaveRandom(uint32(world.state.daysPlayed),
@@ -790,7 +790,7 @@ proc breakMineStoneAt*(world: FarmWorld, x, y: int): MineBreakResult =
     professions.add profession
   result = gMineFloor.breakStoneAt(
     x, y, uint32(world.state.daysPlayed), world.state.uniqueIdForThisGame,
-    world.state.farmer.effectiveLuckLevel(), world.state.dailyLuck,
+    world.state.farmer.effectiveLuckLevel(), effectiveDailyLuck(world.state),
     # checkStoneForItems adds 0.04 while EnemyCount == 0 (:3627-3630); the
     # floor's live monster list is the port's EnemyCount.
     noMonsters = gMineMonsters.len == 0,
@@ -812,7 +812,7 @@ proc applyMineDeath*(world: FarmWorld) =
                                 world.state.farmer.combatLevel)
   let lost = loseItemsOnDeath(world.state.farmer.inventory, world.rng,
                               world.state.farmer.combatLevel,
-                              world.state.dailyLuck)
+                              effectiveDailyLuck(world.state))
   world.state.farmer.money = max(0, world.state.farmer.money - int64(loss))
   world.state.farmer.stamina = min(world.state.farmer.stamina, 2)
   world.state.farmer.health = 10

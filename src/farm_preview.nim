@@ -8,7 +8,7 @@ import stardew_ps3/content/data
 import stardew_ps3/content/map as sdvmap
 import stardew_ps3/content/mine_data
 import stardew_ps3/render/[mine_view, scene, texture]
-import stardew_ps3/sim/[calendar, mines, world as sdvworld]
+import stardew_ps3/sim/[calendar, mines, model, world as sdvworld]
 
 type
   Image = object
@@ -168,7 +168,7 @@ when isMainModule:
   if mine:
     let floor = createMineFloorForMap(mineLevel, map, uint32(world.state.daysPlayed),
                                       world.state.uniqueIdForThisGame,
-                                      0, world.state.dailyLuck)
+                                      0, effectiveDailyLuck(world.state))
     view.buildMineScene(map, floor, world.state.farmer)
     echo &"mine level {floor.level} area {floor.area} layout {floor.layout}: " &
       &"{floor.objects.len} objects, {floor.stonesLeft} stones, " &

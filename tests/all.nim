@@ -17,6 +17,7 @@ import ./wave10_skull
 import ./wave11_minigames
 import ./wave11_menus_ui
 import ./wave11_world
+import ./wave12_core_fidelity
 import ./wave9_audio3
 import ./wave10_npcworld
 import ./wave11_npc_fix
@@ -3571,6 +3572,7 @@ suite "farm day effects":
     let testMap = loadMapFromString(testMapJson)
     var state = initGameSave()
     state.date = initGameDate(5, Spring, 1)
+    state.daysPlayed = 10
     state.weatherForTomorrow = "Rain"
     state.farm.terrain = @[HoeDirtState(
       tileX: 0, tileY: 2, state: DirtDry,
@@ -3603,6 +3605,7 @@ suite "farm day effects":
     let testMap = loadMapFromString(testMapJson)
     var state = initGameSave()
     state.date = initGameDate(5, Spring, 1)
+    state.daysPlayed = 10
     state.weatherForTomorrow = "Rain"
     state.farm.terrain = @[HoeDirtState(
       tileX: 0, tileY: 2, state: DirtInvisible, fertilizer: "920")]
@@ -4009,6 +4012,7 @@ suite "pass-out":
                     withBed = true, withShipping = false): GameSave =
     result = initGameSave()
     result.date = initGameDate(5, Spring, 1)
+    result.daysPlayed = 10
     result.weatherForTomorrow = "Rain"
     result.farmer.money = money
     result.farmer.positionX = float32(positionX)
@@ -4047,7 +4051,7 @@ suite "pass-out":
     # Exactly one day, with the normal sleep effects.
     check game.state.date.day == 6
     check game.state.date.season == Spring
-    check game.state.daysPlayed == 1
+    check game.state.daysPlayed == 11
     check game.state.isRaining
     check game.state.farmer.stamina == game.state.farmer.maxStamina
     check game.state.farmer.money == 1175        # 5 parsnips * 35, no cap
@@ -4999,15 +5003,14 @@ suite "weather forecast roll":
 
   test "third day of play always rains":
     # Matches Game1.cs:8797-8800: stats.DaysPlayed == 3 hard-forces "Rain"
-    # regardless of season, overriding the early-game Sun guard.
+    # regardless of season, overriding the early-game Sun guard. DaysPlayed is
+    # 0-based, so the wet morning is Spring 4 (after three sleeps), exactly the
+    # day the consumed forecast is overridden.
     var state = initGameSave()
-    state.advanceToNextDay()   # -> spring 2, forecast rolled to Sun
-    state.advanceToNextDay()   # -> spring 3: today's sky comes from yesterday's
-                               #    forecast... wait, the Rain anchor applies to
-                               #    tomorrow's roll while playing day 3, so the
-                               #    wet morning lands on day 4 below.
+    state.advanceToNextDay()   # -> spring 2, daysPlayed 1
+    state.advanceToNextDay()   # -> spring 3, daysPlayed 2
     check not state.isRaining
-    state.advanceToNextDay()   # -> spring 4: forecast was Rain
+    state.advanceToNextDay()   # -> spring 4, daysPlayed 3: Rain anchor on today
     check state.isRaining
     # And the following day returns to clear unless another anchor hits.
     state.advanceToNextDay()   # -> spring 5
@@ -5021,8 +5024,10 @@ suite "weather forecast roll":
     # Walk to summer 13 the cheap way: set the date directly, then sleep once
     # so the storm forecast (rolled while entering day 13) becomes tomorrow.
     state.date = initGameDate(12, Summer, 1)
+    state.daysPlayed = 100    # past the tutorial Sun guard
     state.weatherForTomorrow = "Sun"
-    state.advanceToNextDay()   # -> summer 13; forecast rolled at day 13 => Storm
+    state.advanceToNextDay()   # -> summer 13: the date anchor forces Storm today
+    check state.isRaining
     state.advanceToNextDay()   # -> summer 14: sky comes from the Storm forecast
     check state.isRaining
 

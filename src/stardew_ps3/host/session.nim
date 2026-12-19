@@ -1304,7 +1304,7 @@ proc openMinigame*(s: Session; kind: MinigameKind; coins = 500;
                           float64(s.world.state.uniqueIdForThisGame div 2),
                           float64(s.tickCount))
   s.minigame = startMinigame(
-    kind, seed, coins, s.world.state.dailyLuck,
+    kind, seed, coins, effectiveDailyLuck(s.world.state),
     s.world.state.farmer.luckLevel,
     timesPlayed = 1 + s.tickCount,
     daysPlayed = s.world.state.daysPlayed,
@@ -2138,7 +2138,7 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
   s.world.state.farmer.playerStats["TimesPanned"] = s.timesPanned
   var rng = createRandom(1.0)
   let loot = panLoot(spot.x, spot.y, s.world.state.daysPlayed, s.timesPanned,
-                     s.world.state.farmer.luckLevel, s.world.state.dailyLuck,
+                     s.world.state.farmer.luckLevel, effectiveDailyLuck(s.world.state),
                      upgradeLevel = 1, rng = rng)
   for item in loot.items:
     discard s.world.state.farmer.inventory.add(item)
@@ -4123,7 +4123,7 @@ proc refreshTv(s: Session) =
         s.world.state.weatherForTomorrow,
         s.world.state.date.season.seasonName, s.world.state.date.day)
     of tvcFortune:
-      s.tvPrograms.add fortuneProgram(s.world.state.dailyLuck, not farmer.female)
+      s.tvPrograms.add fortuneProgram(effectiveDailyLuck(s.world.state), not farmer.female)
     of tvcCooking:
       var known: seq[string]
       for recipe in farmer.knownCookingRecipes:
@@ -7442,7 +7442,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         if strikeLightning(s.climate,
                            s.world.state.uniqueIdForThisGame,
                            s.world.state.daysPlayed, gClock.timeOfDay,
-                           s.world.state.dailyLuck):
+                           effectiveDailyLuck(s.world.state)):
           # A big flash plays "thunder" immediately; a small flash schedules
           # "thunder_small" after 0.5-1.5 s (Farm.cs:1606-1619). The port's
           # single strike roll has no delayed-action queue, so the big cue is
@@ -7656,6 +7656,14 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
 
 # --- game boot ---------------------------------------------------------------
 
+proc debugStartSkipsIntro*(debugStart: string): bool =
+  ## A debug start that lands in the world (a location, a menu, a minigame or
+  ## a cutscene) owns the pad from the first frame, so the splash/title must not
+  ## run. The four title-submenu keys are the exception: they deliberately open
+  ## TitleMenu's own menus instead.
+  debugStart.len > 0 and
+    debugStart notin ["customize", "newgameui", "loadgame", "loadmenu"]
+
 proc initSession*(s: Session): bool =
   ## The game-boot half of sdv_init: save, content, maps, world, view, fonts.
   ## The host has already set the paths, the screen size and the platform
@@ -7837,6 +7845,12 @@ proc initSession*(s: Session): bool =
     ## Movie theater smoke start: Town-Theater map + the cinema panel.
     let debugCinema = debugStart == "cinema"
     let forceFarm = debugStart == "farm" or debugShipping or debugDoor
+    # Any debug start that lands in the world (a location, a menu, a minigame
+    # or a cutscene) owns the pad from the first frame: skip the splash/title.
+    # The four title-submenu keys are the exception because they deliberately
+    # open TitleMenu's own menus below.
+    if debugStartSkipsIntro(debugStart):
+      s.introActive = false
     let savedLocation = locationFromName(
       s.saveDocument.summary.currentLocation)
     var startLocation = locationFarm

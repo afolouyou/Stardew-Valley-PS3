@@ -297,7 +297,7 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
                                    world.state.daysPlayed,
                                    world.state.uniqueIdForThisGame,
                                    luckLevel = world.state.farmer.luckLevel,
-                                   dailyLuck = world.state.dailyLuck)
+                                   dailyLuck = effectiveDailyLuck(world.state))
   if harvested.items.len == 0:
     result.message = "Nothing to harvest"
     return
@@ -383,7 +383,7 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
     var tree = world.state.farm.trees[treeIndex]
     let chop = tree.treeChop(0, world.state.daysPlayed,
                              world.state.uniqueIdForThisGame,
-                             world.state.dailyLuck,
+                             effectiveDailyLuck(world.state),
                              foragingLevel = world.state.farmer.foragingLevel,
                              luckLevel = world.state.farmer.luckLevel,
                              forester = world.state.farmer.hasProfession(12),
@@ -591,7 +591,7 @@ proc useScythe*(world: FarmWorld, item: ItemStack,
                                        world.state.uniqueIdForThisGame,
                                        scythe = true,
                                        luckLevel = world.state.farmer.luckLevel,
-                                       dailyLuck = world.state.dailyLuck)
+                                       dailyLuck = effectiveDailyLuck(world.state))
       if harvested.items.len > 0 and
          world.state.farmer.inventory.canAddAll(harvested.items):
         world.state.farm.terrain[dirtIndex] = dirt

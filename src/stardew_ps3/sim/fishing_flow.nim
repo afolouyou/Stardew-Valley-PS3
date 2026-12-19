@@ -359,7 +359,7 @@ proc catchFish*(world: FarmWorld): ActionResult =
     world.fishing.treasureLoot = rollTreasureLoot(
       world.rng, world.fishing.clearWaterDistance,
       world.state.farmer.fishingLevel, world.state.farmer.luckLevel,
-      world.state.dailyLuck,
+      effectiveDailyLuck(world.state),
       spring = world.state.date.season == Spring,
       onBeach = world.fishingLocation == "Beach",
       hasWildBait = world.state.farmer.knownRecipes.contains("Wild Bait"),
@@ -427,7 +427,7 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
             playerY: int(world.state.farmer.positionY) div 64,
             waterDepth: f.clearWaterDistance,
             luckLevel: world.state.farmer.luckLevel,
-            dailyLuck: world.state.dailyLuck,
+            dailyLuck: effectiveDailyLuck(world.state),
             uniqueIdForGame: world.state.uniqueIdForThisGame,
             fishCaughtCounts: caught,
             tutorialCatch: world.state.farmer.fishCaught.len == 0)
@@ -445,7 +445,7 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
           baitId: attachments.baitId,
           bobbers: attachments.bobbers,
           luckLevel: world.state.farmer.luckLevel,
-          dailyLuck: world.state.dailyLuck,
+          dailyLuck: effectiveDailyLuck(world.state),
           pirate: world.state.farmer.professions.contains(9),
           festival: festivalActive(world.festival),
           fishCaughtCount: world.state.farmer.fishCaught.len)
