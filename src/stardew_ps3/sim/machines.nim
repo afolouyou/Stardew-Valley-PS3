@@ -120,6 +120,9 @@ type
     ## (and that is consumed) besides the dropped item.
     itemId*: string
     requiredCount*: int
+    invalidCountMessage*: string
+      ## MachineItemAdditionalConsumedItems.InvalidCountMessage, shown by
+      ## PlaceInMachine when this requirement is missing (Object.cs:2441-2448).
 
   MachineQuantityModifier* = object
     ## QuantityModifier as used by MachineItemOutput quality/price lists
@@ -179,6 +182,9 @@ type
     useFirstValidOutput*: bool
     triggers*: seq[MachineTrigger]
     outputs*: seq[MachineOutput]
+    invalidCountMessage*: string
+      ## MachineOutputRule.InvalidCountMessage, shown when the trigger's
+      ## RequiredCount is not met (Object.cs:2452-2469).
 
   MachineFlags* = object
     ## Per-machine behaviour flags from the Data/Machines row, outside
@@ -198,6 +204,12 @@ type
     statsToIncrementWhenLoaded*: seq[MachineStatIncrement]
     statsToIncrementWhenHarvested*: seq[MachineStatIncrement]
     clearContentsOvernightCondition*: string
+    ## MachineData.InvalidCountMessage / InvalidItemMessage(+Condition), the
+    ## last-resort messages PlaceInMachine shows (Object.cs:2452-2469). The
+    ## port keeps the raw data text; the UI resolves it.
+    invalidCountMessage*: string
+    invalidItemMessage*: string
+    invalidItemMessageCondition*: string
 
   MachineRuleSet* = object
     ## Rules per machine id, loaded from Data/Machines. Empty when the dump is
@@ -272,6 +284,14 @@ type
     rule*: Option[MachineRule]
     requiredCount*: int
     stats*: seq[string]    ## MachineData.StatsToIncrementWhenLoaded names
+    invalidMessage*: string
+      ## The data-driven refusal text for this attempt: the failed additional
+      ## item's InvalidCountMessage, the rule's, or MachineData's
+      ## InvalidCountMessage / InvalidItemMessage (Object.cs:2441-2469). Empty
+      ## when vanilla shows no message.
+    sounds*: seq[MachineSound]
+      ## Delayed sounds of the load effect that played, for the host to queue.
+    effectId*: string      ## Id of the load effect that played, "" if none.
 
   MachineCollectResult* = object
     ## CheckForActionOnMachine ready branch result (:4596-4640).
@@ -292,6 +312,10 @@ type
     minutesUntilReady*: int
     readyForHarvest*: bool
     showNextIndex*: bool
+    ## MachineData flags cached at load so minutesElapsed can flip the sprite
+    ## without the ruleset (Object.cs:4956, :2607-2610).
+    showNextIndexWhenReady*: bool
+    showNextIndexWhileWorking*: bool
     flipped*: bool
     heldObject*: Option[ItemStack]
     ## Whole-day rules (MachineOutputRule.DaysUntilReady, Object.cs:2576-2578).
@@ -499,7 +523,8 @@ proc parseQuantityModifiers(node: JsonNode,
 
 proc parseAdditionalItem(node: JsonNode): MachineAdditionalItem =
   MachineAdditionalItem(itemId: jsonString(node, "itemId"),
-                        requiredCount: jsonInt(node, "requiredCount", 1))
+                        requiredCount: jsonInt(node, "requiredCount", 1),
+                        invalidCountMessage: jsonString(node, "invalidCountMessage"))
 
 proc parseStatIncrement(node: JsonNode): MachineStatIncrement =
   MachineStatIncrement(statName: jsonString(node, "statName"),
@@ -587,6 +612,7 @@ proc parseRule(node: JsonNode): MachineRule =
   result.minutesUntilReady = jsonInt(node, "minutesUntilReady", -1)
   result.daysUntilReady = jsonInt(node, "daysUntilReady", -1)
   result.useFirstValidOutput = jsonBool(node, "useFirstValidOutput")
+  result.invalidCountMessage = jsonString(node, "invalidCountMessage")
   if node.kind == JObject and node.hasKey("triggers") and
      node["triggers"].kind == JArray:
     for entry in node["triggers"]:
@@ -631,7 +657,10 @@ proc parseMachineRuleSet*(root: JsonNode,
       statsToIncrementWhenHarvested:
         parseStatIncrements(row, "statsToIncrementWhenHarvested"),
       clearContentsOvernightCondition:
-        jsonString(row, "clearContentsOvernightCondition")
+        jsonString(row, "clearContentsOvernightCondition"),
+      invalidCountMessage: jsonString(row, "invalidCountMessage"),
+      invalidItemMessage: jsonString(row, "invalidItemMessage"),
+      invalidItemMessageCondition: jsonString(row, "invalidItemMessageCondition")
     )
     result.rules[kind] = @[]
     if not row.hasKey("outputRules") or row["outputRules"].kind != JArray:
@@ -778,6 +807,35 @@ proc contextTags*(item: ItemStack): seq[string] =
       sanitizeContextTag(item.preservedParentSheetIndex)
     if tag notin result:
       result.add tag
+
+const KnownColorTags* = [
+  ## ItemContextTagManager.GetColorFromTags switch (:391-475), in source order.
+  "color_black", "color_gray", "color_white", "color_pink", "color_red",
+  "color_orange", "color_yellow", "color_green", "color_blue", "color_purple",
+  "color_brown", "color_light_cyan", "color_cyan", "color_aquamarine",
+  "color_sea_green", "color_lime", "color_yellow_green",
+  "color_pale_violet_red", "color_salmon", "color_jade", "color_sand",
+  "color_poppyseed", "color_dark_red", "color_dark_orange",
+  "color_dark_yellow", "color_dark_green", "color_dark_blue",
+  "color_dark_purple", "color_dark_pink", "color_dark_cyan",
+  "color_dark_gray", "color_dark_brown", "color_gold", "color_copper",
+  "color_iron", "color_iridium"]
+
+proc colorFromTags*(tags: seq[string]): string =
+  ## The first recognised `color_*` tag, lower-cased. The port keeps the tag
+  ## name as the color identity instead of an RGB triple, since nothing on the
+  ## PS3 path draws it; an unknown color_ tag yields "" like vanilla's switch.
+  for tag in tags:
+    let lower = tag.toLowerAscii
+    if lower.startsWith("color_") and lower in KnownColorTags:
+      return lower
+  ""
+
+proc itemColor*(item: ItemStack): string =
+  ## ColoredObject color if the item carries one, else its color tag
+  ## (MachineDataUtility.cs:246-253). CopyColor copies this onto the output.
+  if item.color.len > 0: item.color
+  else: colorFromTags(contextTags(item))
 
 proc tagQueryMatches*(query: string, tags: seq[string]): bool =
   ## ItemContextTagManager.DoesTagQueryMatch: comma-delimited AND list, each
@@ -1384,6 +1442,13 @@ proc resolveOutputEx*(output: MachineOutput, input: ItemStack,
     resolved.price = applyQuantityModifiers(
       resolved.price, output.priceModifiers, output.priceModifierMode,
       context.rng)
+  if output.copyColor:
+    # Only a ColoredObject can take the color in vanilla
+    # (MachineDataUtility.cs:246-253); the port's ItemStack carries it as
+    # metadata instead of branching on the item type.
+    let color = itemColor(input)
+    if color.len > 0:
+      resolved.color = color
   if output.preserveType.len > 0:
     resolved.preserve = output.preserveType
   if output.preserveId.len > 0:
@@ -1581,13 +1646,15 @@ proc checkLoad*(machine: MachineState, input: ItemStack,
   ##   - a rule matches but its output cannot resolve -> wrong item.
   if machine.heldObject.isSome:
     return MachineLoadResult(status: machineUseBusy)
-  if input.itemType != "Object":
-    return MachineLoadResult(status: machineUseWrongItem)
   let flags = rules.machineFlags(machine.kind)
+  if input.itemType != "Object":
+    return MachineLoadResult(status: machineUseWrongItem,
+                             invalidMessage: flags.invalidItemMessage)
   let missing = additionalRequirementMissing(flags, context.inventory)
   if missing.isSome:
     return MachineLoadResult(status: machineUseNotEnoughItems,
-                             requiredCount: missing.get.requiredCount)
+                             requiredCount: missing.get.requiredCount,
+                             invalidMessage: missing.get.invalidCountMessage)
   var matched = none(MachineRule)
   var matchedCount = 0
   var probeContext = context
@@ -1605,8 +1672,14 @@ proc checkLoad*(machine: MachineState, input: ItemStack,
       return MachineLoadResult(status: machineUseSuccess, rule: some(rule),
                                requiredCount: trigger.get.requiredCount)
   if matched.isSome:
+    let ruleMessage = matched.get.invalidCountMessage
     MachineLoadResult(status: machineUseNotEnoughItems, rule: matched,
-                      requiredCount: matchedCount)
+                      requiredCount: matchedCount,
+                      invalidMessage: (if ruleMessage.len > 0: ruleMessage
+                                       else: flags.invalidCountMessage))
+  elif conditionMatches(flags.invalidItemMessageCondition, input):
+    MachineLoadResult(status: machineUseWrongItem,
+                      invalidMessage: flags.invalidItemMessage)
   else:
     MachineLoadResult(status: machineUseWrongItem)
 
@@ -1614,6 +1687,12 @@ proc checkLoad*(machine: MachineState, input: ItemStack,
                 rules: MachineRuleSet): MachineLoadResult =
   var context = defaultMachineContext()
   checkLoad(machine, input, rules, context)
+
+# Effect helpers are defined with the animation section below; these forwards
+# let the load path use them without reordering the file.
+proc firstApplicableEffect(effects: seq[MachineEffect],
+                           input: ItemStack): Option[MachineEffect]
+proc applyMachineEffect(machine: var MachineState, effect: MachineEffect)
 
 proc loadIntoMachine*(machine: var MachineState, input: ItemStack,
                       rules: MachineRuleSet,
@@ -1628,7 +1707,18 @@ proc loadIntoMachine*(machine: var MachineState, input: ItemStack,
     if resolution.item.isSome:
       let flags = rules.machineFlags(machine.kind)
       machine.onlyCompleteOvernight = flags.onlyCompleteOvernight
+      machine.showNextIndexWhenReady = flags.showNextIndexWhenReady
+      machine.showNextIndexWhileWorking = flags.showNextIndexWhileWorking
       machine.applyRule(rule, resolution, input)
+      # OutputMachine flips the working sprite (:2607-2610) and PlaceInMachine
+      # runs the first applicable load effect (:2504-2515).
+      machine.showNextIndex = flags.showNextIndexWhileWorking
+      let inputForEffect = machine.lastInputItem.get(input)
+      let effect = firstApplicableEffect(flags.loadEffects, inputForEffect)
+      if effect.isSome:
+        applyMachineEffect(machine, effect.get)
+        result.effectId = effect.get.id
+        result.sounds = effect.get.sounds
       result.stats = statsToIncrement(flags.statsToIncrementWhenLoaded, input)
     else:
       result.status = machineUseWrongItem
@@ -1652,6 +1742,7 @@ proc minutesElapsed*(machine: var MachineState, minutes: int) =
     machine.minutesUntilReady = 0
     if not machine.onlyCompleteOvernight:
       machine.readyForHarvest = true
+      machine.showNextIndex = machine.showNextIndexWhenReady
 
 proc completeOvernight*(machine: var MachineState) =
   ## The overnight pass (Game1.cs:7906) is where OnlyCompleteOvernight flips
@@ -1663,9 +1754,11 @@ proc completeOvernight*(machine: var MachineState) =
     if machine.daysUntilReady == 0:
       machine.minutesUntilReady = 0
       machine.readyForHarvest = true
+      machine.showNextIndex = machine.showNextIndexWhenReady
     return
   if machine.minutesUntilReady <= 0 and machine.onlyCompleteOvernight:
     machine.readyForHarvest = true
+    machine.showNextIndex = machine.showNextIndexWhenReady
 
 proc passTimeForObjects*(machines: var seq[MachineState], minutes: int) =
   ## GameLocation.passTimeForObjects (GameLocation.cs:13647-13659): every
@@ -1710,42 +1803,89 @@ proc dayUpdateMachines*(machines: var seq[MachineState], rules: MachineRuleSet,
       let resolution = rule.resolveRuleOutputEx(noInput, machine, context)
       if resolution.item.isSome:
         machine.applyRule(rule, resolution, noInput)
+        machine.showNextIndexWhenReady = flags.showNextIndexWhenReady
+        machine.showNextIndexWhileWorking = flags.showNextIndexWhileWorking
+        machine.showNextIndex = if machine.readyForHarvest:
+          flags.showNextIndexWhenReady else: flags.showNextIndexWhileWorking
       break
 
 # --- Working effects ---------------------------------------------------------
 
+proc effectApplies*(effect: MachineEffect, input: ItemStack): bool =
+  ## MachineDataUtility.PlayEffects condition gate (:318-330). The port's
+  ## GameStateQuery evaluator is limited (conditionMatches), so an unsupported
+  ## condition fails closed rather than animating wrongly.
+  conditionMatches(effect.condition, input)
+
+proc firstApplicableEffect(effects: seq[MachineEffect],
+                           input: ItemStack): Option[MachineEffect] =
+  for effect in effects:
+    if effectApplies(effect, input):
+      return some(effect)
+  none(MachineEffect)
+
+proc applyMachineEffect(machine: var MachineState, effect: MachineEffect) =
+  ## PlayEffects applies the shake (:340-343); PlaceInMachine then makes it the
+  ## current animation (:2504-2515). Sounds are returned to the host, which
+  ## queues each one after its Delay (MachineDataUtility.cs:331-339).
+  if effect.shakeDuration >= 0:
+    machine.shakeTimer = effect.shakeDuration
+  machine.animationFrame = 0
+  machine.animationInterval = effect.interval
+  machine.animationFrames = effect.frames.len
+
 proc applyLoadEffects*(machine: var MachineState, flags: MachineFlags) =
-  ## PlaceInMachine (:2504-2515) picks the first load effect that applies and
-  ## makes it the current one-shot machine animation.
-  for effect in flags.loadEffects:
-    machine.shakeTimer =
-      if effect.shakeDuration >= 0: effect.shakeDuration else: 0
-    machine.animationFrame = 0
-    machine.animationInterval = effect.interval
-    machine.animationFrames = effect.frames.len
-    return
+  ## PlaceInMachine (:2504-2515) picks the first load effect whose condition
+  ## applies and makes it the current one-shot machine animation. The delayed
+  ## sounds are read with effectSounds by the caller.
+  let input = machine.lastInputItem.get(ItemStack())
+  let effect = firstApplicableEffect(flags.loadEffects, input)
+  if effect.isSome:
+    applyMachineEffect(machine, effect.get)
+
+proc tryApplyWorkingEffect*(machine: var MachineState,
+                            flags: MachineFlags): bool =
+  ## updateWhenCurrentLocation (:2660-2700) loops a working effect while the
+  ## machine holds an item and is not ready. WorkingEffectChance is rolled by
+  ## the time tick (Object.cs:4972), exposed as rollWorkingEffect.
+  if machine.heldObject.isNone or machine.readyForHarvest:
+    return false
+  let input = machine.lastInputItem.get(ItemStack())
+  let effect = firstApplicableEffect(flags.workingEffects, input)
+  if effect.isSome:
+    applyMachineEffect(machine, effect.get)
+    return true
+  false
 
 proc applyWorkingEffect*(machine: var MachineState, flags: MachineFlags) =
-  ## updateWhenCurrentLocation (:2660-2700) loops a working effect while the
-  ## machine holds an item and is not ready. WorkingEffectChance is a chance
-  ## gate in vanilla; the pure model applies the first matching effect.
+  ## Void form kept for the existing animation callers.
+  discard machine.tryApplyWorkingEffect(flags)
+
+proc rollWorkingEffect*(machine: var MachineState, flags: MachineFlags,
+                        rng: var CompatRandom): bool =
+  ## Object.minutesElapsed's chance gate (:4970-4976): a working machine has
+  ## WorkingEffectChance to start the animation on each elapsed tick.
   if machine.heldObject.isNone or machine.readyForHarvest:
-    return
-  for effect in flags.workingEffects:
-    machine.animationFrame = 0
-    machine.animationInterval = effect.interval
-    machine.animationFrames = effect.frames.len
-    return
+    return false
+  if rng.nextDouble() < flags.workingEffectChance:
+    return machine.tryApplyWorkingEffect(flags)
+  false
+
+proc effectSounds*(effect: MachineEffect): seq[MachineSound] =
+  ## The delayed sounds the host must queue for an effect
+  ## (MachineDataUtility.cs:331-339). Delay 0 plays immediately.
+  effect.sounds
 
 proc tickMachineAnimation*(machine: var MachineState, elapsedMs: int) =
   ## Advance the current effect animation the way updateWhenCurrentLocation
-  ## (:2661-2695) does: interval-bounded index, wrap for looping effects.
+  ## (:2661-2695) does: interval-bounded index, wrap for looping effects. The
+  ## shake timer runs down independently of the animation (:2655-2695).
+  if machine.shakeTimer > 0:
+    machine.shakeTimer = max(0, machine.shakeTimer - elapsedMs)
   if machine.animationFrames <= 0 or machine.animationInterval <= 0:
     return
   machine.animationFrame += elapsedMs div machine.animationInterval
   machine.animationFrame = machine.animationFrame mod machine.animationFrames
-  if machine.shakeTimer > 0:
-    machine.shakeTimer = max(0, machine.shakeTimer - elapsedMs)
 
 proc wobbles*(machine: MachineState, flags: MachineFlags): bool =
   ## Object.OutputMachine sets scale.X = 5 while WobbleWhileWorking and the
