@@ -28,6 +28,7 @@
 ## false defaults when absent.
 
 import std/[json, options, strutils, tables]
+import ./calendar
 import ./items
 import ./rng
 
@@ -46,6 +47,23 @@ const
   CharcoalKilnBigCraftableId* = "114"
   SlimeEggPressBigCraftableId* = "158"
   DehydratorBigCraftableId* = "Dehydrator"
+  ## Wave 8: the special machines whose output is produced by a C# method
+  ## (Object.cs:2141-2402) or by the DayUpdate pass instead of a plain rule.
+  LightningRodBigCraftableId* = "9"
+  BeeHouseBigCraftableId* = "10"
+  IncubatorBigCraftableId* = "101"
+  StatueOfEndlessFortuneBigCraftableId* = "127"
+  StatueOfPerfectionBigCraftableId* = "160"
+  CaskBigCraftableId* = "163"
+  GeodeCrusherBigCraftableId* = "182"
+  WoodChipperBigCraftableId* = "211"
+  SolarPanelBigCraftableId* = "231"
+  CoffeeMakerBigCraftableId* = "246"
+  OstrichIncubatorBigCraftableId* = "254"
+  DeconstructorBigCraftableId* = "265"
+  StatueOfTruePerfectionBigCraftableId* = "280"
+  AnvilBigCraftableId* = "Anvil"
+  MushroomLogBigCraftableId* = "MushroomLog"
 
   ## Named handles used by the save/UI/tests. They are plain strings, so the
   ## registry below is open: any id in Data/Machines resolves the same way.
@@ -63,6 +81,21 @@ const
   machineCharcoalKiln* = CharcoalKilnBigCraftableId
   machineSlimePress* = SlimeEggPressBigCraftableId
   machineDehydrator* = DehydratorBigCraftableId
+  machineSolarPanel* = SolarPanelBigCraftableId
+  machineStatueOfEndlessFortune* = StatueOfEndlessFortuneBigCraftableId
+  machineStatueOfPerfection* = StatueOfPerfectionBigCraftableId
+  machineDeconstructor* = DeconstructorBigCraftableId
+  machineAnvil* = AnvilBigCraftableId
+  machineGeodeCrusher* = GeodeCrusherBigCraftableId
+  machineIncubator* = IncubatorBigCraftableId
+  machineOstrichIncubator* = OstrichIncubatorBigCraftableId
+  machineMushroomLog* = MushroomLogBigCraftableId
+  machineCask* = CaskBigCraftableId
+  machineWoodChipper* = WoodChipperBigCraftableId
+  machineBeeHouse* = BeeHouseBigCraftableId
+  machineLightningRod* = LightningRodBigCraftableId
+  machineCoffeeMaker* = CoffeeMakerBigCraftableId
+  machineStatueOfTruePerfection* = StatueOfTruePerfectionBigCraftableId
 
   ## BigCraftables category constant (Object.cs:860-879).
   MachineCategory* = -9
@@ -82,10 +115,46 @@ type
     requiredTags*: seq[string]
     condition*: string      ## GameStateQuery string, empty when absent
 
+  MachineAdditionalItem* = object
+    ## MachineItemAdditionalConsumedItems: an extra stack the player must hold
+    ## (and that is consumed) besides the dropped item.
+    itemId*: string
+    requiredCount*: int
+
+  MachineQuantityModifier* = object
+    ## QuantityModifier as used by MachineItemOutput quality/price lists
+    ## (Utility.cs:4335-4395). `modification` is the enum name from the data.
+    modification*: string
+    amount*: float
+    randomAmount*: seq[float]
+    condition*: string
+
+  MachineStatIncrement* = object
+    ## StatIncrement entries from MachineData.StatsToIncrementWhenLoaded /
+    ## ...WhenHarvested (MachineDataUtility.cs:295-312).
+    statName*: string
+    requiredItemId*: string
+    requiredTags*: seq[string]
+
+  MachineSound* = object
+    ## MachineSoundData: sound cue + delay in milliseconds.
+    id*: string
+    delay*: int
+
+  MachineEffect* = object
+    ## MachineEffects: the animation/sound/shake bundle played on load or
+    ## while working (MachineDataUtility.cs:318-362, Object.cs:2660-2700).
+    id*: string
+    condition*: string
+    shakeDuration*: int
+    interval*: int
+    frames*: seq[int]
+    sounds*: seq[MachineSound]
+
   MachineOutput* = object
     ## MachineItemOutput fields the assetdump carries.
     id*: string
-    itemId*: string         ## may be DROP_IN or a FLAVORED_ITEM query string
+    itemId*: string         ## may be DROP_IN, a token query or FLAVORED_ITEM
     minStack*: int          ## -1 when absent
     maxStack*: int          ## -1 when absent
     outputMethod*: string
@@ -95,6 +164,12 @@ type
     copyColor*: bool
     copyQuality*: bool
     copyPrice*: bool
+    condition*: string
+    qualityModifiers*: seq[MachineQuantityModifier]
+    qualityModifierMode*: string
+    priceModifiers*: seq[MachineQuantityModifier]
+    priceModifierMode*: string
+    incrementMachineParentSheetIndex*: int
 
   MachineRule* = object
     ## One Data/Machines output rule, unmodified.
@@ -113,6 +188,16 @@ type
     showNextIndexWhenReady*: bool     ## MachineData.ShowNextIndexWhenReady
     allowLoadWhenFull*: bool          ## MachineData.AllowLoadWhenFull
     onlyCompleteOvernight*: bool      ## MachineData.OnlyCompleteOvernight
+    wobbleWhileWorking*: bool        ## MachineData.WobbleWhileWorking
+    isIncubator*: bool               ## MachineData.IsIncubator
+    allowFairyDust*: bool            ## MachineData.AllowFairyDust
+    workingEffectChance*: float      ## MachineData.WorkingEffectChance
+    additionalConsumedItems*: seq[MachineAdditionalItem]
+    workingEffects*: seq[MachineEffect]
+    loadEffects*: seq[MachineEffect]
+    statsToIncrementWhenLoaded*: seq[MachineStatIncrement]
+    statsToIncrementWhenHarvested*: seq[MachineStatIncrement]
+    clearContentsOvernightCondition*: string
 
   MachineRuleSet* = object
     ## Rules per machine id, loaded from Data/Machines. Empty when the dump is
@@ -120,6 +205,12 @@ type
     rules*: Table[string, seq[MachineRule]]
     ## Behaviour flags per machine id, from the same row.
     flags*: Table[string, MachineFlags]
+
+  MachineTree* = object
+    ## The slice of a Tree the Mushroom Log output reads (Object.cs:2273-2315).
+    treeType*: string
+    growthStage*: int
+    hasMoss*: bool
 
   MachineContext* = object
     ## Everything output resolution needs beyond the rule itself. The RNG is
@@ -129,7 +220,38 @@ type
     rng*: CompatRandom
     timeOfDay*: int
     harvestToSeed*: Table[string, string]
-
+    ## World facts read by the special OutputMethods below. Every field has a
+    ## neutral default, so a caller that does not model the feature gets the
+    ## vanilla "not applicable" branch instead of a wrong positive.
+    isOutdoors*: bool              ## Solar Panel (Object.cs:2153)
+    isRaining*: bool               ## Solar Panel (Object.cs:2153)
+    nearbyFlowerItemId*: string    ## NEARBY_FLOWER_ID (MachineDataUtility.cs:411-414)
+    nearbyTrees*: seq[MachineTree]  ## Mushroom Log (Object.cs:2273-2290)
+    geodeLoot*: Table[string, string] ## Geode Crusher (Object.cs:2242-2260)
+    craftingRecipes*: Table[string, string]
+      ## Recipe name -> space-delimited ingredient list, e.g.
+      ## "388 25 390 3" (OutputDeconstructor, Object.cs:2190-2222).
+    birthdayFavoriteItem*: string  ## Statue of Endless Fortune (Object.cs:2165)
+    eggAnimalHouse*: Table[string, string]
+      ## Egg item id -> animal house name (OutputIncubator, Object.cs:2265-2290).
+    validOccupantTypes*: seq[string]
+      ## Parent building's ValidOccupantTypes (Object.cs:2263-2275).
+    eggIncubationTime*: Table[string, int]
+      ## Egg item id -> FarmAnimalData.IncubationTime (Object.cs:2280-2284).
+    trinketCanBeReforged*: Table[string, bool]
+      ## Trinket id -> TrinketData.CanBeReforged (Object.cs:2240-2248).
+    isCaskLocation*: bool          ## Cask.IsValidCaskLocation (Cask.cs:58-70)
+    caskAgingMultiplier*: int      ## MachineItemOutput CustomData, ×100 (Cask.cs:88-96)
+    objectNames*: Table[string, string]
+      ## Unqualified item id -> display name, for token-formatted outputs that
+      ## are not the dropped item (NEARBY_FLOWER_ID honey, deconstructor).
+    objectPrices*: Table[string, int]
+      ## Unqualified item id -> Data/Objects Price (OutputDeconstructor,
+      ## Object.cs:2207-2220).
+    inventory*: Inventory
+      ## Player inventory, for MachineData.AdditionalConsumedItems
+      ## (MachineDataUtility.cs:44-60).
+  
   MachineUseStatus* = enum
     ## Typed outcome of the two player actions on a machine. The UX layer maps
     ## one status to one message; it never has to re-derive machine rules.
@@ -149,11 +271,13 @@ type
     status*: MachineUseStatus
     rule*: Option[MachineRule]
     requiredCount*: int
+    stats*: seq[string]    ## MachineData.StatsToIncrementWhenLoaded names
 
   MachineCollectResult* = object
     ## CheckForActionOnMachine ready branch result (:4596-4640).
     status*: MachineUseStatus
     item*: Option[ItemStack]
+    stats*: seq[string]    ## MachineData.StatsToIncrementWhenHarvested names
 
   MachineState* = object
     ## One placed machine at a tile of the current location.
@@ -179,6 +303,17 @@ type
     ## Object.cs:406-412, written by OutputMachine (:2586-2595).
     lastOutputRuleId*: string
     lastInputItem*: Option[ItemStack]
+    ## Wave 8 runtime animation/aging state. These mirror Object's transient
+    ## fields (shakeTimer, _machineAnimation*) and Cask's aging fields; none of
+    ## them is a new save field, the save keeps its own <shakeTimer> etc.
+    shakeTimer*: int
+    animationFrame*: int
+    animationInterval*: int
+    animationFrames*: int
+    ## Cask.cs:14-18: days left until the held item's next quality step and the
+    ## per-day aging rate (1 = normal). 0 means "not aging".
+    caskDaysToMature*: int
+    caskAgingRate*: int
 
 # --- Machine metadata --------------------------------------------------------
 
@@ -195,7 +330,15 @@ const KnownMachineIds* = [
   RecyclingMachineBigCraftableId, CrystalariumBigCraftableId,
   MayonnaiseMachineBigCraftableId, SeedMakerBigCraftableId,
   BoneMillBigCraftableId, CharcoalKilnBigCraftableId,
-  SlimeEggPressBigCraftableId, DehydratorBigCraftableId]
+  SlimeEggPressBigCraftableId, DehydratorBigCraftableId,
+  # Wave 8 special machines.
+  LightningRodBigCraftableId, BeeHouseBigCraftableId, IncubatorBigCraftableId,
+  StatueOfEndlessFortuneBigCraftableId, StatueOfPerfectionBigCraftableId,
+  CaskBigCraftableId, GeodeCrusherBigCraftableId, WoodChipperBigCraftableId,
+  SolarPanelBigCraftableId, CoffeeMakerBigCraftableId,
+  OstrichIncubatorBigCraftableId, DeconstructorBigCraftableId,
+  StatueOfTruePerfectionBigCraftableId, AnvilBigCraftableId,
+  MushroomLogBigCraftableId]
 
 proc machineName*(kind: MachineKind): string =
   ## Data/BigCraftables Name for the machines the port ships.
@@ -214,21 +357,47 @@ proc machineName*(kind: MachineKind): string =
   of CharcoalKilnBigCraftableId: "Charcoal Kiln"
   of SlimeEggPressBigCraftableId: "Slime Egg-Press"
   of DehydratorBigCraftableId: "Dehydrator"
+  of LightningRodBigCraftableId: "Lightning Rod"
+  of BeeHouseBigCraftableId: "Bee House"
+  of IncubatorBigCraftableId: "Incubator"
+  of StatueOfEndlessFortuneBigCraftableId: "Statue Of Endless Fortune"
+  of StatueOfPerfectionBigCraftableId: "Statue Of Perfection"
+  of CaskBigCraftableId: "Cask"
+  of GeodeCrusherBigCraftableId: "Geode Crusher"
+  of WoodChipperBigCraftableId: "Wood Chipper"
+  of SolarPanelBigCraftableId: "Solar Panel"
+  of CoffeeMakerBigCraftableId: "Coffee Maker"
+  of OstrichIncubatorBigCraftableId: "Ostrich Incubator"
+  of DeconstructorBigCraftableId: "Deconstructor"
+  of StatueOfTruePerfectionBigCraftableId: "Statue Of True Perfection"
+  of AnvilBigCraftableId: "Anvil"
+  of MushroomLogBigCraftableId: "Mushroom Log"
   else: kind.machineBigCraftableId
 
 proc machineSpriteIndex*(kind: MachineKind): int =
   ## Data/BigCraftables SpriteIndex. Most rows use the numeric id; the
-  ## Dehydrator's string id maps to sheet cell 286.
+  ## string-id rows use their dumped sheet cell.
   let id = kind.machineBigCraftableId
-  if id == DehydratorBigCraftableId: 286
-  elif id.len > 0 and id.allCharsInSet({'0'..'9'}): parseInt(id)
-  else: 0
+  case id
+  of AnvilBigCraftableId: 293
+  of MushroomLogBigCraftableId: 283
+  of DehydratorBigCraftableId: 286
+  else:
+    if id.len > 0 and id.allCharsInSet({'0'..'9'}): parseInt(id)
+    else: 0
 
 proc machinePrice*(kind: MachineKind): int =
   ## Data/BigCraftables Price.
   case kind.machineBigCraftableId
   of BoneMillBigCraftableId, CharcoalKilnBigCraftableId,
-     SlimeEggPressBigCraftableId: 0
+     SlimeEggPressBigCraftableId, IncubatorBigCraftableId,
+     StatueOfEndlessFortuneBigCraftableId, CaskBigCraftableId,
+     GeodeCrusherBigCraftableId, SolarPanelBigCraftableId,
+     CoffeeMakerBigCraftableId, OstrichIncubatorBigCraftableId,
+     DeconstructorBigCraftableId, StatueOfPerfectionBigCraftableId,
+     StatueOfTruePerfectionBigCraftableId, LightningRodBigCraftableId,
+     BeeHouseBigCraftableId: 0
+  of WoodChipperBigCraftableId: 500
   else: 50
 
 proc machineKindForBigCraftable*(itemId: string): Option[MachineKind] =
@@ -288,6 +457,99 @@ proc jsonStringArray(node: JsonNode, key: string): seq[string] =
     if entry.kind == JString:
       result.add entry.getStr
 
+proc jsonFloat(node: JsonNode, key: string, missing: float): float =
+  if node.isNil or node.kind != JObject or not node.hasKey(key):
+    return missing
+  let value = node[key]
+  case value.kind
+  of JFloat: value.getFloat
+  of JInt: float(value.getInt)
+  else: missing
+
+proc jsonFloatArray(node: JsonNode, key: string): seq[float] =
+  if node.isNil or node.kind != JObject or not node.hasKey(key):
+    return @[]
+  let value = node[key]
+  if value.kind != JArray:
+    return @[]
+  for entry in value:
+    case entry.kind
+    of JFloat: result.add entry.getFloat
+    of JInt: result.add float(entry.getInt)
+    else: discard
+
+proc parseQuantityModifier(node: JsonNode): MachineQuantityModifier =
+  ## QuantityModifier fields (modification/mode names are enum names in the
+  ## data, so they stay strings here and are resolved by applyQuantityModifier).
+  MachineQuantityModifier(
+    modification: jsonString(node, "modification"),
+    amount: jsonFloat(node, "amount", 0.0),
+    randomAmount: jsonFloatArray(node, "randomAmount"),
+    condition: jsonString(node, "condition")
+  )
+
+proc parseQuantityModifiers(node: JsonNode,
+                            key: string): seq[MachineQuantityModifier] =
+  if node.isNil or node.kind != JObject or not node.hasKey(key) or
+     node[key].kind != JArray:
+    return @[]
+  for entry in node[key]:
+    if entry.kind == JObject:
+      result.add parseQuantityModifier(entry)
+
+proc parseAdditionalItem(node: JsonNode): MachineAdditionalItem =
+  MachineAdditionalItem(itemId: jsonString(node, "itemId"),
+                        requiredCount: jsonInt(node, "requiredCount", 1))
+
+proc parseStatIncrement(node: JsonNode): MachineStatIncrement =
+  MachineStatIncrement(statName: jsonString(node, "statName"),
+                       requiredItemId: jsonString(node, "requiredItemId"),
+                       requiredTags: jsonStringArray(node, "requiredTags"))
+
+proc parseMachineSound(node: JsonNode): MachineSound =
+  MachineSound(id: jsonString(node, "id"), delay: jsonInt(node, "delay", 0))
+
+proc parseMachineEffect(node: JsonNode): MachineEffect =
+  result.id = jsonString(node, "id")
+  result.condition = jsonString(node, "condition")
+  result.shakeDuration = jsonInt(node, "shakeDuration", -1)
+  result.interval = jsonInt(node, "interval", 0)
+  if node.kind == JObject and node.hasKey("frames") and
+     node["frames"].kind == JArray:
+    for entry in node["frames"]:
+      if entry.kind == JInt:
+        result.frames.add entry.getInt
+  if node.kind == JObject and node.hasKey("sounds") and
+     node["sounds"].kind == JArray:
+    for entry in node["sounds"]:
+      if entry.kind == JObject:
+        result.sounds.add parseMachineSound(entry)
+
+proc parseMachineEffects(node: JsonNode, key: string): seq[MachineEffect] =
+  if node.isNil or node.kind != JObject or not node.hasKey(key) or
+     node[key].kind != JArray:
+    return @[]
+  for entry in node[key]:
+    if entry.kind == JObject:
+      result.add parseMachineEffect(entry)
+
+proc parseAdditionalItems(node: JsonNode): seq[MachineAdditionalItem] =
+  if node.isNil or node.kind != JObject or not node.hasKey("additionalConsumedItems") or
+     node["additionalConsumedItems"].kind != JArray:
+    return @[]
+  for entry in node["additionalConsumedItems"]:
+    if entry.kind == JObject:
+      result.add parseAdditionalItem(entry)
+
+proc parseStatIncrements(node: JsonNode,
+                         key: string): seq[MachineStatIncrement] =
+  if node.isNil or node.kind != JObject or not node.hasKey(key) or
+     node[key].kind != JArray:
+    return @[]
+  for entry in node[key]:
+    if entry.kind == JObject:
+      result.add parseStatIncrement(entry)
+
 proc parseTrigger(node: JsonNode): MachineTrigger =
   MachineTrigger(
     id: jsonString(node, "id"),
@@ -310,7 +572,14 @@ proc parseOutput(node: JsonNode): MachineOutput =
     objectInternalName: jsonString(node, "objectInternalName"),
     copyColor: jsonBool(node, "copyColor"),
     copyQuality: jsonBool(node, "copyQuality"),
-    copyPrice: jsonBool(node, "copyPrice")
+    copyPrice: jsonBool(node, "copyPrice"),
+    condition: jsonString(node, "condition"),
+    qualityModifiers: parseQuantityModifiers(node, "qualityModifiers"),
+    qualityModifierMode: jsonString(node, "qualityModifierMode"),
+    priceModifiers: parseQuantityModifiers(node, "priceModifiers"),
+    priceModifierMode: jsonString(node, "priceModifierMode"),
+    incrementMachineParentSheetIndex:
+      jsonInt(node, "incrementMachineParentSheetIndex", 0)
   )
 
 proc parseRule(node: JsonNode): MachineRule =
@@ -349,7 +618,20 @@ proc parseMachineRuleSet*(root: JsonNode,
       showNextIndexWhileWorking: jsonBool(row, "showNextIndexWhileWorking"),
       showNextIndexWhenReady: jsonBool(row, "showNextIndexWhenReady"),
       allowLoadWhenFull: jsonBool(row, "allowLoadWhenFull"),
-      onlyCompleteOvernight: jsonBool(row, "onlyCompleteOvernight")
+      onlyCompleteOvernight: jsonBool(row, "onlyCompleteOvernight"),
+      wobbleWhileWorking: jsonBool(row, "wobbleWhileWorking"),
+      isIncubator: jsonBool(row, "isIncubator"),
+      allowFairyDust: jsonBool(row, "allowFairyDust"),
+      workingEffectChance: jsonFloat(row, "workingEffectChance", 0.0),
+      additionalConsumedItems: parseAdditionalItems(row),
+      workingEffects: parseMachineEffects(row, "workingEffects"),
+      loadEffects: parseMachineEffects(row, "loadEffects"),
+      statsToIncrementWhenLoaded:
+        parseStatIncrements(row, "statsToIncrementWhenLoaded"),
+      statsToIncrementWhenHarvested:
+        parseStatIncrements(row, "statsToIncrementWhenHarvested"),
+      clearContentsOvernightCondition:
+        jsonString(row, "clearContentsOvernightCondition")
     )
     result.rules[kind] = @[]
     if not row.hasKey("outputRules") or row["outputRules"].kind != JArray:
@@ -513,10 +795,20 @@ proc tagQueryMatches*(query: string, tags: seq[string]): bool =
 
 # --- Rule matching -----------------------------------------------------------
 
+proc triggerHas*(trigger: MachineTrigger, flag: string): bool =
+  ## MachineOutputTrigger is a flags enum, so a data string can list several
+  ## values ("OutputCollected, MachinePutDown, DayUpdate"). An empty trigger is
+  ## the legacy fixture shorthand for ItemPlacedInMachine.
+  if trigger.trigger.len == 0:
+    return flag == "ItemPlacedInMachine"
+  for part in trigger.trigger.split(','):
+    if part.strip == flag:
+      return true
+
 proc placesItem*(trigger: MachineTrigger): bool =
-  ## MachineOutputTrigger.ItemPlacedInMachine is the only trigger this cut
-  ## acts on for loading. The dump writes the enum name; empty means absent.
-  trigger.trigger.len == 0 or trigger.trigger == "ItemPlacedInMachine"
+  ## MachineOutputTrigger.ItemPlacedInMachine is the trigger the load path
+  ## acts on. The dump writes the enum name(s); empty means absent.
+  trigger.triggerHas("ItemPlacedInMachine")
 
 proc conditionMatches*(condition: string, input: ItemStack): bool =
   ## The one GameStateQuery these machines use: ITEM_EDIBILITY
@@ -524,6 +816,11 @@ proc conditionMatches*(condition: string, input: ItemStack): bool =
   ## of being guessed.
   if condition.len == 0:
     return true
+  let trimmed = condition.strip
+  if trimmed == "TRUE":
+    return true
+  if trimmed == "FALSE":
+    return false
   let parts = condition.splitWhitespace
   if parts.len >= 3 and parts[0] == "ITEM_EDIBILITY" and parts[1] == "Input":
     var minimum = -299
@@ -551,8 +848,6 @@ proc matchesInput*(trigger: MachineTrigger, input: ItemStack): bool =
     for query in trigger.requiredTags:
       if not tagQueryMatches(query, tags):
         return false
-  if trigger.requiredItemId.len == 0 and trigger.requiredTags.len == 0:
-    return false
   conditionMatches(trigger.condition, input)
 
 proc outputCount*(output: MachineOutput, rng: var CompatRandom): int =
@@ -613,6 +908,111 @@ proc chooseOutput*(rule: MachineRule,
 
 # --- Output resolution -------------------------------------------------------
 
+type
+  MachineResolution* = object
+    ## MachineDataUtility.GetOutputItem result plus the two timer overrides
+    ## OutputMachine honours (Object.cs:2568-2585). -1 means "not overridden".
+    item*: Option[ItemStack]
+    overrideMinutes*: int
+    overrideDays*: int
+
+proc itemFromId*(id: string, stack = 1): ItemStack =
+  ## ItemRegistry.Create reduced to the port's object model: "(O)334" and
+  ## "334" are both the Object 334; "(BC)13" is a big craftable.
+  var local = id
+  var itemType = "Object"
+  if local.startsWith("(O)"):
+    local = local[3 .. ^1]
+  elif local.startsWith("(BC)"):
+    itemType = "BigCraftable"
+    local = local[4 .. ^1]
+  initItemStack(itemType, local, stack)
+
+proc localItemId*(id: string): string =
+  ## Unqualified form of an item id ("(O)24" -> "24").
+  if id.startsWith("(O)"): id[3 .. ^1]
+  elif id.startsWith("(BC)"): id[4 .. ^1]
+  else: id
+
+proc tokenValue(token: string, input: ItemStack,
+                context: MachineContext): string =
+  ## MachineDataUtility.GetTokenValue (MachineDataUtility.cs:386-399).
+  case token
+  of "DROP_IN_ID":
+    if input.itemId.len > 0: input.qualifiedId else: "0"
+  of "DROP_IN_PRESERVE":
+    if input.preservedParentSheetIndex.len > 0:
+      input.preservedParentSheetIndex
+    else:
+      "0"
+  of "NEARBY_FLOWER_ID":
+    if context.nearbyFlowerItemId.len > 0: context.nearbyFlowerItemId
+    else: "-1"
+  of "DROP_IN_QUALITY":
+    if input.itemId.len > 0: $input.quality else: ""
+  else:
+    token
+
+proc formatOutputId*(id: string, input: ItemStack,
+                     context: MachineContext): string =
+  ## MachineDataUtility.FormatOutputId (:370-384): replace the known tokens in
+  ## a space-delimited item id query, leaving the string untouched when no
+  ## token changed.
+  if id.len == 0:
+    return id
+  var parts = id.splitWhitespace
+  var changed = false
+  for index, part in parts:
+    let value = tokenValue(part, input, context)
+    if value != part:
+      parts[index] = value
+      changed = true
+  if not changed: id else: parts.join(" ")
+
+proc applyQuantityModifier(value: float,
+                           modifier: MachineQuantityModifier,
+                           rng: var CompatRandom): float =
+  ## QuantityModifier.Apply: the modifier enum names are data, so unknown
+  ## names leave the value unchanged instead of guessing. Add/Multiply/Set are
+  ## the three operations the machine output fields use.
+  var amount = modifier.amount
+  if modifier.randomAmount.len > 0:
+    amount = rng.choose(modifier.randomAmount)
+  case modifier.modification
+  of "Add": value + amount
+  of "Multiply": value * amount
+  of "Set": amount
+  else: value
+
+proc applyQuantityModifiers(value: float,
+                            modifiers: seq[MachineQuantityModifier],
+                            mode: string,
+                            rng: var CompatRandom): float =
+  ## Utility.ApplyQuantityModifiers (Utility.cs:4335-4395): Stack applies each
+  ## modifier to the running value; Minimum/Maximum keep the smallest/largest
+  ## candidate computed from the original value.
+  if modifiers.len == 0:
+    return value
+  var candidate: Option[float]
+  for modifier in modifiers:
+    case mode
+    of "Minimum":
+      let modified = applyQuantityModifier(value, modifier, rng)
+      if candidate.isNone or modified < candidate.get: candidate = some(modified)
+    of "Maximum":
+      let modified = applyQuantityModifier(value, modifier, rng)
+      if candidate.isNone or modified > candidate.get: candidate = some(modified)
+    else:
+      let current = if candidate.isSome: candidate.get else: value
+      candidate = some(applyQuantityModifier(current, modifier, rng))
+  if candidate.isSome: candidate.get else: value
+
+proc applyQuantityModifiers(value: int,
+                            modifiers: seq[MachineQuantityModifier],
+                            mode: string,
+                            rng: var CompatRandom): int =
+  int(applyQuantityModifiers(float(value), modifiers, mode, rng))
+
 proc flavoredItemId(preserveType: string): string =
   ## ObjectDataDefinition.CreateFlavoredItem id map
   ## (ObjectDataDefinition.cs:407-441).
@@ -629,9 +1029,12 @@ proc flavoredItemId(preserveType: string): string =
   of "SmokedFish": "SmokedFish"
   else: ""
 
-proc flavoredOutput(query: string, input: ItemStack): Option[ItemStack] =
+proc flavoredOutput*(query: string, input: ItemStack,
+                    context: MachineContext): Option[ItemStack] =
   ## FLAVORED_ITEM <PreserveType> <PreserveIdToken> [<PreserveId>]
-  ## (MachineDataUtility.cs:253-289 + ObjectDataDefinition.cs:132-374).
+  ## (MachineDataUtility.cs:253-289 + ObjectDataDefinition.cs:132-374). The
+  ## caller has already expanded DROP_IN_*/NEARBY_FLOWER_ID tokens
+  ## (FormatOutputId), so the tokens here are concrete ids.
   let tokens = query.splitWhitespace
   if tokens.len < 3 or tokens[0] != "FLAVORED_ITEM":
     return none(ItemStack)
@@ -639,17 +1042,21 @@ proc flavoredOutput(query: string, input: ItemStack): Option[ItemStack] =
   let baseId = flavoredItemId(preserveType)
   if baseId.len == 0:
     return none(ItemStack)
-  var preserveId = ""
-  case tokens[2]
-  of "DROP_IN_ID": preserveId = input.itemId
-  of "DROP_IN_PRESERVE": preserveId = input.preservedParentSheetIndex
-  else: preserveId = tokens[2]
+  let ingredientId = localItemId(tokens[2])
+  var preserveId = ingredientId
   if tokens.len >= 4 and tokens[3].len > 0:
     preserveId = tokens[3]
   var item = initItemStack("Object", baseId, 1)
   item.preserve = preserveType
   item.preservedParentSheetIndex = preserveId
-  let sourceName = if input.name.len > 0: input.name else: input.qualifiedId
+  # The flavor's display name comes from the dropped item when it is the
+  # ingredient, else from the ObjectData name table (a nearby flower has no
+  # item instance here).
+  let sourceName =
+    if input.itemId.len > 0 and input.itemId == ingredientId: input.name
+    elif context.objectNames.hasKey(ingredientId): context.objectNames[ingredientId]
+    elif ingredientId.len > 0 and ingredientId != "-1": ingredientId
+    else: ""
   item.quality = input.quality
   case preserveType
   of "Pickle":
@@ -681,6 +1088,16 @@ proc flavoredOutput(query: string, input: ItemStack): Option[ItemStack] =
     item.name = "Dried " & sourceName
     item.price = int(float64(input.price * 5) * 1.5) + 25
     item.edibility = input.edibility * 3
+  of "Honey":
+    ## ObjectDataDefinition.CreateFlavoredHoney (:153-172): base price 100,
+    ## plus twice the flower's price; "-1" is wild honey.
+    if sourceName.len == 0:
+      item.name = "Wild Honey"
+      item.preservedParentSheetIndex = "-1"
+    else:
+      item.name = sourceName & " Honey"
+      item.price = 100 + context.objectPrices.getOrDefault(ingredientId) * 2
+    item.edibility = input.edibility
   else:
     item.name = sourceName
     item.price = input.price
@@ -706,30 +1123,250 @@ proc seedMakerOutput(input: ItemStack, tileX, tileY, timeOfDay: int,
     return some(initItemStack("Object", "770", int(rng.nextInt(1'i32, 5'i32))))
   some(initItemStack("Object", seed, int(rng.nextInt(1'i32, 4'i32))))
 
-proc resolveOutput*(output: MachineOutput, input: ItemStack,
-                    machine: MachineState,
-                    context: var MachineContext): Option[ItemStack] =
+proc outputSolarPanel(machine: MachineState,
+                      context: MachineContext): MachineResolution =
+  ## Object.OutputSolarPanel (Object.cs:2141-2163): the held accumulator is
+  ## (O)787; it needs seven days of morning minutes and a sunny outdoor day
+  ## shaves 2400 minutes (one day) off.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  var minutes = machine.minutesUntilReady
+  if machine.heldObject.isSome:
+    result.item = machine.heldObject
+  else:
+    result.item = some(initItemStack("Object", "787", 1))
+    minutes = calculateMinutesUntilMorning(context.timeOfDay, 7)
+  if minutes > 0 and context.isOutdoors and not context.isRaining:
+    minutes = max(0, minutes - 2400)
+  if minutes != machine.minutesUntilReady:
+    result.overrideMinutes = minutes
+
+proc outputStatueOfEndlessFortune*(context: var MachineContext): MachineResolution =
+  ## Object.OutputStatueOfEndlessFortune (Object.cs:2166-2189): the birthday
+  ## NPC's favorite item, else one of four fixed items from Game1.random.Next(4).
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  var id = context.birthdayFavoriteItem
+  if id.len == 0:
+    case context.rng.nextInt(4'i32)
+    of 0: id = "72"
+    of 1: id = "337"
+    of 2: id = "749"
+    of 3: id = "336"
+    else: id = "80"
+  result.item = some(itemFromId(id))
+
+proc outputDeconstructor*(input: ItemStack,
+                         context: MachineContext): MachineResolution =
+  ## Object.OutputDeconstructor (Object.cs:2191-2222): the crafting recipe of
+  ## the input, its ingredient with the highest sell value, or 2 copper bars
+  ## for (O)710.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if input.itemType notin ["Object", "BigCraftable"]:
+    return
+  let recipe = context.craftingRecipes.getOrDefault(input.name)
+  if recipe.len == 0:
+    return
+  let fields = recipe.split('/')
+  if fields.len < 3 or fields[2].splitWhitespace.len > 1:
+    return
+  if input.qualifiedId == "(O)710":
+    result.item = some(itemFromId("(O)334", 2))
+    return
+  let pairs = fields[0].splitWhitespace
+  var best: Option[ItemStack]
+  var bestValue = 0
+  var index = 0
+  while index < pairs.len:
+    var ingredient = itemFromId(pairs[index], 1)
+    var stack = 1
+    if index + 1 < pairs.len:
+      try: stack = parseInt(pairs[index + 1])
+      except ValueError: stack = 1
+    ingredient.stack = stack
+    let value = context.objectPrices.getOrDefault(
+      localItemId(pairs[index])) * stack
+    if best.isNone or value > bestValue:
+      best = some(ingredient)
+      bestValue = value
+    index += 2
+  result.item = best
+
+proc outputAnvil*(input: ItemStack,
+                 context: MachineContext): MachineResolution =
+  ## Object.OutputAnvil (Object.cs:2224-2254). Trinket stat rerolling lives in
+  ## the trinket system (TrinketData stat tables, not in the sim), so the port
+  ## models the accepted-input branch and its 10-minute reforge time; the
+  ## returned trinket keeps its identity.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if input.itemType != "Trinket":
+    return
+  if not context.trinketCanBeReforged.getOrDefault(input.itemId):
+    return
+  var copy = input
+  copy.stack = 1
+  result.item = some(copy)
+  result.overrideMinutes = 10
+
+proc outputGeodeCrusher*(input: ItemStack,
+                        context: MachineContext): MachineResolution =
+  ## Object.OutputGeodeCrusher (Object.cs:2256-2274). The geode loot table is
+  ## world content, threaded in through MachineContext.geodeLoot keyed by the
+  ## geode's qualified or local id; an unknown geode yields no output.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if input.itemType != "Object" or "geode_crusher_ignored" in input.contextTags:
+    return
+  var loot = context.geodeLoot.getOrDefault(input.qualifiedId)
+  if loot.len == 0:
+    loot = context.geodeLoot.getOrDefault(input.itemId)
+  if loot.len == 0:
+    return
+  result.item = some(itemFromId(loot))
+
+proc outputIncubator*(input: ItemStack,
+                     context: MachineContext): MachineResolution =
+  ## Object.OutputIncubator (Object.cs:2276-2295): an egg whose animal house is
+  ## accepted by the parent building incubates; the incubation time comes from
+  ## FarmAnimalData, defaulting to 9000 minutes.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  let house = context.eggAnimalHouse.getOrDefault(input.itemId)
+  if house.len == 0 or house notin context.validOccupantTypes:
+    return
+  var copy = input
+  copy.stack = 1
+  result.item = some(copy)
+  let time = context.eggIncubationTime.getOrDefault(input.itemId)
+  result.overrideMinutes = if time > 0: time else: 9000
+
+proc outputMushroomLog*(machine: MachineState,
+                       context: var MachineContext): MachineResolution =
+  ## Object.OutputMushroomLog (Object.cs:2297-2360): trees within 3 tiles feed
+  ## the pool, tree type overrides the generic roll, moss counts raise the
+  ## quality chance, and the stack is 1-5 scaled by half the tree count.
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  let treeCount = context.nearbyTrees.len
+  var pool: seq[string]
+  var mossCount = 0
+  for tree in context.nearbyTrees:
+    if tree.growthStage >= 5:
+      var id =
+        if context.rng.nextBool(0.05): "(O)422"
+        elif context.rng.nextBool(0.15): "(O)420"
+        else: "(O)404"
+      case tree.treeType
+      of "2":
+        id = if context.rng.nextBool(0.1): "(O)422" else: "(O)420"
+      of "1": id = "(O)257"
+      of "3": id = "(O)281"
+      of "13": id = "(O)422"
+      else: discard
+      pool.add id
+      if tree.hasMoss:
+        inc mossCount
+  for _ in 0 ..< max(1, int(float(treeCount) * 0.75)):
+    pool.add(
+      if context.rng.nextBool(0.05): "(O)422"
+      elif context.rng.nextBool(0.15): "(O)420"
+      else: "(O)404")
+  let amount = max(1, min(5, int(context.rng.nextInt(1'i32, 3'i32)) *
+                            (treeCount div 2)))
+  var quality = 0
+  let chance = float(mossCount) * 0.025 + float(treeCount) * 0.025
+  while context.rng.nextDouble() < chance:
+    inc quality
+    if quality == 3:
+      quality = 4
+      break
+  var item = itemFromId(context.rng.choose(pool), amount)
+  item.quality = quality
+  result.item = some(item)
+
+proc outputCask*(input: ItemStack,
+                context: MachineContext): MachineResolution =
+  ## Cask.OutputCask (Cask.cs:78-110): only in a cellar/CanCaskHere location,
+  ## and items below iridium age one quality step. The port stores the whole
+  ## remaining maturation as daysUntilReady and hands out the next-quality copy
+  ## when it completes (the per-day in-place aging of Cask.DayUpdate :166-176
+  ## is collapsed into that countdown).
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if not context.isCaskLocation:
+    return
+  if input.quality >= 4:
+    return
+  var copy = input
+  copy.stack = 1
+  let days =
+    case input.quality
+    of 1: 42
+    of 2: 28
+    else: 56
+  copy.quality =
+    case input.quality
+    of 1, 2: 4
+    else: 1
+  result.item = some(copy)
+  let rate =
+    if context.caskAgingMultiplier > 0: context.caskAgingMultiplier else: 100
+  result.overrideDays = max(1, int(float(days) * 100.0 / float(rate)))
+
+proc resolveOutputMethod(outputMethodName: string, input: ItemStack,
+                         machine: MachineState,
+                         context: var MachineContext): MachineResolution =
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if outputMethodName.endsWith("OutputSeedMaker"):
+    result.item = seedMakerOutput(input, machine.tileX, machine.tileY,
+                                  context.timeOfDay, context.harvestToSeed,
+                                  context.rng)
+  elif outputMethodName.endsWith("OutputSolarPanel"):
+    result = outputSolarPanel(machine, context)
+  elif outputMethodName.endsWith("OutputStatueOfEndlessFortune"):
+    result = outputStatueOfEndlessFortune(context)
+  elif outputMethodName.endsWith("OutputDeconstructor"):
+    result = outputDeconstructor(input, context)
+  elif outputMethodName.endsWith("OutputAnvil"):
+    result = outputAnvil(input, context)
+  elif outputMethodName.endsWith("OutputGeodeCrusher"):
+    result = outputGeodeCrusher(input, context)
+  elif outputMethodName.endsWith("OutputIncubator"):
+    result = outputIncubator(input, context)
+  elif outputMethodName.endsWith("OutputMushroomLog"):
+    result = outputMushroomLog(machine, context)
+  elif outputMethodName.endsWith("OutputCask"):
+    result = outputCask(input, context)
+  # Any other OutputMethod name is a method this build does not model; the
+  # empty result fails the load instead of inventing an item.
+
+proc resolveOutputEx*(output: MachineOutput, input: ItemStack,
+                      machine: MachineState,
+                      context: var MachineContext): MachineResolution =
   ## MachineDataUtility.GetOutputItem (MachineDataUtility.cs:202-289).
-  let count = output.outputCount(context.rng)
-  var item: Option[ItemStack]
+  result.overrideMinutes = -1
+  result.overrideDays = -1
+  if not conditionMatches(output.condition, input):
+    return
   if output.outputMethod.len > 0:
-    if output.outputMethod.endsWith("OutputSeedMaker"):
-      item = seedMakerOutput(input, machine.tileX, machine.tileY,
-                             context.timeOfDay, context.harvestToSeed,
-                             context.rng)
-    else:
-      return none(ItemStack)  # another OutputMethod this slice does not model
+    result = resolveOutputMethod(output.outputMethod, input, machine, context)
   elif output.itemId == "DROP_IN":
     var copy = input
     copy.stack = 1
-    item = some(copy)
-  elif output.itemId.startsWith("FLAVORED_ITEM"):
-    item = flavoredOutput(output.itemId, input)
-  elif output.baseItemId.len > 0:
-    item = some(initItemStack("Object", output.baseItemId, 1))
-  if item.isNone:
-    return none(ItemStack)
-  var resolved = item.get
+    result.item = some(copy)
+  elif output.itemId.len > 0:
+    let formatted = formatOutputId(output.itemId, input, context)
+    if formatted.startsWith("FLAVORED_ITEM"):
+      result.item = flavoredOutput(formatted, input, context)
+    else:
+      result.item = some(itemFromId(formatted))
+  if result.item.isNone:
+    return
+  let count = output.outputCount(context.rng)
+  var resolved = result.item.get
   # ItemQueryResolver.ApplyItemFields: a pinned range overwrites the created
   # stack; otherwise the item keeps its own stack (1 for a fresh output, the
   # Seed Maker's 1-3, DROP_IN's copied 1).
@@ -737,8 +1374,16 @@ proc resolveOutput*(output: MachineOutput, input: ItemStack,
     resolved.stack = count
   if output.copyQuality:
     resolved.quality = input.quality
+    if output.qualityModifiers.len > 0:
+      resolved.quality = applyQuantityModifiers(
+        resolved.quality, output.qualityModifiers,
+        output.qualityModifierMode, context.rng)
   if output.copyPrice:
     resolved.price = input.price
+  if output.priceModifiers.len > 0:
+    resolved.price = applyQuantityModifiers(
+      resolved.price, output.priceModifiers, output.priceModifierMode,
+      context.rng)
   if output.preserveType.len > 0:
     resolved.preserve = output.preserveType
   if output.preserveId.len > 0:
@@ -746,18 +1391,41 @@ proc resolveOutput*(output: MachineOutput, input: ItemStack,
     of "DROP_IN": resolved.preservedParentSheetIndex = input.itemId
     of "DROP_IN_PRESERVE":
       resolved.preservedParentSheetIndex = input.preservedParentSheetIndex
-    else: resolved.preservedParentSheetIndex = output.preserveId
+    else: resolved.preservedParentSheetIndex =
+      formatOutputId(output.preserveId, input, context)
   if output.objectInternalName.len > 0:
     resolved.name = output.objectInternalName.replace("{0}", input.name)
-  some(resolved)
+  result.item = some(resolved)
+
+proc resolveOutput*(output: MachineOutput, input: ItemStack,
+                    machine: MachineState,
+                    context: var MachineContext): Option[ItemStack] =
+  ## Item-only view of resolveOutputEx for callers that do not need the
+  ## timer overrides.
+  resolveOutputEx(output, input, machine, context).item
+
+proc resolveRuleOutputEx*(rule: MachineRule, input: ItemStack,
+                          machine: MachineState,
+                          context: var MachineContext): MachineResolution =
+  ## MachineDataUtility.GetOutputData (MachineDataUtility.cs:138-162): keep
+  ## only the outputs whose condition passes, then first-valid or random.
+  var valid: seq[MachineOutput]
+  for output in rule.outputs:
+    if conditionMatches(output.condition, input):
+      valid.add output
+  if valid.len == 0:
+    result.overrideMinutes = -1
+    result.overrideDays = -1
+    return
+  let chosen =
+    if rule.useFirstValidOutput: valid[0]
+    else: context.rng.choose(valid)
+  resolveOutputEx(chosen, input, machine, context)
 
 proc resolveRuleOutput*(rule: MachineRule, input: ItemStack,
                         machine: MachineState,
                         context: var MachineContext): Option[ItemStack] =
-  let output = rule.chooseOutput(context.rng)
-  if output.isNone:
-    return none(ItemStack)
-  resolveOutput(output.get, input, machine, context)
+  resolveRuleOutputEx(rule, input, machine, context).item
 
 proc canRunNow*(rule: MachineRule): bool =
   ## A rule is structurally usable when it has an output. Triggers and the
@@ -792,15 +1460,25 @@ proc defaultMachineContext*(): MachineContext =
 # --- Machine actions ---------------------------------------------------------
 
 proc applyRule(machine: var MachineState, rule: MachineRule,
-               output: ItemStack, input: ItemStack) =
+               resolution: MachineResolution, input: ItemStack) =
   ## State assignment shared by beginProcessing and loadIntoMachine:
   ## OutputMachine (:2544-2616) writes the held item, the timer and the last
-  ## rule/input bookkeeping.
-  machine.heldObject = some(output)
-  machine.daysUntilReady = max(rule.daysUntilReady, 0)
-  if machine.daysUntilReady > 0:
+  ## rule/input bookkeeping. The resolution carries the OutputMethod timer
+  ## overrides (Solar Panel, Incubator, Cask).
+  if resolution.item.isNone:
+    return
+  machine.heldObject = resolution.item
+  var days = 0
+  if resolution.overrideDays >= 0:
+    days = resolution.overrideDays
+  elif rule.daysUntilReady >= 0:
+    days = rule.daysUntilReady
+  machine.daysUntilReady = days
+  if days > 0:
     # DaysUntilReady is resolved by the overnight pass, not the minute tick.
     machine.minutesUntilReady = -1
+  elif resolution.overrideMinutes >= 0:
+    machine.minutesUntilReady = resolution.overrideMinutes
   else:
     machine.minutesUntilReady = max(rule.minutesUntilReady, 0)
   # OutputMachine sets readyForHarvest immediately only when the ready time is
@@ -827,16 +1505,68 @@ proc beginProcessing*(machine: var MachineState, rule: MachineRule,
   let trigger = rule.matchingTrigger(input)
   if trigger.isNone or input.stack < trigger.get.requiredCount:
     return false
-  let output = rule.resolveRuleOutput(input, machine, context)
-  if output.isNone:
+  let resolution = rule.resolveRuleOutputEx(input, machine, context)
+  if resolution.item.isNone:
     return false
-  machine.applyRule(rule, output.get, input)
+  machine.applyRule(rule, resolution, input)
   true
 
 proc beginProcessing*(machine: var MachineState, rule: MachineRule,
                       input: ItemStack): bool =
   var context = defaultMachineContext()
   beginProcessing(machine, rule, input, context)
+
+proc countId*(inventory: Inventory, itemId: string): int =
+  ## IInventory.CountId for the port's inventory: sum the stacks whose
+  ## qualified/local id matches (ItemRegistry comparison in items.nim).
+  for slot in inventory.slots:
+    if slot.isSome and
+       itemIdMatches(itemId, slot.get.qualifiedId, slot.get.category):
+      result += slot.get.stack
+
+proc additionalRequirementMissing*(flags: MachineFlags,
+                                   inventory: Inventory): Option[MachineAdditionalItem] =
+  ## MachineDataUtility.HasAdditionalRequirements (MachineDataUtility.cs:44-60):
+  ## the first extra stack the inventory cannot cover.
+  for requirement in flags.additionalConsumedItems:
+    if countId(inventory, requirement.itemId) < requirement.requiredCount:
+      return some(requirement)
+  none(MachineAdditionalItem)
+
+proc consumeAdditionalItems*(inventory: var Inventory, flags: MachineFlags) =
+  ## PlaceInMachine (:2496-2502) reduces each AdditionalConsumedItems stack
+  ## after the output was produced.
+  for requirement in flags.additionalConsumedItems:
+    var left = requirement.requiredCount
+    for slot in inventory.slots.mitems:
+      if left <= 0: break
+      if slot.isSome and
+         itemIdMatches(requirement.itemId, slot.get.qualifiedId,
+                       slot.get.category):
+        let moved = min(left, slot.get.stack)
+        var item = slot.get
+        item.stack -= moved
+        left -= moved
+        slot = if item.stack > 0: some(item) else: none(ItemStack)
+
+proc statsToIncrement*(stats: seq[MachineStatIncrement],
+                       item: ItemStack): seq[string] =
+  ## MachineDataUtility.UpdateStats (MachineDataUtility.cs:295-312): a stat is
+  ## incremented when its RequiredItemId/tags match the item.
+  for stat in stats:
+    if stat.requiredItemId.len > 0 and
+       not itemIdMatches(stat.requiredItemId, item.qualifiedId, item.category):
+      continue
+    if stat.requiredTags.len > 0:
+      let tags = contextTags(item)
+      var allMatch = true
+      for query in stat.requiredTags:
+        if not tagQueryMatches(query, tags):
+          allMatch = false
+          break
+      if not allMatch:
+        continue
+    result.add stat.statName
 
 proc checkLoad*(machine: MachineState, input: ItemStack,
                 rules: MachineRuleSet,
@@ -853,6 +1583,11 @@ proc checkLoad*(machine: MachineState, input: ItemStack,
     return MachineLoadResult(status: machineUseBusy)
   if input.itemType != "Object":
     return MachineLoadResult(status: machineUseWrongItem)
+  let flags = rules.machineFlags(machine.kind)
+  let missing = additionalRequirementMissing(flags, context.inventory)
+  if missing.isSome:
+    return MachineLoadResult(status: machineUseNotEnoughItems,
+                             requiredCount: missing.get.requiredCount)
   var matched = none(MachineRule)
   var matchedCount = 0
   var probeContext = context
@@ -866,7 +1601,7 @@ proc checkLoad*(machine: MachineState, input: ItemStack,
       matched = some(rule)
       matchedCount = trigger.get.requiredCount
     if input.stack >= trigger.get.requiredCount and
-       rule.resolveRuleOutput(input, machine, probeContext).isSome:
+       rule.resolveRuleOutputEx(input, machine, probeContext).item.isSome:
       return MachineLoadResult(status: machineUseSuccess, rule: some(rule),
                                requiredCount: trigger.get.requiredCount)
   if matched.isSome:
@@ -889,11 +1624,12 @@ proc loadIntoMachine*(machine: var MachineState, input: ItemStack,
   result = machine.checkLoad(input, rules, context)
   if result.status == machineUseSuccess:
     let rule = result.rule.get
-    let output = rule.resolveRuleOutput(input, machine, context)
-    if output.isSome:
-      machine.onlyCompleteOvernight =
-        rules.machineFlags(machine.kind).onlyCompleteOvernight
-      machine.applyRule(rule, output.get, input)
+    let resolution = rule.resolveRuleOutputEx(input, machine, context)
+    if resolution.item.isSome:
+      let flags = rules.machineFlags(machine.kind)
+      machine.onlyCompleteOvernight = flags.onlyCompleteOvernight
+      machine.applyRule(rule, resolution, input)
+      result.stats = statsToIncrement(flags.statsToIncrementWhenLoaded, input)
     else:
       result.status = machineUseWrongItem
 
@@ -946,6 +1682,77 @@ proc passOvernightForObjects*(machines: var seq[MachineState], minutes: int) =
     machine.minutesElapsed(minutes)
     machine.completeOvernight()
 
+proc dayUpdateMachines*(machines: var seq[MachineState], rules: MachineRuleSet,
+                        context: var MachineContext) =
+  ## Object.DayUpdate machine branch (Object.cs:1757-1771): clear the contents
+  ## when the row's condition is literally TRUE, then let a DayUpdate-triggered
+  ## rule produce into an empty machine. Other GameStateQuery conditions are
+  ## not evaluated here (fail-closed, so nothing is cleared by mistake).
+  let noInput = ItemStack()
+  for machine in machines.mitems:
+    let flags = rules.machineFlags(machine.kind)
+    if flags.clearContentsOvernightCondition.strip == "TRUE":
+      machine.heldObject = none(ItemStack)
+      machine.readyForHarvest = false
+      machine.showNextIndex = false
+      machine.minutesUntilReady = -1
+    if machine.heldObject.isSome:
+      continue
+    for rule in rules.machineRules(machine.kind):
+      var matches = false
+      for trigger in rule.triggers:
+        if trigger.triggerHas("DayUpdate") and
+           conditionMatches(trigger.condition, noInput):
+          matches = true
+          break
+      if not matches:
+        continue
+      let resolution = rule.resolveRuleOutputEx(noInput, machine, context)
+      if resolution.item.isSome:
+        machine.applyRule(rule, resolution, noInput)
+      break
+
+# --- Working effects ---------------------------------------------------------
+
+proc applyLoadEffects*(machine: var MachineState, flags: MachineFlags) =
+  ## PlaceInMachine (:2504-2515) picks the first load effect that applies and
+  ## makes it the current one-shot machine animation.
+  for effect in flags.loadEffects:
+    machine.shakeTimer =
+      if effect.shakeDuration >= 0: effect.shakeDuration else: 0
+    machine.animationFrame = 0
+    machine.animationInterval = effect.interval
+    machine.animationFrames = effect.frames.len
+    return
+
+proc applyWorkingEffect*(machine: var MachineState, flags: MachineFlags) =
+  ## updateWhenCurrentLocation (:2660-2700) loops a working effect while the
+  ## machine holds an item and is not ready. WorkingEffectChance is a chance
+  ## gate in vanilla; the pure model applies the first matching effect.
+  if machine.heldObject.isNone or machine.readyForHarvest:
+    return
+  for effect in flags.workingEffects:
+    machine.animationFrame = 0
+    machine.animationInterval = effect.interval
+    machine.animationFrames = effect.frames.len
+    return
+
+proc tickMachineAnimation*(machine: var MachineState, elapsedMs: int) =
+  ## Advance the current effect animation the way updateWhenCurrentLocation
+  ## (:2661-2695) does: interval-bounded index, wrap for looping effects.
+  if machine.animationFrames <= 0 or machine.animationInterval <= 0:
+    return
+  machine.animationFrame += elapsedMs div machine.animationInterval
+  machine.animationFrame = machine.animationFrame mod machine.animationFrames
+  if machine.shakeTimer > 0:
+    machine.shakeTimer = max(0, machine.shakeTimer - elapsedMs)
+
+proc wobbles*(machine: MachineState, flags: MachineFlags): bool =
+  ## Object.OutputMachine sets scale.X = 5 while WobbleWhileWorking and the
+  ## machine is processing (:2599-2602); the render side reads this predicate.
+  flags.wobbleWhileWorking and machine.heldObject.isSome and
+    not machine.readyForHarvest
+
 proc isReady*(machine: MachineState): bool =
   ## CheckForActionOnMachine only acts when readyForHarvest is set
   ## (Object.cs:4596); updateWhenCurrentLocation also clears the flag if the
@@ -967,12 +1774,9 @@ proc checkCollect*(machine: MachineState,
     return machineUseInventoryFull
   machineUseSuccess
 
-proc collectMachineOutput*(machine: var MachineState,
-                           inventory: var Inventory): MachineCollectResult =
-  ## Typed "collect output" entry point. On success the held item moves to the
-  ## inventory, heldObject and readyForHarvest clear (:4639-4641) and the timer
-  ## stays at 0 because the harvest path never resets it. On any refusal the
-  ## machine is left exactly as it was (:4628-4633).
+proc collectMachineOutputImpl(machine: var MachineState,
+                              inventory: var Inventory,
+                              flags: MachineFlags): MachineCollectResult =
   result.status = machine.checkCollect(inventory)
   if result.status != machineUseSuccess:
     return
@@ -982,7 +1786,24 @@ proc collectMachineOutput*(machine: var MachineState,
   machine.readyForHarvest = false
   machine.showNextIndex = false
   machine.daysUntilReady = 0
+  machine.caskDaysToMature = 0
   result.item = some(item)
+  result.stats = statsToIncrement(flags.statsToIncrementWhenHarvested, item)
+
+proc collectMachineOutput*(machine: var MachineState,
+                           inventory: var Inventory): MachineCollectResult =
+  ## Typed "collect output" entry point. On success the held item moves to the
+  ## inventory, heldObject and readyForHarvest clear (:4639-4641) and the timer
+  ## stays at 0 because the harvest path never resets it. On any refusal the
+  ## machine is left exactly as it was (:4628-4633).
+  collectMachineOutputImpl(machine, inventory, MachineFlags())
+
+proc collectMachineOutput*(machine: var MachineState,
+                           inventory: var Inventory,
+                           flags: MachineFlags): MachineCollectResult =
+  ## Same, but reports the MachineData.StatsToIncrementWhenHarvested names so
+  ## the caller can increment the farmer's stats (MachineDataUtility.cs:295-312).
+  collectMachineOutputImpl(machine, inventory, flags)
 
 proc collectMachine*(machine: var MachineState,
                      inventory: var Inventory): Option[ItemStack] =

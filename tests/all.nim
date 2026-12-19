@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave7_pesca3
 import ./wave8_pecuaria
 import ./wave8_combate4
+import ./wave8_maquinas2
 import ./wave6_minas
 import ./wave5_eventos2
 import ./wave6_eventos3
