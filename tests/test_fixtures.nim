@@ -4,7 +4,8 @@
 ## assert the behaviors the Wave 0 lanes introduced:
 ##   - S1: currentLocation derivation chain lastSleepLocation -> disconnectLocation -> homeLocation
 ##   - S2: root-level uniqueIDForThisGame / latestID captured and surviving round-trip
-##   - S4: zlib-framed input rejected with the expected error
+##   - S4: a corrupt zlib-framed payload is rejected with a ValueError
+##         (valid zlib saves now load; see tests/wave11_saves.nim)
 ##   - golden invariant: untouched documents round-trip byte-for-byte
 ##
 ## Run host-only; no PS3 toolchain required.
@@ -75,7 +76,7 @@ suite "fixture corpus":
       let doc = loadSaveXml(source)
       check doc.toXml() == source
 
-  test "compressed_zlib.bin is rejected with the zlib error":
+  test "corrupt compressed_zlib.bin is rejected with a zlib error":
     let bytes = readFile(fixturePath("compressed_zlib.bin"))
     check bytes.len > 0
     check uint8(ord(bytes[0])) == 0x78'u8
