@@ -274,7 +274,8 @@ no stereo pan in vanilla, only this volume factor.
 `bones_audio`'s ABI has no per-voice gain (`bindings/audio.h` only exposes
 `ba_play(int cue)`). The fallback registers a half-gain duplicate of the
 positional cues (`grassyStep`, `stoneStep`, `woodyStep`, `sandyStep`,
-`thudStep`, `coin`, `pickUpItem`, `hoeHit`) at cue ids 32 and up, so distance
+`thudStep`, `coin`, `pickUpItem`, `hoeHit`) right after the `Sfx` enum (cue
+ids 56..63 today), so distance
 selects the full cue, the half-gain cue, or silence. A continuous gain needs
 `ba_play_at(cue, gain)` (or pan) in the external `bones_audio` checkout; the
 port cannot add it without changing that repository. `platform/audio.nim`
@@ -288,11 +289,30 @@ is the single place that would forward it.
   festival-day playlist in the director.
 - Mine *songs* are not modelled (only area ambience); beach/woods ambience and
   indoor loops (fire, crackle) are staged but not selected by the director.
-- Per-monster cues exist in the bank, but `MonsterState` carries no monster
-  class or sound field, so mine kills use the generic `hitEnemy`/`monsterdead`
-  pair. Event scripts can still request any specific cue by name.
+- Monster hit/death cues are chosen from the Data/Monsters name carried by
+  `MonsterState.dataName` (`host/locations.monsterHitSfx`/`monsterDeathSfx`):
+  slime, skeleton, shadow, serpent, magma and golem families have their own
+  extracted pair, everything else keeps `hitEnemy`/`monsterdead`. Families
+  whose XACT cue was not extracted (bat, fly, crab, ghost, ...) still share the
+  generic pair.
+- The small-lightning cue is not delayed: vanilla schedules `thunder_small`
+  500-1500 ms later and only for a small flash (`Farm.cs:1608-1618`), but the
+  port's single strike roll (`sim/climate_visual.strikeLightning`) does not
+  distinguish small from big and has no delayed-action queue, so storms play
+  the big `thunder` immediately. A faithful version needs the small/big split
+  in the climate state plus a per-tick timer.
+- Music is not driven by `Data/LocationContexts`: the port's `LocationContext`
+  carries only weather fields, and `build/audio/music` has no per-location
+  tracks (only seasonal day/night ambience, Town and rain). Beach, Desert,
+  Ginger Island and festivals therefore reuse the generic outdoor/season table;
+  the mine already gets its area ambience from `MineShaft.getMineArea`.
+- No Sfx exists for the shears or milk pail sounds, and the checked-in audio
+  manifest has no entries for them; adding them needs the cue extracted from
+  the user's sound bank first (`tools/extract_audio.py --cues ...`).
 - The port has one music track: ambience and a song cannot play together, so
-  the mine ambience replaces the song rather than layering under it.
+  the mine ambience replaces the song rather than layering under it. There is
+  also no per-voice gain (see Positional audio); continuous attenuation would
+  need `ba_play_at(cue, gain)` in the external `bones_audio` checkout.
 - The cellAudio backend and music decoder have been validated in RPCS3 with
   the port. They have not yet run on a physical PS3.
 - Extracted WAV/MP3 files are local-only and are intentionally excluded from

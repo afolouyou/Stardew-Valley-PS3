@@ -240,6 +240,14 @@ type
     ## (Event.answerDialogue, Event.cs:12810-12817).
     specialEventVariable1*: bool
     mailReceived*: seq[string]
+    ## Ids toggled by the questionAnswered command (Event.cs:3694-3706). The
+    ## fork command consults this together with mailReceived, exactly like
+    ## Game1.player.dialogueQuestionsAnswered (Event.cs:1811-1827).
+    questionsAnswered*: seq[string]
+    ## True once the host has seeded mailReceived/questionsAnswered from the
+    ## save. Until then fork cannot tell "absent" from "unknown", so it keeps
+    ## the vanilla branch instead of skipping a script that should run.
+    playerFlagsKnown*: bool
     worldStates*: seq[string]
     conversationTopics*: seq[string]
     ## Advanced move controller (Event.setUpAdvancedMove, Event.cs:13300):
@@ -491,6 +499,20 @@ proc applyCharacterHeader*(vm: var EventVm, description: string) =
       setActorTile(vm.actors[index], tx, ty)
       vm.actors[index].facing = facing
 
+proc seedPlayerFlags*(vm: var EventVm, mailReceived: openArray[string],
+                      questionsAnswered: openArray[string] = []) =
+  ## Give fork the same flag sets vanilla reads off Game1.player
+  ## (Event.cs:1811-1827). Hosts call this once per event from the save; a VM
+  ## that never got seeded leaves playerFlagsKnown false and fork keeps its
+  ## pre-seeding behavior.
+  for mail in mailReceived:
+    if mail notin vm.mailReceived:
+      vm.mailReceived.add mail
+  for id in questionsAnswered:
+    if id notin vm.questionsAnswered:
+      vm.questionsAnswered.add id
+  vm.playerFlagsKnown = true
+
 # --- movement ----------------------------------------------------------------
 
 proc stepActors(vm: var EventVm, dtMs: int): bool =
@@ -645,16 +667,25 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
 
   of ecWarpFarmers:
     ## Zero or more [x y dir] triplets, an offset direction, then the default
-    ## triplet (Event.cs:622-680). Single-player: place the farmer group.
+    ## triplet (Event.cs:622-680). Single-player has one farmer: player 1 uses
+    ## the first triplet when the script lists any, otherwise the default one.
     let args = command.args
-    if args.len < 5:
+    if args.len < 5 or (args.len - 1) mod 3 != 1:
+      vm.errors.add "warpFarmers: invalid number of arguments"
+      inc vm.commandIndex
+      return true
+    let defaultStart = args.len - 4    # offset direction index (Event.num2)
+    if args[defaultStart] notin ["up", "right", "down", "left"]:
+      vm.errors.add "warpFarmers: invalid offset direction '" &
+        args[defaultStart] & "'"
       inc vm.commandIndex
       return true
     let farmerIndex = vm.findActor("farmer")
     if farmerIndex >= 0:
-      let tx = parseIntOr(args[^3], 0)
-      let ty = parseIntOr(args[^2], 0)
-      let facing = parseIntOr(args[^1], 2)
+      let triplet = if defaultStart >= 4: 1 else: defaultStart + 1
+      let tx = parseIntOr(args[triplet], 0)
+      let ty = parseIntOr(args[triplet + 1], 0)
+      let facing = parseIntOr(args[triplet + 2], 2)
       setActorTile(vm.actors[farmerIndex], tx, ty)
       vm.actors[farmerIndex].facing = facing
       vm.pushEffect EventEffect(kind: efWarp, text: "farmer", x: tx, y: ty,
@@ -1083,6 +1114,14 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     let newKey = if command.args.len > 2 and command.kind == ecFork:
                    command.args[2] else: key
     let required = if command.args.len > 2 and command.kind == ecFork: key else: ""
+    ## Fork with a required id only branches when that id was seen as mail or
+    ## as an answered question; otherwise vanilla just advances
+    ## (Event.cs:1811-1830). playerFlagsKnown guards against skipping on an
+    ## incomplete flag set: the host seeds it from the save.
+    if required.len > 0 and vm.playerFlagsKnown and
+       required notin vm.mailReceived and required notin vm.questionsAnswered:
+      inc vm.commandIndex
+      return true
     vm.pushEffect EventEffect(kind: efScriptRequest, text: newKey,
                               flipped: command.kind == ecSwitchEvent,
                               choices: (if required.len > 0: @[required] else: @[]))
@@ -1105,7 +1144,17 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     if command.args.len > 1:
       let add = boolArg(command.args, 2, true)
       if add:
-        vm.mailReceived.add command.args[1]
+        if command.args[1] notin vm.mailReceived:
+          vm.mailReceived.add command.args[1]
+      else:
+        var at = -1
+        for i, mail in vm.mailReceived:
+          if mail == command.args[1]:
+            at = i
+            break
+        if at >= 0:
+          vm.mailReceived[at] = vm.mailReceived[^1]
+          vm.mailReceived.setLen(vm.mailReceived.len - 1)
       vm.pushEffect EventEffect(kind: efMailReceived, text: command.args[1],
                                 flipped: not add)
     inc vm.commandIndex
@@ -1430,8 +1479,26 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecQuestionAnswered:
-    vm.pushEffect EventEffect(kind: efQuestionAnswered,
-                              text: (if command.args.len > 1: command.args[1] else: ""))
+    ## QuestionAnswered (Event.cs:3694-3706): toggles
+    ## Game1.player.dialogueQuestionsAnswered, which fork then consults.
+    let id = if command.args.len > 1: command.args[1] else: ""
+    let seen = boolArg(command.args, 2, true)
+    if id.len > 0:
+      var at = -1
+      for i, existing in vm.questionsAnswered:
+        if existing == id:
+          at = i
+          break
+      if seen:
+        if at < 0:
+          vm.questionsAnswered.add id
+      elif at >= 0:
+        # Order is irrelevant to fork membership; swap-remove avoids pulling
+        # std/sequtils into the sim module just for delete.
+        vm.questionsAnswered[at] = vm.questionsAnswered[^1]
+        vm.questionsAnswered.setLen(vm.questionsAnswered.len - 1)
+    vm.pushEffect EventEffect(kind: efQuestionAnswered, text: id,
+                              flipped: not seen)
     inc vm.commandIndex
     return true
 

@@ -92,7 +92,11 @@ suite "wave6 event VM location and mail":
         if effect.flipped: inc removed else: inc added
     check added == 1
     check removed == 1
-    check vm.mailReceived == @["flagA"]
+    # DefaultCommands.AddMailReceived uses mailReceived.Toggle(value, add)
+    # (Event.cs:2501), so the false argument removes the flag again. This VM
+    # field mirrors the player's set (seeded by seedPlayerFlags), it is not an
+    # append-only log.
+    check vm.mailReceived.len == 0
 
   test "mail variants stay distinguishable":
     var vm = newVm("none/-1000 -1000/farmer 1 1 2/" &
@@ -235,6 +239,9 @@ suite "wave6 Data/Events rows and heart events":
       daysPlayed: 130, timeOfDay: 1200, dayOfWeek: "Sat", weather: "Sun",
       friendship: {"Abigail": 2500}.toTable,
       npcsHere: ["Abigail"].toHashSet,
+      # NpcVisibleHere checks location.characters AND !IsInvisible
+      # (Preconditions.cs:489-503), so a visible NPC is both here and visible.
+      npcsVisible: ["Abigail"].toHashSet,
       eventsSeen: initHashSet[string](),
       tileX: 30, tileY: 20)
 
