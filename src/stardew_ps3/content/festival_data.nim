@@ -182,6 +182,38 @@ proc hostActorForYear*(row: FestivalDataRow, year: int): string =
         return tokens[1]
   ""
 
+proc festivalShopId*(festivalId: string): string =
+  ## Legacy festival shop ids. Event.checkAction's "Shop shop" branch rewrites
+  ## the literal id "shop" to the festival's Pierre (or traveling merchant)
+  ## Data/Shops row (Event.cs:12391-12415). The switch keys there are
+  ## "festival_<id>", while this port stores the bare id.
+  case festivalId
+  of "spring13": "Festival_EggFestival_Pierre"
+  of "spring24": "Festival_FlowerDance_Pierre"
+  of "summer11": "Festival_Luau_Pierre"
+  of "summer28": "Festival_DanceOfTheMoonlightJellies_Pierre"
+  of "winter8": "Festival_FestivalOfIce_TravelingMerchant"
+  of "winter25": "Festival_FeastOfTheWinterStar_Pierre"
+  of "fall27": "Festival_SpiritsEve_Pierre"
+  else: ""
+
+proc festivalShopForAction*(action: string, festivalId: string): string =
+  ## Resolve a festival map's Shop/OpenShop tile action to a Data/Shops id
+  ## (Event.cs:12378-12431). Most festival maps already name the row
+  ## (Shop Festival_Luau_Pierre); the Town maps carry the legacy literal
+  ## "Shop shop", which only the active festival id can resolve. Returns ""
+  ## for any other action so callers keep the generic tile behaviour.
+  let tokens = action.splitWhitespace()
+  if tokens.len < 2 or tokens[0].toLowerAscii notin ["shop", "openshop"]:
+    return ""
+  result = tokens[1]
+  if result == "shop":
+    # The switch in Event.cs only overwrites the literal when the festival has
+    # a case; otherwise "shop" survives and the shop lookup misses.
+    let mapped = festivalShopId(festivalId)
+    if mapped.len > 0:
+      result = mapped
+
 proc allFestivalIds*(dataset: FestivalDataset): seq[string] =
   ## Insertion order of the dump, useful for debug menus.
   dataset.order

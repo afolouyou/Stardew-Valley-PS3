@@ -2420,6 +2420,15 @@ proc tryFestivalTileAction(s: Session, tx, ty: int): bool =
     s.eventVm.addFestivalScore(1)
     s.setStatus("Eggs found: " & $s.eventVm.festivalScore)
     true
+  of "shop", "openshop":
+    # Festival shops (Event.checkAction "Shop"/"OpenShop", Event.cs:12378-12431).
+    # The Town festival maps use the legacy literal "Shop shop", resolved from
+    # the active festival id; the other maps name their Data/Shops row already.
+    let shopId = festivalShopForAction(raw, s.festivalPlan.id)
+    if shopId.len == 0:
+      return false
+    s.openShopMenu(shopId)
+    true
   else:
     false
 
@@ -3775,7 +3784,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
   # runs the restricted tick above owns the pad (walk, talk, exit).
   if s.world.festival.phase == fpInactive:
     discard s.startFestival()
-  if s.world.festival.phase != fpInactive:
+  if s.world.festival.phase != fpInactive and not s.shop.open:
     discard s.tickFestival(up, down, left, right, use, useHeld, openCraft, menu)
     return
 
