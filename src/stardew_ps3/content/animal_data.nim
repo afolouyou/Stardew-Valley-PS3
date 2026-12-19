@@ -20,6 +20,7 @@ type
     daysToMature*: int
     daysToProduce*: int
     harvestType*: int        ## 0 Collect, 1 DropOvernight, 2 DigUp
+    harvestTool*: string     ## "Milk Pail" / "Shears" / "" (FarmAnimalData.HarvestTool)
     produceItemIds*: seq[string]
     deluxeProduceItemIds*: seq[string]
     friendshipForFasterProduce*: int
@@ -80,6 +81,7 @@ proc parseAnimal(id: string, node: JsonNode): FarmAnimalData =
   result.daysToMature = jsonInt(node, "DaysToMature")
   result.daysToProduce = jsonInt(node, "DaysToProduce")
   result.harvestType = jsonInt(node, "HarvestType")
+  result.harvestTool = jsonString(node, "HarvestTool")
   result.produceItemIds = produceIds(node{"ProduceItemIds"})
   result.deluxeProduceItemIds = produceIds(node{"DeluxeProduceItemIds"})
   result.friendshipForFasterProduce = jsonInt(node, "FriendshipForFasterProduce", -1)

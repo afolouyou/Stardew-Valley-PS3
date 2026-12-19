@@ -47,6 +47,7 @@ import ./wave7_objetos2
 import ./wave8_museu
 import ./wave8_uimap
 import ./wave8_forja
+import ./wave9_ferramentas
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without
