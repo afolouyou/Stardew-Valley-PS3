@@ -146,6 +146,15 @@ type
     # (DecoratableLocation.cs:25-47). Retained so sync edits entries in place.
     wallpaperNode: XmlNode
     floorNode: XmlNode
+    # Family: <spouse> on the player, plus the FarmHouse location's
+    # <cribStyle> and <characters> entries typed into FarmerState.spouse,
+    # cribStyle, children and pet. Nodes are retained so sync edits only the
+    # owned fields and unknown Child/Pet/NPC fields stay byte-for-byte.
+    spouseNode: XmlNode
+    farmHouseNode: XmlNode
+    charactersNode: XmlNode
+    childNodes: seq[XmlNode]
+    petNode: XmlNode
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -1073,6 +1082,51 @@ proc loadSpecialOrders(save: SaveDocument) =
     save.state.specialOrders.add order
     save.specialOrderNodes[order.key] = node
 
+proc loadFamily(save: SaveDocument) =
+  ## Type <spouse>, the FarmHouse crib and its <characters> Child/Pet entries
+  ## (Farmer.cs:802/1534-1552, FarmHouse.cs cribStyle, Child.cs, Pet.cs).
+  ## Unknown NPC fields stay in the DOM; only the fields the family system owns
+  ## are copied into the typed state.
+  save.spouseNode = childNamed(save.playerNode, "spouse")
+  if not save.spouseNode.isNil:
+    save.state.farmer.spouse = nodeText(save.spouseNode).strip
+  save.farmHouseNode = locationNamed(save.root, "FarmHouse")
+  if save.farmHouseNode.isNil:
+    return
+  save.state.farmer.cribStyle =
+    parseIntOr(childNamed(save.farmHouseNode, "cribStyle"), 0)
+  save.charactersNode = childNamed(save.farmHouseNode, "characters")
+  if save.charactersNode.isNil:
+    return
+  for node in save.charactersNode:
+    if node.kind != xnElement:
+      continue
+    case node.xmlType
+    of "Child":
+      let pos = childNamed(node, "Position")
+      save.state.farmer.children.add ChildState(
+        name: nodeText(childNamed(node, "name")).strip,
+        daysOld: parseIntOr(childNamed(node, "daysOld"), 0),
+        ageStage: parseIntOr(childNamed(node, "age"), 0),
+        isMale: nodeText(childNamed(node, "gender")).strip == "Male",
+        darkSkinned: save_dom.parseBool(
+          nodeText(childNamed(node, "darkSkinned"))),
+        idOfParent: parseInt64Or(childNamed(node, "idOfParent"), 0),
+        positionX: parseFloatOr(childNamed(pos, "X"), 0),
+        positionY: parseFloatOr(childNamed(pos, "Y"), 0))
+      save.childNodes.add node
+    of "Pet":
+      let pos = childNamed(node, "Position")
+      save.state.farmer.pet = some(PetState(
+        name: nodeText(childNamed(node, "name")).strip,
+        petType: nodeText(childNamed(node, "petType")).strip,
+        breed: nodeText(childNamed(node, "whichBreed")).strip,
+        friendship: parseIntOr(childNamed(node, "friendshipTowardFarmer"), 0),
+        tileX: int(parseFloatOr(childNamed(pos, "X"), 0) / 64.0),
+        tileY: int(parseFloatOr(childNamed(pos, "Y"), 0) / 64.0),
+        facing: parseIntOr(childNamed(node, "FacingDirection"), 2)))
+      save.petNode = node
+
 proc loadSaveXml*(xml: string): SaveDocument =
   ## Raises XmlError for malformed input. Callers should retain the original
   ## file until a newly serialized save has passed PC round-trip validation.
@@ -1373,6 +1427,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadBuildings()
   result.loadCommunityCenter()
   result.loadFriendships()
+  result.loadFamily()
   result.loadCraftingRecipes()
   result.loadCookingRecipes()
   result.initialState = result.state
@@ -1421,6 +1476,11 @@ proc loadSaveXml*(xml: string): SaveDocument =
   # Mail seqs share their backing store after the object copy; clone them for
   # the same reason as the mine table.
   result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
+  # Children live in a seq the family day pass appends to; give the baseline
+  # its own backing store so growth is visible to the state != baseline check.
+  result.initialState.farmer.children = @[]
+  for child in result.state.farmer.children:
+    result.initialState.farmer.children.add child
   result.initialState.farmer.questLog =
     cloneQuests(result.state.farmer.questLog)
   result.initialState.specialOrders =
@@ -1711,6 +1771,126 @@ proc syncFriendships(save: SaveDocument) =
       let dateNode = childNamed(node, "NextBirthingDate")
       if not dateNode.isNil:
         storeWorldDate(dateNode, state.nextBirthingDate.get)
+
+proc newChildNode(child: ChildState): XmlNode =
+  ## XmlSerializer shape of a minimal Child (Child.cs:27-34 + NPC base fields).
+  ## Field order follows the net-field registration in Child.initNetFields and
+  ## NPC's own elements; unknown-to-us fields simply take their C# defaults
+  ## when vanilla deserializes the node.
+  let pos = newXmlTree("Position", [
+    newItemText("X", $child.positionX),
+    newItemText("Y", $child.positionY)
+  ])
+  newXmlTree("NPC", [
+    newItemText("name", child.name),
+    newItemText("age", $child.ageStage),
+    newItemText("gender", if child.isMale: "Male" else: "Female"),
+    newItemText("daysOld", $child.daysOld),
+    newItemText("idOfParent", $child.idOfParent),
+    newItemText("darkSkinned", if child.darkSkinned: "true" else: "false"),
+    pos
+  ], {XsiTypeAttr: "Child"}.toXmlAttributes)
+
+proc newPetNode(pet: PetState): XmlNode =
+  ## Minimal Pet node (Pet.cs:30-73).
+  let pos = newXmlTree("Position", [
+    newItemText("X", $(pet.tileX * 64)),
+    newItemText("Y", $(pet.tileY * 64))
+  ])
+  newXmlTree("NPC", [
+    newItemText("name", pet.name),
+    newItemText("petType", pet.petType),
+    newItemText("whichBreed", pet.breed),
+    newItemText("friendshipTowardFarmer", $pet.friendship),
+    newItemText("FacingDirection", $pet.facing),
+    pos
+  ], {XsiTypeAttr: "Pet"}.toXmlAttributes)
+
+proc syncFamily(save: SaveDocument) =
+  ## Write back <spouse>, the crib style and the typed Child/Pet fields.
+  ## Existing nodes are edited in place; a node is appended only when the
+  ## family system actually created a new child/pet or the save had no
+  ## <spouse> element yet. Removal deletes exactly the surplus character node.
+  let before = save.initialState.farmer
+  let after = save.state.farmer
+  if after.spouse != before.spouse:
+    if save.spouseNode.isNil:
+      save.spouseNode = newElement("spouse")
+      save.playerNode.add save.spouseNode
+    save.spouseNode.delete(0)
+    save.spouseNode.add newText(after.spouse)
+  if after.cribStyle != before.cribStyle and not save.farmHouseNode.isNil:
+    discard setChildText(save.farmHouseNode, "cribStyle", $after.cribStyle)
+  if after.children == before.children and after.pet == before.pet:
+    return
+  if save.charactersNode.isNil and not save.farmHouseNode.isNil and
+     (after.children.len > 0 or after.pet.isSome):
+    save.charactersNode = newElement("characters")
+    save.farmHouseNode.add save.charactersNode
+  if save.charactersNode.isNil:
+    return
+  for i, child in after.children:
+    if i < save.childNodes.len:
+      let node = save.childNodes[i]
+      let old = before.children[i]
+      if child.name != old.name:
+        discard setChildText(node, "name", child.name)
+      if child.ageStage != old.ageStage:
+        discard setChildText(node, "age", $child.ageStage)
+      if child.daysOld != old.daysOld:
+        discard setChildText(node, "daysOld", $child.daysOld)
+      if child.isMale != old.isMale:
+        discard setChildText(node, "gender",
+                             if child.isMale: "Male" else: "Female")
+      if child.darkSkinned != old.darkSkinned:
+        discard setChildText(node, "darkSkinned",
+                             if child.darkSkinned: "true" else: "false")
+      if child.idOfParent != old.idOfParent:
+        discard setChildText(node, "idOfParent", $child.idOfParent)
+      if child.positionX != old.positionX:
+        discard setGrandchildText(node, "Position", "X", $child.positionX)
+      if child.positionY != old.positionY:
+        discard setGrandchildText(node, "Position", "Y", $child.positionY)
+    else:
+      let node = newChildNode(child)
+      save.charactersNode.add node
+      save.childNodes.add node
+  while save.childNodes.len > after.children.len:
+    let node = save.childNodes[^1]
+    save.childNodes.setLen(save.childNodes.len - 1)
+    for i in 0 ..< save.charactersNode.len:
+      if save.charactersNode[i] == node:
+        save.charactersNode.delete(i)
+        break
+  if after.pet.isSome:
+    let pet = after.pet.get
+    let oldPet = before.pet
+    if save.petNode.isNil:
+      save.petNode = newPetNode(pet)
+      save.charactersNode.add save.petNode
+    elif oldPet.isNone or pet != oldPet.get:
+      let node = save.petNode
+      if oldPet.isNone or pet.name != oldPet.get.name:
+        discard setChildText(node, "name", pet.name)
+      if oldPet.isNone or pet.petType != oldPet.get.petType:
+        discard setChildText(node, "petType", pet.petType)
+      if oldPet.isNone or pet.breed != oldPet.get.breed:
+        discard setChildText(node, "whichBreed", pet.breed)
+      if oldPet.isNone or pet.friendship != oldPet.get.friendship:
+        discard setChildText(node, "friendshipTowardFarmer", $pet.friendship)
+      if oldPet.isNone or pet.facing != oldPet.get.facing:
+        discard setChildText(node, "FacingDirection", $pet.facing)
+      if oldPet.isNone or pet.tileX != oldPet.get.tileX:
+        discard setGrandchildText(node, "Position", "X", $(pet.tileX * 64))
+      if oldPet.isNone or pet.tileY != oldPet.get.tileY:
+        discard setGrandchildText(node, "Position", "Y", $(pet.tileY * 64))
+  elif before.pet.isSome and not save.petNode.isNil:
+    for i in 0 ..< save.charactersNode.len:
+      if save.charactersNode[i] == save.petNode:
+        save.charactersNode.delete(i)
+        break
+    save.petNode = nil
+
 
 proc syncCraftingRecipes(save: SaveDocument) =
   ## Wave 4: append recipes learned since load to <craftingRecipes>. Existing
@@ -3098,6 +3278,11 @@ proc syncState(save: SaveDocument) =
     save.syncShippingBin()
   if save.state.friendships != save.initialState.friendships:
     save.syncFriendships()
+  if save.state.farmer.spouse != save.initialState.farmer.spouse or
+     save.state.farmer.children != save.initialState.farmer.children or
+     save.state.farmer.pet != save.initialState.farmer.pet or
+     save.state.farmer.cribStyle != save.initialState.farmer.cribStyle:
+    save.syncFamily()
   if save.state.farmer.knownRecipes != save.initialState.farmer.knownRecipes:
     save.syncCraftingRecipes()
   if save.state.farmer.knownCookingRecipes !=

@@ -1912,7 +1912,11 @@ proc buildEventContext(s: Session): EventContext =
       result.spouseName = name
     elif state.status == friendDated or state.status == friendEngaged:
       result.datingNpcs.incl name
-  result.hasPet = false
+  # The typed Farmer.spouse is the authoritative partner (Farmer.cs:802); the
+  # friendship loop above still runs so a pre-existing save keeps its map.
+  if s.world.state.farmer.spouse.len > 0:
+    result.spouseName = s.world.state.farmer.spouse
+  result.hasPet = s.world.state.farmer.pet.isSome
   result.farmhouseUpgradeLevel = s.world.state.farmer.houseUpgradeLevel
   for mail in s.world.state.farmer.mail.received:
     result.mailReceived.incl mail
@@ -4057,7 +4061,17 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
                             cancel = advanceDay or openCraft)
     of sleepConfirmSleep:
       gSleepConfirmOpen = false
+      let spouseBefore = s.world.state.farmer.spouse
+      let kidsBefore = s.world.state.farmer.children.len
       performSleep()
+      # Family milestones happen inside the day pass (interaction.
+      # advanceToNextDay). Surface them after the generic "Slept" status so the
+      # player sees the wedding/birth instead of silently waking up different.
+      if s.world.state.farmer.spouse.len > 0 and
+         s.world.state.farmer.spouse != spouseBefore:
+        s.setStatus("Married " & s.world.state.farmer.spouse)
+      elif s.world.state.farmer.children.len > kidsBefore:
+        s.setStatus("A child was born")
       return
     of sleepConfirmCancel:
       gSleepConfirmOpen = false

@@ -8,7 +8,7 @@
 
 import std/[options, strutils, tables]
 import ../content/map
-import ./[bed, calendar, collision, crops, daily_rng, forage, gifting, items, model, progression, resources, rng, terrain_features, types]
+import ./[bed, calendar, children, collision, crops, daily_rng, forage, gifting, items, marriage, model, progression, resources, rng, terrain_features, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -121,6 +121,18 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
                                 uint32(world.state.daysPlayed),
                                 world.state.farmer.stepsTaken,
                                 world.state.date.day)
+  # Family day pass. It runs on a COPY of the morning stream so saves without
+  # a spouse (every existing fixture) consume nothing and the litter/crafting
+  # sequence is unchanged. The wedding state change is deterministic
+  # (Game1.cs:7951-7979); children age every day and a due birth consumes the
+  # family stream (BirthingEvent.cs:24-30).
+  discard marriage.processWeddingDay(world.state)
+  if world.state.farmer.spouse.len > 0:
+    var familyRng = world.rng
+    discard children.dayUpdate(world.state.farmer.children)
+    if children.birthDue(world.state):
+      discard children.birthChild(world.state, familyRng,
+        "Baby" & $(world.state.farmer.children.len + 1))
   # Vanilla consumers between the burn and the weather roll. Daily luck must
   # be rolled for every install, so derive it from a copy of the stream. The
   # world stream itself only advances through these draws when the stochastic
