@@ -13,6 +13,7 @@ import ./wave11_minigames
 import ./wave11_menus_ui
 import ./wave9_audio3
 import ./wave10_npcworld
+import ./wave11_npc_fix
 import ./wave9_familia2
 import ./wave7_pesca3
 import ./wave9_prairieking
