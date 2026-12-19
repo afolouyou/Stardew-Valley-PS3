@@ -21,7 +21,7 @@ import ../render/texture
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
                items, mines, model, monster, monster_data, projectiles_player,
                resources, rng, skills, slingshot, trinkets_runtime, types,
-               weapon_data, world]
+               volcano, weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -278,6 +278,10 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   hostPump()
   hostLog("location " & locationName(location))
   world.map = mapFor(location)
+  # Caldera.resetLocalState (Caldera.cs:43-52): first visit queues the
+  # reachedCaldera mail flag for tomorrow. Pure rule lives in sim/volcano.
+  if location == locationCaldera:
+    calderaOnEnter(world.state.farmer.mail)
   # GameLocation.loadObjects only runs from the map constructor, never when a
   # location is restored from XML (GameLocation.cs:1549-1566). The port mirrors
   # that with objectsLoaded: a save with a Farm node keeps exactly the litter
@@ -495,7 +499,8 @@ proc switchLocation*(world: FarmWorld) =
       locationIslandResort, locationIslandSecret, locationIslandHouseBin,
       locationIslandHouseCave, locationIslandHouseRestored,
       locationIslandBridgeBroken, locationIslandBridgeRepaired,
-      locationIslandTrader, locationIslandObelisk, locationIslandFarmCave]
+      locationIslandTrader, locationIslandObelisk, locationIslandFarmCave,
+      locationCaldera]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
