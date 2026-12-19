@@ -37,6 +37,21 @@ proc newFarmWorld*(map: GameMap, state: GameSave, content: ContentData,
   # (Farm.cs:1667-1680). A standard Farm map has no such property.
   result.state.farm.spawnsForage =
     map.properties.getOrDefault("SpawnForestFarmForage", "").len > 0
+  # Farm.ShouldSpawnBeachFarmForage / ShouldSpawnMountainOres read the map
+  # properties of the same names (Farm.cs:1658-1690). The ore rect is the
+  # "x y width height" value TryGetMapPropertyAs parses.
+  result.state.farm.spawnsBeachForage =
+    map.properties.getOrDefault("SpawnBeachFarmForage", "").len > 0
+  let oreRect = map.properties.getOrDefault("SpawnMountainFarmOreRect", "")
+  if oreRect.len > 0:
+    let parts = oreRect.replace(",", " ").splitWhitespace
+    if parts.len >= 4:
+      try:
+        result.state.farm.mountainOreRect = (
+          x: parseInt(parts[0]), y: parseInt(parts[1]),
+          width: parseInt(parts[2]), height: parseInt(parts[3]))
+      except ValueError:
+        discard
   # GameLocation.IsGreenhouse comes from the map property (GameLocation.cs:
   # 1985-1988) and SeedsIgnoreSeasonsHere returns it (GameLocation.cs:658-661).
   result.state.farm.seedsIgnoreSeasons = map.properties.hasKey("IsGreenhouse")

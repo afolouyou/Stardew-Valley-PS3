@@ -1881,6 +1881,18 @@ proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
     gInteriorDoorY = doorY + 1
     s.animalBuilding = buildingIndex
     s.animalAtlasBound = false
+    # AnimalHouse.resetSharedState -> resetPositionsOfAllAnimals
+    # (AnimalHouse.cs:181-187) when the interior is entered. The shared
+    # Coop/Barn map is the one just resolved; the RNG is the port's own
+    # entry-time stream because setRandomPosition's body is not in the dump.
+    let interiorMap = gMaps[destination.get]
+    var positionRng = createRandom(float(s.world.state.daysPlayed),
+                                   float(buildingIndex))
+    s.world.state.buildings[buildingIndex].resetPositionsOfAllAnimals(
+      positionRng,
+      proc(tx, ty: int): bool =
+        interiorMap.isTileOnMap(tx, ty) and interiorMap.isTilePassable(tx, ty),
+      interiorMap.width, interiorMap.height)
     beginWarp(destination.get, arrival.get.x, arrival.get.y, sfxDoorOpen)
     return true
   false

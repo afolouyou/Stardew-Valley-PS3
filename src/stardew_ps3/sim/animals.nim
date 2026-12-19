@@ -59,6 +59,11 @@ type
     produceItemIds*: seq[string]
     deluxeProduceItemIds*: seq[string]
     deluxeProduceMinimumFriendship*: int  ## -1 disables deluxe produce
+    ## Data/FarmAnimals DeluxeProduceCareDivisor / DeluxeProduceLuckMultiplier
+    ## (FarmAnimal.cs:1033-1037). A negative divisor keeps the pre-wave12
+    ## behavior (deluxe chosen whenever the minimum friendship is met).
+    deluxeProduceCareDivisor*: float64
+    deluxeProduceLuckMultiplier*: float64
     eggItemIds*: seq[string]  ## incubator eggs that hatch into this species
     incubationTime*: int     ## days in the incubator, -1 when it cannot hatch
 
@@ -103,6 +108,9 @@ type
     laidProduce*: bool
     producedItemId*: string
     produceQuality*: int
+    ## The animal was outside with the door open and went back inside
+    ## (FarmAnimal.cs:949-963): the rest of the daily pass is skipped.
+    movedInside*: bool
 
 const
   MaxFriendship* = 1000      ## friendshipTowardFarmer cap (FarmAnimal.cs:748)
@@ -147,19 +155,26 @@ proc chooseProduce(rng: var CompatRandom, ids: seq[string]): string =
 proc dayUpdate*(animal: var AnimalState, data: AnimalData,
                 coop: var CoopState, rng: var CompatRandom,
                 festivalDay = false,
-                professions: Professions = default(Professions)): DayUpdateResult =
-  ## FarmAnimal.dayUpdate (FarmAnimal.cs:936-1118), for an animal that stays
-  ## inside its house (the animal door is closed in the MVP).
+                professions: Professions = default(Professions),
+                animalDoorOpen = false, isHome = true,
+                timeOfDay = 600, dailyLuck = 0.0): DayUpdateResult =
+  ## FarmAnimal.dayUpdate (FarmAnimal.cs:936-1118).
   ##
   ## `rng` is the vanilla per-animal stream:
   ## `Utility.CreateRandom(myID / 2.0, DaysPlayed)` (:1009) - the caller builds
   ## it with sim/rng.createRandom(float(animal.id) / 2.0, float(daysPlayed)).
   ##
-  ## Deferred with the rest of the expansion: animal-door movement (:949-968),
-  ## farmer professions for faster/quality produce (:1017, :1033-1037), team
-  ## luck (:1038), the auto-collector (:1073-1081) and the random drop tile
+  ## `isHome`/`animalDoorOpen` are the FarmAnimal.cs:948-968 door branch: an
+  ## animal outside with the door open walks back in and skips the rest of the
+  ## pass; outside with the door closed is "stuck" (moodMessage 6) and loses
+  ## half its happiness; inside with the door closed rests and gains
+  ## happiness. A housed animal is `isHome = true`.
+  ##
+  ## Deferred with the rest of the expansion: the auto-collector (:1073-1081),
+  ## the animal-cracker double stack and the random drop tile
   ## (`Utility.spawnObjectAround`, :1088): an overnight item is placed on the
-  ## animal's own tile.
+  ## animal's own tile. GetProduceID's per-entry conditions (:910-931) are not
+  ## modelled yet; callers pass only the lists that apply.
   if animal.daysOwned < 0:
     animal.daysOwned = animal.age
   let drain = data.happinessDrain
@@ -171,9 +186,21 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
   if professionBoost:
     inc faster                     # FarmAnimal.cs:1012-1015
   animal.health = 3
-  # Door closed and the animal is home: it rests and gains happiness
-  # (FarmAnimal.cs:963-966).
-  animal.happiness = min(MaxHappiness, animal.happiness + drain * 2)
+  var stuck = false
+  if not isHome:
+    # FarmAnimal.cs:949-963: outside. Door open -> re-enter the house and stop
+    # here (a late return halves happiness); door closed -> stuck.
+    if animalDoorOpen:
+      if timeOfDay > 1800:
+        animal.happiness = animal.happiness div 2
+      result.movedInside = true
+      return
+    animal.moodMessage = 6
+    stuck = true
+    animal.happiness = animal.happiness div 2
+  elif not animalDoorOpen:
+    # FarmAnimal.cs:964-966: home with the door closed rests.
+    animal.happiness = min(MaxHappiness, animal.happiness + drain * 2)
   inc animal.daysSinceLastLay
   if not animal.wasPet and not animal.wasAutoPet:
     # Neglect: friendship - (10 - friendship/200), happiness - 50
@@ -219,9 +246,14 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
       let deluxe = chooseProduce(rng, data.deluxeProduceItemIds)
       if data.deluxeProduceMinimumFriendship >= 0 and deluxe.len > 0 and
          animal.friendship >= data.deluxeProduceMinimumFriendship:
-        # Care divisor and luck multiplier from Data/FarmAnimals are not in
-        # the port yet; with them absent the deluxe roll is the plain one.
-        produced = deluxe
+        # FarmAnimal.cs:1033-1037: the deluxe roll is
+        # (friendship + care bonus) / DeluxeProduceCareDivisor + luck * multiplier.
+        # A missing divisor (<= 0) keeps the pre-wave12 unconditional choice.
+        if data.deluxeProduceCareDivisor <= 0.0 or
+           rng.nextDouble() < (float(animal.friendship) + base) /
+                                data.deluxeProduceCareDivisor +
+                              dailyLuck * data.deluxeProduceLuckMultiplier:
+          produced = deluxe
       animal.daysSinceLastLay = 0
       # Quality from friendship and happiness (FarmAnimal.cs:1040-1054).
       let score = float(animal.friendship) / 1000.0 -
@@ -246,15 +278,16 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
                        (data.harvestType != htDropOvernight and canProduce)
   result.producedItemId = produced
   result.produceQuality = animal.produceQuality
-  # Mood message (:1095-1110): hungry, sad, neutral, happy.
-  if animal.fullness < 30:
-    animal.moodMessage = 4
-  elif animal.happiness < 30:
-    animal.moodMessage = 3
-  elif animal.happiness < 200:
-    animal.moodMessage = 2
-  else:
-    animal.moodMessage = 1
+  # Mood message (:1095-1110): a stuck animal keeps 6.
+  if not stuck:
+    if animal.fullness < 30:
+      animal.moodMessage = 4
+    elif animal.happiness < 30:
+      animal.moodMessage = 3
+    elif animal.happiness < 200:
+      animal.moodMessage = 2
+    else:
+      animal.moodMessage = 1
   animal.fullness = 0
   if festivalDay:
     animal.fullness = 250

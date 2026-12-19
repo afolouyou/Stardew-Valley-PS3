@@ -9,8 +9,8 @@
 import std/[options, sets, strutils, tables]
 import ../content/map
 import ./[bed, calendar, children, collision, crab_pot, crops, daily_rng,
-          forage, gifting, items, marriage, model, placement, progression,
-          resources, rng, terrain_features, types]
+          farm_day, forage, gifting, items, marriage, model, placement,
+          progression, resources, rng, terrain_features, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -211,6 +211,22 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # cleared; the retained DOM nodes are removed when the save is written.
   discard seasonUpdate(world.state.farm.forage, previousSeason,
                        world.state.date.season)
+  # Farm.DayUpdate beach-farm forage (Farm.cs:380-465) runs before the forest
+  # loop and the litter tail. The host sets spawnsBeachForage from the map.
+  if world.state.farm.spawnsBeachForage:
+    let map = world.dayUpdateMap
+    discard spawnBeachFarmForage(
+      world.state.farm, world.rng, world.state.date.season,
+      world.state.daysPlayed, world.state.uniqueIdForThisGame,
+      map.width, map.height,
+      proc(x, y: int): bool = canPlaceHere(world.state.farm, map,
+                                          world.state.buildings, x, y),
+      proc(x, y: int): bool = map.tileAt("AlwaysFront", x, y).present,
+      proc(x, y: int): bool =
+        map.effectiveTileProperty("Back", x, y, "BeachSpawn").len > 0,
+      proc(x, y: int): bool =
+        map.effectiveTileProperty("Back", x, y, "Type") == "Grass",
+      world.state.farm.beachFarmSpawns)
   discard respawnFarmLitter(world.state.farm, world.dayUpdateMap,
                             world.state.buildings,
                             world.state.date, world.state.isRaining,
@@ -227,6 +243,43 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
           not map.tileAt("AlwaysFront", x, y).present and
           canPlaceHere(world.state.farm, map, world.state.buildings, x, y),
       world.rng)
+  # Farm.cs:517-540: mountain-farm ores, fall mushroom trees, crows, grass.
+  let farmMap = world.dayUpdateMap
+  let oreRect = world.state.farm.mountainOreRect
+  if oreRect.width > 0:
+    discard doDailyMountainFarmUpdate(
+      world.state.farm, world.rng, oreRect.x, oreRect.y,
+      oreRect.width, oreRect.height, world.state.farmer.miningLevel,
+      proc(x, y: int): bool =
+        farmMap.effectiveTileProperty("Back", x, y, "Type") == "Dirt",
+      proc(x, y: int): bool =
+        canPlaceHere(world.state.farm, farmMap, world.state.buildings, x, y))
+  discard spawnFallMushroomTree(world.state.farm, world.rng,
+                                world.state.date.season, world.state.date.day)
+  discard addCrows(world.state.farm, world.rng)
+  discard handleGrassGrowth(
+    world.state.farm, world.rng, world.state.date.day,
+    isSpring = world.state.date.season == Spring,
+    isWinter = world.state.date.season == Winter,
+    daysPlayed = world.state.daysPlayed,
+    mapWidth = farmMap.width, mapHeight = farmMap.height,
+    meadowlandsFarm = world.state.farm.meadowlandsFarm,
+    canPlaceGrass = proc(x, y: int): bool =
+      farmMap.isTileOnMap(x, y) and
+        not farmMap.hasTileProperty("Back", x, y, "Water") and
+        farmMap.effectiveTileProperty("Back", x, y, "Diggable").len > 0 and
+        not isNoSpawnTile(farmMap, world.state.buildings, x, y) and
+        farmMap.isTilePassable(x, y) and
+        world.state.farm.objectIndexAt(x, y) < 0 and
+        not world.state.farm.terrainFeatureAt(x, y),
+    isBlocked = proc(x, y: int): bool =
+      not farmMap.isTileOnMap(x, y) or not farmMap.isTilePassable(x, y) or
+        farmMap.hasTileProperty("Back", x, y, "Water"),
+    isDiggable = proc(x, y: int): bool =
+      farmMap.isTileOnMap(x, y) and
+        farmMap.effectiveTileProperty("Back", x, y, "Diggable").len > 0,
+    isNoSpawn = proc(x, y: int): bool =
+      isNoSpawnTile(farmMap, world.state.buildings, x, y))
   # Game1 rain pass: after every location's DayUpdate (and therefore after the
   # Farm litter spawn), outdoor raining locations water each HoeDirt unless it
   # is invisible (state 2). The port only simulates the outdoor Farm.

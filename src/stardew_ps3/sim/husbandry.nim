@@ -195,7 +195,9 @@ proc dayUpdate*(building: var BuildingState,
     let row = data.getOrDefault(animal.kind.typeName)
     var rng = createRandom(float(animal.id) / 2.0, float(daysPlayed))
     result.add animal.dayUpdate(row, coop, rng, festivalDay,
-                                professions)
+                                professions,
+                                animalDoorOpen = building.animalDoorOpen,
+                                isHome = true)
   building.hay = coop.hay
   siloHay = coop.siloHay
   for item in coop.floor:
@@ -206,6 +208,50 @@ proc dayUpdate*(building: var BuildingState,
   for animal in building.animals:
     nextId = max(nextId, animal.id)
   discard building.advanceIncubator(data, nextId + 1, 0)
+
+proc resetAnimalPosition*(animal: var AnimalState, rng: var CompatRandom,
+                           canPlace: proc(tileX, tileY: int): bool,
+                           mapWidth, mapHeight: int,
+                           attempts = 100): bool =
+  ## FarmAnimal.setRandomPosition: pick a random passable tile. The decompiled
+  ## setRandomPosition body is not in the read-only dump, so the attempt count
+  ## is the port's own bound; success only needs one placeable tile.
+  if mapWidth <= 0 or mapHeight <= 0:
+    return false
+  for _ in 0 ..< attempts:
+    let x = int(rng.nextInt(int32(mapWidth)))
+    let y = int(rng.nextInt(int32(mapHeight)))
+    if canPlace(x, y):
+      animal.tileX = x
+      animal.tileY = y
+      return true
+  false
+
+proc resetPositionsOfAllAnimals*(building: var BuildingState,
+                                 rng: var CompatRandom,
+                                 canPlace: proc(tileX, tileY: int): bool,
+                                 mapWidth, mapHeight: int) =
+  ## AnimalHouse.resetPositionsOfAllAnimals (AnimalHouse.cs:181-187): called
+  ## when the parent building is upgraded and whenever shared state resets.
+  for animal in building.animals.mitems:
+    discard resetAnimalPosition(animal, rng, canPlace, mapWidth, mapHeight)
+
+proc adoptAnimal*(building: var BuildingState, animal: AnimalState,
+                   rng: var CompatRandom,
+                   canPlace: proc(tileX, tileY: int): bool,
+                   mapWidth, mapHeight: int): bool =
+  ## AnimalHouse.adoptAnimal (AnimalHouse.cs:162-179): refuses when
+  ## isFull() (:53-56), otherwise adds the animal and gives it a random
+  ## position inside the house (setRandomPosition).
+  if building.maxOccupants > 0 and
+     building.animals.len >= building.maxOccupants:
+    return false
+  var adopted = animal
+  if not resetAnimalPosition(adopted, rng, canPlace, mapWidth, mapHeight):
+    adopted.tileX = max(0, building.tileX)
+    adopted.tileY = max(0, building.tileY)
+  building.animals.add adopted
+  true
 
 proc wanderAnimals*(building: var BuildingState, mapWidth, mapHeight: int,
                     passable: proc(tileX, tileY: int): bool {.closure.},
