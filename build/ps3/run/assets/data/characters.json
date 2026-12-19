@@ -1,5 +1,27 @@
 [
   {
+    "name": "???",
+    "festivalActorIndex": -1,
+    "displayName": "???",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": null,
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Monsters\\Shadow_Brute",
+    "portraitPath": "Portraits/Monsters\\Shadow_Brute",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
+  },
+  {
     "name": "Abigail",
     "festivalActorIndex": 0,
     "displayName": "[LocalizedText Strings\\NPCNames:Abigail]",
@@ -7,8 +29,19 @@
     "birthdayDay": 13,
     "age": "teen",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SeedShop",
+        "tileX": 1,
+        "tileY": 9,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Abigail",
@@ -38,9 +71,9 @@
       "summer": "900 SeedShop 39 5 0/1030 Railroad 30 45 0/1400 Mountain 49 31 1/1740 SeedShop 3 6 0 abigail_videogames/1930 SeedShop 1 9 3 abigail_sleep",
       "spring": "900 SeedShop 39 5 0/1030 SeedShop 2 20 3/1300 Town 73 54 2/1630 SeedShop 3 6 0 abigail_videogames/1930 SeedShop 1 9 3 abigail_sleep"
     },
+    "atlasRows": 14,
     "atlasX": 0,
-    "atlasY": 0,
-    "atlasRows": 14
+    "atlasY": 0
   },
   {
     "name": "Alex",
@@ -50,8 +83,19 @@
     "birthdayDay": 13,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "JoshHouse",
+        "tileX": 19,
+        "tileY": 5,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Alex",
@@ -73,9 +117,91 @@
       "summer": "730 Beach 30 13 2 square_7_7/1200 Town 88 91 2/1700 JoshHouse 14 5 2 alex_lift_weights/1900 JoshHouse 8 19 2/2000 JoshHouse 17 5 0/2200 JoshHouse 21 4 1 alex_sleep",
       "spring": "800 Town 64 64 2 alex_football/1300 JoshHouse 14 5 2 alex_lift_weights/1600 Town 50 68 1/1830 JoshHouse 8 19 2/2000 JoshHouse 17 5 0/2200 JoshHouse 21 4 1 alex_sleep"
     },
+    "atlasRows": 13,
     "atlasX": 64,
-    "atlasY": 0,
-    "atlasRows": 13
+    "atlasY": 0
+  },
+  {
+    "name": "Bear",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Bear]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": null,
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Bear",
+    "portraitPath": "Portraits/Bear",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
+  },
+  {
+    "name": "Birdie",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Birdie]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "IslandWest",
+        "tileX": 17,
+        "tileY": 58,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Birdie",
+    "portraitPath": "Portraits/Birdie",
+    "schedules": {},
+    "atlasRows": 6,
+    "atlasX": 128,
+    "atlasY": 0
+  },
+  {
+    "name": "Bouncer",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Bouncer]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "SandyHouse",
+        "tileX": 17,
+        "tileY": 3,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Bouncer",
+    "portraitPath": "Portraits/Bouncer",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
   },
   {
     "name": "Caroline",
@@ -85,8 +211,19 @@
     "birthdayDay": 7,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SeedShop",
+        "tileX": 22,
+        "tileY": 5,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Caroline",
@@ -104,9 +241,9 @@
       "Sun": "900 SeedShop 22 5 2/1040 SeedShop 21 5 3 \u0022Strings\\schedules\\Caroline:Sun.000\u0022/1330 SeedShop 15 23 0/1440 Town 48 33 2/1830 SeedShop 27 7 1/2100 SeedShop 25 4 1 caroline_sleep",
       "spring": "800 SeedShop 37 6 3/1000 Sunroom 5 7 1/1200 SeedShop 15 23 0/1330 Town 23 71 2/1600 SeedShop 25 18 2 square_9_9/2100 SeedShop 25 4 1 caroline_sleep"
     },
-    "atlasX": 128,
-    "atlasY": 0,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 192,
+    "atlasY": 0
   },
   {
     "name": "Clint",
@@ -116,8 +253,19 @@
     "birthdayDay": 26,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "Blacksmith",
+        "tileX": 3,
+        "tileY": 13,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 1,
     "spritePath": "Characters/Clint",
@@ -132,9 +280,9 @@
       "winter_15": "850 Blacksmith 3 13 2/1700 Beach 37 33 1 \u0022Strings\\schedules\\Clint:winter_15.000\u0022/2400 Blacksmith 10 4 1 clint_sleep",
       "spring": "850 Blacksmith 3 13 2/1700 Blacksmith 8 12 1 clint_hammer/1900 Saloon 19 23 3/2400 Blacksmith 10 4 1 clint_sleep"
     },
-    "atlasX": 192,
-    "atlasY": 0,
-    "atlasRows": 11
+    "atlasRows": 11,
+    "atlasX": 128,
+    "atlasY": 192
   },
   {
     "name": "Demetrius",
@@ -144,8 +292,19 @@
     "birthdayDay": 19,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "ScienceHouse",
+        "tileX": 19,
+        "tileY": 4,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Demetrius",
@@ -162,9 +321,39 @@
       "summer": "750 ScienceHouse 29 9 0/1100 Town 31 23 1 square_3_9/1900 ScienceHouse 27 9 0/2040 ScienceHouse 28 9 0/2100 ScienceHouse 15 4 0/2230 ScienceHouse 19 4 11 demetrius_sleep",
       "spring": "750 ScienceHouse 29 9 0/1100 ScienceHouse 22 20 1 demetrius_notes/1430 Mountain 15 26 1/1530 Mountain 30 36 2/1900 ScienceHouse 27 9 0/2040 ScienceHouse 28 9 0/2100 ScienceHouse 15 4 0/2230 ScienceHouse 19 4 11 demetrius_sleep"
     },
-    "atlasX": 128,
-    "atlasY": 224,
-    "atlasRows": 8
+    "atlasRows": 8,
+    "atlasX": 192,
+    "atlasY": 224
+  },
+  {
+    "name": "Dwarf",
+    "festivalActorIndex": 31,
+    "displayName": "[LocalizedText Strings\\NPCNames:Dwarf]",
+    "birthdaySeason": "summer",
+    "birthdayDay": 22,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "Mine",
+        "tileX": 43,
+        "tileY": 6,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 24,
+    "datable": false,
+    "socialAnxieties": 0,
+    "spritePath": "Characters/Dwarf",
+    "portraitPath": "Portraits/Dwarf",
+    "schedules": {},
+    "atlasRows": 5,
+    "atlasX": 64,
+    "atlasY": 416
   },
   {
     "name": "Elliott",
@@ -174,8 +363,19 @@
     "birthdayDay": 5,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "ElliottHouse",
+        "tileX": 1,
+        "tileY": 5,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Elliott",
@@ -198,9 +398,9 @@
       "summer": "800 ElliottHouse 1 5 0/1000 ElliottHouse 6 4 0/1100 ElliottHouse 1 5 0/1130 Forest 96 39 2/1800 ElliottHouse 7 7 2/2200 ElliottHouse 1 5 0/2400 ElliottHouse 13 4 1 elliott_sleep",
       "spring": "800 ElliottHouse 1 5 0/1000 ElliottHouse 6 4 0/1100 ElliottHouse 1 5 0/1200 Beach 49 19 2/1330 ElliottHouse 1 5 0/1500 Town 55 104 1/1800 ElliottHouse 7 7 2/2000 ElliottHouse 1 5 0/2400 ElliottHouse 13 4 1 elliott_sleep"
     },
-    "atlasX": 192,
-    "atlasY": 352,
-    "atlasRows": 13
+    "atlasRows": 13,
+    "atlasX": 0,
+    "atlasY": 448
   },
   {
     "name": "Emily",
@@ -210,8 +410,19 @@
     "birthdayDay": 27,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "HaleyHouse",
+        "tileX": 16,
+        "tileY": 5,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Emily",
@@ -233,9 +444,9 @@
       "marriage_fall_15": "MAIL ccVault/GOTO marriage_Mon/a1200 SandyHouse 4 5 3 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Greeting\u0022/1300 Desert 1 51 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/1500 Desert 10 18 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Lake\u0022/1700 Desert 5 33 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Bones\u0022/1800 Desert 25 32 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/1900 35 25 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Camel\u0022/2000 Desert 6 55 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/a2330 Desert 28 24 1 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Bye\u0022/2400 bed",
       "fall_15": "MAIL ccVault/GOTO spring/900 HaleyHouse 16 5 2/a1200 SandyHouse 4 5 3 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Greeting\u0022/1300 Desert 1 51 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/1500 Desert 10 18 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Lake\u0022/1700 Desert 5 33 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Bones\u0022/1800 Desert 25 32 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/1900 35 25 0 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Camel\u0022/2000 Desert 6 55 2 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Hangout\u0022/a2330 Desert 28 24 1 \u0022Strings\\schedules\\Emily:Sandy_Birthday_Bye\u0022/2400 HaleyHouse 21 4 1 emily_sleep"
     },
-    "atlasX": 64,
-    "atlasY": 416,
-    "atlasRows": 14
+    "atlasRows": 14,
+    "atlasX": 192,
+    "atlasY": 480
   },
   {
     "name": "Evelyn",
@@ -245,8 +456,19 @@
     "birthdayDay": 20,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "JoshHouse",
+        "tileX": 2,
+        "tileY": 17,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Evelyn",
@@ -265,9 +487,9 @@
       "spring": "800 JoshHouse 3 17 0 square_3_1_0/1040 JoshHouse 17 22 3/1210 JoshHouse 3 19 2/1300 Town 36 78 3/1630 JoshHouse 4 17 0 square_3_1_0/1900 JoshHouse 17 17 0/2130 JoshHouse 2 5 1",
       "summer": "800 JoshHouse 3 17 0 square_3_1_0/1040 JoshHouse 17 22 3/1210 JoshHouse 3 19 2/1300 Town 20 62 3 evelyn_garden/1630 JoshHouse 4 17 0 square_3_1_0/1900 JoshHouse 17 17 0/2130 JoshHouse 2 5 1"
     },
-    "atlasX": 0,
-    "atlasY": 448,
-    "atlasRows": 6
+    "atlasRows": 6,
+    "atlasX": 128,
+    "atlasY": 544
   },
   {
     "name": "George",
@@ -277,8 +499,19 @@
     "birthdayDay": 24,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "JoshHouse",
+        "tileX": 16,
+        "tileY": 22,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/George",
@@ -294,9 +527,113 @@
       "Sun_normal": "630 JoshHouse 16 22 0/1000 SeedShop 36 22 0 \u0022Strings\\schedules\\George:Sun.000\u0022/1400 JoshHouse 16 22 0/2000 JoshHouse 3 5 0 george_sleep",
       "spring": "630 JoshHouse 16 22 0/1200 JoshHouse 5 21 3/1500 JoshHouse 16 22 0/2000 JoshHouse 3 5 0 george_sleep"
     },
+    "atlasRows": 6,
+    "atlasX": 64,
+    "atlasY": 576
+  },
+  {
+    "name": "Gil",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Gil]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "AdventureGuild",
+        "tileX": 0,
+        "tileY": 0,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Gil",
+    "portraitPath": "Portraits/Gil",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
+  },
+  {
+    "name": "Governor",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Governor]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": null,
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Governor",
+    "portraitPath": "Portraits/Governor",
+    "schedules": {},
+    "atlasRows": 4,
     "atlasX": 128,
-    "atlasY": 480,
-    "atlasRows": 6
+    "atlasY": 736
+  },
+  {
+    "name": "Grandpa",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Grandpa]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": null,
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Grandpa",
+    "portraitPath": "Portraits/Grandpa",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
+  },
+  {
+    "name": "Gunther",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Gunther]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "ArchaeologyHouse",
+        "tileX": 3,
+        "tileY": 8,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Gunther",
+    "portraitPath": "Portraits/Gunther",
+    "schedules": {},
+    "atlasRows": 4,
+    "atlasX": 64,
+    "atlasY": 768
   },
   {
     "name": "Gus",
@@ -306,8 +643,19 @@
     "birthdayDay": 8,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "Saloon",
+        "tileX": 18,
+        "tileY": 6,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Gus",
@@ -322,9 +670,9 @@
       "spring": "800 Saloon 16 4 2 gus_sit_down/1200 Saloon 14 18 2 gus_clean/1830 Saloon 12 18 0/1850 Saloon 10 18 2/1940 Saloon 12 18 0/1950 Saloon 10 18 2/2030 Saloon 12 18 0/2040 Saloon 10 18 2/2400 Saloon 23 4 1 gus_sleep",
       "Sun": "MAIL saloonSportsRoom/GOTO spring/800 Saloon 16 4 2 gus_sit_down/1140 Saloon 34 8 0 \u0022Strings\\schedules\\Gus:Sun.000\u0022/1500 Saloon 12 18 0/1850 Saloon 10 18 2/1940 Saloon 12 18 0/1950 Saloon 10 18 2/2030 Saloon 12 18 0/2040 Saloon 10 18 2/2400 Saloon 23 4 1 gus_sleep"
     },
+    "atlasRows": 7,
     "atlasX": 0,
-    "atlasY": 640,
-    "atlasRows": 7
+    "atlasY": 864
   },
   {
     "name": "Haley",
@@ -334,8 +682,19 @@
     "birthdayDay": 14,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "HaleyHouse",
+        "tileX": 8,
+        "tileY": 7,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Haley",
@@ -358,9 +717,9 @@
       "fall_Mon": "GOTO spring_Mon",
       "spring": "900 HaleyHouse 6 5 0/950 HaleyHouse 8 7 1/1100 Town 23 22 2/1630 HaleyHouse 19 16 0 square_5_1_0/2000 HaleyHouse 5 7 0 square_5_5/2230 HaleyHouse 1 5 3 haley_sleep"
     },
+    "atlasRows": 13,
     "atlasX": 128,
-    "atlasY": 672,
-    "atlasRows": 13
+    "atlasY": 864
   },
   {
     "name": "Harvey",
@@ -370,8 +729,19 @@
     "birthdayDay": 14,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "HarveyRoom",
+        "tileX": 13,
+        "tileY": 4,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Harvey",
@@ -393,9 +763,39 @@
       "summer": "700 HarveyRoom 21 7 0/830 Hospital 6 15 2/1200 Town 23 36 2 square_7_5/1730 Hospital 9 15 3/1840 HarveyRoom 11 5 3 harvey_read/2200 HarveyRoom 13 4 1 harvey_sleep",
       "spring": "700 HarveyRoom 21 7 0/830 Hospital 6 15 2/1200 Town 10 64 2 square_5_5/1730 Hospital 9 15 3/1840 HarveyRoom 11 5 3 harvey_read/2200 HarveyRoom 13 4 1 harvey_sleep"
     },
+    "atlasRows": 14,
+    "atlasX": 64,
+    "atlasY": 896
+  },
+  {
+    "name": "Henchman",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Henchman]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "WitchSwamp",
+        "tileX": 20,
+        "tileY": 29,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Henchman",
+    "portraitPath": "Portraits/Henchman",
+    "schedules": {},
+    "atlasRows": 3,
     "atlasX": 192,
-    "atlasY": 768,
-    "atlasRows": 14
+    "atlasY": 928
   },
   {
     "name": "Jas",
@@ -405,8 +805,19 @@
     "birthdayDay": 4,
     "age": "child",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "AnimalShop",
+        "tileX": 4,
+        "tileY": 6,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 1,
     "spritePath": "Characters/Jas",
@@ -426,9 +837,9 @@
       "Sat": "1000 Town 31 89 1/1200 Town 24 12 jas_jumprope/1700 Town 28 90 1/2000 AnimalShop 1 7 3 jas_sleep",
       "spring": "900 AnimalShop 7 5 0/1100 Forest 38 10 2 jas_jumprope \u0022Strings\\schedules\\Jas:spring.000\u0022/1500 AnimalShop 17 15 3 jas_read/1900 AnimalShop 4 7 2/2100 AnimalShop 1 7 3 jas_sleep"
     },
-    "atlasX": 0,
-    "atlasY": 864,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 192,
+    "atlasY": 1024
   },
   {
     "name": "Jodi",
@@ -438,8 +849,19 @@
     "birthdayDay": 11,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SamHouse",
+        "tileX": 4,
+        "tileY": 5,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Jodi",
@@ -459,9 +881,9 @@
       "Sun": "800 SamHouse 6 5 0 jodi_dishes/900 SamHouse 5 5 0/1000 SeedShop 38 20 0/1400 SeedShop 2 20 3/1600 SamHouse 4 12 2 jodi_sit_down/1900 SamHouse 2 17 3/2100 SamHouse 10 22 3/2200 SamHouse 22 5 1 jodi_sleep",
       "spring": "800 SamHouse 6 5 0 jodi_dishes/940 SamHouse 5 5 0/1000 SamHouse 7 5 0/1020 SamHouse 4 5 0/1040 SamHouse 6 5 0 jodi_dishes/1130 SamHouse 4 12 2 jodi_sit_down/1330 Town 22 72 1/1600 SamHouse 5 5 0/1900 SamHouse 6 5 0 jodi_dishes/1930 SamHouse 8 13 1/2100 SamHouse 10 22 3 \u0022Strings\\schedules\\Jodi:spring.000\u0022/2200 SamHouse 22 5 1 jodi_sleep"
     },
-    "atlasX": 64,
-    "atlasY": 864,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 0,
+    "atlasY": 1088
   },
   {
     "name": "Kent",
@@ -471,8 +893,19 @@
     "birthdayDay": 4,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SamHouse",
+        "tileX": 22,
+        "tileY": 5,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 1,
     "spritePath": "Characters/Kent",
@@ -486,9 +919,39 @@
       "Sun_normal": "800 SamHouse 8 5 3/1010 SeedShop 36 20 0/1400 SeedShop 5 19 0/1600 SamHouse 2 21 0/1900 SamHouse 8 5 3/2100 Town 6 89 2/2300 SamHouse 21 5 3 kent_sleep",
       "spring": "700 Town 42 102 2/1030 SamHouse 8 12 2/1400 Town 6 72 1/1700 SamHouse 2 21 0/1900 SamHouse 8 5 3/2100 Town 6 89 2/2300 SamHouse 21 5 3 kent_sleep"
     },
-    "atlasX": 0,
-    "atlasY": 1088,
-    "atlasRows": 5
+    "atlasRows": 5,
+    "atlasX": 192,
+    "atlasY": 1248
+  },
+  {
+    "name": "Krobus",
+    "festivalActorIndex": 33,
+    "displayName": "[LocalizedText Strings\\NPCNames:Krobus]",
+    "birthdaySeason": "winter",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "Sewer",
+        "tileX": 31,
+        "tileY": 17,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 24,
+    "datable": false,
+    "socialAnxieties": 1,
+    "spritePath": "Characters/Krobus",
+    "portraitPath": "Portraits/Krobus",
+    "schedules": {},
+    "atlasRows": 6,
+    "atlasX": 128,
+    "atlasY": 1280
   },
   {
     "name": "Leah",
@@ -498,8 +961,19 @@
     "birthdayDay": 23,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "LeahHouse",
+        "tileX": 3,
+        "tileY": 7,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Leah",
@@ -521,9 +995,51 @@
       "summer_noBridge": "900 LeahHouse 3 7 3 leah_sculpt/1200 Beach 38 24 2 leah_draw/1900 LeahHouse 8 5 0/2200 LeahHouse 13 10 2/2400 LeahHouse 2 4 3 leah_sleep",
       "spring": "900 LeahHouse 3 7 3 leah_sculpt/1200 Forest 68 50 2/1500 Forest 33 25 2 leah_draw/1830 Forest 21 29 1/1930 LeahHouse 8 5 0/2200 LeahHouse 13 10 2/2400 LeahHouse 2 4 3 leah_sleep"
     },
+    "atlasRows": 13,
+    "atlasX": 0,
+    "atlasY": 1312
+  },
+  {
+    "name": "Leo",
+    "festivalActorIndex": 34,
+    "displayName": "[LocalizedText Strings\\NPCNames:Leo]",
+    "birthdaySeason": "summer",
+    "birthdayDay": 26,
+    "age": "child",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "LeoTreeHouse",
+        "tileX": 5,
+        "tileY": 4,
+        "direction": "down",
+        "condition": "PLAYER_HAS_MAIL Host leoMoved"
+      },
+      {
+        "location": "IslandHut",
+        "tileX": 5,
+        "tileY": 6,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 1,
+    "spritePath": "Characters/ParrotBoy",
+    "portraitPath": "Portraits/ParrotBoy",
+    "schedules": {
+      "rain": "900 IslandHut 7 7 0/1100 IslandEast 21 11 2/1400 IslandHut 7 9 2 square_3_3/1700 IslandHut 6 6 0/1900 IslandHut 4 8 0/2100 IslandHut 11 10 1 leo_sleep",
+      "Tue": "900 IslandHut 7 7 0/1030 IslandSouth 38 31 2/1330 IslandEast 7 44 2/1700 IslandNorth 53 71 2/2000 IslandHut 11 10 1 leo_sleep",
+      "Sun": "900 IslandHut 7 7 0/930 IslandShrine 21 23 2/1400 IslandEast 21 11 2/1700 IslandHut 6 6 0/2100 IslandHut 11 10 1 leo_sleep",
+      "spring": "900 IslandHut 7 7 0/1030 IslandEast 21 11 2/1200 IslandSouth 7 9 2/1500 IslandNorth 14 15 0/2000 IslandHut 11 10 1 leo_sleep"
+    },
+    "atlasRows": 7,
     "atlasX": 64,
-    "atlasY": 1088,
-    "atlasRows": 13
+    "atlasY": 1344
   },
   {
     "name": "Lewis",
@@ -533,8 +1049,19 @@
     "birthdayDay": 7,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "ManorHouse",
+        "tileX": 8,
+        "tileY": 5,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Lewis",
@@ -561,9 +1088,9 @@
       "spring": "800 ManorHouse 8 5 0/900 Town 62 88 0/940 Town 65 86 3 lewis_garden/1040 CommunityCenter 55 6 0/1400 CommunityCenter 47 5 0/1440 CommunityCenter 51 4 2/1600 CommunityCenter 47 13 0/1700 CommunityCenter 33 9 0/1830 ManorHouse 3 6 0/2300 ManorHouse 22 4 1 lewis_sleep",
       "default": "800 ManorHouse 8 5 0/1000 Town 62 88 0/1040 Town 65 86 3 lewis_garden/1140 Town 30 56 2/1400 Town 41 57 0/1600 ManorHouse 7 5 0 square_5_1_0/2000 ManorHouse 3 6 0/2200 ManorHouse 22 4 1 lewis_sleep"
     },
-    "atlasX": 128,
-    "atlasY": 1088,
-    "atlasRows": 8
+    "atlasRows": 8,
+    "atlasX": 192,
+    "atlasY": 1408
   },
   {
     "name": "Linus",
@@ -573,8 +1100,19 @@
     "birthdayDay": 3,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "Tent",
+        "tileX": 2,
+        "tileY": 2,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 1,
     "spritePath": "Characters/Linus",
@@ -589,9 +1127,9 @@
       "winter": "1100 Mountain 28 9 1/1400 BathHouse_Entry 8 6 3 \u0022Strings\\schedules\\Linus:winter.000\u0022/1800 Tent 2 2 2",
       "spring": "630 Mountain 25 5 1/700 Mountain 28 9 1/930 Mountain 45 19 1/1400 Mountain 28 9 1/1900 Tent 3 2 1/2100 Tent 1 3 2/2300 Tent 4 4 2 linus_sleep"
     },
-    "atlasX": 192,
-    "atlasY": 1216,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 128,
+    "atlasY": 1472
   },
   {
     "name": "Marlon",
@@ -601,16 +1139,27 @@
     "birthdayDay": 1,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "AdventureGuild",
+        "tileX": 5,
+        "tileY": 11,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Marlon",
     "portraitPath": "Portraits/Marlon",
     "schedules": {},
-    "atlasX": 0,
-    "atlasY": 1248,
-    "atlasRows": 4
+    "atlasRows": 4,
+    "atlasX": 64,
+    "atlasY": 1568
   },
   {
     "name": "Marnie",
@@ -620,8 +1169,19 @@
     "birthdayDay": 18,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "AnimalShop",
+        "tileX": 12,
+        "tileY": 14,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Marnie",
@@ -641,9 +1201,9 @@
       "Sun": "GOTO Sat",
       "spring": "830 AnimalShop 17 5 0/850 AnimalShop 12 14 2/1600 AnimalShop 24 15 0/1800 AnimalShop 17 8 1/2100 AnimalShop 12 5 3 marnie_sleep"
     },
-    "atlasX": 128,
-    "atlasY": 1344,
-    "atlasRows": 9
+    "atlasRows": 9,
+    "atlasX": 192,
+    "atlasY": 1664
   },
   {
     "name": "Maru",
@@ -653,8 +1213,19 @@
     "birthdayDay": 10,
     "age": "teen",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "ScienceHouse",
+        "tileX": 2,
+        "tileY": 4,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Maru",
@@ -678,9 +1249,106 @@
       "summer": "800 ScienceHouse 5 6 1 maru_tinker/1000 ScienceHouse 19 18 0/1400 Mountain 55 31 0/1900 Mountain 8 23 3 \u0022Strings\\schedules\\Maru:summer.000\u0022/2400 ScienceHouse 2 4 3 maru_sleep",
       "spring": "800 ScienceHouse 5 6 1 maru_tinker/1000 ScienceHouse 19 18 0/1400 Town 63 15 2 maru_sit_down/1800 ScienceHouse 5 6 1 maru_tinker/2200 ScienceHouse 2 4 3 maru_sleep"
     },
+    "atlasRows": 12,
+    "atlasX": 64,
+    "atlasY": 1696
+  },
+  {
+    "name": "Mister Qi",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:MisterQi]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "QiNutRoom",
+        "tileX": 7,
+        "tileY": 4,
+        "direction": "up",
+        "condition": "HAS_TARGET_LOCATION, LOCATION_NAME Target QiNutRoom"
+      },
+      {
+        "location": "Club",
+        "tileX": 8,
+        "tileY": 4,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/MrQi",
+    "portraitPath": "Portraits/MrQi",
+    "schedules": {},
+    "atlasRows": 4,
+    "atlasX": 128,
+    "atlasY": 1696
+  },
+  {
+    "name": "Morris",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Morris]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "JojaMart",
+        "tileX": 0,
+        "tileY": 0,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Morris",
+    "portraitPath": "Portraits/Morris",
+    "schedules": {},
+    "atlasRows": 6,
     "atlasX": 0,
-    "atlasY": 1376,
-    "atlasRows": 12
+    "atlasY": 1728
+  },
+  {
+    "name": "Old Mariner",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:OldMariner]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "Beach",
+        "tileX": 0,
+        "tileY": 0,
+        "direction": "up",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Mariner",
+    "portraitPath": "Portraits/Mariner",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
   },
   {
     "name": "Pam",
@@ -690,8 +1358,19 @@
     "birthdayDay": 18,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "Trailer",
+        "tileX": 15,
+        "tileY": 4,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Pam",
@@ -707,9 +1386,9 @@
       "spring": "800 Trailer 15 4 2 pam_sit_down/1200 JojaMart 6 19 1/1600 Saloon 7 18 1/2400 Trailer 15 4 2 pam_sleep",
       "JojaMart_Replacement": "SeedShop 2 24 3"
     },
-    "atlasX": 192,
-    "atlasY": 1440,
-    "atlasRows": 10
+    "atlasRows": 10,
+    "atlasX": 128,
+    "atlasY": 1824
   },
   {
     "name": "Penny",
@@ -719,8 +1398,19 @@
     "birthdayDay": 2,
     "age": "teen",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "Trailer",
+        "tileX": 4,
+        "tileY": 9,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Penny",
@@ -749,9 +1439,9 @@
       "marriage_Mon": "830 SeedShop 2 26 2 \u0022Strings\\schedules\\Penny:marriage_Mon.000\u0022/1100 SeedShop 5 19 0 \u0022Strings\\schedules\\Penny:marriage_Mon.001\u0022/1130 Town 35 89 2 penny_read/1600 Town 44 77 2 penny_sit_down \u0022Strings\\schedules\\Penny:marriage_Mon.002\u0022/1810 bed",
       "spring": "800 Town 35 89 2 penny_read/1230 Trailer 12 6 0 penny_dishes/1600 Town 44 77 2 penny_sit_down/1840 Trailer 4 9 1 penny_sleep"
     },
-    "atlasX": 64,
-    "atlasY": 1504,
-    "atlasRows": 13
+    "atlasRows": 13,
+    "atlasX": 0,
+    "atlasY": 1920
   },
   {
     "name": "Pierre",
@@ -761,8 +1451,19 @@
     "birthdayDay": 26,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SeedShop",
+        "tileX": 4,
+        "tileY": 17,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Pierre",
@@ -774,9 +1475,9 @@
       "Fri": "700 SeedShop 10 20 0/830 SeedShop 4 17 2/1700 Saloon 16 20 0 \u0022Strings\\schedules\\Pierre:Fri.000\u0022/2250 SeedShop 24 4 1 pierre_sleep",
       "spring": "700 SeedShop 10 20 0/830 SeedShop 4 17 2/1700 SeedShop 11 20 0/1900 SeedShop 37 5 0/2100 SeedShop 20 5 0/2300 SeedShop 24 4 1 pierre_sleep"
     },
-    "atlasX": 128,
-    "atlasY": 1632,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 192,
+    "atlasY": 1952
   },
   {
     "name": "Robin",
@@ -786,8 +1487,19 @@
     "birthdayDay": 21,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "ScienceHouse",
+        "tileX": 21,
+        "tileY": 4,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Robin",
@@ -803,9 +1515,9 @@
       "winter_16": "800 ScienceHouse 8 18 2/1700 Beach 13 31 1 \u0022Strings\\schedules\\Robin:winter_16.000\u0022/2330 ScienceHouse 21 4 1 robin_sleep",
       "spring": "800 ScienceHouse 8 18 2/1700 Mountain 29 36 2/1930 ScienceHouse 16 5 0/2100 ScienceHouse 21 4 1 robin_sleep"
     },
-    "atlasX": 0,
-    "atlasY": 1760,
-    "atlasRows": 10
+    "atlasRows": 10,
+    "atlasX": 64,
+    "atlasY": 2080
   },
   {
     "name": "Sam",
@@ -815,8 +1527,19 @@
     "birthdayDay": 17,
     "age": "teen",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SamHouse",
+        "tileX": 22,
+        "tileY": 13,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Sam",
@@ -845,9 +1568,43 @@
       "Fri": "1000 SamHouse 17 15 2 sam_guitar/1100 Town 14 90 2 sam_skateboarding/1500 Saloon 36 21 3 sam_pool/2120 SamHouse 22 13 1 sam_sleep",
       "spring": "1000 SamHouse 15 13 0/1040 SamHouse 17 15 2 sam_guitar/1340 Town 71 99 2/1830 SamHouse 22 16 1/2100 SamHouse 22 13 1 sam_sleep"
     },
+    "atlasRows": 14,
+    "atlasX": 128,
+    "atlasY": 2144
+  },
+  {
+    "name": "Sandy",
+    "festivalActorIndex": 32,
+    "displayName": "[LocalizedText Strings\\NPCNames:Sandy]",
+    "birthdaySeason": "fall",
+    "birthdayDay": 15,
+    "age": "adult",
+    "homeLocation": "Desert",
+    "home": [
+      {
+        "location": "SandyHouse",
+        "tileX": 2,
+        "tileY": 5,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 0,
+    "spritePath": "Characters/Sandy",
+    "portraitPath": "Portraits/Sandy",
+    "schedules": {
+      "spring": "630 SandyHouse 2 5 2",
+      "DesertFestival": "630 SandyHouse 2 5 2/830 Desert 22 52 2 \u0022Strings\\1_6_Strings:DesertFestival_Sandy\u0022/2400 bed",
+      "fall_15": "MAIL ccVault/GOTO spring/630 SandyHouse 2 5 2/a1200 SandyHouse 3 5 1 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Greeting\u0022/1300 Desert 2 51 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/1500 Desert 11 18 0 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Lake\u0022/1700 Desert 7 33 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Bones\u0022/1800 Desert 25 30 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/1900 37 25 1 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Camel\u0022/2000 Desert 7 55 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/a2330 Desert 29 24 3 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Bye\u0022/2400 Desert 29 24 3 sandy_wave/2410 SandyHouse 2 5 2"
+    },
+    "atlasRows": 5,
     "atlasX": 192,
-    "atlasY": 1760,
-    "atlasRows": 14
+    "atlasY": 2176
   },
   {
     "name": "Sebastian",
@@ -857,8 +1614,19 @@
     "birthdayDay": 10,
     "age": "teen",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SebastianRoom",
+        "tileX": 10,
+        "tileY": 9,
+        "direction": "right",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Sebastian",
@@ -884,9 +1652,9 @@
       "spring": "1030 SebastianRoom 9 4 3 sebastian_computer/1500 ScienceHouse 27 9 0/1530 SebastianRoom 9 4 3 sebastian_computer/1830 Mountain 58 35 1 sebastian_smoking/2130 SebastianRoom 11 9 1 sebastian_sleep",
       "default": "GOTO spring"
     },
-    "atlasX": 128,
-    "atlasY": 1856,
-    "atlasRows": 15
+    "atlasRows": 15,
+    "atlasX": 0,
+    "atlasY": 2336
   },
   {
     "name": "Shane",
@@ -896,8 +1664,19 @@
     "birthdayDay": 20,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "AnimalShop",
+        "tileX": 25,
+        "tileY": 6,
+        "direction": "left",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Shane",
@@ -919,9 +1698,9 @@
       "marriage_Sun": "MAIL saloonSportsRoom/GOTO NO_SCHEDULE/830 Town 33 101 2 shane_drink \u0022Strings\\schedules\\Shane:marriage_Fri.000\u0022/1000 Saloon 33 8 0 \u0022Strings\\schedules\\Shane:marriage_Sun.000\u0022/1500 Saloon 38 18 0 \u0022Strings\\schedules\\Shane:marriage_Sun.001\u0022/2000 bed",
       "default": "900 AnimalShop 24 17 1/1000 AnimalShop 24 15 0/1100 AnimalShop 24 5 0/1200 AnimalShop 5 14 2/1400 Saloon 11 20 0/1630 Saloon 21 17 2 shane_drink/1900 Saloon 27 23 1/2100 Saloon 24 17 2 shane_drink/2300 AnimalShop 27 4 1 shane_sleep"
     },
-    "atlasX": 64,
-    "atlasY": 1920,
-    "atlasRows": 13
+    "atlasRows": 13,
+    "atlasX": 192,
+    "atlasY": 2336
   },
   {
     "name": "Vincent",
@@ -931,8 +1710,19 @@
     "birthdayDay": 10,
     "age": "child",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "SamHouse",
+        "tileX": 10,
+        "tileY": 23,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Vincent",
@@ -952,9 +1742,31 @@
       "Sat": "1010 Town 31 90 1/1200 Town 16 11 1 square_5_3/1700 Town 28 91 1/2000 SamHouse 8 22 3 vincent_sleep",
       "spring": "900 SamHouse 4 8 0/1100 SamHouse 2 15 2 vincent_play/1400 Town 12 72 2 square_5_3/1700 SamHouse 5 7 3/1900 SamHouse 11 22 2 vincent_play/2000 SamHouse 8 22 3 vincent_sleep"
     },
-    "atlasX": 0,
-    "atlasY": 2080,
-    "atlasRows": 7
+    "atlasRows": 7,
+    "atlasX": 64,
+    "atlasY": 2400
+  },
+  {
+    "name": "Welwick",
+    "festivalActorIndex": -1,
+    "displayName": "[LocalizedText Strings\\NPCNames:Welwick]",
+    "birthdaySeason": "spring",
+    "birthdayDay": 1,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": null,
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Welwick",
+    "portraitPath": "Portraits/Welwick",
+    "schedules": {},
+    "atlasRows": 1,
+    "atlasX": -1,
+    "atlasY": -1
   },
   {
     "name": "Willy",
@@ -964,8 +1776,19 @@
     "birthdayDay": 24,
     "age": "adult",
     "homeLocation": "Town",
+    "home": [
+      {
+        "location": "FishShop",
+        "tileX": 5,
+        "tileY": 4,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
     "defaultTileX": 0,
     "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
     "datable": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Willy",
@@ -985,8 +1808,38 @@
       "Fri": "610 Beach 38 36 2 dick_fish/850 FishShop 5 4 2/1700 Saloon 17 22 2 \u0022Strings\\schedules\\Willy:Fri.000\u0022/2320 FishShop 5 4 2",
       "spring": "610 Beach 38 36 2 dick_fish/850 FishShop 5 4 2/1700 Beach 25 36 2 dick_fish/2200 FishShop 5 4 2"
     },
-    "atlasX": 192,
-    "atlasY": 2208,
-    "atlasRows": 11
+    "atlasRows": 11,
+    "atlasX": 128,
+    "atlasY": 2592
+  },
+  {
+    "name": "Wizard",
+    "festivalActorIndex": 30,
+    "displayName": "[LocalizedText Strings\\NPCNames:Wizard]",
+    "birthdaySeason": "winter",
+    "birthdayDay": 17,
+    "age": "adult",
+    "homeLocation": "Other",
+    "home": [
+      {
+        "location": "WizardHouse",
+        "tileX": 3,
+        "tileY": 17,
+        "direction": "down",
+        "condition": ""
+      }
+    ],
+    "defaultTileX": 0,
+    "defaultTileY": 0,
+    "cellWidth": 16,
+    "cellHeight": 32,
+    "datable": false,
+    "socialAnxieties": 2,
+    "spritePath": "Characters/Wizard",
+    "portraitPath": "Portraits/Wizard",
+    "schedules": {},
+    "atlasRows": 6,
+    "atlasX": 64,
+    "atlasY": 2624
   }
 ]
