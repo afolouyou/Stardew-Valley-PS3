@@ -289,19 +289,34 @@ proc drawGrandpa(commands: ptr RhiCmd; index, maxCommands: cint;
                       texW, texH, 729, 524, 131, 63,
                       SX(s.letterPositionX), SY(s.letterPositionY),
                       GW(131.0 * s.letterScale), GW(63.0 * s.letterScale))
-    # Speech caption (:449-467): stand-in lines, one per dequeue index.
+    # Speech caption (GrandpaStory.cs:449-467). The real queued lines live in
+    # sim/cutscenes/grandpa.nim; this tree predates that merge, so the check
+    # below uses them as soon as they are exported and keeps a labelled
+    # stand-in only until then. Wrapped to the viewport so the longest vanilla
+    # line cannot run off either edge.
     if s.speechTimer > 3000:
-      let lines = ["Grandpa: ...", "Grandpa: This old farm...",
-                   "Grandpa: ...is yours now.", "Grandpa: Be good.",
-                   "Grandpa: Now, where is that letter?",
-                   "Grandpa: Ah.", "Grandpa: Read it when you're ready.",
-                   "Grandpa: Good luck."]
+      let lines =
+        when declared(grandpaSpeechLines):
+          grandpaSpeechLines(s)
+        else:
+          @["Grandpa: ...", "Grandpa: This old farm...",
+            "Grandpa: ...is yours now.", "Grandpa: Be good.",
+            "Grandpa: Now, where is that letter?",
+            "Grandpa: Ah.", "Grandpa: Read it when you're ready.",
+            "Grandpa: Good luck."]
       let idx = min(s.speechIndex, lines.len - 1)
-      result = centered(commands, result, maxCommands, screenW div 2,
-                        screenH - uiPx(48), lines[idx])
+      let uiW = uiScreenWidth(screenW)
+      let uiH = uiScreenHeight(screenH)
+      let maxChars = max(20, (uiW - 80) div max(1, textWidthUi("M")))
+      let wrapped = wrapText(lines[idx], maxChars)
+      let lineStep = fontLineHeight(fontSmall)
+      for i, line in wrapped:
+        result = centered(commands, result, maxCommands, uiW div 2,
+                          uiH - 48 - (wrapped.len - 1 - i) * lineStep, line)
   elif s.scene == GrandpaSceneTimePass:
-    result = centered(commands, result, maxCommands, screenW div 2,
-                      screenH div 2, "The years passed...")
+    result = centered(commands, result, maxCommands,
+                      uiScreenWidth(screenW) div 2,
+                      uiScreenHeight(screenH) div 2, "The years passed...")
   elif s.scene == GrandpaSceneJojaOverhead:
     let fade = 1.0 - (float(s.speechTimer) - 7000.0) / 2000.0
     let a = uint8(max(0, min(255, int(max(0.0, min(1.0, fade)) * 255.0))))
@@ -355,33 +370,43 @@ proc drawGrandpa(commands: ptr RhiCmd; index, maxCommands: cint;
     result = fill(commands, result, maxCommands, 0, 0, screenW, screenH,
                   (uint32(min(255, int(s.foregroundFade * 255.0))) shl 24) or
                   (color and 0x00FFFFFF'u32))
-  # Letter overlay (the LetterViewerMenu stand-in).
+  # Letter overlay (the LetterViewerMenu stand-in). Laid out in 720p UI space
+  # and mapped once: the text pass (label/textCmds) applies ui_scale itself, so
+  # the old device-space panel origin was scaled a second time and the lines
+  # left the parchment at 1080p.
   if s.letterOpen:
     result = fill(commands, result, maxCommands, 0, 0, screenW, screenH,
                   0xB0000000'u32)
-    let panelW = min(screenW - uiPx(80), uiPx(760))
-    let panelH = min(screenH - uiPx(80), uiPx(520))
-    let panelX = (screenW - panelW) div 2
-    let panelY = (screenH - panelH) div 2
-    result = fill(commands, result, maxCommands, panelX, panelY, panelW,
-                  panelH, 0xFFF4E4C1'u32)
-    result = fill(commands, result, maxCommands, panelX, panelY, panelW,
-                  uiPx(6), 0xFF8A5A2A'u32)
-    var y = panelY + uiPx(24)
-    let lineHeight = uiPx(24)
-    let maxChars = max(8, (panelW - uiPx(40)) div max(1, uiPx(12)))
+    let uiW = uiScreenWidth(screenW)
+    let uiH = uiScreenHeight(screenH)
+    let panelW = min(uiW - 80, 760)
+    let panelH = min(uiH - 80, 520)
+    let panelX = (uiW - panelW) div 2
+    let panelY = (uiH - panelH) div 2
+    result = fill(commands, result, maxCommands,
+                  uiPx(panelX), uiPx(panelY),
+                  uiSpan(panelX, panelX + panelW),
+                  uiSpan(panelY, panelY + panelH), 0xFFF4E4C1'u32)
+    result = fill(commands, result, maxCommands,
+                  uiPx(panelX), uiPx(panelY),
+                  uiSpan(panelX, panelX + panelW), uiPx(6),
+                  0xFF8A5A2A'u32)
+    var y = panelY + 24
+    let lineHeight = 24
+    let maxChars = max(8, (panelW - 40) div max(1, textWidthUi("M")))
     for line in wrapText(grandpaLetterText(s).join("\n"), maxChars):
-      if y + lineHeight > panelY + panelH - uiPx(40):
+      if y + lineHeight > panelY + panelH - 40:
         break
-      result = label(commands, result, maxCommands, panelX + uiPx(20), y,
+      result = label(commands, result, maxCommands, panelX + 20, y,
                      line, 0xFF3A2A16'u32)
       y += lineHeight
-    result = centered(commands, result, maxCommands, screenW div 2,
-                      panelY + panelH - uiPx(32),
+    result = centered(commands, result, maxCommands, uiW div 2,
+                      panelY + panelH - 32,
                       "Cross: close", 0xFF6A4A26'u32)
   elif s.mouseActive:
-    result = centered(commands, result, maxCommands, screenW div 2,
-                      screenH - uiPx(56),
+    result = centered(commands, result, maxCommands,
+                      uiScreenWidth(screenW) div 2,
+                      uiScreenHeight(screenH) - 56,
                       "Cross: read the letter", InkGold)
 
 # --- BoatJourney ------------------------------------------------------------

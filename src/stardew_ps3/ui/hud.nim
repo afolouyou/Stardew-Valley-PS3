@@ -40,6 +40,12 @@ const
   ## which made an alpha-less value render the text invisible.
   TextColor* = 0xFF221122'u32       ## Color(34, 17, 34), A=255
   TextShadowColor* = 0xFFCE9C5F'u32 ## Color(206, 156, 95), A=255
+  ## Utility.drawTextWithShadow uses this darker shadow (Game1.cs:2258,
+  ## `new Color(221, 148, 84)`) while textShadowColor above is the plain
+  ## dialogue-box shadow.
+  TextShadowDarkerColor* = 0xFFDD9454'u32
+  ## Clock time once it is past midnight (DayTimeMoneyBox.cs:496: Color.Red).
+  TimeLateColor* = 0xFFFF0000'u32
 
   ## Top-right pin of the clock box (DayTimeMoneyBox.cs:543-545:
   ## `new Vector2(Game1.uiViewport.Width - 300, 8f)`), in 720p UI space.
@@ -162,6 +168,12 @@ proc moneyDigits*(value: int): seq[tuple[digit, xOffset: int]] =
   result = @[]
   for i in 0 ..< digits.len:
     result.add (digit: digits[i], xOffset: i * MoneyDigitPitch)
+
+proc moneyFieldOffset*(paintedDigits: int): int =
+  ## X offset of the first painted digit inside MoneyDial's fixed numDigits
+  ## field. draw() advances 24 px for every position, painted or not
+  ## (MoneyDial.cs:118-140), so a 3-digit amount starts at column 5 of 8.
+  (MoneyNumDigits - paintedDigits) * MoneyDigitPitch
 
 proc dimmedTextColor*(color: uint32): uint32 =
   ## Half each RGB channel but keep the alpha opaque, mirroring vanilla's
