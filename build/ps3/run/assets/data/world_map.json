@@ -1,0 +1,2008 @@
+{
+ "Valley": {
+  "BaseTexture": [
+   {
+    "Texture": "LooseSprites\\map",
+    "SourceRect": {
+     "X": 0,
+     "Y": 0,
+     "Width": 300,
+     "Height": 180
+    },
+    "MapPixelArea": {
+     "X": 0,
+     "Y": 0,
+     "Width": 300,
+     "Height": 180
+    }
+   }
+  ],
+  "MapAreas": [
+   {
+    "Id": "Backwoods",
+    "PixelArea": {
+     "X": 82,
+     "Y": 38,
+     "Width": 29,
+     "Height": 24
+    },
+    "ScrollText": "Backwoods",
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "Text": "Backwoods"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Tunnel",
+      "LocationName": "Tunnel",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 109,
+       "Y": 57,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "Backwoods",
+      "LocationName": "Backwoods",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Beach",
+    "PixelArea": {
+     "X": 186,
+     "Y": 137,
+     "Width": 57,
+     "Height": 31
+    },
+    "ScrollText": "Pelican Beach",
+    "Tooltips": [
+     {
+      "Id": "ElliottCabin",
+      "PixelArea": {
+       "X": 209,
+       "Y": 137,
+       "Width": 6,
+       "Height": 8
+      },
+      "Text": "Elliott's Cabin"
+     },
+     {
+      "Id": "LonelyStone",
+      "PixelArea": {
+       "X": 181,
+       "Y": 152,
+       "Width": 9,
+       "Height": 8
+      },
+      "Text": "Lonely Stone"
+     },
+     {
+      "Id": "FishShop_DefaultHours",
+      "PixelArea": {
+       "X": 200,
+       "Y": 150,
+       "Width": 9,
+       "Height": 10
+      },
+      "Text": "\n                  Fish Shop\n                  Open 9:00AM to 5:00PM\n                "
+     },
+     {
+      "Id": "FishShop_ExtendedHours",
+      "PixelArea": {
+       "X": 200,
+       "Y": 150,
+       "Width": 9,
+       "Height": 10
+      },
+      "Text": "\n                  Fish Shop\n                  Open 8:00AM to 5:00PM\n                "
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "ElliottHouse",
+      "LocationName": "ElliottHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 211,
+       "Y": 140,
+       "Width": 2,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "FishShop",
+      "LocationName": "FishShop",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 202,
+       "Y": 155,
+       "Width": 5,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Beach",
+      "LocationName": "Beach",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "BeachNightMarket",
+    "PixelArea": {
+     "X": 186,
+     "Y": 137,
+     "Width": 57,
+     "Height": 31
+    },
+    "ScrollText": null,
+    "Tooltips": [],
+    "WorldPositions": [
+     {
+      "Id": "Submarine",
+      "LocationName": "Submarine",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 181,
+       "Y": 158,
+       "Width": 9,
+       "Height": 8
+      }
+     },
+     {
+      "Id": "MermaidHouse",
+      "LocationName": "MermaidHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 213,
+       "Y": 155,
+       "Width": 5,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "BeachNightMarket",
+      "LocationName": "BeachNightMarket",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "BusStop",
+    "PixelArea": {
+     "X": 115,
+     "Y": 50,
+     "Width": 30,
+     "Height": 29
+    },
+    "ScrollText": "Bus Stop",
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "Text": "Bus Stop"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "BusStop",
+      "LocationName": "BusStop",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Desert",
+    "PixelArea": {
+     "X": 0,
+     "Y": 0,
+     "Width": 73,
+     "Height": 38
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "Text": "Calico Desert"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Desert",
+      "LocationName": null,
+      "LocationNames": [
+       "Desert",
+       "SkullCave",
+       "SandyHouse",
+       "SandyShop",
+       "Club",
+       "DesertFestival"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 36,
+       "Y": 20,
+       "Width": 1,
+       "Height": 1
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Farm",
+    "PixelArea": {
+     "X": 68,
+     "Y": 62,
+     "Width": 50,
+     "Height": 34
+    },
+    "ScrollText": "MapPage.cs.11064 [EscapedText [FarmName]]",
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "Text": "MapPage.cs.11064 [EscapedText [FarmName]]"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "FarmCave_FourCorners",
+      "LocationName": "FarmCave",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 98,
+       "Y": 63,
+       "Width": 1,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "FarmCave",
+      "LocationName": "FarmCave",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 97,
+       "Y": 78,
+       "Width": 1,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "Farm",
+      "LocationName": "Farm",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Forest",
+    "PixelArea": {
+     "X": 47,
+     "Y": 96,
+     "Width": 76,
+     "Height": 65
+    },
+    "ScrollText": "Cindersap Forest",
+    "Tooltips": [
+     {
+      "Id": "MarnieRanch",
+      "PixelArea": {
+       "X": 97,
+       "Y": 98,
+       "Width": 16,
+       "Height": 11
+      },
+      "Text": "\n                  Marnie's Ranch\n                  Open 9:00AM to 4:00PM most days\n                "
+     },
+     {
+      "Id": "LeahCottage",
+      "PixelArea": {
+       "X": 109,
+       "Y": 111,
+       "Width": 9,
+       "Height": 7
+      },
+      "Text": "Leah's Cottage"
+     },
+     {
+      "Id": "WizardTower",
+      "PixelArea": {
+       "X": 47,
+       "Y": 97,
+       "Width": 8,
+       "Height": 15
+      },
+      "Text": "Wizard's Tower"
+     },
+     {
+      "Id": "AbandonedHouse",
+      "PixelArea": {
+       "X": 65,
+       "Y": 143,
+       "Width": 6,
+       "Height": 5
+      },
+      "Text": "Ruined House"
+     },
+     {
+      "Id": "SewerPipe",
+      "PixelArea": {
+       "X": 103,
+       "Y": 150,
+       "Width": 6,
+       "Height": 9
+      },
+      "Text": "Sewer Pipe"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "AnimalShop",
+      "LocationName": "AnimalShop",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 102,
+       "Y": 102,
+       "Width": 2,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "LeahHouse",
+      "LocationName": "LeahHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 111,
+       "Y": 113,
+       "Width": 3,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "WizardHouse",
+      "LocationName": null,
+      "LocationNames": [
+       "WizardHouse",
+       "WizardHouseBasement"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 50,
+       "Y": 107,
+       "Width": 2,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "BugLand",
+      "LocationName": "BugLand",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 112,
+       "Y": 151,
+       "Width": 2,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "Forest",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Mountain",
+    "PixelArea": {
+     "X": 165,
+     "Y": 26,
+     "Width": 98,
+     "Height": 18
+    },
+    "ScrollText": "Mountains",
+    "Tooltips": [
+     {
+      "Id": "AdventureGuild",
+      "PixelArea": {
+       "X": 216,
+       "Y": 23,
+       "Width": 9,
+       "Height": 9
+      },
+      "Text": "\n                  Adventurer's Guild\n                  Open 2:00PM to 2:00AM\n                "
+     },
+     {
+      "Id": "Carpenter",
+      "PixelArea": {
+       "X": 169,
+       "Y": 31,
+       "Width": 12,
+       "Height": 9
+      },
+      "Text": "\n                  Carpenter's Shop\n                  Home of Robin, Demetrius, Sebastian & Maru\n                  Shop open 9:00AM to 5:00PM most days\n                "
+     },
+     {
+      "Id": "Mines",
+      "PixelArea": {
+       "X": 201,
+       "Y": 23,
+       "Width": 7,
+       "Height": 8
+      },
+      "Text": "Mines"
+     },
+     {
+      "Id": "Quarry",
+      "PixelArea": {
+       "X": 242,
+       "Y": 29,
+       "Width": 22,
+       "Height": 19
+      },
+      "Text": "Quarry"
+     },
+     {
+      "Id": "Tent",
+      "PixelArea": {
+       "X": 185,
+       "Y": 26,
+       "Width": 5,
+       "Height": 5
+      },
+      "Text": "Tent"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "AdventureGuild",
+      "LocationName": "AdventureGuild",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 219,
+       "Y": 28,
+       "Width": 3,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "ScienceHouse",
+      "LocationName": null,
+      "LocationNames": [
+       "ScienceHouse",
+       "SebastianRoom"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 172,
+       "Y": 36,
+       "Width": 6,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "Mines",
+      "LocationName": "Mines",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 204,
+       "Y": 26,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "Tent",
+      "LocationName": "Tent",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 189,
+       "Y": 28,
+       "Width": 1,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "Mountain",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Railroad",
+    "PixelArea": {
+     "X": 140,
+     "Y": 10,
+     "Width": 46,
+     "Height": 15
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "Railroad",
+      "PixelArea": {
+       "X": 156,
+       "Y": 7,
+       "Width": 30,
+       "Height": 17
+      },
+      "Text": "Railroad"
+     },
+     {
+      "Id": "Spa",
+      "PixelArea": {
+       "X": 144,
+       "Y": 15,
+       "Width": 12,
+       "Height": 9
+      },
+      "Text": "\n                  Spa\n                  Open all day\n                "
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "BathHouse_Entry",
+      "LocationName": "BathHouse_Entry",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 146,
+       "Y": 20,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "BathHouse_MensLocker",
+      "LocationName": null,
+      "LocationNames": [
+       "BathHouse_MensLocker",
+       "BathHouse_WomensLocker"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 146,
+       "Y": 17,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "BathHouse_Pool",
+      "LocationName": "BathHouse_Pool",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 149,
+       "Y": 17,
+       "Width": 6,
+       "Height": 6
+      }
+     },
+     {
+      "Id": "WitchWarpCave",
+      "LocationName": "WitchWarpCave",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 174,
+       "Y": 7,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "WitchHut",
+      "LocationName": null,
+      "LocationNames": [
+       "WitchHut",
+       "WitchSwamp"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 174,
+       "Y": 7,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "Railroad",
+      "LocationName": "Railroad",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 36,
+       "Width": 255,
+       "Height": 255
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     },
+     {
+      "Id": "Summit",
+      "LocationName": "Summit",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 161,
+       "Y": 0,
+       "Width": 1,
+       "Height": 1
+      }
+     }
+    ]
+   },
+   {
+    "Id": "SecretWoods",
+    "PixelArea": {
+     "X": 28,
+     "Y": 81,
+     "Width": 19,
+     "Height": 10
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 73,
+       "Width": 47,
+       "Height": 41
+      },
+      "Text": "Secret Woods"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Woods",
+      "LocationName": "Woods",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "Town",
+    "PixelArea": {
+     "X": 147,
+     "Y": 46,
+     "Width": 97,
+     "Height": 80
+    },
+    "ScrollText": "Pelican Town",
+    "Tooltips": [
+     {
+      "Id": "AlexHouse",
+      "PixelArea": {
+       "X": 187,
+       "Y": 85,
+       "Width": 6,
+       "Height": 8
+      },
+      "Text": "\n                  1 River Road\n                  Home of George, Evelyn & Alex\n                "
+     },
+     {
+      "Id": "Blacksmith",
+      "PixelArea": {
+       "X": 212,
+       "Y": 100,
+       "Width": 7,
+       "Height": 8
+      },
+      "Text": "\n                  Blacksmith\n                  Open 9:00AM to 4:00PM\n                "
+     },
+     {
+      "Id": "CommunityCenter",
+      "PixelArea": {
+       "X": 182,
+       "Y": 53,
+       "Width": 9,
+       "Height": 9
+      },
+      "Text": "Community Center"
+     },
+     {
+      "Id": "Graveyard",
+      "PixelArea": {
+       "X": 177,
+       "Y": 106,
+       "Width": 10,
+       "Height": 8
+      },
+      "Text": "Graveyard"
+     },
+     {
+      "Id": "HaleyHouse",
+      "PixelArea": {
+       "X": 161,
+       "Y": 104,
+       "Width": 7,
+       "Height": 8
+      },
+      "Text": "\n                  2 Willow Lane\n                  Home of Emily & Haley\n                "
+     },
+     {
+      "Id": "Hospital",
+      "PixelArea": {
+       "X": 170,
+       "Y": 81,
+       "Width": 4,
+       "Height": 8
+      },
+      "Text": "\n                  Harvey's Clinic\n                  Open 9:00AM to 3:00PM\n                "
+     },
+     {
+      "Id": "JojaMart_Open",
+      "PixelArea": {
+       "X": 213,
+       "Y": 77,
+       "Width": 11,
+       "Height": 9
+      },
+      "Text": "\n                  JojaMart\n                  Open 9:00AM to 11:00PM\n                "
+     },
+     {
+      "Id": "JojaMart_Abandoned",
+      "PixelArea": {
+       "X": 213,
+       "Y": 77,
+       "Width": 11,
+       "Height": 9
+      },
+      "Text": "Abandoned JojaMart"
+     },
+     {
+      "Id": "ManorHouse",
+      "PixelArea": {
+       "X": 187,
+       "Y": 100,
+       "Width": 10,
+       "Height": 11
+      },
+      "Text": "Mayor's Manor"
+     },
+     {
+      "Id": "MovieTheater_CommunityCenterRoute",
+      "PixelArea": {
+       "X": 209,
+       "Y": 71,
+       "Width": 24,
+       "Height": 12
+      },
+      "Text": "\n                  Movie Theater\n                  (Open 9:00AM to 9:00PM)\n                "
+     },
+     {
+      "Id": "MovieTheater_JojaRoute",
+      "PixelArea": {
+       "X": 179,
+       "Y": 50,
+       "Width": 12,
+       "Height": 13
+      },
+      "Text": "\n                  Movie Theater\n                  (Open 9:00AM to 9:00PM)\n                "
+     },
+     {
+      "Id": "Museum",
+      "PixelArea": {
+       "X": 219,
+       "Y": 106,
+       "Width": 7,
+       "Height": 8
+      },
+      "Text": "\n                  Stardew Valley Museum & Library\n                  Open 8:00AM to 6:00PM\n                "
+     },
+     {
+      "Id": "PamHouse",
+      "PixelArea": {
+       "X": 196,
+       "Y": 90,
+       "Width": 8,
+       "Height": 8
+      },
+      "Text": "\n                  2 River Road\n                  Home of Pam & Penny\n                "
+     },
+     {
+      "Id": "Trailer",
+      "PixelArea": {
+       "X": 197,
+       "Y": 92,
+       "Width": 7,
+       "Height": 6
+      },
+      "Text": "Trailer"
+     },
+     {
+      "Id": "PierreStore_InitialHours",
+      "PixelArea": {
+       "X": 174,
+       "Y": 79,
+       "Width": 8,
+       "Height": 9
+      },
+      "Text": "\n                  Pierre's General Store\n                  Home of Pierre, Caroline & Abigail \n                  Open 9:00AM to 5:00PM (Closed Wednesday)\n                "
+     },
+     {
+      "Id": "PierreStore_ExtendedHours",
+      "PixelArea": {
+       "X": 174,
+       "Y": 79,
+       "Width": 8,
+       "Height": 9
+      },
+      "Text": "\n                  Pierre's General Store\n                  Home of Pierre, Caroline & Abigail \n                  Open 9:00AM to 5:00PM\n                "
+     },
+     {
+      "Id": "Saloon",
+      "PixelArea": {
+       "X": 176,
+       "Y": 92,
+       "Width": 6,
+       "Height": 7
+      },
+      "Text": "\n                  Saloon\n                  Open 12:00PM To 12:00AM\n                "
+     },
+     {
+      "Id": "SamHouse",
+      "PixelArea": {
+       "X": 151,
+       "Y": 101,
+       "Width": 7,
+       "Height": 10
+      },
+      "Text": "\n                  1 Willow Lane\n                  Home of Jodi, Kent & Sam\n                "
+     },
+     {
+      "Id": "Sewer",
+      "PixelArea": {
+       "X": 170,
+       "Y": 115,
+       "Width": 6,
+       "Height": 4
+      },
+      "Text": "Sewer"
+     },
+     {
+      "Id": "TownSquare",
+      "PixelArea": {
+       "X": 163,
+       "Y": 92,
+       "Width": 12,
+       "Height": 9
+      },
+      "Text": "Town Square"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "JoshHouse",
+      "LocationName": "JoshHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 188,
+       "Y": 89,
+       "Width": 4,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "Blacksmith",
+      "LocationName": "Blacksmith",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 214,
+       "Y": 104,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "CommunityCenter",
+      "LocationName": "CommunityCenter",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 184,
+       "Y": 57,
+       "Width": 5,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "HaleyHouse",
+      "LocationName": "HaleyHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 162,
+       "Y": 108,
+       "Width": 5,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Hospital",
+      "LocationName": null,
+      "LocationNames": [
+       "Hospital",
+       "HarveyRoom"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 171,
+       "Y": 84,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "JojaMart",
+      "LocationName": "JojaMart",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 215,
+       "Y": 79,
+       "Width": 7,
+       "Height": 5
+      }
+     },
+     {
+      "Id": "AbandonedJojaMart",
+      "LocationName": "AbandonedJojaMart",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 215,
+       "Y": 79,
+       "Width": 7,
+       "Height": 5
+      }
+     },
+     {
+      "Id": "ManorHouse",
+      "LocationName": "ManorHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 189,
+       "Y": 104,
+       "Width": 6,
+       "Height": 6
+      }
+     },
+     {
+      "Id": "MovieTheater_CommunityCenterRoute",
+      "LocationName": null,
+      "LocationNames": [
+       "MovieTheater",
+       "MovieTheaterScreen"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 214,
+       "Y": 78,
+       "Width": 10,
+       "Height": 6
+      }
+     },
+     {
+      "Id": "MovieTheater_JojaRoute",
+      "LocationName": null,
+      "LocationNames": [
+       "MovieTheater",
+       "MovieTheaterScreen"
+      ],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 180,
+       "Y": 54,
+       "Width": 10,
+       "Height": 6
+      }
+     },
+     {
+      "Id": "ArchaeologyHouse",
+      "LocationName": "ArchaeologyHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 220,
+       "Y": 110,
+       "Width": 5,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Trailer",
+      "LocationName": "Trailer",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 198,
+       "Y": 94,
+       "Width": 5,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Trailer_Big",
+      "LocationName": "Trailer_Big",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 198,
+       "Y": 94,
+       "Width": 4,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "SeedShop",
+      "LocationName": "SeedShop",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 175,
+       "Y": 84,
+       "Width": 6,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Sunroom",
+      "LocationName": "Sunroom",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 176,
+       "Y": 83,
+       "Width": 6,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "Saloon",
+      "LocationName": "Saloon",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 177,
+       "Y": 95,
+       "Width": 4,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "SamHouse",
+      "LocationName": "SamHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 153,
+       "Y": 107,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "Sewer",
+      "LocationName": "Sewer",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 175,
+       "Y": 120,
+       "Width": 2,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "Town",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "GingerIsland",
+    "PixelArea": {
+     "X": 260,
+     "Y": 150,
+     "Width": 40,
+     "Height": 30
+    },
+    "ScrollText": "Ginger Island",
+    "Tooltips": [
+     {
+      "Id": "Default",
+      "PixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "Text": "Ginger Island"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Island",
+      "LocationName": null,
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 280,
+       "Y": 165,
+       "Width": 1,
+       "Height": 1
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "GingerIsland": {
+  "BaseTexture": [
+   {
+    "Texture": "LooseSprites\\map_island",
+    "SourceRect": {
+     "X": 0,
+     "Y": 0,
+     "Width": 300,
+     "Height": 180
+    },
+    "MapPixelArea": {
+     "X": 0,
+     "Y": 0,
+     "Width": 300,
+     "Height": 180
+    }
+   }
+  ],
+  "MapAreas": [
+   {
+    "Id": "East",
+    "PixelArea": {
+     "X": 181,
+     "Y": 65,
+     "Width": 31,
+     "Height": 39
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "JungleHut",
+      "PixelArea": {
+       "X": 190,
+       "Y": 67,
+       "Width": 13,
+       "Height": 12
+      },
+      "Text": "Jungle Hut"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "JungleHut",
+      "LocationName": "IslandHut",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 190,
+       "Y": 67,
+       "Width": 13,
+       "Height": 12
+      }
+     },
+     {
+      "Id": "Shrine",
+      "LocationName": "IslandShrine",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 210,
+       "Y": 70,
+       "Width": 5,
+       "Height": 5
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "IslandEast",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "North",
+    "PixelArea": {
+     "X": 129,
+     "Y": 38,
+     "Width": 52,
+     "Height": 66
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "DigSite",
+      "PixelArea": {
+       "X": 131,
+       "Y": 69,
+       "Width": 18,
+       "Height": 18
+      },
+      "Text": "Dig Site"
+     },
+     {
+      "Id": "FieldOffice",
+      "PixelArea": {
+       "X": 160,
+       "Y": 68,
+       "Width": 7,
+       "Height": 7
+      },
+      "Text": "Field Office"
+     },
+     {
+      "Id": "Trader",
+      "PixelArea": {
+       "X": 152,
+       "Y": 87,
+       "Width": 8,
+       "Height": 6
+      },
+      "Text": "Island Trader"
+     },
+     {
+      "Id": "Volcano",
+      "PixelArea": {
+       "X": 146,
+       "Y": 31,
+       "Width": 28,
+       "Height": 26
+      },
+      "Text": "Volcano"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Caldera",
+      "LocationName": "Caldera",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 155,
+       "Y": 33,
+       "Width": 7,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "Cave",
+      "LocationName": "IslandNorthCave1",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 145,
+       "Y": 71,
+       "Width": 2,
+       "Height": 2
+      }
+     },
+     {
+      "Id": "Volcano",
+      "LocationName": "VolcanoDungeon",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 159,
+       "Y": 53,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "IslandNorth",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "South",
+    "PixelArea": {
+     "X": 142,
+     "Y": 104,
+     "Width": 31,
+     "Height": 44
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "Dock",
+      "PixelArea": {
+       "X": 148,
+       "Y": 130,
+       "Width": 9,
+       "Height": 16
+      },
+      "Text": "Willy's Boat"
+     },
+     {
+      "Id": "Resort",
+      "PixelArea": {
+       "X": 149,
+       "Y": 114,
+       "Width": 18,
+       "Height": 15
+      },
+      "Text": "Resort"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Default",
+      "LocationName": "IslandSouth",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "SouthEast",
+    "PixelArea": {
+     "X": 174,
+     "Y": 104,
+     "Width": 31,
+     "Height": 44
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "PirateCove",
+      "PixelArea": {
+       "X": 195,
+       "Y": 115,
+       "Width": 10,
+       "Height": 12
+      },
+      "Text": "Pirate Cove"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "Cave",
+      "LocationName": "IslandSouthEastCave",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 200,
+       "Y": 113,
+       "Width": 6,
+       "Height": 12
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "IslandSouthEast",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   },
+   {
+    "Id": "West",
+    "PixelArea": {
+     "X": 39,
+     "Y": 82,
+     "Width": 80,
+     "Height": 80
+    },
+    "ScrollText": null,
+    "Tooltips": [
+     {
+      "Id": "BirdieShack",
+      "PixelArea": {
+       "X": 50,
+       "Y": 116,
+       "Width": 9,
+       "Height": 9
+      },
+      "Text": "Birdie's Shack"
+     },
+     {
+      "Id": "GourmandCave",
+      "PixelArea": {
+       "X": 106,
+       "Y": 102,
+       "Width": 5,
+       "Height": 6
+      },
+      "Text": "Gourmand Frog"
+     },
+     {
+      "Id": "House",
+      "PixelArea": {
+       "X": 90,
+       "Y": 103,
+       "Width": 11,
+       "Height": 11
+      },
+      "Text": "Island Farmhouse"
+     },
+     {
+      "Id": "QiWalnutRoom",
+      "PixelArea": {
+       "X": 51,
+       "Y": 95,
+       "Width": 5,
+       "Height": 6
+      },
+      "Text": "Qi's Walnut Room"
+     },
+     {
+      "Id": "Shipwreck",
+      "PixelArea": {
+       "X": 80,
+       "Y": 145,
+       "Width": 19,
+       "Height": 10
+      },
+      "Text": "Shipwreck"
+     },
+     {
+      "Id": "TigerSlimeGrove",
+      "PixelArea": {
+       "X": 62,
+       "Y": 94,
+       "Width": 14,
+       "Height": 13
+      },
+      "Text": "Tiger Slime Grove"
+     }
+    ],
+    "WorldPositions": [
+     {
+      "Id": "CrystalCave",
+      "LocationName": "IslandWestCave1",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 81,
+       "Y": 84,
+       "Width": 3,
+       "Height": 3
+      }
+     },
+     {
+      "Id": "GourmandCave",
+      "LocationName": "IslandFarmCave",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 106,
+       "Y": 102,
+       "Width": 5,
+       "Height": 6
+      }
+     },
+     {
+      "Id": "House",
+      "LocationName": "IslandFarmHouse",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 95,
+       "Y": 108,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "QiWalnutRoom",
+      "LocationName": "QiNutRoom",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 51,
+       "Y": 95,
+       "Width": 5,
+       "Height": 4
+      }
+     },
+     {
+      "Id": "CaptainRoom",
+      "LocationName": "CaptainRoom",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 85,
+       "Y": 149,
+       "Width": 1,
+       "Height": 1
+      }
+     },
+     {
+      "Id": "Default",
+      "LocationName": "IslandWest",
+      "LocationNames": [],
+      "TileArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      },
+      "MapPixelArea": {
+       "X": 0,
+       "Y": 0,
+       "Width": 0,
+       "Height": 0
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

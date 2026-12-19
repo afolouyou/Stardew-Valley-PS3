@@ -6,8 +6,8 @@
 ## renderer.
 
 import std/[algorithm, sets, strutils, tables]
-import ../sim/[animals, model]
-import ../content/[data, map, warps]
+import ../sim/[achievements, animals, cooking, fishing, model]
+import ../content/[data, cooking_data, map, warps]
 import ./pages_common
 
 const
@@ -93,13 +93,50 @@ proc buildPowers(save: GameSave): seq[PowerEntry] =
     result.add PowerEntry(name: power.name, mailId: power.mail,
                           owned: save.hasMail(power.mail))
 
-proc buildCollections(save: GameSave,
-                      content: ContentData): CollectionsData =
-  for caught in save.farmer.fishCaught:
+proc localId(qualifiedId: string): string =
+  ## "(O)145" -> "145"; already-local ids pass through.
+  if qualifiedId.len > 3 and qualifiedId[0] == '(' and qualifiedId[2] == ')':
+    qualifiedId[3 .. ^1]
+  else:
+    qualifiedId
+
+proc mailTitle(body: string): string =
+  ## Data/Mail rows end with a "[#]Title" segment (Mail.cs / LetterViewerMenu).
+  let marker = body.rfind("[#]")
+  if marker >= 0:
+    body[marker + 3 .. ^1].strip
+  else:
+    ""
+
+proc buildCollections(save: GameSave, content: ContentData,
+                      fishTable: FishTable, cooking: CookingData,
+                      achievementDefs: seq[AchievementDef]): CollectionsData =
+  ## Fish: every Data/Fish row, marked with the saved <fishCaught> entries.
+  var fishIds: seq[string]
+  for itemId in fishTable.keys:
+    fishIds.add itemId
+  fishIds.sort(proc(a, b: string): int = cmp(fishTable[a].name, fishTable[b].name))
+  for itemId in fishIds:
+    let fish = fishTable[itemId]
+    var caught = 0
+    var maxSize = 0
+    for entry in save.farmer.fishCaught:
+      if localId(entry.itemId) == itemId:
+        caught += entry.count
+        maxSize = max(maxSize, entry.maxSize)
     result.fish.add CollectionEntry(
-      name: content.objectName(caught.itemId),
-      detail: $caught.count & " caught, max " & $caught.maxSize & " cm",
-      got: true)
+      name: (if fish.name.len > 0: fish.name else: itemId),
+      detail: (if caught > 0: $caught & " caught, max " & $maxSize & " cm"
+               else: "Not caught yet"),
+      got: caught > 0)
+  if fishTable.len == 0:
+    # No Data/Fish staged: keep the old caught-only list instead of showing an
+    # empty tab.
+    for caught in save.farmer.fishCaught:
+      result.fish.add CollectionEntry(
+        name: content.objectName(caught.itemId),
+        detail: $caught.count & " caught, max " & $caught.maxSize & " cm",
+        got: true)
 
   var recipes = content.craftingRecipeOrder
   if recipes.len == 0:
@@ -107,23 +144,53 @@ proc buildCollections(save: GameSave,
       recipes.add name
   recipes.sort()
   for recipe in recipes:
+    let known = save.farmer.knownRecipes.contains(recipe)
     result.crafting.add CollectionEntry(
       name: recipe,
-      detail: if save.farmer.knownRecipes.contains(recipe): "Learned"
-              else: "Not learned",
-      got: save.farmer.knownRecipes.contains(recipe))
+      detail: (if known: "Learned" else: "Not learned"),
+      got: known)
 
-  var achievements: seq[int]
-  for id in save.farmer.achievements:
-    achievements.add id
-  achievements.sort()
-  for id in achievements:
-    result.achievements.add CollectionEntry(name: "Achievement " & $id,
-                                            detail: "Earned", got: true)
+  var cookingNames: seq[string]
+  for name in cooking.recipes.keys:
+    cookingNames.add name
+  cookingNames.sort()
+  for name in cookingNames:
+    let known = save.farmer.knownCookingRecipes.contains(name)
+    let recipe = cooking.recipes[name]
+    result.cooking.add CollectionEntry(
+      name: name,
+      detail: (if known: "Known" else: "Not learned") & "  (" &
+              $recipe.ingredients.len & " ingredients)",
+      got: known)
+
+  var achievements = achievementDefs
+  achievements.sort(proc(a, b: AchievementDef): int =
+    result = cmp(a.sortOrder, b.sortOrder)
+    if result == 0: result = cmp(a.index, b.index))
+  for def in achievements:
+    let earned = def.index in save.farmer.achievements
+    result.achievements.add CollectionEntry(
+      name: (if earned or not def.secret: def.name else: "???"),
+      detail: (if earned: def.description else: "Locked"),
+      got: earned)
+  # Defs missing from the dump still list the indices the save carries.
+  if achievementDefs.len == 0:
+    var ids: seq[int]
+    for id in save.farmer.achievements:
+      ids.add id
+    ids.sort()
+    for id in ids:
+      result.achievements.add CollectionEntry(name: "Achievement " & $id,
+                                              detail: "Earned", got: true)
 
   for mail in save.farmer.mail.received:
-    result.letters.add CollectionEntry(name: mail, detail: "Received",
-                                       got: true)
+    let body = if content.mail.hasKey(mail): content.mail[mail] else: ""
+    let title = mailTitle(body)
+    result.letters.add CollectionEntry(
+      name: (if title.len > 0: title else: mail),
+      detail: mail & (if body.len > 0: "  (" & $body.len & " chars)" else: ""),
+      got: true)
+
 
 proc buildMapExits(map: GameMap): seq[string] =
   ## Distinct warp destinations of the loaded location, in map order.
@@ -132,7 +199,10 @@ proc buildMapExits(map: GameMap): seq[string] =
       result.add warp.targetName
 
 proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
-                    dateText: string): MenuData =
+                    dateText: string,
+                    fishTable: FishTable = default(FishTable),
+                    cooking: CookingData = CookingData(),
+                    achievementDefs: seq[AchievementDef] = @[]): MenuData =
   ## One snapshot for the pages. Everything comes from the typed save view or
   ## the loaded map; missing systems stay empty instead of being guessed.
   result.playerName = save.farmer.name
@@ -145,5 +215,6 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.social = buildSocial(save)
   result.animals = buildAnimals(save)
   result.powers = buildPowers(save)
-  result.collections = buildCollections(save, content)
+  result.collections = buildCollections(save, content, fishTable, cooking,
+                                        achievementDefs)
   result.mapExits = buildMapExits(map)

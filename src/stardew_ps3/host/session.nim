@@ -24,15 +24,15 @@ import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
                    cc_data, cooking_data, data, events_data, festival_data,
                    fish_data, map, monster_data, quests_data, special_orders_data,
-                   tv_data, warps]
+                   tv_data, warps, world_map_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   cooking_view, dialogue_view, fishing_view, font, hud_view,
                   intro_view, item_grab_view, letter_view as letter_render,
                   mine_view, menu_draw, menu_view, minigame_view, quest_view,
-                  scene, shipping_view, shop_view, slots, texture, title_view,
-                  uv]
+                  pages_menu, scene, shipping_view, shop_view, slots, texture,
+                  title_view, uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                community_center, containers, cooking, crab_pot, crafting,
                event_commands,
@@ -44,11 +44,15 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, game_menu, intro, item_grab,
               letter_view as letter_ui, machine_adapter,
-              machine_ui, menu_data, pages_options, quest_log,
+              machine_ui, menu_data, pages_map, pages_options, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page, shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
 
 const
+  ## Shared overlay slot (RHI_CONTRACT §8.3 R2). The Map tab owns it while
+  ## the GameMenu is open: title, shop portrait, festival NPCs and bobbers
+  ## never draw at the same time as the menu.
+  MapAtlasSlot = 13
   ## Farmer walk cycle: three atlas frames interleaved [A,N,B,N], ten ticks
   ## each. Presentation only; the sim owns the position.
   WalkFrameTicks* = 10
@@ -242,6 +246,14 @@ type
     uploadedW*: array[15, int]
     uploadedH*: array[15, int]
     menuChromeBound*: bool
+    ## Data/WorldMap snapshot for the Map tab (content/world_map_data). Empty
+    ## when the asset is not staged; the page then keeps its list fallback.
+    worldMap*: WorldMapData
+    ## LooseSprites/map* bound to the shared overlay slot while the Map tab is
+    ## open. mapAtlasKey identifies region+season so a tab/season change
+    ## rebinds instead of showing stale art.
+    mapAtlasBound*: bool
+    mapAtlasKey*: string
     ## TileSheets/rain bound on the shared overlay slot for the climate pass.
     ## Released (logically) whenever a menu takes the slot over.
     rainAtlasBound*: bool
@@ -484,6 +496,9 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       cursors: menu_view.MenuIconTex(slot: CursorsSlot,
         width: gView.bank[CursorsSlot].width,
         height: gView.bank[CursorsSlot].height),
+      mapAtlas: pages_menu.MapAtlas(slot: MapAtlasSlot,
+        width: gView.bank[MapAtlasSlot].width,
+        height: gView.bank[MapAtlasSlot].height),
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
@@ -772,6 +787,49 @@ proc syncFishingBobber*(s: Session, wanted: bool) =
     gView.bank[BobbersSlot] = default(Texture)
     s.bobberBound = false
 
+proc mapTextureName(s: Session, regionIndex: int): string =
+  ## Region base texture: LooseSprites/map for the Valley (seasonal variants
+  ## exist as separate sheets) and LooseSprites/map_island for Ginger Island.
+  let region = s.worldMap.regionAt(regionIndex)
+  if region.id == "GingerIsland":
+    return "/textures/LooseSprites_map_island.rgba"
+  let season = s.world.state.date.season
+  if season == Spring: return "/textures/LooseSprites_map.rgba"
+  if season == Summer: return "/textures/LooseSprites_map_summer.rgba"
+  if season == Fall: return "/textures/LooseSprites_map_fall.rgba"
+  "/textures/LooseSprites_map_winter.rgba"
+
+proc syncMapAtlas*(s: Session, wanted: bool) =
+  ## Binds the world-map sheet on the overlay slot only while the Map tab is
+  ## open, and clears it on leave (R5). Rebinding when the selected region or
+  ## the season changes keeps the artwork honest.
+  if s.world.isNil:
+    return
+  if wanted and s.worldMap.regionCount > 0:
+    let region = s.gameMenu.pages.map.region
+    let key = $region & ":" & $s.world.state.date.season
+    if s.mapAtlasBound and s.mapAtlasKey == key:
+      return
+    # One owner per slot: the bobber atlas yields while the map is open.
+    s.bobberBound = false
+    gView.bank[MapAtlasSlot] = default(Texture)
+    rhiClearTextureSlot(MapAtlasSlot)
+    gView.bank[MapAtlasSlot] =
+      loadTexture(s.assetRoot & s.mapTextureName(region))
+    if gView.bank[MapAtlasSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, MapAtlasSlot)
+      s.mapAtlasBound = true
+      s.mapAtlasKey = key
+    else:
+      s.mapAtlasBound = false
+      s.mapAtlasKey = ""
+  elif not wanted and s.mapAtlasBound:
+    rhiClearTextureSlot(MapAtlasSlot)
+    gView.bank[MapAtlasSlot] = default(Texture)
+    s.mapAtlasBound = false
+    s.mapAtlasKey = ""
+
+
 proc bindTitleAtlases*(s: Session): bool =
   ## Load the painted title sheets once the splash is over: TitleButtons (sign
   ## and the four buttons) into slot 13 and Clouds into slot 12. Deferring them
@@ -918,7 +976,31 @@ proc refreshMenuData*(s: Session) =
     return
   s.menuData = buildMenuData(s.world.state, s.content, s.world.map,
     seasonName(s.world.state.date.season) & " " &
-    $s.world.state.date.day & ", Year " & $s.world.state.date.year)
+    $s.world.state.date.day & ", Year " & $s.world.state.date.year,
+    s.world.fishing.fishTable, s.cooking, s.achievementDefs)
+  # Map page snapshot: the world-map data is static, the player position is
+  # taken once because the world is frozen while the menu is open.
+  s.gameMenu.pages.map.worldMap = s.worldMap
+  s.gameMenu.pages.map.playerLocation = s.world.map.name
+  s.gameMenu.pages.map.playerTileX =
+    int(s.world.state.farmer.positionX) div TileSize
+  s.gameMenu.pages.map.playerTileY =
+    int(s.world.state.farmer.positionY) div TileSize
+  s.gameMenu.pages.map.region = 0
+  let playerMapPoint = s.worldMap.playerPoint(s.world.map.name,
+    s.gameMenu.pages.map.playerTileX, s.gameMenu.pages.map.playerTileY)
+  if playerMapPoint.isSome and playerMapPoint.get.region >= 0:
+    s.gameMenu.pages.map.region = playerMapPoint.get.region
+  # NPC markers: every NPC standing in the loaded location, resolved by the
+  # map page through the same WorldMap positions as the player.
+  s.gameMenu.pages.map.npcs = @[]
+  if int(s.npcHandle) != -1:
+    for i in 0 ..< npcCount(s.npcHandle):
+      if npcLocationName(s.npcHandle, i) == s.world.map.name:
+        s.gameMenu.pages.map.npcs.add MapNpcMarker(
+          name: npcName(s.npcHandle, i),
+          tileX: npcTileX(s.npcHandle, i),
+          tileY: npcTileY(s.npcHandle, i))
 
 proc applyMenuOptions*(s: Session) =
   ## Pushes the GameMenu Options page into the engine. The page is pure state;
@@ -4875,6 +4957,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   s.syncMenuChrome(s.shop.open or s.gameMenu.open or s.carpentry.open or
                    s.animalShop.open or s.animalQuery.open or s.grab.open)
+  s.syncMapAtlas(s.gameMenu.open and s.gameMenu.tab == gmMap)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
   if s.shop.open:
@@ -4965,6 +5048,10 @@ proc initSession*(s: Session): bool =
     # by ensureShops the first time a shop menu opens.
     s.content = loadContent(s.assetRoot & "/data", lazyShops = true)
     s.cooking = loadCookingData(s.assetRoot & "/data/cooking_recipes.json")
+    # Data/WorldMap for the Map tab; optional, the page keeps its list
+    # fallback when the dump is missing.
+    s.worldMap = loadWorldMap(s.assetRoot & "/data/world_map.json",
+                              s.content.strings)
     platformPump()
     # Progression content: optional Data/Bundles and Data/Quests dumps. Empty
     # tables simply disable the panel rows; nothing loads at boot that is not
