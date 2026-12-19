@@ -9679,3 +9679,4 @@ suite "mine save persistence":
 import ./wave4_farming
 import ./wave4_combat2
 import ./wave4_carpenter
+import ./wave7_minigames
