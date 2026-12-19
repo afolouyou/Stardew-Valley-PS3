@@ -1510,6 +1510,28 @@ proc tryMapAction*(s: Session, ): bool =
         if target.x == cartX + 4 and target.y == cartY + 1:
           s.openShopMenu("Traveler")
           return true
+    if gLocation in {locationCommunityCenterRuins,
+                     locationCommunityCenterRefurbished,
+                     locationCommunityCenterJoja}:
+      # CommunityCenter.checkAction (CommunityCenter.cs:367-400): the plaque
+      # tile opens the Bulletin Board note after three complete bundles, and a
+      # Junimo note tile opens its area. The port matches the note's tile
+      # position instead of the animated tile index the runtime would install.
+      let plaque = s.world.map.tileAt("Buildings", target.x, target.y)
+      if plaque.present and plaque.index == 1799:
+        if s.world.state.communityCenter.completeBundles > 2:
+          s.questLog.openQuestLog(qlpCommunity, 5)
+          s.playSfx(sfxSelect)
+        return true
+      let area = areaFromTile(target.x, target.y)
+      if area >= 0:
+        let note = notePosition(area)
+        if target.x == note.x and target.y == note.y and
+           s.world.state.communityCenter.shouldNoteAppearInArea(s.bundles,
+                                                               area):
+          s.questLog.openQuestLog(qlpCommunity, area)
+          s.playSfx(sfxSelect)
+          return true
     return false
   of mapActionWarp, mapActionLockedDoorWarp, mapActionMagicWarp:
     if action.kind == mapActionMagicWarp and action.mailRequired.len > 0 and
@@ -1534,9 +1556,10 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("The Community Center door is locked.")
       return true
     let center =
-      if jojaMember(mail): locationCommunityCenterJoja
-      elif hasCompletedCommunityCenter(mail): locationCommunityCenterRefurbished
-      else: locationCommunityCenterRuins
+      case communityCenterMap(s.world.state.communityCenter, mail)
+      of ccmJoja: locationCommunityCenterJoja
+      of ccmRefurbished: locationCommunityCenterRefurbished
+      of ccmRuins: locationCommunityCenterRuins
     beginWarp(center, 32, 23, sfxDoorClose)
     return true
   of mapActionEnterSewer:
@@ -1557,6 +1580,31 @@ proc tryMapAction*(s: Session, ): bool =
       beginWarp(locationWizardHouseBasement, 4, 4, sfxDoorClose)
     else:
       s.showActionNotice("The Wizard's hatch is sealed.")
+    return true
+  of mapActionJoinJoja:
+    # JojaMart.cs:40-53: pay JojaMembershipPrice, queue JojaMember and remove
+    # quest 26 (Farmer.removeQuest, Farmer.cs:8016-8019).
+    if jojaMember(s.world.state.farmer.mail):
+      s.showActionNotice("You are already a Joja member.")
+      return true
+    var money = s.world.state.farmer.money
+    let purchase = signUpForJoja(s.world.state.communityCenter,
+                                 s.world.state.farmer.mail, money)
+    s.world.state.farmer.money = money
+    if purchase.ok:
+      for i in countdown(s.world.state.farmer.questLog.len - 1, 0):
+        if s.world.state.farmer.questLog[i].id == purchase.removeQuestId:
+          s.world.state.farmer.questLog.delete(i)
+      s.showActionNotice("Welcome to Joja! Membership: " &
+                         $purchase.price & "g")
+      s.playSfx(sfxCoin)
+    else:
+      s.showActionNotice("Joja membership costs " &
+                         $JojaMembershipPrice & "g.")
+    return true
+  of mapActionJojaShop:
+    # GameLocation.cs:9251-9253 opens Data/Shops "Joja".
+    s.openShopMenu("Joja")
     return true
   of mapActionDoor:
     # Vanilla toggles the door sprite; walkability already comes from the
@@ -2670,7 +2718,13 @@ proc attackMineMonstersWithQuests(s: Session, x, y: int): bool =
                                 count: 1))
 
 proc sortedBundleIndices(s: Session): seq[int] =
+  ## Bundle rows in panel order, honouring the Community Center area filter a
+  ## Junimo note sets. Both the painter and the Cross handler use this list so
+  ## the cursor can never point at different rows in the two.
   for index in s.bundles.keys:
+    if s.questLog.areaFilter >= 0 and
+       s.bundles[index].area != s.questLog.areaFilter:
+      continue
     result.add index
   result.sort()
 
@@ -2771,7 +2825,7 @@ proc refreshAchievements(s: Session): seq[int] =
 proc questLogRows(s: Session): int =
   case s.questLog.page
   of qlpQuests: s.world.state.farmer.questLog.len
-  of qlpCommunity: s.bundles.len
+  of qlpCommunity: s.sortedBundleIndices().len
   of qlpJoja: JojaCdPrices.len
   of qlpSpecialOrders: s.specialOrderBoard.len + s.world.state.specialOrders.len
   of qlpTv: s.tvPrograms.len
@@ -2787,7 +2841,8 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
     QuestLogInput(up: up, down: down, left: left, right: right,
                   confirm: use, back: back,
                   prevPage: prevSlot, nextPage: nextSlot),
-    s.world.state.farmer.questLog.len, s.bundles.len, JojaCdPrices.len,
+    s.world.state.farmer.questLog.len, s.sortedBundleIndices().len,
+    JojaCdPrices.len,
     s.specialOrderBoard.len + s.world.state.specialOrders.len,
     s.tvPrograms.len, s.achievementDefs.len)
   case action
@@ -2812,49 +2867,84 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
       let indices = s.sortedBundleIndices()
       if s.questLog.cursor < indices.len:
         let bundleIndex = indices[s.questLog.cursor]
-        let selected = s.world.selectedItem
-        if selected.isNone:
-          s.questLog.notice = "Hold an item to donate"
+        let definition = s.bundles.getOrDefault(bundleIndex)
+        # Vault rows are money, not items: the note's purchase button charges
+        # the last ingredient's stack (JunimoNoteMenu.cs:516-560).
+        if definition.isMoneyBundle:
+          var money = s.world.state.farmer.money
+          let outcome = purchaseBundle(s.world.state.communityCenter,
+                                       s.bundles, bundleIndex, money)
+          s.world.state.farmer.money = money
+          if outcome.accepted:
+            if outcome.areaCompleted:
+              discard grantAreaCompleteReward(
+                s.world.state.farmer.mail, definition.area)
+              s.questLog.notice =
+                "Area complete: " & outcome.areaRewardMail
+            else:
+              s.questLog.notice = "Paid " & $outcome.price & "g"
+            s.questLog.noticeTicks = 180
+            s.playSfx(sfxCoin)
+          elif outcome.noMoney:
+            s.questLog.notice = "Not enough gold (" & $outcome.price & "g)"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+          else:
+            s.questLog.notice = "Bundle already complete"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+        else:
+          let selected = s.world.selectedItem
+          if selected.isNone:
+            s.questLog.notice = "Hold an item to donate"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+          else:
+            var item = selected.get
+            let outcome = deposit(s.world.state.communityCenter, s.bundles,
+                                  bundleIndex, item)
+            if outcome.accepted:
+              let slot = s.world.selectedSlot
+              if item.stack <= 0:
+                s.world.state.farmer.inventory.slots[slot] = none(ItemStack)
+              else:
+                s.world.state.farmer.inventory.slots[slot] = some(item)
+              if outcome.areaCompleted:
+                discard grantAreaCompleteReward(
+                  s.world.state.farmer.mail, definition.area)
+              s.questLog.notice =
+                if outcome.areaCompleted: "Area complete: " & outcome.areaRewardMail
+                elif outcome.bundleCompleted: "Bundle complete!"
+                else: "Donated"
+              s.questLog.noticeTicks = 180
+              s.playSfx(sfxCoin)
+            else:
+              s.questLog.notice = "The bundle does not accept that item"
+              s.questLog.noticeTicks = 120
+              s.playSfx(sfxCancel)
+    of qlpJoja:
+      if not jojaMember(s.world.state.farmer.mail):
+        s.questLog.notice = "Join Joja at the JojaMart counter first"
+        s.questLog.noticeTicks = 150
+        s.playSfx(sfxCancel)
+      else:
+        var money = s.world.state.farmer.money
+        let purchase = buyJojaCd(s.world.state.communityCenter,
+                                 s.world.state.farmer.mail, money,
+                                 s.questLog.cursor)
+        s.world.state.farmer.money = money
+        if purchase.ok:
+          s.questLog.notice = "Purchased for " & $purchase.price & "g"
+          s.questLog.noticeTicks = 180
+          s.playSfx(sfxCoin)
+        elif purchase.alreadyOwned:
+          s.questLog.notice = "Already purchased"
           s.questLog.noticeTicks = 120
           s.playSfx(sfxCancel)
         else:
-          var item = selected.get
-          let outcome = deposit(s.world.state.communityCenter, s.bundles,
-                                bundleIndex, item)
-          if outcome.accepted:
-            let slot = s.world.selectedSlot
-            if item.stack <= 0:
-              s.world.state.farmer.inventory.slots[slot] = none(ItemStack)
-            else:
-              s.world.state.farmer.inventory.slots[slot] = some(item)
-            s.questLog.notice =
-              if outcome.areaCompleted: "Area complete: " & outcome.areaRewardMail
-              elif outcome.bundleCompleted: "Bundle complete!"
-              else: "Donated"
-            s.questLog.noticeTicks = 180
-            s.playSfx(sfxCoin)
-          else:
-            s.questLog.notice = "The bundle does not accept that item"
-            s.questLog.noticeTicks = 120
-            s.playSfx(sfxCancel)
-    of qlpJoja:
-      var money = s.world.state.farmer.money
-      let purchase = buyJojaCd(s.world.state.communityCenter,
-                               s.world.state.farmer.mail, money,
-                               s.questLog.cursor)
-      s.world.state.farmer.money = money
-      if purchase.ok:
-        s.questLog.notice = "Purchased for " & $purchase.price & "g"
-        s.questLog.noticeTicks = 180
-        s.playSfx(sfxCoin)
-      elif purchase.alreadyOwned:
-        s.questLog.notice = "Already purchased"
-        s.questLog.noticeTicks = 120
-        s.playSfx(sfxCancel)
-      else:
-        s.questLog.notice = "Not enough gold"
-        s.questLog.noticeTicks = 120
-        s.playSfx(sfxCancel)
+          s.questLog.notice = "Not enough gold"
+          s.questLog.noticeTicks = 120
+          s.playSfx(sfxCancel)
     of qlpSpecialOrders:
       if s.questLog.cursor < s.specialOrderBoard.len:
         let key = s.specialOrderBoard[s.questLog.cursor]
@@ -2951,6 +3041,8 @@ proc questLogView(s: Session): quest_view.QuestLogView =
       result.rows.add title & status
   of qlpCommunity:
     result.title = "Community Center"
+    if s.questLog.areaFilter >= 0:
+      result.title = community_center.areaName(s.questLog.areaFilter)
     var complete = 0
     for index in s.sortedBundleIndices():
       let bundle = s.bundles[index]
@@ -2960,9 +3052,13 @@ proc questLogView(s: Session): quest_view.QuestLogView =
         if slot: inc filled
       let done = s.world.state.communityCenter.bundleComplete(index)
       if done: inc complete
+      let price = bundlePrice(bundle)
+      let progress =
+        if price > 0 and not done: $price & "g"
+        else: $filled & "/" & $max(1, bundle.ingredients.len)
       result.rows.add community_center.areaName(bundle.area) & " - " &
         (if bundle.displayName.len > 0: bundle.displayName else: bundle.name) &
-        " " & $filled & "/" & $max(1, bundle.ingredients.len) &
+        " " & progress &
         (if done: " [complete]" else: "")
     result.subtitle = $complete & " bundle(s) complete, " &
       $s.world.state.communityCenter.stars & " star(s)"

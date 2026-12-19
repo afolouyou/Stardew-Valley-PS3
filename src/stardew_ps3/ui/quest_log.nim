@@ -37,6 +37,9 @@ type
     page*: QuestLogPage
     cursor*: int
     scroll*: int
+    ## Community Center area opened from a Junimo note, or -1 for every area.
+    ## The host filters the bundle rows with it.
+    areaFilter*: int
     ## Transient line (deposit result, Joja purchase, ...). Runtime only.
     notice*: string
     noticeTicks*: int
@@ -51,9 +54,11 @@ proc shiftPage*(page: QuestLogPage, delta: int): QuestLogPage =
   ## (GameMenu.cs:250-264).
   QuestLogPage(max(0, min(ord(page) + delta, pageCount() - 1)))
 
-proc openQuestLog*(state: var QuestLogState, page = qlpQuests) =
+proc openQuestLog*(state: var QuestLogState, page = qlpQuests,
+                   areaFilter = -1) =
   state.open = true
   state.page = page
+  state.areaFilter = areaFilter
   state.cursor = 0
   state.scroll = 0
   state.notice = ""
@@ -104,6 +109,9 @@ proc handle*(state: var QuestLogState, input: QuestLogInput,
       state.page = target
       state.cursor = 0
       state.scroll = 0
+      # Leaving Community Center drops the note filter; the Joja page never
+      # uses it.
+      state.areaFilter = -1
       return qlaChanged
     return qlaNone
   let rows = state.rowCount(quests, bundles, joja, specialOrders, tv,

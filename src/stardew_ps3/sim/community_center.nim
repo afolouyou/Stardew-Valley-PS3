@@ -60,6 +60,10 @@ type
     areaCompleted*: bool
     areaRewardMail*: string
     reward*: string
+    ## Money-bundle purchase (Vault) only: the charged price, or the reason
+    ## the purchase was refused.
+    price*: int
+    noMoney*: bool
 
   JojaPurchase* = object
     ok*: bool
@@ -67,6 +71,24 @@ type
     alreadyOwned*: bool
     price*: int
     removeQuestId*: string
+
+  CommunityCenterMap* = enum
+    ## The three staged map variants (CommunityCenter.updateMap /
+    ## TransferDataFromSavedLocation, CommunityCenter.cs:508-529).
+    ccmRuins
+    ccmRefurbished
+    ccmJoja
+
+const
+  ## getNotePosition (CommunityCenter.cs:234-245), indexed by area. Area 6
+  ## (Abandoned Joja Mart) has no note in the Community Center map.
+  JunimoNotePositions*: array[7, tuple[x, y: int]] =
+    [(14, 5), (14, 23), (40, 10), (63, 14), (55, 6), (46, 11), (0, 0)]
+  ## getAreaBounds (CommunityCenter.cs:646-660), areas 0..5.
+  CommunityAreaBounds*: array[CommunityAreaCount,
+                              tuple[x, y, w, h: int]] =
+    [(0, 0, 22, 11), (0, 12, 21, 17), (35, 4, 9, 9), (52, 9, 16, 12),
+     (45, 0, 15, 9), (22, 13, 28, 9)]
 
 proc areaName*(area: int): string =
   ## CommunityCenter.getAreaNameFromNumber (CommunityCenter.cs:1238-1249).
@@ -225,6 +247,10 @@ proc canAccept*(definition: BundleDef, ingredientIndex: int,
      ingredientIndex >= definition.ingredients.len:
     return false
   let ingredient = definition.ingredients[ingredientIndex]
+  # The Vault's "-1" rows are money, not an item (JunimoNoteMenu.cs:516-523
+  # charges them through the purchase button); no held item ever matches.
+  if ingredient.itemId == "-1":
+    return false
   if ingredient.quality > item.quality:
     return false
   if ingredient.stack > item.stack:
@@ -266,20 +292,25 @@ proc deposit*(state: var CommunityCenterState, definitions: Table[int, BundleDef
       result.reward = definition.reward
       state.bundleRewards[bundleIndex] = true
       if state.bundleAreaComplete(definitions, definition.area):
-        state.areasComplete[definition.area] = true
-        result.areaCompleted = true
-        result.areaRewardMail = areaRewardMail(definition.area)
-        state.recomputeStars()
+        # areasComplete only has the six Community Center rooms; area 6 (the
+        # Abandoned Joja Mart) is handled by its own cutscene
+        # (JunimoNoteMenu.cs:1108-1117), so never index past the array.
+        if definition.area >= 0 and definition.area < CommunityAreaCount:
+          state.areasComplete[definition.area] = true
+          result.areaCompleted = true
+          result.areaRewardMail = areaRewardMail(definition.area)
+          state.recomputeStars()
     return
 
 proc collectBundleReward*(state: var CommunityCenterState,
+                          definitions: Table[int, BundleDef],
                           bundleIndex: int): string =
   ## JunimoNoteMenu.rewardGrabbed (JunimoNoteMenu.cs:1122-1126): taking the
-  ## reward clears the pending flag.
+  ## reward clears the pending flag and hands the reward string to the menu.
   if not state.bundleRewards.getOrDefault(bundleIndex):
     return ""
   state.bundleRewards[bundleIndex] = false
-  ""
+  definitions.getOrDefault(bundleIndex).reward
 
 proc jojaMember*(mail: MailState): bool =
   ## Joja membership is a mail flag queued with no letter
@@ -360,3 +391,138 @@ proc communityCenterProgress*(mail: MailState): int =
                "ccVault", "ccBulletin"]:
     if mail.hasOrWillReceiveMail(flag):
       inc result
+
+# --- map variants, areas and Junimo notes --------------------------------
+
+proc areAllAreasComplete*(state: CommunityCenterState): bool =
+  ## CommunityCenter.areAllAreasComplete (CommunityCenter.cs:1084-1096).
+  for complete in state.areasComplete:
+    if not complete:
+      return false
+  true
+
+proc completeBundles*(state: CommunityCenterState): int =
+  ## CommunityCenter.numberOfCompleteBundles (CommunityCenter.cs:292-309).
+  for index in state.bundles.keys:
+    if state.bundleComplete(index):
+      inc result
+
+proc communityCenterMap*(state: CommunityCenterState,
+                         mail: MailState): CommunityCenterMap =
+  ## The map variant vanilla selects: Joja membership forces the warehouse
+  ## (CommunityCenter.updateMap, CommunityCenter.cs:508-514), a fully restored
+  ## center uses the refurbished map (resetSharedState / TransferDataFromSaved-
+  ## Location, CommunityCenter.cs:521-529), and otherwise the ruined map.
+  if jojaMember(mail):
+    ccmJoja
+  elif state.areAllAreasComplete:
+    ccmRefurbished
+  else:
+    ccmRuins
+
+proc notePosition*(area: int): tuple[x, y: int] =
+  ## CommunityCenter.getNotePosition (CommunityCenter.cs:234-245).
+  if area < 0 or area >= JunimoNotePositions.len:
+    return (0, 0)
+  JunimoNotePositions[area]
+
+proc areaBounds*(area: int): tuple[x, y, w, h: int] =
+  ## CommunityCenter.getAreaBounds (CommunityCenter.cs:646-660).
+  if area < 0 or area >= CommunityAreaCount:
+    return (0, 0, 0, 0)
+  CommunityAreaBounds[area]
+
+proc areaFromTile*(x, y: int): int =
+  ## CommunityCenter.getAreaNumberFromLocation (CommunityCenter.cs:634-644):
+  ## the first area whose bounds contain the tile, else -1.
+  for area in 0 ..< CommunityAreaCount:
+    let bounds = areaBounds(area)
+    if x >= bounds.x and x < bounds.x + bounds.w and
+       y >= bounds.y and y < bounds.y + bounds.h:
+      return area
+  -1
+
+proc shouldNoteAppearInArea*(state: CommunityCenterState,
+                             definitions: Table[int, BundleDef],
+                             area: int): bool =
+  ## CommunityCenter.shouldNoteAppearInArea (CommunityCenter.cs:448-506): a
+  ## note appears when at least one slot in every bundle of the area is still
+  ## missing, gated by how many bundles are complete overall. The port checks
+  ## whole bundles (bundleComplete) instead of vanilla's value.Length/3 quirk,
+  ## which assumes the save's bool array is three times the ingredient count.
+  if area < 0 or area > 6:
+    return false
+  var missing = false
+  for index, definition in definitions:
+    if definition.area != area:
+      continue
+    if not state.bundleComplete(index):
+      missing = true
+      break
+  if not missing:
+    return false
+  let complete = state.completeBundles
+  case area
+  of 1: true
+  of 0, 2: complete > 0
+  of 3: complete > 1
+  of 5: complete > 2
+  of 4: complete > 3
+  else: false   # area 6 needs event 191393, which the port does not run
+
+proc isMoneyBundle*(definition: BundleDef): bool =
+  ## Vault bundles encode money as a "-1" ingredient whose stack is the price
+  ## (JunimoNoteMenu.cs:516-523 reads ingredients.Last().stack).
+  definition.ingredients.len > 0 and definition.ingredients[0].itemId == "-1"
+
+proc bundlePrice*(definition: BundleDef): int =
+  ## The gold price of a money bundle; 0 for ordinary bundles.
+  if not definition.isMoneyBundle:
+    return 0
+  definition.ingredients[^1].stack
+
+proc purchaseBundle*(state: var CommunityCenterState,
+                     definitions: Table[int, BundleDef],
+                     bundleIndex: int, money: var int64): BundleDeposit =
+  ## The Vault's purchase button (JunimoNoteMenu.cs:516-560): charge the
+  ## bundle price, mark every slot, queue the bundle reward and complete the
+  ## area when it was the last one.
+  if not definitions.hasKey(bundleIndex):
+    return
+  let definition = definitions[bundleIndex]
+  result.ingredientIndex = -1
+  if not definition.isMoneyBundle or state.bundleComplete(bundleIndex):
+    return
+  result.price = definition.bundlePrice
+  if money < result.price:
+    result.noMoney = true
+    return
+  money -= result.price
+  result.accepted = true
+  result.consumed = result.price
+  var slots = state.bundles.getOrDefault(bundleIndex)
+  if slots.len == 0:
+    slots = newSeq[bool](definition.ingredients.len)
+  for i in 0 ..< slots.len:
+    slots[i] = true
+  state.bundles[bundleIndex] = slots
+  result.bundleCompleted = true
+  result.reward = definition.reward
+  state.bundleRewards[bundleIndex] = true
+  if state.bundleAreaComplete(definitions, definition.area):
+    if definition.area >= 0 and definition.area < CommunityAreaCount:
+      state.areasComplete[definition.area] = true
+      result.areaCompleted = true
+      result.areaRewardMail = areaRewardMail(definition.area)
+      state.recomputeStars()
+
+proc grantAreaCompleteReward*(mail: var MailState, area: int): seq[string] =
+  ## CommunityCenter.doAreaCompleteReward (CommunityCenter.cs:721-751): queue
+  ## the area flag in its no-letter form plus the Bulletin Board's thank-you
+  ## letter. Returns the names actually queued.
+  let flag = areaRewardMail(area)
+  if flag.len > 0 and mail.addMailForTomorrow(flag, noLetter = true):
+    result.add flag
+  if area == 5 and mail.addMailForTomorrow("ccBulletinThankYou"):
+    result.add "ccBulletinThankYou"
+
