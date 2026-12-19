@@ -50,6 +50,7 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                mastery, minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
+               trigger_actions,
                volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../sim/minigames/cranegame
@@ -498,7 +499,7 @@ proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
     scroll: s.cookPage.scroll,
     notice: s.cookPage.notice,
     footer: if s.cookPage.mode == cookingRecipes:
-              "DPad select   Cross cook   Square put away   L1/R1 fridge   Circle close"
+              "DPad select   Cross cook   Square put away   Circle close"
             else:
               "DPad select   Cross take   L1/R1 recipes   Circle close")
   if s.cookPage.mode == cookingRecipes:
@@ -514,8 +515,8 @@ proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
         for ing in recipe.ingredients:
           view.detailLines.add cooking_view.CookingLineView(
             label: ingredientLabel(ing.itemId, s.content),
-            owned: countMatching(s.world.state.farmer.inventory, ing.itemId,
-                                 s.content),
+            owned: countIngredient(s.world.state.farmer.inventory,
+                                   s.world.state.fridge, ing.itemId, s.content),
             count: ing.count)
   else:
     for item in s.world.state.fridge:
@@ -540,6 +541,12 @@ proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
   var chestTitle = s.grabTitle
   var chestItems: Inventory
   case s.grabCrabPot
+  of -3:
+    # FarmHouse fridge: a plain player Chest in vanilla, so the same
+    # ItemGrabMenu edits it (FarmHouse.cs:26-33, :696-703).
+    chestItems = fridgeToInventory(s.world.state.fridge)
+    if chestTitle.len == 0:
+      chestTitle = "Fridge"
   of -2:
     chestItems = s.grabLoose
     if chestTitle.len == 0:
@@ -1433,11 +1440,22 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
     gView.bank[ShopPortraitSlot] = default(Texture)
   of seMoved, seNone:
     discard
-  if event.actions.len > 0:
-    # ActionsOnPurchase (ShopMenu.cs:1406-1416) needs the trigger-action
-    # engine, which the port does not have; keep the strings visible so the
-    # host log shows what vanilla would have run instead of dropping them.
-    s.setStatus(s.status & "  [" & event.actions.join(", ") & "]")
+  if event.kind == seBought and event.actions.len > 0:
+    # ActionsOnPurchase (ShopMenu.cs:1406-1416). The pure interpreter owns the
+    # rules; the host keeps the cues and any overflow stack.
+    let results = runTriggerActions(s.world.state, s.content, event.actions)
+    for entry in results:
+      if entry.outcome != toOk:
+        s.setStatus(s.status & "  [" & entry.action & ": " &
+                    (if entry.message.len > 0: entry.message
+                     else: $entry.outcome) & "]")
+      for item in entry.pendingItems:
+        if s.shop.page.held.isNone:
+          s.shop.page.held = some(item)
+        else:
+          let leftover = s.shop.page.mergeHeld(item)
+          if leftover.isSome:
+            s.setStatus("No room for " & leftover.get.name)
 
 proc clampCraftCursor*(s: Session) =
   ## Same window arithmetic as the shop list; the pure helper works on any
@@ -1540,12 +1558,14 @@ proc rebuildCookRows*(s: Session) =
   ## learned set; readiness is cached because hasIngredients allocates.
   s.cookRows = buildCookRows(s.cooking,
                              s.world.state.farmer.knownCookingRecipes,
-                             s.world.state.farmer.inventory, s.content)
-  s.cookPage.clampCursor(s.cookRows.len, s.world.state.fridge.len)
+                             s.world.state.farmer.inventory, s.content,
+                             s.world.state.fridge)
+  s.cookPage.clampCursor(s.cookRows.len, 0)
 
 proc openCookingMenu*(s: Session, mode = cookingRecipes) =
-  ## Stove/Kitchen action opens the cooking page; the fridge tile opens the
-  ## same page on its storage side (FarmHouse.cs:694-704).
+  ## Stove/Kitchen action opens the cooking page. The fridge tile opens its
+  ## own ItemGrabMenu instead (FarmHouse.cs:696-703); the recipes here still
+  ## see the fridge's ingredients as material containers.
   if mode == cookingRecipes and s.cooking.recipes.len == 0:
     s.showActionNotice("No cooking recipes loaded")
     return
@@ -1575,7 +1595,8 @@ proc cookSelected*(s: Session) =
     return
   let (outcome, seasoningUsed) = cookRecipe(
     s.world.state.farmer.inventory, s.cookPage.held, row.name, s.cooking,
-    s.world.state.farmer.knownCookingRecipes, s.content, s.world.rng)
+    s.world.state.farmer.knownCookingRecipes, s.content, s.world.rng,
+    s.world.state.fridge)
   case outcome
   of cookOk:
     s.playSfx(sfxCoin)
@@ -1622,27 +1643,20 @@ proc putAwayHeld*(s: Session) =
 proc tickCookingInput*(s: Session, up, down, use, secondary,
                        prevSlot, nextSlot, cancel: bool) =
   ## One input sample for the cooking page. Circle closes (returning the held
-  ## dish), L1/R1 switch recipe/fridge, Cross cooks or takes, Square puts the
-  ## held dish away.
+  ## dish), Cross cooks and Square puts the held dish away. The fridge is its
+  ## own ItemGrabMenu now, so L1/R1 no longer switch pages here.
   s.cookPage.tickNotice()
   if cancel:
     s.closeCookingMenu()
     return
-  if prevSlot or nextSlot:
-    s.cookPage.switchMode(s.cookRows.len, s.world.state.fridge.len)
-    s.playSfx(sfxSelect)
-    return
   if up:
-    s.cookPage.moveCursor(-1, s.cookRows.len, s.world.state.fridge.len)
+    s.cookPage.moveCursor(-1, s.cookRows.len, 0)
     s.playSfx(sfxSelect)
   elif down:
-    s.cookPage.moveCursor(1, s.cookRows.len, s.world.state.fridge.len)
+    s.cookPage.moveCursor(1, s.cookRows.len, 0)
     s.playSfx(sfxSelect)
   if use:
-    if s.cookPage.mode == cookingRecipes:
-      s.cookSelected()
-    else:
-      s.fridgeSelected()
+    s.cookSelected()
   elif secondary:
     s.putAwayHeld()
 
@@ -2242,7 +2256,13 @@ proc tryMapActionAt*(s: Session,
     s.openCookingMenu(cookingRecipes)
     return true
   of kitchenFridge:
-    s.openCookingMenu(cookingFridge)
+    # The fridge is an ordinary player Chest in vanilla; the tile calls
+    # fridge.checkForAction, which opens the ItemGrabMenu (FarmHouse.cs:696-
+    # 703, Chest.cs:765-790). -3 tells the grab menu to edit <fridge><items>.
+    s.grabCrabPot = -3
+    s.grabTitle = "Fridge"
+    s.grab.openGrab(0)
+    s.playSfx(sfxDoorOpen)
     return true
   of kitchenNone:
     discard
@@ -6695,6 +6715,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     var isBin = false
     var chestItems: Inventory
     case s.grabCrabPot
+    of -3:
+      chestItems = fridgeToInventory(s.world.state.fridge)
     of -2:
       chestItems = s.grabLoose
     of -1:
@@ -6720,6 +6742,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       back: menu or openCraft,
       prevPage: prevSlot, nextPage: nextSlot))
     case s.grabCrabPot
+    of -3:
+      s.world.state.fridge = inventoryToFridge(chestItems)
     of -2:
       s.grabLoose = chestItems
       if action == gaClose and not s.grabLoose.isEmpty:
