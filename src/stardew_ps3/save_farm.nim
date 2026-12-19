@@ -9,7 +9,7 @@
 import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
 import ./save_player
-import ./sim/[animals, crops, items, machines, model, terrain_features]
+import ./sim/[animals, crops, fishing, items, machines, model, terrain_features]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -435,6 +435,146 @@ proc createDirtNode*(dirt: HoeDirtState,
   item.add key
   item.add value
   (item, feature)
+
+# --- Crab Pots ---------------------------------------------------------------
+# CrabPot is a plain Object with bigCraftable=true and itemId 710
+# (CrabPot.cs:59). The vanilla fields the port owns are bait (CrabPot.cs:20),
+# heldObject and readyForHarvest (Object.cs:391-415). Everything else stays in
+# the DOM.
+
+proc crabPotPayload(node: XmlNode): XmlNode =
+  ## NetRef fields may serialize the Object flat or nested one level down;
+  ## accept both so a real save and the port's own writer round-trip.
+  if node.isNil:
+    return nil
+  if not childNamed(node, "itemId").isNil:
+    return node
+  for child in node:
+    if child.kind == xnElement and child.tag == "Object":
+      return child
+  node
+
+proc parseCrabPotObject*(node: XmlNode, location: string,
+                         tileX, tileY: int): Option[CrabPotState] =
+  ## Typed view of one <Object> entry that is a CrabPot. Returns none for every
+  ## other object so unknown entries keep their untouched DOM node.
+  if node.isNil or node.kind != xnElement or node.tag != "Object":
+    return none(CrabPotState)
+  if not save_dom.parseBool(nodeText(childNamed(node, "bigCraftable"))):
+    return none(CrabPotState)
+  var itemId = nodeText(childNamed(node, "itemId"))
+  if itemId.len == 0:
+    itemId = nodeText(childNamed(node, "parentSheetIndex"))
+  if itemId != CrabPotItemId:
+    return none(CrabPotState)
+  var pot = initCrabPot(location, tileX, tileY)
+  pot.readyForHarvest =
+    save_dom.parseBool(nodeText(childNamed(node, "readyForHarvest")))
+  let held = parseMachineItemNode(crabPotPayload(childNamed(node, "heldObject")))
+  if held.isSome:
+    pot.items.slots[0] = held
+  let bait = parseMachineItemNode(crabPotPayload(childNamed(node, "bait")))
+  if bait.isSome:
+    pot.baitId = bait.get.qualifiedId
+    pot.baitPreserve = bait.get.preservedParentSheetIndex
+  some(pot)
+
+proc syncCrabPotObject*(node: XmlNode, pot: CrabPotState) =
+  ## Write back only the fields the model owns; unknown elements, attributes
+  ## and the rest of the Object stay verbatim (same discipline as machines).
+  if node.isNil or node.kind != xnElement:
+    return
+  setOrAddText(node, "readyForHarvest", $pot.readyForHarvest)
+  syncOptionalItem(node, "heldObject", pot.items.slots[0])
+  var bait: Option[ItemStack]
+  if pot.baitId.len > 0:
+    var baitItem = initItemStack("Object", bareItemId(pot.baitId), 1)
+    baitItem.preservedParentSheetIndex = pot.baitPreserve
+    bait = some(baitItem)
+  syncOptionalItem(node, "bait", bait)
+
+proc createCrabPotObjectNode*(pot: CrabPotState): XmlNode =
+  ## New <objects> entry for a placed Crab Pot, in the XmlSerializer shape of
+  ## <item><key><Vector2/></key><value><Object/></value></item>. Field order
+  ## follows Object.cs:346-423 with the CrabPot payload (CrabPot.cs:15-22).
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", -9)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", "Crab Pot")
+  children.add newIntText("parentSheetIndex", 710)
+  children.add newItemText("itemId", CrabPotItemId)
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", 0)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", pot.tileX)
+  tileLocation.add newIntText("Y", pot.tileY)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "interactive")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "false")
+  children.add newItemText("isSpawnedObject", "false")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "true")
+  children.add newIntText("fragility", 0)
+  children.add newIntText("price", 0)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "true")
+  children.add newItemText("setOutdoors", "true")
+  children.add newItemText("setIndoors", "false")
+  children.add newItemText("readyForHarvest", $pot.readyForHarvest)
+  children.add newItemText("showNextIndex", "false")
+  children.add newItemText("flipped", "false")
+  children.add newItemText("isLamp", "false")
+  var bait: Option[ItemStack]
+  if pot.baitId.len > 0:
+    var baitItem = initItemStack("Object", bareItemId(pot.baitId), 1)
+    baitItem.preservedParentSheetIndex = pot.baitPreserve
+    bait = some(baitItem)
+  if pot.items.slots.len > 0 and pot.items.slots[0].isSome:
+    children.add itemNodeWithTag(pot.items.slots[0].get, "heldObject")
+  if bait.isSome:
+    children.add itemNodeWithTag(bait.get, "bait")
+  children.add newIntText("minutesUntilReady", 0)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", pot.tileX * 64)
+  box.add newIntText("Y", pot.tileY * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let boxLocation = newElement("Location")
+  boxLocation.add newIntText("X", pot.tileX * 64)
+  boxLocation.add newIntText("Y", pot.tileY * 64)
+  box.add boxLocation
+  let boxSize = newElement("Size")
+  boxSize.add newIntText("X", 64)
+  boxSize.add newIntText("Y", 64)
+  box.add boxSize
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  let direction = newElement("directionOffset")
+  direction.add newIntText("X", pot.offsetX)
+  direction.add newIntText("Y", pot.offsetY)
+  children.add direction
+  let objectNode = newXmlTree("Object", children)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", pot.tileX)
+  vector.add newIntText("Y", pot.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
 
 # --- buildings and farm animals ---------------------------------------------
 # Building's XmlSerializer field order is the declaration order in

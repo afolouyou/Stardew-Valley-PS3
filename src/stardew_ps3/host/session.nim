@@ -34,7 +34,8 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
                   scene, shipping_view, shop_view, slots, texture, title_view,
                   uv]
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
-               community_center, containers, cooking, crafting, event_commands,
+               community_center, containers, cooking, crab_pot, crafting,
+               event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                items, mines, mine_loot, machines, minigames,
                model, movement, music_director, npc_facade, progression,
@@ -174,6 +175,15 @@ type
     gameMenu*: GameMenuState
     ## Open Chest ItemGrabMenu. While open it owns the pad, like the shop.
     grab*: ItemGrabState
+    ## What the grab menu edits besides a saved chest:
+    ##   -1 = the Chest at grab.chestIndex (vanilla path)
+    ##   >= 0 = world.state.crabPots[grabCrabPot].items
+    ##   -2 = grabLoose (fishing treasure / loose rewards)
+    grabCrabPot*: int
+    grabLoose*: Inventory
+    grabTitle*: string
+    ## TileSheets/bobbers bound to BobbersSlot while a bobber is in the water.
+    bobberBound*: bool
     ## Real save snapshot feeding the GameMenu pages, rebuilt while the menu
     ## is open (ui/menu_data).
     menuData*: MenuData
@@ -297,6 +307,7 @@ proc newSession*(): Session =
     introActive: true,
     title: initTitle(),
     machineFocus: -1,
+    grabCrabPot: -1,
     cooking: CookingData(recipes: initTable[string, CookingRecipeData]()))
 
 # --- status line ------------------------------------------------------------
@@ -400,15 +411,33 @@ proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
 proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
                        maxCommands: cint): cint =
   ## Host adapter for the Chest ItemGrabMenu: the pure menu state and the
-  ## chest/bag inventories go to render/item_grab_view, which owns geometry.
-  if not s.grab.open or s.grab.chestIndex < 0 or
-     s.grab.chestIndex >= s.world.state.chests.len:
+  ## source/bag inventories go to render/item_grab_view, which owns geometry.
+  ## The source is a saved Chest, a placed Crab Pot or a loose reward list.
+  if not s.grab.open:
     return count
-  let chest = s.world.state.chests[s.grab.chestIndex]
+  var chestTitle = s.grabTitle
+  var chestItems: Inventory
+  case s.grabCrabPot
+  of -2:
+    chestItems = s.grabLoose
+    if chestTitle.len == 0:
+      chestTitle = "Treasure"
+  of -1:
+    if s.grab.chestIndex < 0 or s.grab.chestIndex >= s.world.state.chests.len:
+      return count
+    let chest = s.world.state.chests[s.grab.chestIndex]
+    chestItems = chest.items
+    chestTitle = if chest.name.len > 0: chest.name else: "Chest"
+  else:
+    if s.grabCrabPot >= s.world.state.crabPots.len:
+      return count
+    chestItems = s.world.state.crabPots[s.grabCrabPot].items
+    if chestTitle.len == 0:
+      chestTitle = "Crab Pot"
   item_grab_view.drawItemGrab(commands, count, maxCommands,
     item_grab_view.ItemGrabView(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
-      chest: chest.items, player: s.world.state.farmer.inventory,
+      chest: chestItems, player: s.world.state.farmer.inventory,
       focus: s.grab.focus, cursor: s.grab.cursor, held: s.grab.held,
       notice: s.grab.notice,
       objects: item_grab_view.GrabIconTex(slot: ObjectsSlot,
@@ -417,7 +446,7 @@ proc drawItemGrabMenu*(s: Session, commands: ptr RhiCmd, count,
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
-      chestTitle: if chest.name.len > 0: chest.name else: "Chest"))
+      chestTitle: chestTitle))
 
 proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Thin host adapter for the stage-3 refactor: hand the pure view the current
@@ -719,6 +748,21 @@ proc syncMenuChrome*(s: Session, wanted: bool) =
     rhiClearTextureSlot(MenuChromeSlot)
     gView.bank[MenuChromeSlot] = default(Texture)
     s.menuChromeBound = false
+
+proc syncFishingBobber*(s: Session, wanted: bool) =
+  ## Binds TileSheets/bobbers on BobbersSlot only while a bobber is in the
+  ## water and releases it afterwards (RHI_CONTRACT §8.3 R2/R5), so the title,
+  ## shop and festival overlays that share slot 13 never inherit stale art.
+  if wanted and not s.bobberBound:
+    gView.bank[BobbersSlot] =
+      loadTexture(s.assetRoot & "/textures/TileSheets_bobbers.rgba")
+    if gView.bank[BobbersSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, BobbersSlot)
+      s.bobberBound = true
+  elif not wanted and s.bobberBound:
+    rhiClearTextureSlot(BobbersSlot)
+    gView.bank[BobbersSlot] = default(Texture)
+    s.bobberBound = false
 
 proc bindTitleAtlases*(s: Session): bool =
   ## Load the painted title sheets once the splash is over: TitleButtons (sign
@@ -3200,6 +3244,15 @@ proc chestIndexAt*(s: Session, x, y: int): int =
       return i
   -1
 
+proc crabPotIndexAt*(s: Session, x, y: int): int =
+  ## Index in GameSave.crabPots of the pot on this tile of the current
+  ## location, or -1 (the <objects> dictionary is location-keyed).
+  let location = locationName(gLocation)
+  for i, pot in s.world.state.crabPots:
+    if pot.location == location and pot.tileX == x and pot.tileY == y:
+      return i
+  -1
+
 proc furnitureIndexAt*(s: Session, x, y: int): int =
   ## Index of a FarmHouse Furniture whose bounding box covers the tile, or -1.
   ## Furniture has no location field: the loader only types FarmHouse entries.
@@ -3240,6 +3293,22 @@ proc tryPlaceHeldObject*(s: Session, x, y: int): bool =
   if held.isNone:
     return false
   let item = held.get
+  if item.itemId == CrabPotItemId or item.name == "Crab Pot":
+    # CrabPot.placementAction (CrabPot.cs:167-191): the tile must be open
+    # water with water on one axis and nothing already placed there.
+    if s.crabPotIndexAt(x, y) >= 0 or s.chestIndexAt(x, y) >= 0 or
+       s.world.state.machineIndexAt(x, y) >= 0:
+      s.showActionNotice("Something is already there")
+      return true
+    if not isValidCrabPotLocationTile(s.world.map, x, y):
+      s.showActionNotice("The crab pot needs water")
+      return true
+    var pot = initCrabPot(locationName(gLocation), x, y)
+    pot.updateOffset(s.world.map)
+    s.world.state.crabPots.add pot
+    s.dropHeldOne()
+    s.playSfx(sfxWater)
+    return true
   if item.itemType == "BigCraftable" and
      (item.itemId == "130" or item.name == "Chest"):
     if s.tileOccupied(x, y) or not movement.isTilePassable(s.world, x, y):
@@ -3296,8 +3365,35 @@ proc tryPlaceHeldObject*(s: Session, x, y: int): bool =
   false
 
 proc tryObjectAction*(s: Session, x, y: int): bool =
-  ## Chests and placed decor in front of the farmer, before the map Action
-  ## lookup (GameLocation.checkAction checks objects first).
+  ## Chests, crab pots and placed decor in front of the farmer, before the map
+  ## Action lookup (GameLocation.checkAction checks objects first).
+  let crabPot = s.crabPotIndexAt(x, y)
+  if crabPot >= 0:
+    # CrabPot.checkForAction (CrabPot.cs:243-343): bait goes in first, a ready
+    # pot opens its contents, an empty unbaited pot is picked back up.
+    let hasLuremaster = LuremasterProfession in s.world.state.farmer.professions
+    let held = s.world.selectedItem
+    if held.isSome and s.world.state.crabPots[crabPot].baitCrabPot(
+        held.get, hasLuremaster):
+      s.dropHeldOne()
+      s.playSfx(sfxShip)
+      return true
+    if not s.world.state.crabPots[crabPot].items.isEmpty:
+      s.grabCrabPot = crabPot
+      s.grabTitle = "Crab Pot"
+      s.grab.openGrab(0)
+      s.playSfx(sfxSelect)
+      return true
+    if s.world.state.crabPots[crabPot].baitId.len == 0:
+      let item = pickUpCrabPot(s.world.state.crabPots[crabPot])
+      if s.world.state.farmer.inventory.add(item) > 0:
+        s.showActionNotice("No room for the crab pot")
+      else:
+        s.world.state.crabPots.delete(crabPot)
+        s.playSfx(sfxPickup)
+      return true
+    s.showActionNotice("Nothing yet")
+    return true
   let chest = s.chestIndexAt(x, y)
   if chest >= 0:
     let held = s.world.selectedItem
@@ -3992,22 +4088,49 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # The ItemGrabMenu owns the pad. Cross moves a stack, the secondary button
     # one item, Square takes everything, Triangle sorts, L1/R1 switch grids
     # and Circle/Start closes after returning the held stack.
-    if s.grab.chestIndex < 0 or s.grab.chestIndex >= s.world.state.chests.len:
+    if s.grabCrabPot == -1 and (s.grab.chestIndex < 0 or
+                                s.grab.chestIndex >= s.world.state.chests.len):
       s.grab.closeGrab()
       return
-    var chestItems = s.world.state.chests[s.grab.chestIndex].items
+    if s.grabCrabPot >= 0 and s.grabCrabPot >= s.world.state.crabPots.len:
+      s.grab.closeGrab()
+      return
+    var chestItems: Inventory
+    case s.grabCrabPot
+    of -2: chestItems = s.grabLoose
+    of -1: chestItems = s.world.state.chests[s.grab.chestIndex].items
+    else: chestItems = s.world.state.crabPots[s.grabCrabPot].items
     var playerItems = s.world.state.farmer.inventory
     let action = handleGrab(s.grab, chestItems, playerItems, ItemGrabInput(
       up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
       confirm: use, secondary: secondary, organize: advanceDay,
       takeAll: saveIt, back: menu or openCraft,
       prevPage: prevSlot, nextPage: nextSlot))
-    s.world.state.chests[s.grab.chestIndex].items = chestItems
+    case s.grabCrabPot
+    of -2:
+      s.grabLoose = chestItems
+      if action == gaClose and not s.grabLoose.isEmpty:
+        # Loose rewards must not vanish: sweep what is left into the bag and
+        # keep the menu open with a notice when it does not fit.
+        discard transferAll(s.grabLoose, playerItems)
+        if not s.grabLoose.isEmpty:
+          s.grab.open = true
+          s.grab.notice = "No room for the reward"
+    of -1:
+      s.world.state.chests[s.grab.chestIndex].items = chestItems
+    else:
+      s.world.state.crabPots[s.grabCrabPot].items = chestItems
+      if s.world.state.crabPots[s.grabCrabPot].items.isEmpty:
+        s.world.state.crabPots[s.grabCrabPot].readyForHarvest = false
     s.world.state.farmer.inventory = playerItems
     case action
     of gaChanged: s.playSfx(sfxSelect)
     of gaOrganized, gaTookAll: s.playSfx(sfxShip)
-    of gaClose: s.playSfx(sfxCancel)
+    of gaClose:
+      s.playSfx(sfxCancel)
+      if not s.grab.open:
+        s.grabCrabPot = -1
+        s.grabTitle = ""
     of gaNone: discard
     advanceClockAndTickNpcs()
     return
@@ -4336,6 +4459,15 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     s.playSfx(sfxBigSelect)
   of actionFishCaught:
     s.playSfx(sfxCoin)
+    if s.world.fishing.treasureLoot.len > 0:
+      # The chest's loot opens in an ItemGrabMenu (FishingRod.cs:2524-2531).
+      s.grabLoose = Inventory(slots: newSeq[Option[ItemStack]](12))
+      for item in s.world.fishing.treasureLoot:
+        discard s.grabLoose.add(item)
+      s.world.fishing.treasureLoot = @[]
+      s.grabCrabPot = -2
+      s.grabTitle = "Treasure"
+      s.grab.openGrab(0)
     if s.world.state.farmer.fishCaught.len > 0:
       s.progressQuests(QuestEvent(kind: qeFishCaught,
         itemId: s.world.state.farmer.fishCaught[^1].itemId, count: 1))
@@ -4528,6 +4660,19 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       break
     emitSceneQuad(commands, count, quad)
     inc count
+  # Placed crab pots are Objects in the world layer, above the map and below
+  # the climate wash (CrabPot.draw, CrabPot.cs:459-466).
+  block crabPotPass:
+    var pots: seq[CrabPotState]
+    let here = locationName(gLocation)
+    for pot in s.world.state.crabPots:
+      if pot.location == here:
+        pots.add pot
+    if pots.len > 0:
+      count = int(drawCrabPots(commands, cint(count), maxCommands, pots,
+                               gView.cameraX, gView.cameraY, ObjectsSlot,
+                               gView.bank[ObjectsSlot].width,
+                               gView.bank[ObjectsSlot].height))
   # Wave 5 climate pass: the day/night light wash and weather particles go
   # over the world and under the HUD, matching vanilla's DrawLightmapOnScreen
   # (Game1.cs:14217-14233) then drawWeather (:14310-14394).
@@ -4578,6 +4723,33 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         break
       emitSceneQuad(commands, count, quad)
       inc count
+  # World bobber and fishing line (FishingRod.cs:1420-1569). The view is
+  # authored in 720p reference pixels, so world pixels are mapped through the
+  # same ui_scale ratio the rest of the UI uses. The bobbers atlas shares
+  # slot 13 with the title/shop/festival overlays and is bound only here.
+  block fishingWorldPass:
+    let bobberInWater = s.world.fishing.bobberX >= 0
+    let canBind = bobberInWater and not s.titleActive and not s.shop.open and
+      s.world.festival.phase == fpInactive
+    s.syncFishingBobber(canBind)
+    if bobberInWater:
+      # World space is real screen pixels, like the scene pass.
+      let farmerScreenX = int(s.world.state.farmer.positionX) - gView.cameraX
+      let farmerScreenY = int(s.world.state.farmer.positionY) - gView.cameraY
+      let bobberScreenX = s.world.fishing.bobberX * 64 + 32 - gView.cameraX
+      let bobberScreenY = s.world.fishing.bobberY * 64 + 32 - gView.cameraY
+      let bobberView = FishingViewState(
+        screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+        playerX: farmerScreenX, playerY: farmerScreenY,
+        facing: s.world.state.farmer.facing,
+        bobberInWater: true,
+        bobberX: bobberScreenX, bobberY: bobberScreenY,
+        bobbersSlot: if s.bobberBound: BobbersSlot else: -1,
+        bobbersTexW: gView.bank[BobbersSlot].width,
+        bobbersTexH: gView.bank[BobbersSlot].height,
+        bobberStyle: 0)   # Farmer.bobberStyle is not in the save model yet
+      count = int(drawBobber(commands, cint(count), maxCommands, bobberView))
+
   # Audio percentages are only sampled while the volume overlay is visible,
   # matching the old drawHud, which read them inside its volume branch.
   var masterPercent = 0
@@ -4634,13 +4806,15 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(drawMineElevator(commands, cint(count), maxCommands,
                                  gMineState, s.screenWidth, s.screenHeight))
   if s.world.fishing.phase == fpMinigame:
+    let uiW = uiScreenWidth(s.screenWidth)
+    let uiH = uiScreenHeight(s.screenHeight)
     let liveView = FishingViewState(
-      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      screenWidth: uiW, screenHeight: uiH,
       cursorsSlot: CursorsSlot,
       cursorsTexW: gView.bank[CursorsSlot].width,
       cursorsTexH: gView.bank[CursorsSlot].height,
       # The world camera keeps the farmer centred (same anchor the HUD uses).
-      playerX: s.screenWidth div 2, playerY: s.screenHeight div 2,
+      playerX: uiW div 2, playerY: uiH div 2,
       facing: s.world.state.farmer.facing,
       bobberInWater: s.world.fishing.bobberX >= 0,
       bobberX: s.world.fishing.bobberX * 64,

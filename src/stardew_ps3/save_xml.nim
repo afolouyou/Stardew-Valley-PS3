@@ -137,6 +137,12 @@ type
     # Loaded chest keys in state.chests order, so a moved chest can still find
     # its original <item> node by index.
     chestKeys: seq[(string, int, int)]
+    # Placed Crab Pots keyed by (location, tileX, tileY). The entry node is the
+    # <item> in that location's <objects> dictionary; sync edits only the
+    # fields CrabPotState owns (bait/heldObject/readyForHarvest).
+    crabPotNodes: Table[(string, int, int), XmlNode]
+    crabPotObjectsNodes: Table[string, XmlNode]
+    crabPotKeys: seq[(string, int, int)]
     # FarmHouse <furniture> container plus one retained node per typed entry,
     # in the same order as state.furniture. Added furniture appends a node;
     # removed furniture deletes exactly its node.
@@ -464,6 +470,47 @@ proc loadContainers(save: SaveDocument) =
       save.chestNodes[(locationName, tileX, tileY)] = entry
       save.chestKeys.add (locationName, tileX, tileY)
       save.state.chests.add chest
+
+proc loadCrabPots(save: SaveDocument) =
+  ## Types every placed CrabPot Object (itemId 710) in any location's
+  ## <objects> dictionary. Crab pots live in water on every outdoor map, not
+  ## just the Farm, so unlike chests this scan is not location-limited.
+  let locations = childNamed(save.root, "locations")
+  if locations.isNil:
+    return
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    let name = nodeText(childNamed(location, "name")).strip
+    let objects = childNamed(location, "objects")
+    if objects.isNil:
+      continue
+    for entry in objects:
+      if entry.kind != xnElement or entry.tag != "item":
+        continue
+      let value = childNamed(entry, "value")
+      if value.isNil:
+        continue
+      var objectNode: XmlNode
+      for candidate in value:
+        if candidate.kind == xnElement:
+          objectNode = candidate
+          break
+      if objectNode.isNil:
+        continue
+      let keyTile = childNamed(childNamed(entry, "key"), "Vector2")
+      let valueTile = childNamed(objectNode, "tileLocation")
+      let tileX = parseIntOr(childNamed(keyTile, "X"),
+                             parseIntOr(childNamed(valueTile, "X"), 0))
+      let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                             parseIntOr(childNamed(valueTile, "Y"), 0))
+      let pot = parseCrabPotObject(objectNode, name, tileX, tileY)
+      if pot.isNone:
+        continue
+      save.crabPotNodes[(name, tileX, tileY)] = entry
+      save.crabPotObjectsNodes[name] = objects
+      save.crabPotKeys.add (name, tileX, tileY)
+      save.state.crabPots.add pot.get
 
 proc loadPatternDict(node: XmlNode, target: var Table[string, string]) =
   ## One DecoratableLocation pattern dictionary:
@@ -1422,6 +1469,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
     result.loadFarm()
   result.loadFurniture()
   result.loadContainers()
+  result.loadCrabPots()
   result.loadDecorations()
   result.loadFridge()
   result.loadBuildings()
@@ -1446,6 +1494,13 @@ proc loadSaveXml*(xml: string): SaveDocument =
     for slot in chest.items.slots:
       copy.items.slots.add slot
     result.initialState.chests.add copy
+  result.initialState.crabPots = @[]
+  for pot in result.state.crabPots:
+    var copy = pot
+    copy.items.slots = @[]
+    for slot in pot.items.slots:
+      copy.items.slots.add slot
+    result.initialState.crabPots.add copy
   result.initialState.furniture = @[]
   for furniture in result.state.furniture:
     result.initialState.furniture.add furniture
@@ -2137,6 +2192,62 @@ proc syncChests(save: SaveDocument) =
         if parent[j] == entry:
           parent.delete(j)
           break
+
+proc syncCrabPots(save: SaveDocument) =
+  ## Keep placed Crab Pots in step: edit owned fields in place, append a new
+  ## <item> for a new pot, delete exactly the entry of a removed one. Nodes are
+  ## addressed by tile so repeated saves in one session never duplicate.
+  if save.state.crabPots == save.initialState.crabPots:
+    return
+  for pot in save.state.crabPots.mitems:
+    let tile = (pot.location, pot.tileX, pot.tileY)
+    var entryNode = save.crabPotNodes.getOrDefault(tile)
+    if entryNode.isNil:
+      var objects = save.crabPotObjectsNodes.getOrDefault(pot.location)
+      if objects.isNil:
+        let location = locationNamed(save.root, pot.location)
+        if location.isNil:
+          continue
+        objects = childNamed(location, "objects")
+        if objects.isNil:
+          objects = newElement("objects")
+          location.add objects
+        save.crabPotObjectsNodes[pot.location] = objects
+      entryNode = createCrabPotObjectNode(pot)
+      objects.add entryNode
+      save.crabPotNodes[tile] = entryNode
+    let objectNode = firstValueElement(entryNode)
+    if objectNode.isNil:
+      continue
+    let keyTile = childNamed(childNamed(entryNode, "key"), "Vector2")
+    if not keyTile.isNil:
+      discard setChildText(keyTile, "X", $pot.tileX)
+      discard setChildText(keyTile, "Y", $pot.tileY)
+    let valueTile = childNamed(objectNode, "tileLocation")
+    if not valueTile.isNil:
+      discard setChildText(valueTile, "X", $pot.tileX)
+      discard setChildText(valueTile, "Y", $pot.tileY)
+    syncCrabPotObject(objectNode, pot)
+  # Pots removed from typed state lose their <item> entry, unless another pot
+  # still owns the same tile.
+  for key in save.crabPotKeys:
+    var stillPlaced = false
+    for pot in save.state.crabPots:
+      if (pot.location, pot.tileX, pot.tileY) == key:
+        stillPlaced = true
+        break
+    if stillPlaced:
+      continue
+    let entry = save.crabPotNodes.getOrDefault(key)
+    if entry.isNil:
+      continue
+    let parent = save.crabPotObjectsNodes.getOrDefault(key[0])
+    if parent.isNil:
+      continue
+    for j in 0 ..< parent.len:
+      if parent[j] == entry:
+        parent.delete(j)
+        break
 
 proc syncFurniture(save: SaveDocument) =
   ## Parallel to syncChests for the FarmHouse <furniture> list: edit owned
@@ -3291,6 +3402,7 @@ proc syncState(save: SaveDocument) =
   if save.state.fridge != save.initialState.fridge:
     save.syncFridge()
   save.syncChests()
+  save.syncCrabPots()
   save.syncFurniture()
   save.syncDecorations()
   if save.state.farmer.houseUpgradeLevel !=

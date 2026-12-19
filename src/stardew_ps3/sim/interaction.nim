@@ -6,9 +6,11 @@
 ## ./collision for TileSize/Rect/farmerBox; ./model for FurnitureState/
 ## BuildingState/GameSave. NEVER redefines shared types. Keep presentation-free.
 
-import std/[options, strutils, tables]
+import std/[options, sets, strutils, tables]
 import ../content/map
-import ./[bed, calendar, children, collision, crops, daily_rng, forage, gifting, items, marriage, model, progression, resources, rng, terrain_features, types]
+import ./[bed, calendar, children, collision, crab_pot, crops, daily_rng,
+          forage, gifting, items, marriage, model, progression, resources,
+          rng, terrain_features, types]
 import ./movement
 
 proc shippingBinAt*(world: FarmWorld, tx, ty: int): bool =
@@ -156,6 +158,20 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # Utility.CalculateMinutesUntilMorning(timeWentToSleep); whole-day outputs
   # complete even when that is zero.
   world.state.advanceMachineOvernight(max(minutesUntilMorning, 0))
+  # CrabPot.DayUpdate (CrabPot.cs:351-449) runs from the location's DayUpdate
+  # on the same shared morning stream. Each pot uses its own location's water
+  # types; the Farm map property is the only ocean override the port models
+  # (Farm.cs:609-622), plus the Beach convention.
+  if world.state.crabPots.len > 0:
+    let hasLuremaster = LuremasterProfession in world.state.farmer.professions
+    let hasMariner = MarinerProfession in world.state.farmer.professions
+    for pot in world.state.crabPots.mitems:
+      let ocean = pot.location == "Beach" or
+        (pot.location == "Farm" and
+         world.dayUpdateMap.properties.hasKey("FarmOceanCrabPotOverride"))
+      let waterTypes = crabPotWaterTypes(pot.location, ocean)
+      discard crabPotDayUpdate(pot, world.rng, world.fishing.fishTable,
+                               waterTypes, hasLuremaster, hasMariner)
   # Farm terrain first: crop newDay (season death/growth), winter cleanup and
   # HoeDirt water retention. Litter respawn follows (Farm.DayUpdate), and only
   # then does outdoor rain water the soil (Game1.cs:8490-8507).

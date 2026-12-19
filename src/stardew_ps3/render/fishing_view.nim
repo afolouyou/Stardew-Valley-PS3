@@ -14,7 +14,7 @@
 
 import std/math
 import bones_rhi
-import ../sim/fishing
+import ../sim/[crab_pot, fishing]
 import ../ui/[hud, ui_scale]
 import ./[hud_view, scene]
 
@@ -122,27 +122,29 @@ proc emitScaledSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc drawBobber*(commands: ptr RhiCmd, count, maxCommands: cint,
                  state: FishingViewState): cint =
-  ## World bobber and fishing line (FishingRod.cs:1420-1569). Until
-  ## tools/assetdump emits TileSheets/bobbers, the bobber is a two-tone
-  ## placeholder (no invented texture) and the line is drawn as two 1 px
-  ## axis segments because the renderer has no rotated quads.
+  ## World bobber and fishing line (FishingRod.cs:1420-1569). These are world
+  ## coordinates, already in screen pixels: unlike the minigame panel they do
+  ## NOT go through ui_scale (the world camera works in real pixels). Until
+  ## tools/assetdump emitted TileSheets/bobbers the bobber was a two-tone
+  ## placeholder; the line is two 1 px axis segments because the renderer has
+  ## no rotated quads.
   result = count
   if not state.bobberInWater:
     return
-  let tipX = uiPx(state.playerX)
-  let tipY = uiPx(state.playerY - 20)
-  let bobX = uiPx(state.bobberX)
-  let bobY = uiPx(state.bobberY)
+  let tipX = state.playerX
+  let tipY = state.playerY - 20
+  let bobX = state.bobberX
+  let bobY = state.bobberY
   let line = 0x40FFFFFF'u32           # thin white line, low alpha
   let midY = (tipY + bobY) div 2
   result = fill(commands, result, maxCommands,
-                       tipX, min(tipY, midY), max(1, uiPx(1)),
+                       tipX, min(tipY, midY), 1,
                        abs(midY - tipY), line)
   result = fill(commands, result, maxCommands,
                        min(tipX, bobX), midY, abs(bobX - tipX),
-                       max(1, uiPx(1)), line)
+                       1, line)
   result = fill(commands, result, maxCommands,
-                       bobX, min(midY, bobY), max(1, uiPx(1)),
+                       bobX, min(midY, bobY), 1,
                        abs(bobY - midY), line)
   if state.bobbersSlot >= 0 and state.bobbersTexW > 0 and state.bobbersTexH > 0:
     # Real bobber: the BOTTOM 16x16 half of the style's 16x32 cell, drawn at
@@ -152,22 +154,22 @@ proc drawBobber*(commands: ptr RhiCmd, count, maxCommands: cint,
     let style = max(0, state.bobberStyle)
     let srcX = (style mod columns) * BobberCellW
     let srcY = (style div columns) * BobberCellH + BobberCellH div 2
-    emitScaledSprite(commands, result, maxCommands, state.bobbersSlot,
-                     state.bobbersTexW, state.bobbersTexH,
-                     # origin (8,8) at the 4x zoom keeps the cell centred:
-                     # the top-left sits 8*4 px up and left of the bobber.
-                     state.bobberX - 8 * BobberZoom,
-                     state.bobberY - 8 * BobberZoom,
-                     BobberCellW, BobberCellH div 2, BobberZoom,
-                     (x: srcX, y: srcY, w: BobberCellW, h: BobberCellH div 2),
-                     0xFFFFFF'u32, 255, state.facing == 1)
+    emitSprite(commands, result, maxCommands, state.bobbersSlot,
+               state.bobbersTexW, state.bobbersTexH,
+               # origin (8,8) at the 4x zoom keeps the cell centred:
+               # the top-left sits 8*4 px up and left of the bobber.
+               state.bobberX - 8 * BobberZoom,
+               state.bobberY - 8 * BobberZoom,
+               BobberCellW * BobberZoom, (BobberCellH div 2) * BobberZoom,
+               (x: srcX, y: srcY, w: BobberCellW, h: BobberCellH div 2),
+               0xFFFFFF'u32, 255, state.facing == 1)
   else:
     # Placeholder until the atlas is bound: red cap over a white body.
     result = fill(commands, result, maxCommands,
-                         bobX - uiPx(4), bobY - uiPx(12), uiPx(8), uiPx(8),
+                         bobX - 4, bobY - 12, 8, 8,
                          0xFFD02020'u32)
     result = fill(commands, result, maxCommands,
-                         bobX - uiPx(4), bobY - uiPx(4), uiPx(8), uiPx(8),
+                         bobX - 4, bobY - 4, 8, 8,
                          0xFFF0F0F0'u32)
 
 proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
@@ -263,3 +265,28 @@ proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
                    px + 62, py + 16 + int(state.bar.fishPos),
                    fishSrc.w, fishSrc.h, FishZoom, fishSrc,
                    0xFFFFFF'u32, 255)
+
+proc drawCrabPots*(commands: ptr RhiCmd, count, maxCommands: cint,
+                   pots: openArray[CrabPotState],
+                   cameraX, cameraY, objectsSlot,
+                   texW, texH: int): cint =
+  ## Placed crab pots in the world, drawn from Maps/springobjects at 4x like
+  ## every other placed Object (CrabPot.draw, CrabPot.cs:459-466: the 16x16
+  ## cell scaled 4x with the direction offset). World coordinates are screen
+  ## pixels, so nothing here goes through ui_scale. Ready pots show the open
+  ## lid sprite (tileIndexToShow 714, CrabPot.cs:302-315).
+  result = count
+  if objectsSlot < 0 or texW <= 0 or texH <= 0:
+    return
+  const Cell = 16
+  let columns = max(1, texW div Cell)
+  for pot in pots:
+    let spriteIndex =
+      if pot.readyForHarvest: CrabPotReadySprite else: CrabPotEmptySprite
+    let srcX = (spriteIndex mod columns) * Cell
+    let srcY = (spriteIndex div columns) * Cell
+    emitSprite(commands, result, maxCommands, objectsSlot, texW, texH,
+               pot.tileX * 64 + pot.offsetX - cameraX,
+               pot.tileY * 64 + pot.offsetY - cameraY,
+               64, 64, (x: srcX, y: srcY, w: Cell, h: Cell),
+               0xFFFFFF'u32, 255)

@@ -15,7 +15,7 @@
 
 import std/[options, sets, strutils]
 import ../content/[data, map]
-import ./[collision, event_script, fishing, items, model, rng, types]
+import ./[calendar, collision, event_script, fishing, items, model, rng, types]
 
 const
   StepMs* = 1000.0 / 60.0
@@ -156,6 +156,145 @@ proc catchExperience*(difficulty, behavior: int, perfect = false,
   if boss:
     result *= 5
 
+proc rollTreasureLoot*(rng: var CompatRandom, clearWaterDistance,
+                       fishingLevel, luckLevel: int,
+                       dailyLuck: float64, spring = false,
+                       onBeach = false, hasWildBait = false,
+                       lostBooksFound = 0,
+                       hasLostBookMail = false): seq[ItemStack] =
+  ## FishingRod.openTreasureMenuEndFunction loot loop (:2547-2885), MVP subset.
+  ## Implemented with vanilla's draw order and constants for the common
+  ## branches; content that needs systems the port lacks (QI beans, mystery
+  ## boxes, mastery, golden treasure, lost books, archaeology, special items)
+  ## is skipped and documented rather than invented. The fallback bait at
+  ## :2841-2844 keeps the chest non-empty.
+  var multiplier = 1.0'f32
+  while rng.nextDouble() <= float64(multiplier):
+    multiplier *= 0.4'f32
+    # :2561-2564 spring dandelions outside the Beach.
+    if spring and not onBeach and rng.nextDouble() < 0.1:
+      result.add initItemStack("Object", "273", int(rng.nextInt(2, 6)) +
+        (if rng.nextDouble() < 0.25: 5 else: 0))
+    case int(rng.nextInt(4))
+    of 0:
+      # :2620-2648 geodes / minerals.
+      var ids: seq[string]
+      if clearWaterDistance >= 4:
+        ids.add "384"
+      if clearWaterDistance >= 3 and (ids.len == 0 or rng.nextDouble() < 0.6):
+        ids.add "380"
+      if ids.len == 0 or rng.nextDouble() < 0.6:
+        ids.add "378"
+      if ids.len == 0 or rng.nextDouble() < 0.6:
+        ids.add "388"
+      if ids.len == 0 or rng.nextDouble() < 0.6:
+        ids.add "390"
+      ids.add "382"
+      let chosen = ids[int(rng.nextInt(int32(ids.len)))]
+      var stack = int(rng.nextInt(2, 7))
+      if rng.nextDouble() < 0.05 + float64(luckLevel) * 0.015:
+        stack *= 2
+      var item = initItemStack("Object", chosen, stack)
+      if rng.nextDouble() < 0.05 + float64(luckLevel) * 0.03:
+        item.stack *= 2
+      result.add item
+    of 1:
+      # :2649-2666 bait and tackle.
+      if clearWaterDistance >= 4 and rng.nextDouble() < 0.1 and
+         fishingLevel >= 6:
+        result.add initItemStack("Object", "687", 1)
+      else:
+        # The Wild Bait arm still draws before checking the recipe (:2655).
+        let wildRoll = rng.nextDouble()
+        if wildRoll < 0.25 and hasWildBait:
+          result.add initItemStack("Object", "774", 5 +
+            (if rng.nextDouble() < 0.25: 5 else: 0))
+        elif rng.nextDouble() < 0.11 and fishingLevel >= 6:
+          result.add initItemStack("Object", "SonarBobber", 1)
+        elif fishingLevel >= 6:
+          result.add initItemStack("Object", "DeluxeBait", 5)
+        else:
+          result.add initItemStack("Object", "685", 10)
+    of 2:
+      # :2667-2690 books / artifacts / coal.
+      let lostBookRoll = rng.nextDouble()
+      if lostBookRoll < 0.1 and lostBooksFound < 21 and hasLostBookMail:
+        result.add initItemStack("Object", "102", 1)
+      else:
+        result.add initItemStack("Object", "382", int(rng.nextInt(1, 3)))
+    of 3:
+      # :2691-2838 the three-way object table.
+      case int(rng.nextInt(3))
+      of 0:
+        var id = "535"
+        var stack = int(rng.nextInt(1, 4))
+        if clearWaterDistance >= 4:
+          id = $ (537 + (if rng.nextDouble() < 0.4: int(rng.nextInt(-2, 0)) else: 0))
+        elif clearWaterDistance >= 3:
+          id = $ (536 + (if rng.nextDouble() < 0.4: -1 else: 0))
+        var item = initItemStack("Object", id, stack)
+        if rng.nextDouble() < 0.05 + float64(luckLevel) * 0.03:
+          item.stack *= 2
+        result.add item
+      of 1:
+        if fishingLevel < 2:
+          result.add initItemStack("Object", "382", int(rng.nextInt(1, 4)))
+        else:
+          var id: string
+          if clearWaterDistance >= 4:
+            id = if rng.nextDouble() < 0.3: "82"
+                 elif rng.nextBool(): "64" else: "60"
+          elif clearWaterDistance >= 3:
+            id = if rng.nextDouble() < 0.3: "84"
+                 elif rng.nextBool(): "70" else: "62"
+          else:
+            id = if rng.nextDouble() < 0.3: "86"
+                 elif rng.nextBool(): "66" else: "68"
+          var item = initItemStack("Object", id, int(rng.nextInt(1, 3)))
+          result.add item
+          if rng.nextDouble() < 0.028 * (float64(clearWaterDistance) / 5.0):
+            result.add initItemStack("Object", "72", 1)
+          if rng.nextDouble() < 0.05:
+            result[^1].stack *= 2
+      of 2:
+        if fishingLevel < 2:
+          result.add initItemStack("Object", "770", int(rng.nextInt(1, 4)))
+        else:
+          let chance = (1.0 + dailyLuck) * (float64(clearWaterDistance) / 5.0)
+          if rng.nextDouble() < 0.05 * chance:
+            result.add initItemStack("MeleeWeapon", "14", 1)
+          if rng.nextDouble() < 0.05 * chance:
+            result.add initItemStack("MeleeWeapon", "51", 1)
+          if rng.nextDouble() < 0.07 * chance:
+            case int(rng.nextInt(3))
+            of 0:
+              let extra = if rng.nextDouble() < float64(luckLevel) / 11.0: 1 else: 0
+              result.add initItemStack("Ring", $(516 + extra), 1)
+            of 1:
+              let extra = if rng.nextDouble() < float64(luckLevel) / 11.0: 1 else: 0
+              result.add initItemStack("Ring", $(518 + extra), 1)
+            else:
+              result.add initItemStack("Ring", $int(rng.nextInt(529, 535)), 1)
+          if rng.nextDouble() < 0.02 * chance:
+            result.add initItemStack("Object", "166", 1)
+          if fishingLevel > 5 and rng.nextDouble() < 0.001 * chance:
+            result.add initItemStack("Object", "74", 1)
+          if rng.nextDouble() < 0.01 * chance:
+            result.add initItemStack("Object", "127", 1)
+          if rng.nextDouble() < 0.01 * chance:
+            result.add initItemStack("Object", "126", 1)
+          if rng.nextDouble() < 0.01 * chance:
+            result.add initItemStack("Ring", "527", 1)
+          if rng.nextDouble() < 0.01 * chance:
+            result.add initItemStack("Boots", $int(rng.nextInt(504, 514)), 1)
+          if result.len == 1:
+            result.add initItemStack("Object", "72", 1)
+      else: discard
+    else: discard
+  if result.len == 0:
+    # :2841-2844.
+    result.add initItemStack("Object", "685", int(rng.nextInt(1, 4)) * 5)
+
 proc addFishCaught(world: FarmWorld, itemId: string, size: int) =
   ## Farmer.caughtFish (Farmer.cs:2993-3024): count + max size per item id.
   for entry in world.state.farmer.fishCaught.mitems:
@@ -214,6 +353,20 @@ proc catchFish*(world: FarmWorld): ActionResult =
   world.state.farmer.fishingExperience += xp
   world.state.farmer.fishingLevel =
     levelForFishingXp(world.state.farmer.fishingExperience)
+  # The treasure chest opens after the fish is pulled in (:2368-2390): its loot
+  # goes to the host's ItemGrabMenu, not to the player's bag.
+  world.fishing.treasureLoot = @[]
+  if bar.treasureCaught:
+    world.fishing.treasureLoot = rollTreasureLoot(
+      world.rng, world.fishing.clearWaterDistance,
+      world.state.farmer.fishingLevel, world.state.farmer.luckLevel,
+      world.state.dailyLuck,
+      spring = world.state.date.season == Spring,
+      onBeach = world.fishingLocation == "Beach",
+      hasWildBait = world.state.farmer.knownRecipes.contains("Wild Bait"),
+      lostBooksFound = 0,
+      hasLostBookMail = world.state.farmer.mail.received.contains(
+        "lostBookFound"))
   world.consumeBait()
   ActionResult(kind: actionFishCaught, tileX: world.fishing.bobberX,
                tileY: world.fishing.bobberY, items: @[stack],
