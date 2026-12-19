@@ -120,6 +120,29 @@ type
     locationSkullCave
     locationSkullCaveAltar
     locationCaldera
+    # Wave 12 destinations that were staged but had no row. Appended so
+    # every existing ordinal (and warp table index) stays stable.
+    locationBathHouseEntry
+    locationBathHouseMensLocker
+    locationBathHouseWomensLocker
+    locationBathHousePool
+    locationClub
+    locationSubmarine
+    locationStadium
+    locationSummit
+    locationWitchHut
+    locationWitchSwamp
+    locationWitchWarpCave
+    locationBugLand
+    locationMasteryCave
+    locationQiNutRoom
+    locationForestRaccoonHouse
+    locationForestRaccoonStump
+    locationSandyHouse
+    locationMermaidHouse
+    locationAnimalShop
+    locationSlimeHutch
+    locationBeachNightMarket
 
   LocationDef* = object
     id*: LocationKind
@@ -512,6 +535,141 @@ const
     LocationDef(id: locationCaldera, name: "Caldera",
                 mapFile: "Caldera.json", interior: false,
                 seasonalSheets: false, spawnX: 11 * 64, spawnY: 37 * 64,
+                debugStart: true, lazyLoad: true),
+    # --- wave 12: staged destinations the registry did not have yet --------
+    # Spawns are the arrival tile of the warp that enters each map (checked
+    # passable with the port's own collision), so a real warp and a debug/R2
+    # jump land in the same place. Every row is lazy: these maps are entered
+    # on demand, never at boot.
+    #
+    # The bath house is entered from the Railroad's Warp action
+    # (Railroad.json "Warp 5 9 BathHouse_Entry"); the lockers and pool are
+    # linked by Warp/WarpMensLocker/WarpWomensLocker tiles
+    # (GameLocation.cs:2237-2265, :9514-9565).
+    LocationDef(id: locationBathHouseEntry, name: "BathHouse_Entry",
+                mapFile: "BathHouse_Entry.json", interior: true,
+                seasonalSheets: false, spawnX: 5 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationBathHouseMensLocker,
+                name: "BathHouse_MensLocker",
+                mapFile: "BathHouse_MensLocker.json", interior: true,
+                seasonalSheets: false, spawnX: 3 * 64, spawnY: 27 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationBathHouseWomensLocker,
+                name: "BathHouse_WomensLocker",
+                mapFile: "BathHouse_WomensLocker.json", interior: true,
+                seasonalSheets: false, spawnX: 13 * 64, spawnY: 27 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationBathHousePool, name: "BathHouse_Pool",
+                mapFile: "BathHouse_Pool.json", interior: true,
+                seasonalSheets: false, spawnX: 6 * 64, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    # The Casino, behind Sandy's shop (SandyHouse warp 17 1 -> Club 8 13).
+    # Vanilla's bouncer only lets the player through with the club card
+    # (mail "HasClubCard", Farmer.cs:1334-1344, NPC.cs:2770-2777); the host
+    # applies that simple mail gate on the warp.
+    LocationDef(id: locationClub, name: "Club", mapFile: "Club.json",
+                interior: true, seasonalSheets: false,
+                spawnX: 8 * 64, spawnY: 13 * 64,
+                debugStart: true, lazyLoad: true),
+    # Night Market attractions. Both are entered from BeachNightMarket
+    # LockedDoorWarp tiles with their vanilla time windows
+    # (Beach-NightMarket.json), and both warp back there.
+    LocationDef(id: locationSubmarine, name: "Submarine",
+                mapFile: "Submarine.json", interior: true,
+                seasonalSheets: false, spawnX: 14 * 64, spawnY: 15 * 64,
+                debugStart: true, lazyLoad: true),
+    # The gridball field. It has no incoming warp in the dumped maps (vanilla
+    # reaches it from events), so the spawn is a walkable midfield tile and
+    # the row is a debug view.
+    LocationDef(id: locationStadium, name: "Stadium",
+                mapFile: "Stadium.json", interior: true,
+                seasonalSheets: false, spawnX: 25 * 64, spawnY: 5 * 64,
+                debugStart: true, lazyLoad: true),
+    # Summit is the cliff top above the Railroad (Railroad.json edge warp
+    # 32-34 -1 -> Summit 10 29); it is outdoors with the spring outdoor
+    # sheets, so it is seasonal like Railroad.
+    LocationDef(id: locationSummit, name: "Summit",
+                mapFile: "Summit.json", interior: false,
+                seasonalSheets: true, spawnX: 10 * 64, spawnY: 29 * 64,
+                debugStart: true, lazyLoad: true),
+    # Witch's Swamp chain: Railroad warp 54 33 -> WitchWarpCave 4 9; the
+    # cave's MagicWarp TouchAction goes to the swamp; the swamp's Warp action
+    # (7 15) opens the hut. The hut's own warp returns to the swamp.
+    LocationDef(id: locationWitchHut, name: "WitchHut",
+                mapFile: "WitchHut.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 15 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationWitchSwamp, name: "WitchSwamp",
+                mapFile: "WitchSwamp.json", interior: true,
+                seasonalSheets: false, spawnX: 20 * 64, spawnY: 21 * 64,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationWitchWarpCave, name: "WitchWarpCave",
+                mapFile: "WitchWarpCave.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    # BugLand is the mutant bug lair off the Sewer (Sewer.json warp 3 18 ->
+    # BugLand 15 53; BugLand warps back to Sewer 3 19). Vanilla's only extra
+    # state is a one-time chest (GameLocation.cs:6436-6445).
+    LocationDef(id: locationBugLand, name: "BugLand",
+                mapFile: "BugLand.json", interior: true,
+                seasonalSheets: false, spawnX: 15 * 64, spawnY: 53 * 64,
+                debugStart: true, lazyLoad: true),
+    # Mastery Cave: Forest's MasteryRoom action warps to (7,11) once the
+    # five skills average one mastery each (GameLocation.cs:8801-8815).
+    LocationDef(id: locationMasteryCave, name: "MasteryCave",
+                mapFile: "MasteryCave.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 11 * 64,
+                debugStart: true, lazyLoad: true),
+    # Mr. Qi's walnut room: IslandWest Buildings tile 1470 warps to (7,8)
+    # after 100 golden walnuts (IslandWest.cs:330-344, :385-389).
+    LocationDef(id: locationQiNutRoom, name: "QiNutRoom",
+                mapFile: "QiNutRoom.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    # Forest_RaccoonHouse/Stump are map-override fragments applied onto
+    # Forest (Forest.cs:253, :384), not locations of their own. They are
+    # registered as debug views so the staged art stays checked; the spawn
+    # is a walkable tile of the 7x6 fragment.
+    LocationDef(id: locationForestRaccoonHouse, name: "Forest_RaccoonHouse",
+                mapFile: "Forest_RaccoonHouse.json", interior: false,
+                seasonalSheets: true, spawnX: 3 * 64, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    LocationDef(id: locationForestRaccoonStump, name: "Forest_RaccoonStump",
+                mapFile: "Forest_RaccoonStump.json", interior: false,
+                seasonalSheets: true, spawnX: 3 * 64, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    # Sandy's oasis shop in the Desert (Desert LockedDoorWarp 4 9, 900-2350)
+    # and its back door to the Casino (SandyHouse warp 17 1 -> Club).
+    LocationDef(id: locationSandyHouse, name: "SandyHouse",
+                mapFile: "SandyHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 9 * 64,
+                debugStart: true, lazyLoad: true),
+    # Mermaid show on the Night Market boat (LockedDoorWarp 4 10, 1700-2430).
+    LocationDef(id: locationMermaidHouse, name: "MermaidHouse",
+                mapFile: "MermaidHouse.json", interior: true,
+                seasonalSheets: false, spawnX: 4 * 64, spawnY: 10 * 64,
+                debugStart: true, lazyLoad: true),
+    # Marnie's ranch (Forest LockedDoorWarp 13 19, 900-1800).
+    LocationDef(id: locationAnimalShop, name: "AnimalShop",
+                mapFile: "AnimalShop.json", interior: true,
+                seasonalSheets: false, spawnX: 13 * 64, spawnY: 19 * 64,
+                debugStart: true, lazyLoad: true),
+    # The Slime Hutch is a farm building; its human door reaches this map and
+    # the map's first warp (8 13 -> Farm 14 19) is the exit, so the arrival is
+    # one row above it. It is NOT buildingInterior: that flag is the shared
+    # Coop/Barn husbandry path (host/locations, session.tryHusbandryAction).
+    LocationDef(id: locationSlimeHutch, name: "SlimeHutch",
+                mapFile: "SlimeHutch.json", interior: true,
+                seasonalSheets: false, spawnX: 8 * 64, spawnY: 12 * 64,
+                debugStart: true, lazyLoad: true),
+    # The Night Market is a passive-festival map override of Beach in vanilla
+    # (GameLocation.cs:5899-5901); it is registered as its own location so the
+    # Submarine and MermaidHouse warps, which spell it "BeachNightMarket",
+    # resolve. The map file keeps the hyphenated dump name.
+    LocationDef(id: locationBeachNightMarket, name: "BeachNightMarket",
+                mapFile: "Beach-NightMarket.json", interior: false,
+                seasonalSheets: false, spawnX: 5 * 64, spawnY: 35 * 64,
                 debugStart: true, lazyLoad: true)
   ]
 

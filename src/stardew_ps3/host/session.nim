@@ -2258,6 +2258,19 @@ proc tryMapAction*(s: Session, ): bool =
         return true
       of caNone:
         discard
+    # Mr. Qi's walnut room door is a Buildings tile-index check, not an
+    # Action property (IslandWest.cs:330-344): tile 1470 on the island
+    # buildings sheet opens after 100 golden walnuts (IslandWest.cs:385-389).
+    if gLocation == locationIslandWest:
+      let tile = s.world.map.tileAt("Buildings", target.x, target.y)
+      if tile.present and tile.index == 1470:
+        if s.world.state.island.qiDoorUnlocked:
+          beginWarp(locationQiNutRoom, 7, 8, sfxDoorClose)
+        else:
+          s.showActionNotice("The walnut door is sealed (" &
+            $s.world.state.island.qiDoorFoundCount & "/" & $QiDoorWalnuts &
+            " golden walnuts).")
+        return true
     # Location-specific shop tiles that are not Action properties.
     if gLocation == locationForest:
       let tile = s.world.map.tileAt("Buildings", target.x, target.y)
@@ -2335,6 +2348,33 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("Unsupported destination: " & action.targetName)
       return true
     beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionWarpMensLocker, mapActionWarpWomensLocker:
+    # GameLocation.cs:9514-9565: the locker door warps unless the farmer is
+    # the wrong gender, in which case vanilla only shows a line and stops.
+    let wantsMale = action.kind == mapActionWarpMensLocker
+    let isMale = not s.world.state.farmer.female
+    if isMale != wantsMale:
+      s.showActionNotice(
+        if wantsMale: "The men's locker room is not for you."
+        else: "The women's locker room is not for you.")
+      return true
+    let destination = locationFromName(action.targetName)
+    if destination.isSome:
+      beginWarp(destination.get, action.targetX, action.targetY, sfxDoorClose)
+    return true
+  of mapActionMasteryRoom:
+    # GameLocation.cs:8801-8815: one mastery per skill (level/10) is needed,
+    # five in total, and the door warps to MasteryCave (7,11).
+    let farmer = s.world.state.farmer
+    let masteries = farmer.farmingLevel div 10 + farmer.fishingLevel div 10 +
+      farmer.foragingLevel div 10 + farmer.miningLevel div 10 +
+      farmer.combatLevel div 10
+    if masteries >= 5:
+      beginWarp(locationMasteryCave, 7, 11, sfxDoorClose)
+    else:
+      s.showActionNotice("The mastery cave door is sealed (" &
+                         $masteries & "/5 masteries).")
     return true
   of mapActionSkullDoor:
     # GameLocation.cs:9388-9408. hasSkullKey is mail "HasSkullKey"

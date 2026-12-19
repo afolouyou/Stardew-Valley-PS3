@@ -529,7 +529,15 @@ proc switchLocation*(world: FarmWorld) =
       locationIslandBridgeBroken, locationIslandBridgeRepaired,
       locationIslandTrader, locationIslandObelisk, locationIslandFarmCave,
       locationDesert, locationSkullCave, locationSkullCaveAltar,
-      locationCaldera]
+      locationCaldera,
+      # Wave 12 registry rows, appended in LocationKind order.
+      locationBathHouseEntry, locationBathHouseMensLocker,
+      locationBathHouseWomensLocker, locationBathHousePool, locationClub,
+      locationSubmarine, locationStadium, locationSummit, locationWitchHut,
+      locationWitchSwamp, locationWitchWarpCave, locationBugLand,
+      locationMasteryCave, locationQiNutRoom, locationForestRaccoonHouse,
+      locationForestRaccoonStump, locationSandyHouse, locationMermaidHouse,
+      locationAnimalShop, locationSlimeHutch, locationBeachNightMarket]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
@@ -571,6 +579,15 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
   if found.isSome:
     let target = locationFromName(found.get.targetName)
     if target.isSome:
+      # The Casino bouncer only lets card holders through (Farmer.cs:1334-1344,
+      # NPC.cs:2770-2777). Disarm the warp until the direction is released so
+      # the notice does not repeat every frame.
+      if target.get == locationClub and
+         "HasClubCard" notin world.state.farmer.mail.received:
+        gWarpArmed = false
+        notifyStatus("The bouncer blocks the way. A club card is needed.")
+        hostLog("warp blocked: Club needs HasClubCard")
+        return true
       if festivalLocationName.len > 0 and timeOfDay <= festivalEnd and
          locationName(target.get) == festivalLocationName and
          timeOfDay < festivalStart:
