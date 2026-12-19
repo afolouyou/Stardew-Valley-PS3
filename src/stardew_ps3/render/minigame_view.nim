@@ -22,6 +22,9 @@ from ../sim/minigames/target import TargetSpawnRight, TargetWidth,
   TargetSuperNearLane, TargetBehindLane
 import ../sim/minigames/minecart
 import ../sim/minigames/prairieking
+import ../sim/minigames/wheelspin
+import ../sim/minigames/strength
+import ../sim/minigames/fishinggame
 import ../ui/[minigame_ui, ui_scale]
 import ./font
 
@@ -697,6 +700,173 @@ proc drawPrairieKing(commands: ptr RhiCmd; index, maxCommands: cint;
                       originY + PkFieldSize * scale - 40,
                       "WALK DOWN TO CONTINUE", InkGold, 1)
 
+proc drawWheelSpin(commands: ptr RhiCmd; index, maxCommands: cint;
+                   s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## WheelSpinGame.draw (WheelSpinGame.cs:144-150). Asset needs: the wheel
+  ## texture (mouseCursors 128,1184,160,112) and the arrow cell
+  ## (120,1234,8,16) scaled 4x. Until they are staged the wheel is four
+  ## coloured quadrants and the arrow is a dotted radius at the exact angle.
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0x80000000'u32)
+  let cx = screenWidth div 2
+  let cy = screenHeight div 2
+  let radius = min(screenWidth, screenHeight) div 3
+  ## Quadrants: the paying half is highlighted (lower half for the normal
+  ## event, upper half when specialEventVariable2 flips it).
+  for q in 0 .. 3:
+    let paying = if s.wheel.specialEventVariable2: q in {0, 1} else: q in {2, 3}
+    let color = if paying: 0xFF7A6420'u32 else: 0xFF3A3A3A'u32
+    result = fill(commands, result, maxCommands,
+                  cx + (if q in {1, 2}: 0 else: -radius),
+                  cy + (if q in {2, 3}: 0 else: -radius),
+                  radius, radius, color)
+  result = panel(commands, result, maxCommands, cx - radius, cy - radius,
+                 radius * 2, radius * 2, 0x00000000'u32, InkGold, 3)
+  ## Arrow: 20 dots from the centre along arrowRotation (screen y down, the
+  ## same sense as XNA's clockwise rotation).
+  let angle = s.wheel.arrowRotation
+  for step in 0 .. 20:
+    let r = float64(step) * float64(radius) / 20.0
+    let x = cx + int(cos(angle) * r)
+    let y = cy + int(sin(angle) * r)
+    result = fill(commands, result, maxCommands, x - 3, y - 3, 7, 7, InkWhite)
+  result = centered(commands, result, maxCommands, cx, 20,
+                    "WHEEL OF FORTUNE", InkGold, 2)
+  result = label(commands, result, maxCommands, 24, 24,
+                 "WAGER " & $s.wheel.wager, InkWhite, 2)
+  result = label(commands, result, maxCommands, 24, 64,
+                 "TOKENS " & $s.tokens, InkGold, 2)
+  if s.wheel.resultText.len > 0:
+    result = centered(commands, result, maxCommands, cx, cy + radius + 32,
+                      s.wheel.resultText,
+                      if s.wheel.won: InkGreen else: InkRed, 3)
+  result = centered(commands, result, maxCommands, cx, screenHeight - 28,
+                    hintLine(mgkWheelSpin), InkDim)
+
+proc drawStrength(commands: ptr RhiCmd; index, maxCommands: cint;
+                  s: MinigameSession; screenWidth, screenHeight: int): cint =
+  ## StrengthGame.draw (StrengthGame.cs:342-364). The vanilla bar is
+  ## 20x136 at the hammer's screen position; the port centres it and keeps
+  ## the same fill-from-bottom rule, colour and fade.
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0xFF203040'u32)
+  let barX = screenWidth div 2 - StrengthBarW div 2
+  let barY = screenHeight div 2 - StrengthBarH div 2
+  result = panel(commands, result, maxCommands, barX - 4, barY - 4,
+                 StrengthBarW + 8, StrengthBarH + 8, 0xFF101010'u32,
+                 0xFF808080'u32)
+  let fillH = int(s.strength.power / StrengthMax * float64(StrengthBarH))
+  let alpha = uint32(max(0.0, min(1.0, s.strength.transparency)) * 255.0)
+  let barColor = if s.strength.orangeBar: 0xFFFFA030'u32 else: 0xFFE04040'u32
+  result = fill(commands, result, maxCommands, barX,
+                barY + StrengthBarH - fillH, StrengthBarW, fillH,
+                (alpha shl 24) or (barColor and 0x00FFFFFF'u32))
+  result = centered(commands, result, maxCommands, screenWidth div 2, 32,
+                    "STRENGTH TEST", InkGold, 2)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    barY + StrengthBarH + 24,
+                    "POWER " & $int(s.strength.power), InkWhite, 2)
+  if s.strength.message.len > 0:
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      barY + StrengthBarH + 64, s.strength.message,
+                      if s.strength.power >= StrengthWin: InkGreen else: InkWhite)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight - 28, hintLine(mgkStrength), InkDim)
+
+proc fairFishPhaseText(g: FairFishingGame): string =
+  case g.phase
+  of ffpWaiting: "GET READY..."
+  of ffpReady: "CROSS to cast"
+  of ffpBite: "Wait for a bite..."
+  of ffpMinigame: "Hold CROSS to keep the fish in the bar"
+  of ffpResults: "Results"
+  of ffpDone: ""
+
+proc drawFairFishing(commands: ptr RhiCmd; index, maxCommands: cint;
+                     s: MinigameSession; screenWidth, screenHeight: int):
+                     cint =
+  ## FishingGame.draw (FishingGame.cs:342-415). Asset needs: the
+  ## Maps/FishingGame map, the farmer and the rod/bobber sprites. The port
+  ## draws the pond, the contest HUD, the BobberBar and the exact result
+  ## milestones instead.
+  let g = s.fairFishing
+  result = fill(commands, index, maxCommands, 0, 0, screenWidth,
+                screenHeight, 0xFF1E4A6A'u32)
+  result = fill(commands, result, maxCommands, 0, screenHeight div 2,
+                screenWidth, screenHeight div 2, 0xFF2A6088'u32)
+  ## Vanilla draws the star token wallet top-left (:411-413).
+  result = panel(commands, result, maxCommands, 16, 16, 180, 48,
+                 0xB0000000'u32, 0xFF808080'u32, 1)
+  result = fill(commands, result, maxCommands, 30, 30, 20, 20, InkGold)
+  result = label(commands, result, maxCommands, 60, 30,
+                 $s.tokens, InkWhite, 2)
+  if g.showResultsTimer < 0:
+    result = label(commands, result, maxCommands, 220, 24,
+                   "SCORE " & $g.score, InkWhite, 2)
+    result = label(commands, result, maxCommands, 220, 56,
+                   "TIME " & $(max(0, g.gameEndTimer) div 1000), InkWhite)
+    result = centered(commands, result, maxCommands, screenWidth div 2,
+                      screenHeight div 2 - 40, fairFishPhaseText(g),
+                      InkGold, 2)
+    if g.phase == ffpMinigame:
+      ## BobberBar field is 568 tall (BarTrackHeight, BobberBar.cs:237).
+      const trackH = 400
+      const trackTop = 120
+      let barX = screenWidth div 2 - 24
+      result = panel(commands, result, maxCommands, barX - 8, trackTop - 8,
+                     48, trackH + 16, 0xFF102030'u32, 0xFF808080'u32)
+      let barY = trackTop + int(g.bar.barPos / 568.0 * float64(trackH))
+      let barH = max(8, int(g.bar.barHeight / 568.0 * float64(trackH)))
+      result = fill(commands, result, maxCommands, barX, barY, 40, barH,
+                    if g.bar.inBar: InkGreen else: InkBlue)
+      let fishY = trackTop + int(min(548.0, g.bar.fishPos) / 548.0 *
+                                 float64(trackH))
+      result = fill(commands, result, maxCommands, barX + 4, fishY, 32, 10,
+                    0xFFE04040'u32)
+      result = panel(commands, result, maxCommands, barX - 8,
+                     trackTop + trackH + 16, 48, 16, 0xFF202020'u32,
+                     0xFF808080'u32, 1)
+      result = fill(commands, result, maxCommands, barX - 6,
+                    trackTop + trackH + 18,
+                    int(44.0 * max(0.0, min(1.0, g.bar.progress))), 12,
+                    InkGreen)
+      result = centered(commands, result, maxCommands, screenWidth div 2,
+                        trackTop + trackH + 44,
+                        g.fish.name & "  (" & $g.bar.fishSize & ")", InkWhite)
+    if g.message.len > 0:
+      result = centered(commands, result, maxCommands, screenWidth div 2,
+                        screenHeight - 72, g.message, InkDim)
+  else:
+    ## The same milestone reveal as FishingGame.cs:370-410.
+    var y = screenHeight div 2 - 120
+    if g.showResultsTimer <= 11000:
+      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                        "SCORE " & $g.score,
+                        if g.showResultsTimer <= 7000 and
+                           g.perfectionBonus > 0: InkGreen else: InkWhite, 2)
+    if g.showResultsTimer <= 9000:
+      y += 48
+      result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                        "FISH CAUGHT " & $g.fishCaught, InkWhite)
+    if g.showResultsTimer <= 7000:
+      y += 48
+      if g.perfectionBonus > 1:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "PERFECTION BONUS " & $g.perfectionBonus, InkGold)
+      else:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "NO PERFECTION BONUS", InkRed)
+    if g.showResultsTimer <= 5000:
+      y += 64
+      if g.starTokensWon > 0:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "+" & $g.starTokensWon & " STAR TOKENS", InkBlue, 2)
+      else:
+        result = centered(commands, result, maxCommands, screenWidth div 2, y,
+                          "NO STAR TOKENS", InkRed)
+  result = centered(commands, result, maxCommands, screenWidth div 2,
+                    screenHeight - 28, hintLine(mgkFairFishing), InkDim)
+
 proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
                    s: MinigameSession; screenWidth, screenHeight: int): cint =
   ## Entry point: one opaque full screen per game (IMinigame.draw).
@@ -720,4 +890,13 @@ proc drawMinigame*(commands: ptr RhiCmd; count, maxCommands: cint;
                           screenHeight)
   of mgkPrairieKing:
     result = drawPrairieKing(commands, result, maxCommands, s, screenWidth,
+                             screenHeight)
+  of mgkWheelSpin:
+    result = drawWheelSpin(commands, result, maxCommands, s, screenWidth,
+                           screenHeight)
+  of mgkStrength:
+    result = drawStrength(commands, result, maxCommands, s, screenWidth,
+                          screenHeight)
+  of mgkFairFishing:
+    result = drawFairFishing(commands, result, maxCommands, s, screenWidth,
                              screenHeight)

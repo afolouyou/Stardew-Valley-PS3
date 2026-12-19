@@ -44,6 +44,9 @@ proc minigameTitle*(kind: MinigameKind): string =
   of mgkTargetGame: "Slingshot Range"
   of mgkMineCart: "Junimo Kart"
   of mgkPrairieKing: "Journey of the Prairie King"
+  of mgkWheelSpin: "Stardew Valley Fair - Wheel of Fortune"
+  of mgkStrength: "Stardew Valley Fair - Strength Test"
+  of mgkFairFishing: "Stardew Valley Fair - Fishing Contest"
 
 proc layoutActions*(actions: openArray[MinigameAction];
                     screenWidth, screenHeight: int): seq[MinigameButtonLayout] =
@@ -77,3 +80,7 @@ proc hintLine*(kind: MinigameKind): string =
   of mgkMineCart: "CROSS jump   CIRCLE quit"
   of mgkPrairieKing:
     "DPAD move   hold CROSS to shoot   SQUARE powerup   CIRCLE quit"
+  of mgkWheelSpin: "CROSS/any key skip   the arrow stops on its own"
+  of mgkStrength: "CROSS swing the hammer   CROSS dismiss the result"
+  of mgkFairFishing:
+    "CROSS cast, then hold CROSS to lift the bar   CROSS skips results"
