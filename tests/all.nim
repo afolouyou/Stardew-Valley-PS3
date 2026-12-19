@@ -9742,3 +9742,4 @@ import ./wave4_carpenter
 import ./wave7_minigames
 import ./wave8_junimokart
 import ./wave10_cinema
+import ./wave11_bugbash

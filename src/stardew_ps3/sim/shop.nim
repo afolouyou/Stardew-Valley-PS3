@@ -179,7 +179,30 @@ proc evalClause(env: ShopConditionEnv, parts: seq[string],
   of "YEAR":
     takeIntImpl(-1) == env.date.year
   of "DAY_OF_MONTH":
-    takeIntImpl(-1) == env.date.day
+    # AnyArgMatches (GameStateQuery.cs:298-316): every argument is OR-ed and
+    # each may be an integer day, "even" or "odd". The first token that is not
+    # a valid day ends the clause without being consumed.
+    var matched = false
+    while index < parts.len:
+      let raw = parts[index].toLowerAscii
+      if raw == "even":
+        inc index
+        if env.date.day mod 2 == 0:
+          matched = true
+      elif raw == "odd":
+        inc index
+        if env.date.day mod 2 == 1:
+          matched = true
+      else:
+        var day = -1
+        try:
+          day = parseInt(raw)
+        except ValueError:
+          break
+        inc index
+        if day == env.date.day:
+          matched = true
+    matched
   of "DAY_OF_WEEK":
     # GameStateQuery.cs:315-329 over Helpers.AnyArgMatches (:148-164): every
     # argument that names a day is tested; the first token that is not a day
@@ -281,7 +304,11 @@ proc checkConditions*(env: ShopConditionEnv, condition: string): bool =
         rest.add parts[(index + 1) ..< parts.len]
         var subIndex = 0
         let inner = evalClause(env, rest, subIndex)
-        index = parts.len # negated clause swallows the remainder of the group
+        # rest[0] is parts[index] and rest[j] is parts[index + j], so the
+        # tokens consumed by the negated clause advance the outer cursor by
+        # subIndex. Vanilla keeps evaluating the rest of the group; only the
+        # one following condition is negated.
+        index += subIndex
         if inner:
           return false
       elif not evalClause(env, parts, index):
