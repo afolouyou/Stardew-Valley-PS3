@@ -20,8 +20,8 @@ import ../render/scene
 import ../render/texture
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
                items, mines, model, monster, monster_data, projectiles_player,
-               resources, rng, skills, slingshot, trinkets_runtime, types,
-               weapon_data, world]
+               resources, rng, skills, skull_cavern, slingshot,
+               trinkets_runtime, types, weapon_data, world]
 from ../sim/movement import warpLookahead
 import ./services
 
@@ -495,7 +495,8 @@ proc switchLocation*(world: FarmWorld) =
       locationIslandResort, locationIslandSecret, locationIslandHouseBin,
       locationIslandHouseCave, locationIslandHouseRestored,
       locationIslandBridgeBroken, locationIslandBridgeRepaired,
-      locationIslandTrader, locationIslandObelisk, locationIslandFarmCave]
+      locationIslandTrader, locationIslandObelisk, locationIslandFarmCave,
+      locationDesert, locationSkullCave, locationSkullCaveAltar]
     var index = -1
     for i, kind in wave5Cycle:
       if kind == gLocation:
@@ -600,6 +601,16 @@ proc showMineMap(world: FarmWorld, map: GameMap) =
     gError = gView.error
   presentView(gView)
 
+proc applySkullCavernPalette(map: var GameMap) =
+  ## loadLevel swaps the mine sheet to Maps/Mines/mine_desert for area 121
+  ## (MineShaft.cs:2845-2860). The tile indices are unchanged; only the image
+  ## is a palette swap. The staged dump has no mine_desert_dark, so dark
+  ## layouts keep the normal desert sheet.
+  for sheet in map.tileSheets.mitems:
+    if sheet.image == "Maps/Mines/mine" or
+       sheet.image == "Maps/Mines/mine_dark":
+      sheet.image = "Maps/Mines/mine_desert"
+
 proc enterMineLevel*(world: FarmWorld, level: int) =
   ## Game1.enterMine(level) equivalent (Game1.cs:10569-10571): level 0 is the
   ## Mine lobby, 1+ is a generated UndergroundMine floor. The real
@@ -615,8 +626,19 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
   gPlayerInvulnerabilityMs = 0
   if target >= 1:
     gMineState.reachMineLevel(target)
-    let realMap = loadMineMap(AssetRoot, target)
-    let floorMap = realMap.get(gMaps[locationMine])
+    # Skull Cavern floors pick a layout from the port's seeded stream
+    # (MineShaft.cs:2720-2750); regular levels keep level % 40.
+    let layout =
+      if target > MineBottomLevel:
+        skullCavernLayout(target, uint32(world.state.daysPlayed),
+                          world.state.uniqueIdForThisGame,
+                          dailyLuck = world.state.dailyLuck)
+      else:
+        -1
+    let realMap = loadMineMap(AssetRoot, target, layout)
+    var floorMap = realMap.get(gMaps[locationMine])
+    if target > MineBottomLevel:
+      applySkullCavernPalette(floorMap)
     showMineMap(world, floorMap)
     # Game1.enterMine warps the farmer to (6, 6) facing down.
     world.state.farmer.positionX = float32(6 * 64)
@@ -632,14 +654,20 @@ proc enterMineLevel*(world: FarmWorld, level: int) =
                                          world.state.uniqueIdForThisGame,
                                          float64(target))
     for spawn in gMineFloor.monsters:
-      let dataName = monsterDataName(spawn.kind, target)
+      # Skull Cavern spawns carry the real Data/Monsters key even when their
+      # AI reuses a ported kind (sim/skull_cavern).
+      let dataName =
+        if spawn.dataName.len > 0: spawn.dataName
+        else: monsterDataName(spawn.kind, target)
       if not world.content.monsters.hasKey(dataName):
         continue
       var data = world.content.monsters[dataName]
       data.applyMineBottomBonus(gMineMonsterRng,
                                 world.state.timesReachedMineBottom)
-      gMineMonsters.add initMonster(spawn.kind, data, target,
-                                    spawn.tileX, spawn.tileY, gMineMonsterRng)
+      var monster = initMonster(spawn.kind, data, target,
+                                spawn.tileX, spawn.tileY, gMineMonsterRng)
+      monster.dataName = dataName
+      gMineMonsters.add monster
     hostLog("mine: enter level " & $target & " (" & $gMineFloor.objects.len &
             " objects, " & $gMineMonsters.len & " monsters, ladder " &
             $gMineFloor.ladder.isSome & ", map " & $floorMap.width & "x" &
@@ -1064,7 +1092,11 @@ proc handleMineAction*(world: FarmWorld, x, y: int): bool =
     gMineState.openElevatorMenu()
     emitSfx(sfxSelect)
   of maExit:
-    if gMineFloorActive:
+    if gMineFloorActive and gMineState.mineLevel > MineBottomLevel:
+      # ExitMine_Leave in the Skull Cavern warps back to the little cave
+      # (GameLocation.cs:12411-12423: SkullCave 3,4 facing down).
+      beginWarp(locationSkullCave, 3, 4, sfxDoorClose)
+    elif gMineFloorActive:
       enterMineLevel(world, 0)
     else:
       # The lobby exits are Warp tiles to Mountain (Maps/Mine Warp property);

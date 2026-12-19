@@ -14,15 +14,19 @@ import std/[options, os, sets, tables]
 import ./map
 import ../sim/[collision, mines, rng]
 
-proc mineMapPath*(assetRoot: string, level: int): string =
+proc mineMapPath*(assetRoot: string, level: int, layout = -1): string =
   ## Staged path of the layout map for `level`, using MineShaft.loadLevel's
   ## layout number (MineShaft.cs:2714-2719). The caller checks existence.
-  assetRoot / "maps" / "Mines" / ($mineLayoutForLevel(level) & ".json")
+  ## Skull Cavern levels pass the layout sim/skull_cavern chose, because their
+  ## pick is seeded by the port rather than level % 40.
+  let num = if layout >= 0: layout else: mineLayoutForLevel(level)
+  assetRoot / "maps" / "Mines" / ($num & ".json")
 
-proc loadMineMap*(assetRoot: string, level: int): Option[GameMap] =
+proc loadMineMap*(assetRoot: string, level: int,
+                  layout = -1): Option[GameMap] =
   ## The real level map, or none when this level was never dumped (the
   ## procedural fallback then keeps the mine playable).
-  let path = mineMapPath(assetRoot, level)
+  let path = mineMapPath(assetRoot, level, layout)
   if not fileExists(path):
     return none(GameMap)
   some(loadMap(path))

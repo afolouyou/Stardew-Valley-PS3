@@ -111,6 +111,14 @@ type
     locationIslandTrader
     locationIslandObelisk
     locationIslandFarmCave
+    # Wave 10 Calico Desert / Skull Cavern entrance. Appended so every
+    # existing ordinal (and the warp table indices in saves/tests) stays
+    # stable. SkullCaveAltar is the map-override fragment the vanilla
+    # SkullCave applies at (10,1) when the skull shrine is active
+    # (GameLocation.cs:1060-1076); it is registered as a debug view only.
+    locationDesert
+    locationSkullCave
+    locationSkullCaveAltar
 
   LocationDef* = object
     id*: LocationKind
@@ -472,6 +480,28 @@ const
     LocationDef(id: locationIslandFarmCave, name: "IslandFarmCave",
                 mapFile: "Island_FarmCave.json", interior: true,
                 seasonalSheets: false, spawnX: 4 * 64, spawnY: 10 * 64,
+                debugStart: true, lazyLoad: true),
+    # --- wave 10: Calico Desert and the Skull Cavern entrance --------------
+    # Desert is outdoors (Desert.json has Outdoors=T) but its sheets
+    # (Maps/DesertTiles, DesertTiles_Extended, paths) have no seasonal
+    # variants, so seasonalSheets stays false. The spawn is the bus arrival
+    # tile (BusStop.busLeftToDesert warps to Desert 16,24, BusStop.cs:302-306).
+    LocationDef(id: locationDesert, name: "Desert", mapFile: "Desert.json",
+                interior: false, seasonalSheets: false,
+                spawnX: 16 * 64, spawnY: 24 * 64,
+                debugStart: true, lazyLoad: true),
+    # The little cave between Desert and the Skull Cavern shaft. Its map
+    # warps back to Desert 8,6 and forward through the SkullDoor action
+    # (GameLocation.cs:9388-9408). Spawn is the Desert warp target (7,8).
+    LocationDef(id: locationSkullCave, name: "SkullCave",
+                mapFile: "SkullCave.json", interior: true,
+                seasonalSheets: false, spawnX: 7 * 64, spawnY: 8 * 64,
+                debugStart: true, lazyLoad: true),
+    # Map-override fragment applied onto SkullCave at (10,1); debug-only
+    # view until the team's skull-shrine state is modelled.
+    LocationDef(id: locationSkullCaveAltar, name: "SkullCaveAltar",
+                mapFile: "SkullCaveAltar.json", interior: true,
+                seasonalSheets: false, spawnX: 0, spawnY: 0,
                 debugStart: true, lazyLoad: true)
   ]
 

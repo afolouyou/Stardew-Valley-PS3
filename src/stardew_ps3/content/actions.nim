@@ -41,6 +41,12 @@ type
     mapActionFarmObelisk     ## Island_W_Obelisk teleport home
     mapActionBoatTunnel      ## FishShop's Willy boat tile
     mapActionLeaveIsland     ## IslandSouth dock TouchAction
+    ## Skull Cavern entrance (SkullCave Buildings Action "SkullDoor",
+    ## GameLocation.cs:9388-9408): key/unlock gate then Game1.enterMine(121).
+    mapActionSkullDoor
+    ## Desert bus return (Desert Back TouchAction "DesertBus",
+    ## Desert.cs:410-427): ride back to BusStop.
+    mapActionDesertBus
     mapActionUnsupported
 
   MapAction* = object
@@ -199,6 +205,9 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionFarmObelisk
   of "WarpBoatTunnel":
     result.kind = mapActionBoatTunnel
+  of "SkullDoor":
+    # GameLocation.cs:9388-9408.
+    result.kind = mapActionSkullDoor
   else:
     result.kind = mapActionUnsupported
 
@@ -227,6 +236,11 @@ proc parseTouchAction*(value: string): MapAction =
     # IslandSouth dock (IslandSouth.cs:749-760): the vanilla path asks a yes/no
     # question and runs the departure event; the host handles the warp.
     result.kind = mapActionLeaveIsland
+    return
+  if result.name == "DesertBus":
+    # Desert.cs:410-427: vanilla asks "return to the valley?"; the host skips
+    # the prompt like LeaveIsland and warps straight back to BusStop.
+    result.kind = mapActionDesertBus
     return
   if result.name != "Warp" or parts.len < 4 or
      not parseIntAt(parts, 2, result.targetX) or
