@@ -91,6 +91,128 @@ proc forageAt*(forage: seq[ForageState], x, y: int): int =
       return i
   -1
 
+type
+  ForageSpawnRule* = object
+    ## One Data/Locations SpawnForageData row (SpawnForageData.cs), the fields
+    ## GameLocation.spawnObjects reads (GameLocation.cs:15166-15172).
+    id*: string
+    itemId*: string
+    chance*: float64
+    season*: int          ## -1 when the row has no Season
+    condition*: string
+
+proc forageSpawnEligible*(rule: ForageSpawnRule, season: Season,
+                          passesCondition: proc(condition: string): bool): bool =
+  ## The candidate filter at GameLocation.cs:15168-15171: condition first,
+  ## then the optional Season.
+  if rule.condition.len > 0 and not passesCondition(rule.condition):
+    return false
+  rule.season < 0 or rule.season == ord(season)
+
+type
+  ArtifactSpotRule* = object
+    ## One Data/Locations ArtifactSpotDropData row (GameLocation.digUpArtifactSpot,
+    ## GameLocation.cs:14297-14345). Only the fields the port resolves are
+    ## typed.
+    id*: string
+    itemId*: string
+    chance*: float64
+    precedence*: int
+    condition*: string
+    continueOnDrop*: bool
+
+  LocationForageSettings* = object
+    ## The Data/Locations fields GameLocation.spawnObjects needs, carried on
+    ## FarmState so the overnight pass can spawn without re-reading content.
+    rules*: seq[ForageSpawnRule]
+    maxSpawnedAtOnce*: int
+    minDaily*: int
+    maxDaily*: int
+
+proc digArtifactSpot*(rules: openArray[ArtifactSpotRule],
+                      rng: var CompatRandom,
+                      passesCondition: proc(condition: string): bool = nil): seq[string] =
+  ## GameLocation.digUpArtifactSpot (GameLocation.cs:14297-14345): stable
+  ## sort by Precedence, roll Chance, check Condition, resolve the item and
+  ## stop unless ContinueOnDrop. `rng` is the day-save random the vanilla code
+  ## creates from the tile (Utility.CreateDaySaveRandom(x*2000, y, ...)), so the
+  ## caller owns the seed. Item queries and the rare-object/mystery-box rolls
+  ## are not modelled; a row without a plain ItemId is skipped.
+  var ordered = @rules
+  for i in 1 ..< ordered.len:          # stable insertion sort on Precedence
+    let key = ordered[i]
+    var j = i - 1
+    while j >= 0 and ordered[j].precedence > key.precedence:
+      ordered[j + 1] = ordered[j]
+      dec j
+    ordered[j + 1] = key
+  for rule in ordered:
+    if not rng.nextBool(rule.chance):
+      continue
+    if rule.condition.len > 0:
+      if passesCondition.isNil or not passesCondition(rule.condition):
+        continue
+    if rule.itemId.len == 0:
+      continue
+    result.add rule.itemId
+    if not rule.continueOnDrop:
+      break
+
+proc spawnLocationForage*(forage: var seq[ForageState],
+                          rules: openArray[ForageSpawnRule],
+                          season: Season, width, height: int,
+                          maxSpawnedAtOnce, minDaily, maxDaily: int,
+                          existingOnMap: int,
+                          canPlace: proc(x, y: int): bool,
+                          rng: var CompatRandom,
+                          passesCondition: proc(condition: string): bool = nil): int =
+  ## GameLocation.spawnObjects forage loop (GameLocation.cs:15162-15225) for a
+  ## map whose objects are tracked by the caller:
+  ##   * build the eligible list from Default + location rows;
+  ##   * Next(minDaily, maxDaily + 1), capped by MaxSpawnedForageAtOnce;
+  ##   * for each attempt, 11 tries: random tile, caller tile checks, ChooseFrom
+  ##     over the list, Chance roll, then place.
+  ## `canPlace` owns the map/occupancy checks (objects, NoSpawn, Spawnable,
+  ## CanItemBePlacedHere, AlwaysFront/Front, behind bush/tree); the port only
+  ## tracks types forage, so it also rejects tiles already in `forage`.
+  ## `existingOnMap` is vanilla's numberOfSpawnedObjectsOnMap (loaded spawned
+  ## objects included).
+  var eligible: seq[ForageSpawnRule]
+  var check: proc(condition: string): bool
+  if passesCondition.isNil:
+    check = proc(condition: string): bool = condition.len == 0
+  else:
+    check = passesCondition
+  for rule in rules:
+    if rule.forageSpawnEligible(season, check):
+      eligible.add rule
+  if eligible.len == 0 or width <= 0 or height <= 0:
+    return
+  let remaining = maxSpawnedAtOnce - existingOnMap
+  if remaining <= 0:
+    return
+  var attempts = int(rng.nextInt(int32(minDaily), int32(maxDaily + 1)))
+  attempts = min(attempts, remaining)
+  for _ in 0 ..< attempts:
+    for _ in 0 ..< 11:
+      let x = int(rng.nextInt(int32(width)))
+      let y = int(rng.nextInt(int32(height)))
+      var occupied = false
+      for entry in forage:
+        if entry.tileX == x and entry.tileY == y:
+          occupied = true
+          break
+      if occupied:
+        continue
+      if not canPlace(x, y):
+        continue
+      let rule = rng.choose(eligible)
+      if not rng.nextBool(rule.chance):
+        continue
+      forage.add ForageState(tileX: x, tileY: y, itemId: rule.itemId)
+      inc result
+      break
+
 proc seasonUpdate*(forage: var seq[ForageState], oldSeason,
                    newSeason: Season): int =
   ## GameLocation.seasonUpdate (GameLocation.cs:16324-16340): on a real

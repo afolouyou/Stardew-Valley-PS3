@@ -10,7 +10,7 @@
 
 import std/[options, sets, strutils]
 import ../content/map
-import ./[calendar, collision, crops, model, rng]
+import ./[calendar, collision, crops, forage, model, rng]
 
 type
   ResourceDrop* = object
@@ -299,6 +299,28 @@ proc spawnFarmDayLitter*(farm: var FarmState, map: GameMap,
                                 flipped = flipped)
     inc result
 
+proc canSpawnForageHere(farm: FarmState, map: GameMap,
+                        buildings: seq[BuildingState], x, y: int): bool =
+  ## The tile checks of GameLocation.spawnObjects' forage loop
+  ## (GameLocation.cs:15186-15192): Spawnable Back property (not "F"),
+  ## CanItemBePlacedHere, no AlwaysFront/Front layer tile, no typed forage.
+  if not map.isTileOnMap(x, y):
+    return false
+  let spawnable = map.effectiveTileProperty("Back", x, y, "Spawnable")
+  if spawnable.len == 0 or spawnable == "F":
+    return false
+  if map.tileAt("AlwaysFront", x, y).present or
+     map.tileAt("AlwaysFront2", x, y).present or
+     map.tileAt("AlwaysFront3", x, y).present or
+     map.tileAt("Front", x, y).present:
+    return false
+  if not canPlaceHere(farm, map, buildings, x, y):
+    return false
+  for entry in farm.forage:
+    if entry.tileX == x and entry.tileY == y:
+      return false
+  true
+
 proc respawnFarmLitter*(farm: var FarmState, map: GameMap,
                         buildings: seq[BuildingState],
                         date: GameDate, isRaining: bool,
@@ -308,5 +330,19 @@ proc respawnFarmLitter*(farm: var FarmState, map: GameMap,
   ## through every DayUpdate consumer, so this proc must not reseed.
   ## Host tests that want a known seed call createDailyRandom themselves and
   ## hand it in; the caller also decides which map is today's Farm.
-  spawnFarmDayLitter(farm, map, buildings, date.season, date.day, isRaining,
-                     rng)
+  result = spawnFarmDayLitter(farm, map, buildings, date.season, date.day,
+                              isRaining, rng)
+  # GameLocation.spawnObjects location forage (GameLocation.cs:15162-15225).
+  # Empty settings (the default, and every existing fixture) consume no RNG.
+  if farm.forageSettings.rules.len > 0:
+    # canPlace is a closure: capture a value snapshot, never the var parameter
+    # (Nim rejects captures of var/lent params). Spawned duplicates are then
+    # rejected inside spawnLocationForage against the live list.
+    let snapshot = farm
+    result += spawnLocationForage(
+      farm.forage, farm.forageSettings.rules, date.season, map.width,
+      map.height, farm.forageSettings.maxSpawnedAtOnce,
+      farm.forageSettings.minDaily, farm.forageSettings.maxDaily,
+      farm.forage.len,
+      proc(x, y: int): bool = canSpawnForageHere(snapshot, map, buildings, x, y),
+      rng)

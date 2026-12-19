@@ -13,7 +13,7 @@
 ## Leaf module beside ./world: imports only sim/content modules, never render,
 ## ui or platform.
 
-import std/[options, sets, strutils]
+import std/[options, sets, strutils, tables]
 import ../content/[data, map]
 import ./[calendar, collision, event_script, fishing, items, model, rng, types]
 
@@ -412,10 +412,32 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
                             tileY: f.bobberY, message: "A bite!")
   of fpNibble:
     if input.use:                          # Cross inside the 800 ms window
-      let hooked = chooseFish(f.fishTable, f.rng, world.fishingLocation,
-                              world.state.date.season, world.timeOfDay,
-                              world.state.farmer.fishingLevel,
-                              raining = world.state.isRaining)
+      let hooked =
+        if f.locationFish.len > 0:
+          var caught: Table[string, int]
+          for entry in world.state.farmer.fishCaught:
+            caught[entry.itemId] = entry.count
+          let ctx = FishSpawnContext(
+            season: world.state.date.season,
+            timeOfDay: world.timeOfDay,
+            dayOfMonth: world.state.date.day,
+            fishingLevel: world.state.farmer.fishingLevel,
+            raining: world.state.isRaining,
+            bobberX: f.bobberX, bobberY: f.bobberY,
+            playerX: int(world.state.farmer.positionX) div 64,
+            playerY: int(world.state.farmer.positionY) div 64,
+            waterDepth: f.clearWaterDistance,
+            luckLevel: world.state.farmer.luckLevel,
+            dailyLuck: world.state.dailyLuck,
+            uniqueIdForGame: world.state.uniqueIdForThisGame,
+            fishCaughtCounts: caught,
+            tutorialCatch: world.state.farmer.fishCaught.len == 0)
+          chooseFishFromSpawns(f.fishTable, f.locationFish, f.rng, ctx)
+        else:
+          chooseFish(f.fishTable, f.rng, world.fishingLocation,
+                     world.state.date.season, world.timeOfDay,
+                     world.state.farmer.fishingLevel,
+                     raining = world.state.isRaining)
       if hooked.isSome:
         f.hookedFish = hooked.get
         let attachments = world.rodAttachments()

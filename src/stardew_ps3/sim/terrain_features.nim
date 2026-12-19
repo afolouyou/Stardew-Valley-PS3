@@ -10,12 +10,68 @@
 ## platform and content modules so crops.nim can own the FarmState without a
 ## circular import (resources.nim already depends on crops.nim).
 
+import std/tables
 import ./[calendar, rng]
 
 type
   TerrainDrop* = object
     itemId*: string
     count*: int
+
+  WildTreeChopItem* = object
+    ## One WildTreeChopItemData / WildTreeTapItemData / SeedDrop row
+    ## (StardewValley.GameData.WildTrees). Only the fields the port resolves
+    ## are typed; conditions are kept as their raw GameStateQuery string.
+    id*: string
+    itemId*: string
+    condition*: string
+    season*: int          ## -1 = any
+    chance*: float64
+    minStack*, maxStack*: int
+    minSize*, maxSize*: int   ## 0 = no bound
+    forStump*: bool
+
+  WildTreeTapItem* = object
+    id*: string
+    itemId*: string
+    condition*: string
+    previousItemIds*: seq[string]
+    season*: int
+    chance*: float64
+    daysUntilReady*: int
+    ## QuantityModifier rows on DaysUntilReady (StardewValley.GameData/
+    ## QuantityModifier.cs). `condition` is the raw GameStateQuery.
+    daysUntilReadyModifiers*: seq[TapDayModifier]
+
+  TapDayModifier* = object
+    condition*: string
+    modification*: int    ## ModificationType: 0 Add, 1 Subtract, 2 Multiply, 3 Divide, 4 Set
+    amount*: float64
+
+  WildTreeData* = object
+    ## One Data/WildTrees row (StardewValley.GameData.WildTrees/WildTreeData.cs),
+    ## the fields Tree.cs reads. `treeType` is the table key.
+    treeType*: string
+    seedItemId*: string
+    seedPlantable*: bool
+    growthChance*: float64
+    fertilizedGrowthChance*: float64
+    seedSpreadChance*: float64
+    seedOnShakeChance*: float64
+    seedOnChopChance*: float64
+    dropWoodOnChop*: bool
+    dropHardwoodOnLumberChop*: bool
+    isLeafy*: bool
+    isLeafyInWinter*: bool
+    isLeafyInFall*: bool
+    growsInWinter*: bool
+    isStumpDuringWinter*: bool
+    growsMoss*: bool
+    chopItems*: seq[WildTreeChopItem]
+    tapItems*: seq[WildTreeTapItem]
+    seedDropItems*: seq[WildTreeChopItem]
+
+  WildTreeTable* = Table[string, WildTreeData]
 
   TreeState* = object
     tileX*, tileY*: int
@@ -55,14 +111,38 @@ type
 const
   TreeMaxStage* = 5
   ## Data/WildTrees defaults used by Tree.dayUpdate when the entry omits the
-  ## field (Tree.cs:918-920: `data?.GrowthChance ?? 0.2f`,
+  ## field (Tree.cs:912-913: `data?.GrowthChance ?? 0.2f`,
   ## `data?.FertilizedGrowthChance ?? 1f`, `data?.SeedSpreadChance ?? 0.15f`).
   TreeGrowthChance* = 0.2
   TreeFertilizedGrowthChance* = 1.0
   TreeSeedSpreadChance* = 0.15
 
+proc defaultWildTreeData*(treeType = "1"): WildTreeData =
+  ## WildTreeData's own field defaults (WildTreeData.cs): the values used when
+  ## a tree type has no row or a row omits an optional field.
+  WildTreeData(
+    treeType: treeType,
+    seedPlantable: true,
+    growthChance: TreeGrowthChance,
+    fertilizedGrowthChance: TreeFertilizedGrowthChance,
+    seedSpreadChance: TreeSeedSpreadChance,
+    seedOnShakeChance: 0.05,
+    seedOnChopChance: 0.75,
+    dropWoodOnChop: true,
+    dropHardwoodOnLumberChop: true,
+    isLeafy: true,
+    isLeafyInFall: true)
+
 proc tile*(t: TreeState): tuple[x, y: int] = (t.tileX, t.tileY)
 proc tile*(g: GrassState): tuple[x, y: int] = (g.tileX, g.tileY)
+
+proc wildTreeData*(trees: WildTreeTable, treeType: string): WildTreeData =
+  ## The Data/WildTrees row for a tree type, or WildTreeData's own defaults
+  ## (Tree.GetData returns null and every read falls back with `?? default`).
+  if trees.hasKey(treeType):
+    trees[treeType]
+  else:
+    defaultWildTreeData(treeType)
 
 proc isGrown*(t: TreeState): bool = t.growthStage >= TreeMaxStage
 
@@ -90,33 +170,49 @@ proc treeDayUpdate*(tree: var TreeState, rng: var CompatRandom,
                     winterGrows = false, farmTrees = false,
                     canSpread: proc(x, y: int): bool = nil,
                     onSpread: proc(x, y: int, treeType: string) = nil,
-                    growsMoss = false, isRaining = false) =
-  ## Tree.dayUpdate (Tree.cs:869-995), growth/stump/spread/moss core.
+                    growsMoss = false, isRaining = false,
+                    data: WildTreeData = WildTreeData()) =
+  ## Tree.dayUpdate (Tree.cs:869-995), growth/stump/spread/seed/moss core.
   ##
-  ## Winter blocks growth unless the tree is fertilized or the location
-  ## ignores seasons (Tree.IsInSeason, Tree.cs:802-812). `canSpread` enables
-  ## the Farm seed spread (Tree.cs:929-939): one NextBool(0.15) draw and, on
-  ## success, two Next(-3,4) draws for the target tile. Without the predicate
-  ## no draws are consumed, so host fixtures keep their sequence. `growsMoss`
-  ## is Data/WildTrees' GrowsMoss (null by default, so ordinary trees never
-  ## grow moss, Tree.cs:981-995).
+  ## `data` is the tree type's Data/WildTrees row; an empty record falls back
+  ## to defaultWildTreeData, so every field keeps WildTreeData's own default
+  ## exactly as vanilla's `data?.X ?? default`.
+  ##
+  ## Winter blocks growth unless the tree is fertilized, the location ignores
+  ## seasons, or the tree type grows in winter (Tree.IsInSeason, Tree.cs:791,
+  ## :912-924). `canSpread` enables the Farm seed spread (:929-939): one
+  ## NextBool(SeedSpreadChance) draw and, on success, two Next(-3,4) draws for
+  ## the target tile. Without the predicate no draws are consumed, so host
+  ## fixtures keep their sequence. `hasSeed` is re-rolled every morning for a
+  ## grown tree (:945), and moss follows :981-995 (GrowsMoss from the data row).
+  let d = if data.treeType.len > 0: data else: defaultWildTreeData(tree.treeType)
   tree.shakenToday = false
   if tree.health <= -100.0:
     return                      # destroy.Value = true; caller removes it
   if tree.growthStage < TreeMaxStage:
     let canGrow = season != Winter or tree.fertilized or
-                  seedsIgnoreSeasons or winterGrows
+                  seedsIgnoreSeasons or winterGrows or d.growsInWinter
     if canGrow:
-      if rng.nextBool(TreeGrowthChance) or
-         (tree.fertilized and rng.nextBool(TreeFertilizedGrowthChance)):
+      if rng.nextBool(d.growthChance) or
+         (tree.fertilized and rng.nextBool(d.fertilizedGrowthChance)):
         inc tree.growthStage
+  # Tree.cs:919-927: the mushroom tree is a stump all winter and regrows on
+  # the first spring day.
+  if season == Winter and d.isStumpDuringWinter and not seedsIgnoreSeasons:
+    tree.stump = true
+  elif d.isStumpDuringWinter and tree.stump:
+    tree.stump = false
+    tree.health = 10.0
   # Tree.cs:929-939: only on the Farm, only a grown non-stump tree.
   if tree.growthStage >= TreeMaxStage and not tree.stump and farmTrees and
-     not canSpread.isNil and rng.nextBool(TreeSeedSpreadChance):
+     not canSpread.isNil and rng.nextBool(d.seedSpreadChance):
     let targetX = tree.tileX + int(rng.nextInt(-3, 4))
     let targetY = tree.tileY + int(rng.nextInt(-3, 4))
     if canSpread(targetX, targetY) and not onSpread.isNil:
       onSpread(targetX, targetY, tree.treeType)
+  # Tree.cs:945: hasSeed for a grown tree, one draw every morning.
+  tree.hasSeed = d.seedItemId.len > 0 and tree.isGrown and
+                 rng.nextBool(d.seedOnShakeChance)
   # Tree.cs:945-995 moss. Winter (outside a Greenhouse) and stumps clear it.
   if not seedsIgnoreSeasons and (season == Winter or tree.stump):
     tree.hasMoss = false
@@ -124,14 +220,39 @@ proc treeDayUpdate*(tree: var TreeState, rng: var CompatRandom,
   var chance = if isRaining: 0.2 else: 0.1
   if season == Summer and not isRaining:
     chance = 0.033
-  if growsMoss and tree.growthStage >= 14 and not tree.stump and
+  if (growsMoss or d.growsMoss) and tree.growthStage >= 14 and not tree.stump and
      rng.nextBool(chance):
     tree.hasMoss = true
+
+proc resolveChopItems(data: WildTreeData, rng: var CompatRandom,
+                      size: int, forStump: bool,
+                      season: Season): seq[TerrainDrop] =
+  ## Tree.TryGetDrop over WildTreeData.ChopItems (Tree.cs:548-570,
+  ## :1473-1485, :1555-1585): skip rows for the wrong stump/size/season, roll
+  ## Chance, then a stack in [MinStack, MaxStack] (MaxStack <= 0 keeps MinStack).
+  for item in data.chopItems:
+    if item.forStump != forStump:
+      continue
+    if item.season >= 0 and item.season != ord(season):
+      continue
+    if item.minSize > 0 and size < item.minSize:
+      continue
+    if item.maxSize > 0 and size > item.maxSize:
+      continue
+    if not rng.nextBool(item.chance):
+      continue
+    var count = item.minStack
+    if item.maxStack >= item.minStack and item.maxStack > 0:
+      count = int(rng.nextInt(int32(item.minStack), int32(item.maxStack + 1)))
+    if count > 0:
+      result.add TerrainDrop(itemId: item.itemId, count: count)
 
 proc treeChop*(tree: var TreeState, axeUpgrade: int,
                daysPlayed: int, uniqueId: uint64,
                dailyLuck = 0.0, foragingLevel = 0, luckLevel = 0,
-               forester = false, lumberjack = false):
+               forester = false, lumberjack = false,
+               data: WildTreeData = WildTreeData(),
+               season: Season = Spring):
                TreeChopResult =
   ## Tree.performToolAction (Tree.cs:1074-1270) for an axe.
   ##
@@ -140,14 +261,16 @@ proc treeChop*(tree: var TreeState, axeUpgrade: int,
   ## - stage >= 5 takes health damage scaled by the axe upgrade level
   ##   (:1180-1204), then falls into a stump and finally disappears.
   ##
-  ## The fall debris is the generic wood drop at Tree.cs:514-585:
+  ## The fall debris is Tree.cs:514-585:
   ##   wood = 12 + extraWoodCalculator(tile)   (dailyLuck/foraging/luck rolls)
   ##   sap  = 5
   ##   hardwood = Lumberjack (14) NextBool chain
-  ## using the day-save random CreateRandom(uniqueID, daysPlayed,
-  ## x * 7, y * 11) (:514-521). Forester (12) multiplies wood by 1.25. The
-  ## stump yields 5 + extra wood (:1560-1580). Data/WildTrees per-tree chop
-  ## items are not loaded by the port, so only these generic drops appear.
+  ## using the day-save random CreateRandom(uniqueID, daysPlayed, x*7, y*11).
+  ## Forester (12) multiplies wood by 1.25. The stump yields 5 + extra wood
+  ## (:1560-1580). `data` adds the Data/WildTrees ChopItems and honors
+  ## DropWoodOnChop / DropHardwoodOnLumberChop; the default record reproduces
+  ## the old hardcoded behavior.
+  let d = if data.treeType.len > 0: data else: defaultWildTreeData(tree.treeType)
   result.acted = true
   if tree.growthStage < TreeMaxStage:
     if tree.growthStage >= 1:
@@ -193,15 +316,26 @@ proc treeChop*(tree: var TreeState, axeUpgrade: int,
     var wood = 12 + extra
     if forester:
       wood = int(1.25 * float64(wood))   # Tree.cs:528
-    result.drops.add TerrainDrop(itemId: "388", count: wood)  # Wood
-    result.drops.add TerrainDrop(itemId: "92", count: 5)      # Sap
+    if d.dropWoodOnChop:
+      result.drops.add TerrainDrop(itemId: "388", count: wood)
+      result.drops.add TerrainDrop(itemId: "92", count: 5)      # Sap
     var hardwood = 0
-    if lumberjack:
+    if lumberjack and d.dropHardwoodOnLumberChop:
       while woodRng.nextBool():
         inc hardwood                 # Tree.cs:543
-      if hardwood > 0:
-        hardwood += int(float64(hardwood) * 0.25 + 0.9)  # Tree.cs:568-571
-        result.drops.add TerrainDrop(itemId: "709", count: hardwood)
+    for drop in resolveChopItems(d, woodRng, tree.growthStage, false, season):
+      if drop.itemId == "709":
+        hardwood += drop.count
+      else:
+        result.drops.add drop
+    if hardwood > 0:
+      hardwood += int(float64(hardwood) * 0.25 + 0.9)  # Tree.cs:568-571
+      result.drops.add TerrainDrop(itemId: "709", count: hardwood)
+    # Tree.cs:577-585: a seed drops with SeedOnChopChance for a forager.
+    if foragingLevel >= 1 and d.seedItemId.len > 0 and
+       woodRng.nextDouble() < d.seedOnChopChance:
+      result.drops.add TerrainDrop(itemId: d.seedItemId,
+                                   count: int(woodRng.nextInt(1, 3)))
   else:
     tree.health = -100.0
     result.destroyed = true
@@ -221,7 +355,10 @@ proc treeChop*(tree: var TreeState, axeUpgrade: int,
     var wood = 5 + extra
     if forester:
       wood = int(1.25 * float64(wood))
-    result.drops.add TerrainDrop(itemId: "388", count: wood)
+    if d.dropWoodOnChop:
+      result.drops.add TerrainDrop(itemId: "388", count: wood)
+    for drop in resolveChopItems(d, woodRng, tree.growthStage, true, season):
+      result.drops.add drop
 
 proc grassDayUpdate*(grass: var GrassState, rng: var CompatRandom,
                      season: Season, allowWinterGrowth = false) =

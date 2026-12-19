@@ -9,7 +9,8 @@
 import std/[options, strutils, strtabs, xmltree]
 import ./save_dom
 import ./save_player
-import ./sim/[animals, crops, fishing, items, machines, model, placement, terrain_features]
+import ./sim/[animals, crops, fishing, items, machines, model, placement,
+             tappers, terrain_features]
 
 proc findFarm*(root: XmlNode): XmlNode =
   let locations = childNamed(root, "locations")
@@ -323,6 +324,54 @@ proc syncOptionalItem(parent: XmlNode, tag: string, item: Option[ItemStack]) =
     parent.add itemNodeWithTag(item.get, tag)
   else:
     syncMachineItemNode(existing, item.get)
+
+proc parseTapperObject*(node: XmlNode, tileX, tileY: int): Option[TapperState] =
+  ## Typed view of a placed Tapper/Heavy Tapper Object (itemId 105/264). Its
+  ## heldObject/readyForHarvest/minutesUntilReady fields are the ordinary
+  ## Object ones (Object.cs:391-415), set by Tree.UpdateTapperProduct
+  ## (Tree.cs:1347-1373).
+  if node.isNil or node.kind != xnElement or node.tag != "Object":
+    return none(TapperState)
+  var itemId = nodeText(childNamed(node, "itemId"))
+  if itemId.len == 0:
+    itemId = nodeText(childNamed(node, "parentSheetIndex"))
+  if not isTapperId(itemId):
+    return none(TapperState)
+  var tapper = TapperState(
+    tileX: tileX, tileY: tileY, itemId: itemId,
+    minutesUntilReady: parseIntOr(childNamed(node, "minutesUntilReady"), 0),
+    readyForHarvest:
+      save_dom.parseBool(nodeText(childNamed(node, "readyForHarvest"))))
+  let held = parseMachineItemNode(childNamed(node, "heldObject"))
+  if held.isSome:
+    tapper.heldItemId = held.get.itemId
+    tapper.heldCount = held.get.stack
+  some(tapper)
+
+proc syncTapperObject*(node: XmlNode, tapper: TapperState) =
+  ## Write the tapper's typed state back into its original <Object> node,
+  ## touching only the three owned fields so unknown children (boundingBox,
+  ## scale, modData, ...) keep their bytes.
+  if node.isNil or node.kind != xnElement:
+    return
+  setOrAddText(node, "minutesUntilReady", $tapper.minutesUntilReady)
+  setOrAddText(node, "readyForHarvest", $tapper.readyForHarvest)
+  let held =
+    if tapper.heldItemId.len > 0:
+      some(ItemStack(itemType: "Object", itemId: tapper.heldItemId,
+                     stack: tapper.heldCount))
+    else:
+      none(ItemStack)
+  # Skip the write when the DOM already matches, so an untouched tapper keeps
+  # its exact bytes.
+  let current = parseMachineItemNode(childNamed(node, "heldObject"))
+  let unchanged =
+    (current.isNone and held.isNone) or
+    (current.isSome and held.isSome and
+     current.get.itemId == held.get.itemId and
+     current.get.stack == held.get.stack)
+  if not unchanged:
+    syncOptionalItem(node, "heldObject", held)
 
 proc syncMachineObject*(node: XmlNode, machine: MachineState) =
   ## Write a machine's state back into its original <Object> node. Only the
