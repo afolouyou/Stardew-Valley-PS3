@@ -213,7 +213,8 @@ proc advanceClockAndTickNpcs*() =
      not clockEnv.npcTilePassable.isNil and
      not clockEnv.npcTerrainBonus.isNil:
     discard npcUpdateAll(clockEnv.npcHandle, clockEnv.npcTilePassable,
-                         gClock.timeOfDay, clockEnv.npcTerrainBonus)
+                         gClock.timeOfDay, clockEnv.npcTerrainBonus,
+                         locationName(gLocation))
 
 proc makeWeatherContext*(): WeatherContext =
   ## Everything sim/weather's evaluator needs from the live world. daysPlayed

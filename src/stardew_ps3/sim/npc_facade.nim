@@ -49,8 +49,9 @@ proc npcSpawnCharacters*(handle: NpcHandle,
                          charactersPath: string,
                          season: int): int =
   ## Load Data/Characters JSON from `charactersPath`, spawn every character
-  ## whose homeLocation == "Town", resolve today's schedule for `season`
-  ## (0=Spring..3=Winter), and return the number of live NPCs.
+  ## with a usable schedule for `season` (0=Spring..3=Winter), and return the
+  ## number of live NPCs. Home region is not a filter: interior maps are
+  ## normal schedule targets.
   ##
   ## Reading the JSON file happens inside this facade so ps3_main never sees
   ## std/json either. Missing/unreadable file yields 0 spawned, not a crash.
@@ -79,7 +80,8 @@ proc npcRespawnForSeason*(handle: NpcHandle,
 proc npcUpdateAll*(handle: NpcHandle,
                    mapIsPassable: proc(tx, ty: int): bool,
                    currentTime: int,
-                   tileBonus: proc(tx, ty: int): int = nil): int =
+                   tileBonus: proc(tx, ty: int): int = nil,
+                   currentLocation = ""): int =
   ## Advance every live NPC by one ten-minute step against the supplied
   ## passability predicate, then refresh the spatial index. Returns the count
   ## of NPCs still moving (finished==false). Caller invokes this once per
@@ -88,7 +90,7 @@ proc npcUpdateAll*(handle: NpcHandle,
   let runtime = resolve(handle)
   if runtime.isNil:
     return 0
-  runtime.updateAll(mapIsPassable, currentTime, tileBonus)
+  runtime.updateAll(mapIsPassable, currentTime, tileBonus, currentLocation)
   var moving = 0
   for entity in runtime.entities:
     if not entity.finished:
@@ -270,6 +272,26 @@ proc npcAtTile*(handle: NpcHandle, location: string, tx, ty: int): int =
   ## on the SeedShop floor at the same tile.
   let runtime = resolve(handle)
   if runtime.isNil: -1 else: runtime.npcAtTile(location, tx, ty)
+
+proc npcCountInLocation*(handle: NpcHandle, location: string): int =
+  ## Live NPCs standing in `location` (an interior, Town, ...). The interior
+  ## draw/dialogue path uses this to know whether a map is populated.
+  let runtime = resolve(handle)
+  if runtime.isNil: 0 else: runtime.npcCountInLocation(location)
+
+proc npcSetCommunityCenterLocation*(handle: NpcHandle, location: string) =
+  ## Tell the schedule translation which CommunityCenter variant is live
+  ## (CommunityCenter.updateMap). Takes effect on the next spawn/respawn, so
+  ## the host calls it before spawning and after a restoration.
+  let runtime = resolve(handle)
+  if runtime.isNil or location.len == 0:
+    return
+  runtime.communityCenterLocation = location
+
+proc npcCommunityCenterLocation*(handle: NpcHandle): string =
+  let runtime = resolve(handle)
+  if runtime.isNil: "CommunityCenter_Ruins"
+  else: runtime.communityCenterLocation
 
 proc npcDepthBias*(): float64 =
   ## Fractional y-sort offset applied to NPC quads so they interleave with

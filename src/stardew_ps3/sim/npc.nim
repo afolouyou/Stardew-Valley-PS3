@@ -13,11 +13,9 @@
 ##
 ## Cross-location hops are teleports, matching vanilla's behavior when a
 ## schedule entry names another map: pathfindToNextScheduleLocation builds a
-## warp chain via getLocationRoute (NPC.cs:5343-5446), but the port only has
-## five maps loaded at once and Town NPCs rarely leave Town in the Wave 2
-## milestone set (Pierre/Lewis stay put; Abigail visits Mountain/Forest/Beach
-## which are unimplemented). Teleporting keeps the simulation honest without
-## pretending we solved multi-map routing.
+## warp chain via getLocationRoute (NPC.cs:5343-5446), but only the player's
+## current map is loaded here, so off-screen entities snap to their target
+## instead of pathing against the wrong map's collision.
 
 import std/[math, options]
 import ../content/npc
@@ -124,7 +122,8 @@ proc currentTarget(npc: NpcEntity): Option[ScheduleEntry] =
 proc pullNextEntry(npc: NpcEntity,
                    mapIsPassable: proc(tx, ty: int): bool,
                    currentTime: int,
-                   tileBonus: proc(tx, ty: int): int = nil) =
+                   tileBonus: proc(tx, ty: int): int = nil,
+                   currentLocation = "") =
   ## Begin pursuing the next schedule entry: either teleport (instant or
   ## cross-map) or compute a walking route. Advances entryIndex so repeated
   ## pulls don't revisit the same target.
@@ -140,7 +139,14 @@ proc pullNextEntry(npc: NpcEntity,
   # cross-map entries keep the raw time because the route spans maps the port
   # teleports over.
   var effectiveTime = entry.time
-  if entry.instant and entry.locationName == npc.locationName:
+  # Only the player's current map is loaded, so mapIsPassable describes that
+  # map. Computing a route for an off-screen NPC against it would be wrong;
+  # those NPCs are not visible, so they snap to the target instead (vanilla
+  # only updates characters in the current location, GameLocation.cs:4350).
+  let offScreen = currentLocation.len > 0 and
+                  entry.locationName == npc.locationName and
+                  npc.locationName != currentLocation
+  if entry.instant and entry.locationName == npc.locationName and not offScreen:
     let probe = findPath(mapIsPassable,
                          Point(x: npc.standingTileX, y: npc.standingTileY),
                          Point(x: entry.tileX, y: entry.tileY),
@@ -154,7 +160,7 @@ proc pullNextEntry(npc: NpcEntity,
     # Not yet scheduled to depart; idle here.
     return
   npc.lastEntryTime = effectiveTime
-  if entry.instant or entry.locationName != npc.locationName:
+  if entry.instant or entry.locationName != npc.locationName or offScreen:
     # Instantaneous ('a'-prefixed) or cross-map: teleport directly.
     npc.locationName = entry.locationName
     npc.snapToTile(entry.tileX, entry.tileY)
@@ -240,7 +246,8 @@ proc walkFrame*(npc: NpcEntity) =
 proc updateNpc*(npc: NpcEntity,
                 mapIsPassable: proc(tx, ty: int): bool,
                 currentTime: int,
-                tileBonus: proc(tx, ty: int): int = nil) =
+                tileBonus: proc(tx, ty: int): int = nil,
+                currentLocation = "") =
   ## Ten-minute schedule tick: pull the next due entry (starting a route or
   ## teleporting). Pixel movement itself is per-frame through walkFrame,
   ## exactly where vanilla's frame loop runs controller.moveCharacter ->
@@ -255,7 +262,7 @@ proc updateNpc*(npc: NpcEntity,
     npc.finished = true
     return
   if npc.activeRoute.len == 0:
-    npc.pullNextEntry(mapIsPassable, currentTime, tileBonus)
+    npc.pullNextEntry(mapIsPassable, currentTime, tileBonus, currentLocation)
 
 # --- NPCController (event puppet) -------------------------------------------
 #

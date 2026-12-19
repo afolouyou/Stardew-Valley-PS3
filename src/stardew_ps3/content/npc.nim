@@ -88,6 +88,54 @@ const SupportedScheduleKeys* = [
   "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"
 ]
 
+## Vanilla map names that the port registers under a different LocationDef
+## name. Schedules are authored against the original map names
+## (Characters/schedules/<Name>), so an NPC sent to "AnimalShop" would never
+## draw on the port's "MarnieBarn" map without this translation.
+##
+## The Community Center is special: one vanilla map name covers three port
+## rows (Ruins/Refurbished/Joja), chosen at runtime by
+## CommunityCenter.updateMap, so canonicalNpcLocation takes the live variant.
+const NpcLocationAliasPairs* = [
+  ("AnimalShop", "MarnieBarn"),   # MarnieBarn is the port row for AnimalShop.
+  ("Sunroom", "SeedShop"),        # Caroline's sunroom opens off Pierre's house
+                                   # (GameLocation.cs:2233 Warp_Sunroom_Door).
+]
+
+proc canonicalNpcLocation*(name: string,
+                           communityCenter = "CommunityCenter_Ruins"): string =
+  ## Translate a schedule map name into the port's registered location name.
+  ## Unknown names pass through unchanged: the NPC runtime then keeps them in
+  ## the schedule's own map (and stays invisible if that map is not ported),
+  ## exactly like an unregistered vanilla location.
+  if name == "CommunityCenter":
+    return communityCenter
+  for (vanilla, port) in NpcLocationAliasPairs:
+    if name == vanilla:
+      return port
+  name
+
+proc applyLocationAliases*(schedule: var ParsedSchedule,
+                           communityCenter = "CommunityCenter_Ruins") =
+  ## Rewrite every entry (and the trailing default spawn) to the port's map
+  ## names. Applied by the runtime after parsing, never by the parser itself,
+  ## so raw schedule inspection keeps the vanilla spelling.
+  for entry in schedule.entries.mitems:
+    entry.locationName = canonicalNpcLocation(entry.locationName, communityCenter)
+  schedule.defaultLocation =
+    canonicalNpcLocation(schedule.defaultLocation, communityCenter)
+
+proc npcTalkShopId*(npcName, locationName: string): string =
+  ## Shops that open from talking to the NPC instead of a counter action.
+  ## NPC.checkAction handles exactly two: Krobus in the Sewer opens ShadowShop
+  ## and the Dwarf in the Mine opens Dwarf; both return before any dialogue
+  ## (NPC.cs:2848-2858). Anywhere else the talk path is normal.
+  if npcName == "Krobus" and locationName == "Sewer":
+    return "ShadowShop"
+  if npcName == "Dwarf" and locationName == "Mine":
+    return "Dwarf"
+  ""
+
 proc parseIntSafe(value: string, default: int): int =
   try:
     parseInt(value)

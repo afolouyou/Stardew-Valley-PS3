@@ -7,8 +7,11 @@
 ##
 ## Design notes vs vanilla:
 ## - Game1.AddNPCs iterates SpawnIfMissing per location on entry
-##   (Game1.cs:7425); here we pre-spawn every Town character once at boot and
-##   let updateNpc gate movement by timeOfDay instead of re-entering locations.
+##   (Game1.cs:7425); here we pre-spawn every scheduled character once at boot
+##   and let updateNpc gate movement by timeOfDay instead of re-entering
+##   locations. Interiors (Saloon, Blacksmith, MarnieBarn, ...) are ordinary
+##   schedule targets: spawn does not filter by home region, and collision /
+##   draw queries are scoped to each entity's current map.
 ## - Vanilla routes cross-map hops through getLocationRoute warp chains
 ##   (NPC.cs:5343-5446). The port teleports on cross-location entries because
 ##   only five maps are loaded simultaneously; see sim/npc.nim header.
@@ -38,6 +41,10 @@ type
     characters*: seq[npcdoc.CharacterData]
     season*: Season
     lastUpdateTime*: int
+    ## Which CommunityCenter map the schedules should target. The three
+    ## variants are separate port rows but share one vanilla map name, so the
+    ## host sets this from CommunityCenter.updateMap (default: the ruined map).
+    communityCenterLocation*: string
 
 const
   NpcDepthBias* = 0.0024   ## ~24 px / 10000, between CropBias (0.0032) and
@@ -68,25 +75,29 @@ proc newNpcRuntime*(): NpcRuntime =
   result.tileIndex = initTable[int, int]()
   result.locationTileIndex = initTable[string, int]()
   result.lastUpdateTime = -1
+  result.communityCenterLocation = "CommunityCenter_Ruins"
 
 proc spawnCharacters*(runtime: NpcRuntime,
                       characters: seq[npcdoc.CharacterData],
                       season: Season) =
-  ## Create one NpcEntity per character whose home/default location is Town,
-  ## resolving today's schedule for the given season. Characters outside Town
-  ## are skipped: their sprites are not staged and their schedules reference
-  ## unimplemented maps (Mountain, Forest, Beach), so spawning them would put
-  ## invisible blockers around the farm.
+  ## Create one NpcEntity per character that has a usable schedule for the
+  ## given season. Home location is not a filter: interiors (Saloon,
+  ## Blacksmith, MarnieBarn, ...) host most villagers during the day, and the
+  ## runtime scopes collision/draw by each entity's current map anyway. A
+  ## character with no parseable entries is skipped (no position to stand on).
+  ##
+  ## Schedule map names are translated to the port's registered locations
+  ## here (AnimalShop -> MarnieBarn, CommunityCenter -> the live variant, ...)
+  ## because the raw scripts use the original map names.
   runtime.characters = characters
   runtime.season = season
   runtime.lastUpdateTime = -1
   runtime.entities.setLen(0)
   for character in characters:
-    if character.homeLocation != "Town":
-      continue
-    let parsed = parseScheduleForSeason(character, season)
+    var parsed = parseScheduleForSeason(character, season)
     if parsed.entries.len == 0:
       continue
+    parsed.applyLocationAliases(runtime.communityCenterLocation)
     runtime.entities.add newNpcEntity(character, parsed)
   runtime.rebuildTileIndex()
 
@@ -133,10 +144,32 @@ proc npcAtTile*(runtime: NpcRuntime, location: string,
   runtime.locationTileIndex.getOrDefault(
     locationTileKey(location, tx, ty), -1)
 
+proc npcsInLocation*(runtime: NpcRuntime, location: string): seq[int] =
+  ## Spawn-order indices of every live NPC standing in `location`, in spawn
+  ## order. The interior dialogue/draw path filters on this instead of scanning
+  ## all entities per frame.
+  for i, entity in runtime.entities:
+    if entity.locationName == location:
+      result.add i
+
+proc npcCountInLocation*(runtime: NpcRuntime, location: string): int =
+  for entity in runtime.entities:
+    if entity.locationName == location:
+      inc result
+
+proc npcByName*(runtime: NpcRuntime, name: string): int =
+  ## Spawn-order index of the entity with this internal Data/Characters name,
+  ## or -1. Used to reach the shopkeeper/interior NPC without a tile scan.
+  for i, entity in runtime.entities:
+    if entity.data.name == name:
+      return i
+  -1
+
 proc updateAll*(runtime: NpcRuntime,
                 mapIsPassable: proc(tx, ty: int): bool,
                 currentTime: int,
-                tileBonus: proc(tx, ty: int): int = nil) =
+                tileBonus: proc(tx, ty: int): int = nil,
+                currentLocation = "") =
   ## Pull every live NPC's next due schedule entry, then refresh the spatial
   ## index. Called once per ten-minute clock step, exactly where vanilla runs
   ## performTenMinuteClockUpdate -> UpdateCharacters (Game1.cs:5882-6023).
@@ -151,7 +184,7 @@ proc updateAll*(runtime: NpcRuntime,
     runtime.spawnCharacters(runtime.characters, runtime.season)
   runtime.lastUpdateTime = currentTime
   for entity in runtime.entities.mitems:
-    updateNpc(entity, mapIsPassable, currentTime, tileBonus)
+    updateNpc(entity, mapIsPassable, currentTime, tileBonus, currentLocation)
   runtime.rebuildTileIndex()
 
 proc walkAll*(runtime: NpcRuntime) =
