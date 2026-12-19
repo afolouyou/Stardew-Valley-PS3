@@ -42,6 +42,7 @@ import ./wave6_objetos
 import ./wave7_audio2
 import ./wave7_festivais3
 import ./wave7_ccjoja
+import ./wave9_cc2
 import ./wave7_familia
 import ./wave7_objetos2
 import ./wave8_museu

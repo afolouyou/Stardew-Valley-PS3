@@ -20,6 +20,9 @@ type
     selected*: int
     notice*: string
     footer*: string
+    ## Community Center plaque stars (CommunityCenter.cs:1184-1208 draws one
+    ## per complete area). Zero on every other page.
+    stars*: int
 
 proc drawQuestLog*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: QuestLogView): cint =
@@ -41,6 +44,13 @@ proc drawQuestLog*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = textCmds(commands, result, maxCommands, fontSprite,
                     px + cint(uiPx(24)), py + cint(uiPx(14)), view.title,
                     cint(titleSize), 0xFFFFE0A0'u32)
+  # Plaque stars: one 8x8 gold square per completed area, top-right of the
+  # panel (the world-space positions are CommunityCenter.cs:1184-1208).
+  for i in 0 ..< min(view.stars, 6):
+    result = cint(uiFill(commands, int(result), int(maxCommands),
+                         px + panelW - cint(uiPx(32)) - cint(i) * cint(uiPx(16)),
+                         py + cint(uiPx(18)), cint(uiPx(8)), cint(uiPx(8)),
+                         0xFFFFE060'u32))
   if view.subtitle.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(24)), py + cint(uiPx(48)), view.subtitle,

@@ -166,6 +166,9 @@ type
     craftScroll*: int
     ## Quest journal / Community Center / Joja panel (ui/quest_log).
     questLog*: QuestLogState
+    ## Community Center area restore cutscene (CommunityCenter.cs:858-1032).
+    ## Runtime only; the tiles it restores derive from areasComplete in the save.
+    ccRestore*: RestoreAreaState
     ## Museum donation/reward/collection panel (ui/museum_ui), opened from the
     ## Town museum door. Runtime only; the donations live in the save.
     museumMenu*: MuseumMenuState
@@ -1898,9 +1901,13 @@ proc tryMapAction*(s: Session, ): bool =
       let area = areaFromTile(target.x, target.y)
       if area >= 0:
         let note = notePosition(area)
+        var seenEvents: seq[string]
+        for id in s.eventsSeen:
+          seenEvents.add id
         if target.x == note.x and target.y == note.y and
            s.world.state.communityCenter.shouldNoteAppearInArea(s.bundles,
-                                                               area):
+                                                               area,
+                                                               seenEvents):
           s.questLog.openQuestLog(qlpCommunity, area)
           s.playSfx(sfxSelect)
           return true
@@ -1961,25 +1968,50 @@ proc tryMapAction*(s: Session, ): bool =
       s.showActionNotice("The Wizard's hatch is sealed.")
     return true
   of mapActionJoinJoja:
-    # JojaMart.cs:40-53: pay JojaMembershipPrice, queue JojaMember and remove
-    # quest 26 (Farmer.removeQuest, Farmer.cs:8016-8019).
-    if jojaMember(s.world.state.farmer.mail):
-      s.showActionNotice("You are already a Joja member.")
-      return true
-    var money = s.world.state.farmer.money
-    let purchase = signUpForJoja(s.world.state.communityCenter,
-                                 s.world.state.farmer.mail, money)
-    s.world.state.farmer.money = money
-    if purchase.ok:
-      for i in countdown(s.world.state.farmer.questLog.len - 1, 0):
-        if s.world.state.farmer.questLog[i].id == purchase.removeQuestId:
-          s.world.state.farmer.questLog.delete(i)
-      s.showActionNotice("Welcome to Joja! Membership: " &
-                         $purchase.price & "g")
-      s.playSfx(sfxCoin)
-    else:
-      s.showActionNotice("Joja membership costs " &
-                         $JojaMembershipPrice & "g.")
+    # JojaMart.checkAction's Morris dialogue tree (JojaMart.cs:57-176).
+    var seenEvents: seq[string]
+    for id in s.eventsSeen:
+      seenEvents.add id
+    let morris = morrisAction(s.world.state.farmer.mail, seenEvents,
+                              s.world.state.daysPlayed,
+                              s.world.state.date.day,
+                              not s.world.state.farmer.female, true)
+    case morris
+    of maViewCd:
+      s.questLog.openQuestLog(qlpJoja)
+      s.playSfx(sfxSelect)
+    of maBuyMovieTheater:
+      s.showActionNotice("The movie theater costs " &
+                         $JojaMovieTheaterPrice & "g. (Not available yet)")
+    of maComeBackLater, maStillProcessing:
+      s.showActionNotice("Your Joja order is still being processed.")
+    of maNoMoreCd:
+      s.showActionNotice("The Community Development form is complete.")
+    of maCommunityCenterComplete:
+      s.showActionNotice("The Community Center is restored. Joja has nothing to say.")
+    of maSecondPlayer:
+      s.showActionNotice("Only the main player can join Joja.")
+    of maGreeting, maWeekendGreeting, maFirstGreeting:
+      s.showActionNotice("Morris: Welcome to JojaMart!")
+    of maSignUp:
+      # JojaMart.cs:40-53: pay JojaMembershipPrice, queue JojaMember and
+      # remove quest 26 (Farmer.removeQuest, Farmer.cs:8016-8019).
+      var money = s.world.state.farmer.money
+      let purchase = signUpForJoja(s.world.state.communityCenter,
+                                   s.world.state.farmer.mail, money)
+      s.world.state.farmer.money = money
+      if purchase.ok:
+        for i in countdown(s.world.state.farmer.questLog.len - 1, 0):
+          if s.world.state.farmer.questLog[i].id == purchase.removeQuestId:
+            s.world.state.farmer.questLog.delete(i)
+        s.showActionNotice("Welcome to Joja! Membership: " &
+                           $purchase.price & "g")
+        s.playSfx(sfxCoin)
+      else:
+        s.showActionNotice("Joja membership costs " &
+                           $JojaMembershipPrice & "g.")
+    of maNone:
+      discard
     return true
   of mapActionJojaShop:
     # GameLocation.cs:9251-9253 opens Data/Shops "Joja".
@@ -3172,6 +3204,24 @@ proc sortedBundleIndices(s: Session): seq[int] =
 proc jojaAreaLabels(): array[5, string] =
   ["Vault", "Boiler Room", "Crafts Room", "Pantry", "Fish Tank"]
 
+proc bundleRewardStack(s: Session, reward: BundleReward): ItemStack =
+  ## Materializes a parsed Data/Bundles reward. Only the content-backed types
+  ## get their Data/Objects or Data/BigCraftables fields; the rest stay as the
+  ## ItemRegistry would build them (id + stack).
+  if not reward.parsed or reward.itemId.len == 0:
+    return
+  result = initItemStack(reward.itemType, reward.itemId, max(1, reward.stack))
+  case reward.itemType
+  of "Object":
+    let data = s.content.objectById(reward.itemId)
+    if data.isSome:
+      result.applyObjectData(data.get)
+  of "BigCraftable":
+    if s.content.bigCraftables.hasKey(reward.itemId):
+      result.applyBigCraftableData(s.content.bigCraftables[reward.itemId])
+  else:
+    discard
+
 proc orderItemTags(item: ItemStack): seq[string] =
   ## Context tags for a held item: the Data/Objects tags plus the derived
   ## quality/id forms the special-order objectives use.
@@ -3520,9 +3570,29 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
       if s.questLog.cursor < indices.len:
         let bundleIndex = indices[s.questLog.cursor]
         let definition = s.bundles.getOrDefault(bundleIndex)
+        # A completed bundle with a pending reward: Cross is the note's
+        # present button (JunimoNoteMenu.openRewardsMenu, JunimoNoteMenu.cs:
+        # 1047-1054) and hands the parsed reward string over once.
+        if s.world.state.communityCenter.bundleComplete(bundleIndex) and
+           s.world.state.communityCenter.bundleRewards.getOrDefault(bundleIndex):
+          let reward = parseBundleReward(definition.reward)
+          let item = s.bundleRewardStack(reward)
+          if reward.parsed and
+             s.world.state.farmer.inventory.add(item) != 0:
+            s.questLog.notice = "Inventory full"
+            s.questLog.noticeTicks = 120
+            s.playSfx(sfxCancel)
+          else:
+            discard collectBundleReward(s.world.state.communityCenter,
+                                        s.bundles, bundleIndex)
+            s.questLog.notice =
+              if definition.reward.len > 0: "Reward: " & definition.reward
+              else: "Bundle reward collected"
+            s.questLog.noticeTicks = 180
+            s.playSfx(sfxCoin)
         # Vault rows are money, not items: the note's purchase button charges
         # the last ingredient's stack (JunimoNoteMenu.cs:516-560).
-        if definition.isMoneyBundle:
+        elif definition.isMoneyBundle:
           var money = s.world.state.farmer.money
           let outcome = purchaseBundle(s.world.state.communityCenter,
                                        s.bundles, bundleIndex, money)
@@ -3533,6 +3603,9 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
                 s.world.state.farmer.mail, definition.area)
               s.questLog.notice =
                 "Area complete: " & outcome.areaRewardMail
+              s.ccRestore = startRestoreArea(definition.area)
+              s.questLog.closeQuestLog()
+              s.setStatus(s.questLog.notice)
             else:
               s.questLog.notice = "Paid " & $outcome.price & "g"
             s.questLog.noticeTicks = 180
@@ -3564,6 +3637,9 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
               if outcome.areaCompleted:
                 discard grantAreaCompleteReward(
                   s.world.state.farmer.mail, definition.area)
+                s.ccRestore = startRestoreArea(definition.area)
+                s.questLog.closeQuestLog()
+                s.setStatus("Area complete: " & outcome.areaRewardMail)
               s.questLog.notice =
                 if outcome.areaCompleted: "Area complete: " & outcome.areaRewardMail
                 elif outcome.bundleCompleted: "Bundle complete!"
@@ -3587,6 +3663,10 @@ proc questLogTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
         s.world.state.farmer.money = money
         if purchase.ok:
           s.questLog.notice = "Purchased for " & $purchase.price & "g"
+          if jojaDevelopmentComplete(s.world.state.farmer.mail):
+            # All five packages queued: the Joja equivalent of a fully
+            # restored Community Center (JojaCDMenu.cs:98-149).
+            s.questLog.notice = "Joja Community Development complete!"
           s.questLog.noticeTicks = 180
           s.playSfx(sfxCoin)
         elif purchase.alreadyOwned:
@@ -3708,10 +3788,13 @@ proc questLogView(s: Session): quest_view.QuestLogView =
       let progress =
         if price > 0 and not done: $price & "g"
         else: $filled & "/" & $max(1, bundle.ingredients.len)
+      let pending = s.world.state.communityCenter.bundleRewards.getOrDefault(index)
       result.rows.add community_center.areaName(bundle.area) & " - " &
         (if bundle.displayName.len > 0: bundle.displayName else: bundle.name) &
         " " & progress &
-        (if done: " [complete]" else: "")
+        (if done: " [complete]" else: "") &
+        (if pending: " [reward ready]" else: "")
+    result.stars = s.world.state.communityCenter.stars
     result.subtitle = $complete & " bundle(s) complete, " &
       $s.world.state.communityCenter.stars & " star(s)"
   of qlpJoja:
@@ -5257,6 +5340,43 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     of lvaClose: s.playSfx(sfxCancel)
     of lvaChanged: s.playSfx(sfxSelect)
     of lvaNone: discard
+    advanceClockAndTickNpcs()
+    return
+
+  # Community Center area restore (CommunityCenter.cs:889-1032). It freezes
+  # controls for its duration and, at the end, swaps to the map variant the
+  # restored state selects.
+  if s.ccRestore.active:
+    let events = updateRestoreArea(s.ccRestore,
+                                   int(FixedStepSeconds * 1000.0))
+    if reAreaLoaded in events:
+      s.setStatus("Area restored")
+    if reFinished in events:
+      # CommunityCenter.checkForMissedRewards (CommunityCenter.cs:572-603)
+      # fills the missed-rewards chest when an area completed with ungrabbed
+      # bundle rewards. The port has no chest UI on this path, so the same
+      # items are handed to the inventory; a full bag leaves them pending for
+      # the panel's present button.
+      var delivered = 0
+      for index in missedBundleRewards(s.world.state.communityCenter,
+                                       s.bundles):
+        let definition = s.bundles.getOrDefault(index)
+        let item = s.bundleRewardStack(parseBundleReward(definition.reward))
+        if item.itemId.len > 0 and
+           s.world.state.farmer.inventory.add(item) == 0:
+          discard collectBundleReward(s.world.state.communityCenter,
+                                      s.bundles, index)
+          inc delivered
+      if delivered > 0:
+        s.setStatus("Missed bundle rewards delivered")
+      let target =
+        case communityCenterMap(s.world.state.communityCenter,
+                                s.world.state.farmer.mail)
+        of ccmJoja: locationCommunityCenterJoja
+        of ccmRefurbished: locationCommunityCenterRefurbished
+        of ccmRuins: locationCommunityCenterRuins
+      if target != gLocation:
+        beginWarp(target, 32, 23, sfxDoorClose)
     advanceClockAndTickNpcs()
     return
 

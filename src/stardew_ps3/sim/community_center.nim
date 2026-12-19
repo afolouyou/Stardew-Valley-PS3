@@ -13,7 +13,7 @@
 ## (CommunityCenter.cs:42-51, :173). save_xml owns that mapping; this module
 ## only holds the pure values and rules.
 
-import std/[strutils, tables]
+import std/[algorithm, strutils, tables]
 import ./[items, progression]
 
 const
@@ -442,14 +442,23 @@ proc areaFromTile*(x, y: int): int =
       return area
   -1
 
+proc seenEvent(eventsSeen: openArray[string], id: string): bool =
+  for seen in eventsSeen:
+    if seen == id:
+      return true
+  false
+
 proc shouldNoteAppearInArea*(state: CommunityCenterState,
                              definitions: Table[int, BundleDef],
-                             area: int): bool =
-  ## CommunityCenter.shouldNoteAppearInArea (CommunityCenter.cs:448-506): a
+                             area: int,
+                             eventsSeen: openArray[string]): bool =
+  ## CommunityCenter.shouldNoteAppearInArea (CommunityCenter.cs:444-509): a
   ## note appears when at least one slot in every bundle of the area is still
   ## missing, gated by how many bundles are complete overall. The port checks
   ## whole bundles (bundleComplete) instead of vanilla's value.Length/3 quirk,
   ## which assumes the save's bool array is three times the ingredient count.
+  ## Area 6 (Abandoned Joja Mart) is gated on event 191393 having been seen
+  ## (CommunityCenter.cs:500-505).
   if area < 0 or area > 6:
     return false
   var missing = false
@@ -468,7 +477,15 @@ proc shouldNoteAppearInArea*(state: CommunityCenterState,
   of 3: complete > 1
   of 5: complete > 2
   of 4: complete > 3
-  else: false   # area 6 needs event 191393, which the port does not run
+  of 6: seenEvent(eventsSeen, "191393")
+  else: false
+
+proc shouldNoteAppearInArea*(state: CommunityCenterState,
+                             definitions: Table[int, BundleDef],
+                             area: int): bool =
+  ## Legacy call without an event log: area 6 stays hidden, the other areas
+  ## are unchanged.
+  state.shouldNoteAppearInArea(definitions, area, [])
 
 proc isMoneyBundle*(definition: BundleDef): bool =
   ## Vault bundles encode money as a "-1" ingredient whose stack is the price
@@ -526,3 +543,268 @@ proc grantAreaCompleteReward*(mail: var MailState, area: int): seq[string] =
   if area == 5 and mail.addMailForTomorrow("ccBulletinThankYou"):
     result.add "ccBulletinThankYou"
 
+
+# --- bundle reward strings ------------------------------------------------
+
+type
+  BundleReward* = object
+    ## One Data/Bundles reward field ("O 465 20") decoded like
+    ## Utility.getItemFromStandardTextDescription (Utility.cs:3646-3830).
+    ## itemType is the port's ItemStack.itemType, not the vanilla prefix.
+    parsed*: bool
+    prefix*: string
+    itemType*: string
+    itemId*: string
+    stack*: int
+    isRecipe*: bool
+
+proc parseBundleReward*(reward: string): BundleReward =
+  ## Utility.getItemFromStandardTextDescription (Utility.cs:3646-3653 splits
+  ## on spaces; :3661-3830 maps the legacy type prefix). The reward string is
+  ## the second field of a Data/Bundles row (Bundle.cs:37-41).
+  let parts = reward.splitWhitespace()
+  if parts.len < 3:
+    return
+  result.prefix = parts[0]
+  result.itemId = parts[1]
+  result.stack = 1
+  try:
+    result.stack = parseInt(parts[2])
+  except ValueError:
+    return
+  case result.prefix
+  of "O", "R", "Object":
+    # IL_026b: both the Object and Ring prefixes create "(O)".
+    result.itemType = "Object"
+  of "BO", "BigObject":
+    result.itemType = "BigCraftable"            # IL_0284
+  of "W", "Weapon":
+    result.itemType = "MeleeWeapon"             # IL_02b6
+  of "H", "Hat":
+    result.itemType = "Hat"                     # IL_02ec
+  of "B", "Boot":
+    result.itemType = "Boots"                   # IL_029d
+  of "F", "Furniture":
+    result.itemType = "Furniture"               # IL_0252
+  of "BL", "Blueprint":
+    result.itemType = "Object"                  # IL_02cf
+    result.isRecipe = true
+  of "BBL", "BBl", "BigBlueprint":
+    result.itemType = "BigCraftable"            # IL_0302
+    result.isRecipe = true
+  of "C":
+    # Utility.cs:3707-3710: id >= 1000 is a shirt "(S)", else pants "(P)".
+    var id = 0
+    try:
+      id = parseInt(result.itemId)
+    except ValueError:
+      discard
+    result.itemType = if id >= 1000: "Shirt" else: "Pants"
+  else:
+    return
+  result.parsed = true
+
+proc pendingBundleRewards*(state: CommunityCenterState,
+                           definitions: Table[int, BundleDef],
+                           area: int): seq[int] =
+  ## JunimoNoteMenu.GetBundleRewards (JunimoNoteMenu.cs:1028-1045): every
+  ## bundle of the area whose reward was completed but not grabbed yet.
+  ## Sorted so the UI order never depends on hash-table iteration.
+  for index, definition in definitions:
+    if definition.area == area and state.bundleRewards.getOrDefault(index):
+      result.add index
+  result.sort()
+
+proc missedBundleRewards*(state: CommunityCenterState,
+                          definitions: Table[int, BundleDef]): seq[int] =
+  ## CommunityCenter.checkForMissedRewards (CommunityCenter.cs:572-603): when
+  ## an area was marked complete while its bundle rewards were still pending,
+  ## those rewards go to the missed-rewards chest. The vanilla hash set only
+  ## avoids re-adding the same area; GetBundleRewards always returns the same
+  ## pending list, so the flat result is every pending bundle of a complete
+  ## area. Sorted for determinism.
+  for index, definition in definitions:
+    if not state.bundleRewards.getOrDefault(index):
+      continue
+    if definition.area >= 0 and definition.area < CommunityAreaCount and
+       state.areasComplete[definition.area]:
+      result.add index
+  result.sort()
+
+# --- Joja completion and Morris ------------------------------------------
+
+const
+  ## JojaMart.buyMovieTheater (JojaMart.cs:120-140).
+  JojaMovieTheaterPrice* = 500000
+
+proc jojaAreaFlag*(button: int): string =
+  ## The ccX flag JojaCDMenu's checkbox checks (JojaCDMenu.cs:53-72).
+  jojaCdMails(button)[1]
+
+proc jojaCdComplete*(mail: MailState, button: int): bool =
+  ## JojaCDMenu marks a checkbox "complete" from the ccX mail
+  ## (JojaCDMenu.cs:53-72), which is also what the JojaMart restore reads.
+  let flag = jojaAreaFlag(button)
+  flag.len > 0 and mail.hasOrWillReceiveMail(flag)
+
+proc jojaPurchasedCount*(mail: MailState): int =
+  for button in 0 ..< JojaCdPrices.len:
+    if jojaCdComplete(mail, button):
+      inc result
+
+proc jojaDevelopmentComplete*(mail: MailState): bool =
+  ## All five Community Development packages bought (the Joja route's
+  ## equivalent of every CC area flag).
+  jojaPurchasedCount(mail) == JojaCdPrices.len
+
+proc buyMovieTheater*(mail: var MailState, money: var int64): JojaPurchase =
+  ## JojaMart.buyMovieTheater (JojaMart.cs:120-140): members pay 500000 and
+  ## queue ccMovieTheater + ccMovieTheaterJoja with no letter.
+  result.price = JojaMovieTheaterPrice
+  if not jojaMember(mail):
+    return
+  if mail.hasOrWillReceiveMail("ccMovieTheater"):
+    result.alreadyOwned = true
+    return
+  if money < result.price:
+    result.noMoney = true
+    return
+  money -= result.price
+  discard mail.addMailForTomorrow("ccMovieTheater", noLetter = true)
+  discard mail.addMailForTomorrow("ccMovieTheaterJoja", noLetter = true)
+  result.ok = true
+
+type
+  MorrisAction* = enum
+    ## JojaMart.checkAction's dialogue branches (JojaMart.cs:57-176).
+    maNone
+    maGreeting
+    maWeekendGreeting
+    maFirstGreeting
+    maSignUp
+    maComeBackLater
+    maViewCd
+    maBuyMovieTheater
+    maStillProcessing
+    maNoMoreCd
+    maCommunityCenterComplete
+    maSecondPlayer
+
+proc morrisAction*(mail: var MailState, eventsSeen: openArray[string],
+                   daysPlayed, dayOfMonth: int,
+                   isMale, isMasterGame: bool): MorrisAction =
+  ## The JoinJoja tile's dialogue selection. Mutates mail only where vanilla
+  ## does: the first visit records "JojaGreeting" (JojaMart.cs:70-74).
+  let weekend = dayOfMonth mod 7 == 0 or dayOfMonth mod 7 == 6
+  if mail.forTomorrow.contains("JojaMember" & NoLetterSuffix):
+    return maComeBackLater
+  if not mail.received.contains("JojaMember"):
+    if not mail.received.contains("JojaGreeting"):
+      mail.received.add "JojaGreeting"
+      return maGreeting
+    if daysPlayed < 0:
+      return if weekend: maWeekendGreeting else: maFirstGreeting
+    if not isMasterGame:
+      return maSecondPlayer
+    if not seenEvent(eventsSeen, "611439"):
+      return if weekend: maWeekendGreeting else: maFirstGreeting
+    if mail.received.contains("ccIsComplete"):
+      return maCommunityCenterComplete
+    return maSignUp
+  # Member branch (JojaMart.cs:129-175).
+  if seenEvent(eventsSeen, "502261") and not mail.hasOrWillReceiveMail("ccMovieTheater"):
+    return maBuyMovieTheater
+  for flag in ["jojaFishTank", "jojaPantry", "jojaCraftsRoom", "jojaBoilerRoom",
+               "jojaVault"]:
+    if mail.forTomorrow.contains(flag & NoLetterSuffix):
+      return maStillProcessing
+  if seenEvent(eventsSeen, "502261"):
+    return maNoMoreCd
+  maViewCd
+
+# --- area restoration cutscene -------------------------------------------
+
+type
+  RestorePhase* = enum
+    ## CommunityCenter's restoreAreaPhase (CommunityCenter.cs:87-99).
+    rpIdle
+    rpPause
+    rpJunimoAppear
+    rpGlow
+    rpAfter
+    rpDone
+
+  RestoreEventKind* = enum
+    rePlayerJump     ## phase 0 ends: farmer faces down, jumps, jitters
+    reAreaLoaded     ## phase 2 ends: loadArea(index) applies the tiles
+    reFinished       ## phase 3 ends: controls can return
+
+  RestoreAreaState* = object
+    ## The timing half of CommunityCenter.doRestoreAreaCutscene/Update-
+    ## WhenCurrentLocation (CommunityCenter.cs:858-870, :889-1032). Sprites,
+    ## sounds and the Junimo dance are presentation and stay out of the sim.
+    active*: bool
+    area*: int
+    phase*: RestorePhase
+    timerMs*: int
+    glowAlpha*: float32
+    messageAlpha*: float32
+
+const
+  ## Timers read from CommunityCenter.cs:863, :902, :930, :958, :968.
+  RestorePauseMs* = 1000
+  RestoreJunimoMs* = 3000
+  RestoreGlowHoldMs* = 5200
+  RestoreAfterMs* = 2000
+  ## Game1.screenGlowOnce(Color.White, hold: true, 0.005f, 1f) and the
+  ## messageAlpha step (CommunityCenter.cs:936, :953): per 1/60 s tick.
+  RestoreGlowSpeed* = 0.005
+  RestoreMessageSpeed* = 0.008
+
+proc startRestoreArea*(area: int): RestoreAreaState =
+  ## CommunityCenter.doRestoreAreaCutscene (CommunityCenter.cs:858-870).
+  RestoreAreaState(active: true, area: area, phase: rpPause,
+                   timerMs: RestorePauseMs)
+
+proc updateRestoreArea*(state: var RestoreAreaState,
+                        dtMs: int): seq[RestoreEventKind] =
+  ## One frame of the restore cutscene. Timers are the decompiled values; the
+  ## glow fill uses the vanilla per-tick speeds at the port's fixed step.
+  if not state.active:
+    return
+  let ticks = float32(dtMs) / (1000.0'f32 / 60.0'f32)
+  case state.phase
+  of rpIdle, rpDone:
+    return
+  of rpPause:
+    state.timerMs -= dtMs
+    if state.timerMs <= 0:
+      state.timerMs = RestoreJunimoMs
+      state.phase = rpJunimoAppear
+      result.add rePlayerJump
+  of rpJunimoAppear:
+    state.timerMs -= dtMs
+    if state.timerMs <= 0:
+      state.timerMs = 999999
+      state.phase = rpGlow
+      state.glowAlpha = 0
+  of rpGlow:
+    state.glowAlpha = min(1.0'f32, state.glowAlpha +
+      RestoreGlowSpeed * ticks)
+    if state.glowAlpha >= 1.0'f32:
+      state.messageAlpha = min(1.0'f32, state.messageAlpha +
+        RestoreMessageSpeed * ticks)
+      if state.timerMs > RestoreGlowHoldMs:
+        state.timerMs = RestoreGlowHoldMs
+    state.timerMs -= dtMs
+    if state.timerMs <= 0:
+      state.timerMs = RestoreAfterMs
+      state.messageAlpha = 0
+      state.phase = rpAfter
+      result.add reAreaLoaded
+  of rpAfter:
+    state.timerMs -= dtMs
+    if state.timerMs <= 0:
+      state.active = false
+      state.phase = rpDone
+      result.add reFinished
