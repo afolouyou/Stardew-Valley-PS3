@@ -62,6 +62,7 @@ import ./wave8_forja
 import ./wave10_interacoes
 import ./wave9_ferramentas
 import ./wave10_polish
+import ./wave10_volcano
 
 template assetTest(name: string, paths: varargs[string], body: untyped) =
   ## Asset-backed checks skip themselves in a clean checkout without

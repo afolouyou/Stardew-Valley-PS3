@@ -119,6 +119,7 @@ type
     locationDesert
     locationSkullCave
     locationSkullCaveAltar
+    locationCaldera
 
   LocationDef* = object
     id*: LocationKind
@@ -502,6 +503,15 @@ const
     LocationDef(id: locationSkullCaveAltar, name: "SkullCaveAltar",
                 mapFile: "SkullCaveAltar.json", interior: true,
                 seasonalSheets: false, spawnX: 0, spawnY: 0,
+                debugStart: true, lazyLoad: true),
+    # --- wave 10: Caldera ----------------------------------------------------
+    # The forge/shrine at the bottom of the Volcano Dungeon. Caldera.json
+    # warps to VolcanoDungeon9/0, which are generated Volcano levels (handled
+    # by sim/volcano, not by a map file). The default spawn is the tile
+    # VolcanoDungeon0 warps back to (Caldera.json warp target 11 37).
+    LocationDef(id: locationCaldera, name: "Caldera",
+                mapFile: "Caldera.json", interior: false,
+                seasonalSheets: false, spawnX: 11 * 64, spawnY: 37 * 64,
                 debugStart: true, lazyLoad: true)
   ]
 

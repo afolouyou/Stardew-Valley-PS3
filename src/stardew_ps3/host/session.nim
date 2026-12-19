@@ -46,7 +46,7 @@ import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
-               weather, world]
+               volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../ui/[carpenter_ui, cooking_ui, forge_ui, game_menu, intro, item_grab,
               levelup_ui, letter_view as letter_ui, machine_adapter,
@@ -2023,6 +2023,9 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
 proc loadForgeData(s: Session)
 proc openForgeStation*(s: Session, kind: ForgeStationKind)
 proc refreshSpecialOrderBoard(s: Session)
+# Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
+# and grants items, both implemented further down with the menu/ inventory code.
+proc addItemToInventory(s: Session, item: ItemStack): bool
 
 proc tryMapAction*(s: Session, ): bool =
   ## GameLocation.checkAction resolves Buildings.Action on the tile in front
@@ -2093,6 +2096,28 @@ proc tryMapAction*(s: Session, ): bool =
           s.playSfx(sfxCoin)
           beginWarp(locationDesert, 16, 24)
         return true
+    # Caldera (Caldera.cs:160-171): forge tiles, the CA mask and the chest are
+    # tile-index interactions, not Action properties.
+    if gLocation == locationCaldera:
+      let tile = s.world.map.tileAt("Buildings", target.x, target.y)
+      let tileIndex = if tile.present: tile.index else: -1
+      case calderaTileAction(tileIndex, (x: target.x, y: target.y),
+                             s.world.state.farmer.mail)
+      of caForge:
+        s.openForgeStation(fskForge)
+        return true
+      of caMask:
+        discard s.addItemToInventory(initItemStack("Hat", "92", 1))
+        s.world.state.farmer.mail.received.add MailGotCAMask
+        s.playSfx(sfxSelect)
+        return true
+      of caChest:
+        discard s.addItemToInventory(initItemStack("Object", "74", 1))
+        s.world.state.farmer.mail.received.add MailCalderaTreasure
+        s.playSfx(sfxCoin)
+        return true
+      of caNone:
+        discard
     # Location-specific shop tiles that are not Action properties.
     if gLocation == locationForest:
       let tile = s.world.map.tileAt("Buildings", target.x, target.y)
