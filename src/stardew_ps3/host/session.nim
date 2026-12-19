@@ -1935,7 +1935,8 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
       s.farmAnimals.getOrDefault(
         building[].animals[animalIndex].kind.typeName).happinessDrain
     else: 0
-  let petted = building[].petAt(tileX, tileY, gClock.timeOfDay, drain)
+  let petted = building[].petAt(tileX, tileY, gClock.timeOfDay, drain,
+                                s.world.state.farmer.professions)
   case petted.kind
   of hkPet:
     s.setMessage("Friendship +" & $petted.friendshipGain)
@@ -7062,7 +7063,9 @@ proc initSession*(s: Session): bool =
       for building in world.state.buildings.mitems:
         if building.animals.len == 0:
           continue
-        discard building.dayUpdate(rows, world.state.daysPlayed, siloHay)
+        discard building.dayUpdate(rows, world.state.daysPlayed, siloHay,
+                                    professions =
+                                      world.state.farmer.professions)
       world.state.piecesOfHay = siloHay)
     # Object.DayUpdate machine pass (Object.cs:1757-1771): DayUpdate-triggered
     # rules (Solar Panel, Statue Of Endless Fortune/Perfection, Bee House,

@@ -20,6 +20,7 @@ import ./wave8_combate4
 import ./wave8_maquinas2
 import ./wave8_mundo
 import ./wave9_habilidades
+import ./wave10_profissoes
 import ./wave6_minas
 import ./wave5_eventos2
 import ./wave6_eventos3

@@ -1044,7 +1044,8 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
         critChanceMultiplier = effects.criticalChanceMultiplier,
         critPowerMultiplier = effects.criticalPowerMultiplier,
         knockbackMultiplier = effects.knockbackMultiplier,
-        weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier)
+        weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier,
+        professions = farmer.professions)
       if hit.critical and world.state.farmer.equipment.trinket.isSome:
         # GameLocation.cs:4726-4731: a critical hit with IridiumSpur applies
         # a Speed +1 buff for GeneralStat seconds.

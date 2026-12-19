@@ -15,7 +15,7 @@
 
 import std/[options, sets, strutils, tables]
 import ../content/[data, map]
-import ./[calendar, collision, event_script, fishing, items, model, rng, skills, types]
+import ./[calendar, collision, event_script, fishing, items, model, professions, rng, skills, types]
 
 const
   StepMs* = 1000.0 / 60.0
@@ -333,13 +333,10 @@ proc catchFish*(world: FarmWorld): ActionResult =
   if objectData.isSome:
     stack.applyObjectData(objectData.get)
     stack.quality = bar.fishQuality
-  # Fisher (6) +25% and Angler (8) +50% on fish sale price (Object.sellToStorePrice,
-  # Object.cs:1099-1120). salePriceOverride carries it without changing
-  # sim/items' generic formula.
-  if world.state.farmer.professions.contains(8):
-    stack.salePriceOverride = int(float64(stack.price) * 1.5)
-  elif world.state.farmer.professions.contains(6):
-    stack.salePriceOverride = int(float64(stack.price) * 1.25)
+  # Fisher (6) +25% and Angler (8) +50% on fish sale price, plus quality
+  # (Object.sellToStorePrice -> getPriceAfterMultipliers, Object.cs:7304-7308).
+  stack.salePriceOverride =
+    professionAwareSellPrice(world.state.farmer.professions, stack)
   let remainder = world.state.farmer.inventory.add(stack)
   if remainder > 0:
     # Vanilla opens an ItemGrabMenu; the MVP reports instead of dropping.

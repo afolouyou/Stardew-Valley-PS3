@@ -22,7 +22,7 @@
 
 import std/[options, sequtils, strutils]
 
-import ./rng
+import ./[profession_effects, rng]
 
 type
   HarvestType* = enum
@@ -117,6 +117,17 @@ proc isBaby*(animal: AnimalState, data: AnimalData): bool =
   ## FarmAnimal.cs:1200-1205.
   animal.age < data.daysToMature
 
+proc isCoopSpecies*(kind: AnimalKind): bool =
+  ## Species that live in a Coop. Data/FarmAnimals assigns the coop profession
+  ## (Coopmaster, 2) to them and the barn one (Shepherd, 3) to the rest
+  ## (FarmAnimal.cs:772, :1012, :1035).
+  case kind
+  of akWhiteChicken, akBrownChicken, akBlueChicken, akVoidChicken,
+     akGoldenChicken, akDuck, akRabbit, akDinosaur:
+    true
+  else:
+    false
+
 proc growFully*(animal: var AnimalState, data: AnimalData,
                 rng: var CompatRandom) =
   ## FarmAnimal.cs:1258-1271: matures, resets the lay counter and may produce
@@ -135,7 +146,8 @@ proc chooseProduce(rng: var CompatRandom, ids: seq[string]): string =
 
 proc dayUpdate*(animal: var AnimalState, data: AnimalData,
                 coop: var CoopState, rng: var CompatRandom,
-                festivalDay = false): DayUpdateResult =
+                festivalDay = false,
+                professions: Professions = default(Professions)): DayUpdateResult =
   ## FarmAnimal.dayUpdate (FarmAnimal.cs:936-1118), for an animal that stays
   ## inside its house (the animal door is closed in the MVP).
   ##
@@ -151,9 +163,13 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
   if animal.daysOwned < 0:
     animal.daysOwned = animal.age
   let drain = data.happinessDrain
+  let isCoop = isCoopSpecies(animal.kind)
+  let professionBoost = professions.animalProduceProfession(isCoop)
   var faster = if data.friendshipForFasterProduce >= 0 and
                   animal.friendship >= data.friendshipForFasterProduce: 1
                else: 0
+  if professionBoost:
+    inc faster                     # FarmAnimal.cs:1012-1015
   animal.health = 3
   # Door closed and the animal is home: it rests and gains happiness
   # (FarmAnimal.cs:963-966).
@@ -209,7 +225,8 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
       animal.daysSinceLastLay = 0
       # Quality from friendship and happiness (FarmAnimal.cs:1040-1054).
       let score = float(animal.friendship) / 1000.0 -
-                  (1.0 - float(animal.happiness) / 225.0)
+                  (1.0 - float(animal.happiness) / 225.0) +
+                  (if professionBoost: 0.33 else: 0.0)  # FarmAnimal.cs:1035-1038
       if score >= 0.95 and rng.nextDouble() < score / 2.0:
         animal.produceQuality = 4
       elif rng.nextDouble() < score / 2.0:
@@ -251,7 +268,8 @@ type
     friendshipGain*, happinessGain*: int
 
 proc petAnimal*(animal: var AnimalState, timeOfDay: int,
-                happinessDrain: int, autoPet = false): PetResult =
+                happinessDrain: int, autoPet = false,
+                professions: Professions = default(Professions)): PetResult =
   ## FarmAnimal.pet (FarmAnimal.cs:693-795), without the emote/sound/XP.
   ## Past 19:00 a manual pet is refused with the "trying to sleep" line
   ## (:703-707); a second interaction opens the animal info menu (:770-773).
@@ -269,11 +287,20 @@ proc petAnimal*(animal: var AnimalState, timeOfDay: int,
     animal.friendship = min(MaxFriendship, animal.friendship + gain)
     let happyGain = max(5, 30 + happinessDrain)
     animal.happiness = min(MaxHappiness, animal.happiness + happyGain)
+    # Coopmaster/Shepherd extra pet gain (FarmAnimal.cs:770-776): +15
+    # friendship and another happiness chunk for the matching species.
+    let isCoop = isCoopSpecies(animal.kind)
+    let professionBoost = not autoPet and
+      ((isCoop and professions.has(PrCoopmaster)) or
+       (not isCoop and professions.has(PrShepherd)))
+    if professionBoost:
+      animal.friendship = min(MaxFriendship, animal.friendship + 15)
+      animal.happiness = min(MaxHappiness, animal.happiness + happyGain)
     if autoPet:
       animal.wasAutoPet = true
     result.petted = true
-    result.friendshipGain = gain
-    result.happinessGain = happyGain
+    result.friendshipGain = gain + (if professionBoost: 15 else: 0)
+    result.happinessGain = happyGain * (if professionBoost: 2 else: 1)
   elif not autoPet:
     result.openedInfo = true
 

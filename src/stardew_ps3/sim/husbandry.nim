@@ -17,7 +17,7 @@
 
 import std/[options, sequtils, tables]
 
-import ./[animals, model, rng]
+import ./[animals, model, profession_effects, rng]
 
 type
   HusbandryKind* = enum
@@ -65,14 +65,16 @@ proc floorAt*(building: BuildingState, tileX, tileY: int): int =
   -1
 
 proc petAt*(building: var BuildingState, tileX, tileY, timeOfDay,
-            happinessDrain: int): HusbandryOutcome =
+            happinessDrain: int,
+            professions: Professions = default(Professions)): HusbandryOutcome =
   ## FarmAnimal.pet (FarmAnimal.cs:693-795): pet once, then open the info
-  ## menu; after 19:00 the animal is trying to sleep.
+  ## menu; after 19:00 the animal is trying to sleep. Coopmaster/Shepherd
+  ## add their extra gain for the matching species.
   result.animalIndex = building.animalAt(tileX, tileY)
   if result.animalIndex < 0:
     return
   let pet = building.animals[result.animalIndex].petAnimal(
-    timeOfDay, happinessDrain)
+    timeOfDay, happinessDrain, professions = professions)
   result.friendshipGain = pet.friendshipGain
   result.happinessGain = pet.happinessGain
   if pet.asleep:
@@ -181,7 +183,9 @@ proc dayUpdate*(building: var BuildingState,
                 data: Table[string, AnimalData],
                 daysPlayed: int,
                 siloHay: var int,
-                festivalDay = false): seq[DayUpdateResult] =
+                festivalDay = false,
+                professions: Professions = default(Professions)):
+    seq[DayUpdateResult] =
   ## Building.dayUpdate -> AnimalHouse.DayUpdate (AnimalHouse.cs:186-225) for
   ## one interior: every animal runs FarmAnimal.dayUpdate with its own
   ## CreateRandom(id/2, DaysPlayed) stream, then AutoFeed refills the troughs.
@@ -190,7 +194,8 @@ proc dayUpdate*(building: var BuildingState,
   for animal in building.animals.mitems:
     let row = data.getOrDefault(animal.kind.typeName)
     var rng = createRandom(float(animal.id) / 2.0, float(daysPlayed))
-    result.add animal.dayUpdate(row, coop, rng, festivalDay)
+    result.add animal.dayUpdate(row, coop, rng, festivalDay,
+                                professions)
   building.hay = coop.hay
   siloHay = coop.siloHay
   for item in coop.floor:

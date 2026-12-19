@@ -10,7 +10,7 @@
 
 import std/[options, sets, strutils]
 import ../content/map
-import ./[calendar, collision, crops, forage, model, rng]
+import ./[calendar, collision, crops, forage, model, profession_effects, rng]
 
 type
   ResourceDrop* = object
@@ -108,7 +108,9 @@ proc cutWeedDrops*(season: Season, rng: var CompatRandom): seq[ResourceDrop] =
     result.add ResourceDrop(itemId: "MixedFlowerSeeds", count: 1)
 
 proc breakStoneDrops*(daysPlayed: int, uniqueIdForThisGame: uint64,
-                      x, y: int): seq[ResourceDrop] =
+                      x, y: int,
+                      professions: Professions = default(Professions)):
+    seq[ResourceDrop] =
   ## Pickaxe.DoFunction -> GameLocation.OnStoneDestroyed -> breakStone for the
   ## small stones 343/450 (GameLocation.cs:14831-14912, :15085-15110).
   ##
@@ -116,8 +118,10 @@ proc breakStoneDrops*(daysPlayed: int, uniqueIdForThisGame: uint64,
   ##   OnStoneDestroyed: CreateDaySaveRandom(x * 2000, y)   bonus geode/coal
   ##   breakStone:       CreateDaySaveRandom(x * 1000, y)   5% coal
   ## plus one guaranteed stone debris chunk from createDebris(14, ...).
-  ## Profession 21/18 and dwarf-statue buffs are not modeled yet, so the
-  ## profession-dependent doubling is skipped.
+  ## Prospector (21) doubles the coal roll (GameLocation.cs:14865-14870); the
+  ## geode drop there is not doubled (Excavator only applies to mine stones,
+  ## MineShaft.cs:3670). Dwarf-statue buffs are not modeled.
+  let prospector = professions.hasProspector()
   if daysPlayed > 1:
     var bonus = createDaySaveRandom(uint32(daysPlayed), uniqueIdForThisGame,
                                     float64(x * 2000), float64(y))
@@ -128,14 +132,14 @@ proc breakStoneDrops*(daysPlayed: int, uniqueIdForThisGame: uint64,
       elif daysPlayed > 120 and bonus.nextDouble() < 0.2:
         geode = "537"                       # Magma Geode
       result.add ResourceDrop(itemId: geode, count: 1)
-    if bonus.nextDouble() < 0.035:
+    if bonus.nextDouble() < 0.035 * (if prospector: 2.0 else: 1.0):
       result.add ResourceDrop(itemId: "382", count: 1)   # Coal
     if bonus.nextDouble() < 0.01:
       result.add ResourceDrop(itemId: "390", count: 1)   # Stone
   var base = createDaySaveRandom(uint32(daysPlayed), uniqueIdForThisGame,
                                  float64(x * 1000), float64(y))
   result.add ResourceDrop(itemId: "390", count: 1)       # createDebris(14)
-  if base.nextDouble() < 0.05:
+  if base.nextDouble() < 0.05 * (if prospector: 2.0 else: 1.0):
     result.add ResourceDrop(itemId: "382", count: 1)     # Coal
 
 proc resourcePropName(itemId: string): string =
