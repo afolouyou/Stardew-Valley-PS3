@@ -29,7 +29,8 @@ import ../content/[actions, achievements_data, animal_data, building_data,
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, climate_view, craft_view,
-                  cooking_view, dialogue_view, fishing_view, font, forge_view,
+                  cooking_view, cutscene_view, dialogue_view, fishing_view,
+                  font, forge_view,
                   hud_view, intro_view, item_grab_view,
                   letter_view as letter_render, mine_view, menu_draw,
                   menu_view, minigame_view, museum_view, pages_menu,
@@ -38,6 +39,7 @@ import ../render/[buff_view, carpenter_view, climate_view, craft_view,
 import ../sim/[animals, buffs, calendar, carpenter, climate_visual, collision,
                husbandry, milk_shears, panning, return_scepter,
                community_center, containers, cooking, crab_pot, crafting,
+               cutscenes,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, island, items, mines, mine_loot, machines,
@@ -328,6 +330,15 @@ type
     ## Minigame (IMinigame) currently owning the screen. Opened by the debug
     ## entry point today; the casino/fair map actions can reuse startMinigame.
     minigame*: MinigameSession
+    ## Full-screen cutscene (Intro, GrandpaStory, BoatJourney). Like a
+    ## minigame it owns the pad and freezes the world while it runs.
+    cutscene*: CutsceneSession
+    cutsceneArtBound*: bool
+    ## New Game chains GrandpaStory into the bus Intro, as vanilla does
+    ## (TitleMenu.cs:1334 then GrandpaStory.cs:110).
+    cutsceneChainIntro*: bool
+    ## BoatJourney opened from the repaired boat; warp to the island on end.
+    cutsceneWarpIsland*: bool
     ## Forge / Geode / Dye / Tailoring station overlay (ui/forge_ui). At most
     ## one station is open. forgeData is loaded lazily from the asset dump and
     ## geodesCracked feeds the vanilla geode RNG seed (Utility.cs:6616); the
@@ -886,6 +897,52 @@ proc bindTitleAtlases*(s: Session): bool =
     return false
   s.uploadTextureSlot(gView.bank, TitleSlot)
   s.uploadTextureSlot(gView.bank, CloudsSlot)
+  true
+
+proc releaseCutsceneArt*(s: Session) =
+  ## Give the borrowed overlay slots back. Called when the scene ends so the
+  ## next owner (title, shop portrait, festival NPCs) starts clean
+  ## (RHI_CONTRACT §8.3 R5).
+  if not s.cutsceneArtBound:
+    return
+  for item in cutsceneArtFiles(s.cutscene.kind, s.cutscene.season):
+    rhiClearTextureSlot(item.slot)
+    gView.bank[item.slot] = default(Texture)
+  s.cutsceneArtBound = false
+
+proc bindCutsceneArt*(s: Session): bool =
+  ## Load the scene sheets into the overlay-pool slots the cutscene borrows.
+  ## No new fixed slot is introduced: CutsceneSlotA/B/C are the title and
+  ## splash slots, free because a cutscene is a full-screen modal.
+  s.releaseCutsceneArt()
+  var bound = false
+  for item in cutsceneArtFiles(s.cutscene.kind, s.cutscene.season):
+    gView.bank[item.slot] =
+      loadTexture(s.assetRoot & "/textures/" & item.name & ".rgba")
+    if gView.bank[item.slot].width > 0:
+      s.uploadTextureSlot(gView.bank, item.slot)
+      bound = true
+  s.cutsceneArtBound = bound
+  bound
+
+proc openCutscene*(s: Session; kind: CutsceneKind; season = -1): bool =
+  ## Open one cutscene with a deterministic seed, mirroring openMinigame.
+  ## `season` < 0 takes the save's current season (BoatJourney picks its sheet
+  ## from it).
+  if s.world.isNil:
+    return false
+  let useSeason =
+    if season >= 0: season
+    else: int(s.world.state.date.season)
+  let seed = createRandom(float64(s.world.state.daysPlayed),
+                          float64(s.world.state.uniqueIdForThisGame div 2),
+                          float64(s.tickCount))
+  s.cutscene = startCutscene(kind, seed, useSeason,
+                             playerMale = true,
+                             playerName = s.world.state.farmer.name,
+                             farmName = s.world.state.farmer.farmName,
+                             screenW = 480, screenH = 270)
+  discard s.bindCutsceneArt()
   true
 
 proc emitIntroQuad*(commands: ptr RhiCmd, index: int, quad: IntroQuad) =
@@ -2167,7 +2224,11 @@ proc tryMapAction*(s: Session, ): bool =
     if "willyBoatTicketMachine" in mail.received and
        "willyBoatHull" in mail.received and
        "willyBoatAnchor" in mail.received:
-      beginWarp(locationIslandS, 20, 42, sfxDoorClose)
+      # Play the BoatJourney scene, then warp when it fades out.
+      if s.openCutscene(ckBoatJourney):
+        s.cutsceneWarpIsland = true
+      else:
+        beginWarp(locationIslandS, 20, 42, sfxDoorClose)
     else:
       s.showActionNotice("The boat is still being repaired.")
     return true
@@ -5230,7 +5291,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       s.playSfx(sfxFootstep)
     if use or menu:
       case s.title.activate()
-      of taNew, taCoop:
+      of taNew:
+        # Vanilla New Game runs GrandpaStory, then Intro (TitleMenu.cs:1334,
+        # GrandpaStory.cs:110). The port has no character creation menu, so the
+        # chain plays over the already-loaded save.
+        s.titleActive = false
+        s.cutsceneChainIntro = true
+        discard s.openCutscene(ckGrandpaStory)
+      of taCoop:
         s.world.notice = "Not available in this build"
         s.noticeTicks = 150
         s.playSfx(sfxCancel)
@@ -5242,6 +5310,31 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
         s.titlePending = tpendExit
       of taNone:
         discard
+    return
+
+  if s.cutscene.open:
+    # A cutscene owns the pad and freezes the world, exactly like a minigame.
+    let input = CutsceneInput(confirm: use,
+                              cancel: menu or openCraft,
+                              confirmHeld: useHeld)
+    let events = tickCutscene(s.cutscene, input,
+                              int(FixedStepSeconds * 1000.0))
+    for sound in events.sounds:
+      s.playSfx(minigameSfx(sound.name))
+    if events.music.len > 0:
+      audioMusic(events.music)
+    if cutsceneFinished(s.cutscene):
+      let kind = s.cutscene.kind
+      s.releaseCutsceneArt()
+      closeCutscene(s.cutscene)
+      if kind == ckGrandpaStory and s.cutsceneChainIntro:
+        s.cutsceneChainIntro = false
+        discard s.openCutscene(ckIntro)
+      elif s.cutsceneWarpIsland:
+        s.cutsceneWarpIsland = false
+        beginWarp(locationIslandS, 20, 42, sfxDoorClose)
+      else:
+        s.cutsceneChainIntro = false
     return
 
   if s.minigame.open:
@@ -5862,6 +5955,17 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                                cint(0), cint(0), cint(s.screenWidth),
                                cint(s.screenHeight), uint32(titleShade) shl 24))
     return cint(titleCount)
+  if s.cutscene.open:
+    # A cutscene is an opaque full screen: no world, HUD or other modal is
+    # built underneath it.
+    var csCount = int(drawCutscene(commands, cint(0), maxCommands,
+                                   s.cutscene, gView.bank,
+                                   s.screenWidth, s.screenHeight))
+    if gFade > 0:
+      csCount = int(uiBlend(commands, csCount, int(maxCommands), cint(0),
+                            cint(0), cint(s.screenWidth),
+                            cint(s.screenHeight), uint32(gFade) shl 24))
+    return cint(csCount)
   if s.minigame.open:
     # An active minigame is an opaque full screen (IMinigame.draw): no world,
     # HUD or other modal is built underneath it.
@@ -6782,6 +6886,32 @@ proc initSession*(s: Session): bool =
         else: mgkTargetGame
       discard s.openMinigame(kind, 500)
       platformLog(("minigame: " & $kind).cstring)
+    if debugStart in ["introcutscene", "busintro", "grandpastory", "grandpa",
+                      "boatjourney", "boattrip", "boat", "boatspring",
+                      "boatsummer", "boatfall", "boatwinter"]:
+      # Full-screen cutscenes: skip the splash/title and open directly. The
+      # boat keys force a season so all four sheets can be exercised.
+      s.introActive = false
+      s.titleActive = false
+      var kind = ckIntro
+      var season = -1
+      case debugStart
+      of "grandpastory", "grandpa":
+        kind = ckGrandpaStory
+      of "boatjourney", "boattrip", "boat":
+        kind = ckBoatJourney
+      of "boatspring":
+        kind = ckBoatJourney; season = 0
+      of "boatsummer":
+        kind = ckBoatJourney; season = 1
+      of "boatfall":
+        kind = ckBoatJourney; season = 2
+      of "boatwinter":
+        kind = ckBoatJourney; season = 3
+      else:
+        kind = ckIntro
+      discard s.openCutscene(kind, season)
+      platformLog(("cutscene: " & $kind).cstring)
     return true
     true
   except CatchableError as error:
