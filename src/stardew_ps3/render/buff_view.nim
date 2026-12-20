@@ -23,7 +23,7 @@
 import bones_rhi
 import ../sim/[buffs, mastery]
 import ../ui/ui_scale
-import ./font
+import ./[font, uv]
 
 type
   BuffHudEntry* = object
@@ -31,11 +31,60 @@ type
     label*: string
     secondsLeft*: int   ## -1 for an ENDLESS buff
     isDebuff*: bool
+    iconIndex*: int     ## Buff.iconSheetIndex into TileSheets/BuffsIcons
 
 const
   BuffRowHeight* = 20     ## 720p UI units per row
   BuffHudMargin* = 16
   BuffMarkerSize* = 10
+  BuffIconSize* = 16     ## 720p UI units: one 16x16 sheet cell
+  BuffIconRowHeight* = 20
+  BuffIconSheetCell* = 16
+
+type
+  BuffIconSlotPlan* = object
+    ## Whether this frame can draw BuffsIcons or must fall back to text.
+    ## Slot 12 is the overlay pool (RHI_CONTRACT §8.3 R2): the menu chrome,
+    ## rain pass, title clouds and shop portrait all take it at different
+    ## times, so the HUD only borrows it when every one of those is idle.
+    useIcons*: bool
+    slot*: int
+    reason*: string
+
+proc planBuffIconSlot*(menuOpen, shopOpen, festival, titleScreen,
+                       rainPass, cinemaOpen: bool,
+                       slot = 12): BuffIconSlotPlan =
+  ## One owner per slot. `reason` is for logs/tests, never drawn.
+  result.slot = slot
+  if menuOpen:
+    result.reason = "menu"
+  elif shopOpen:
+    result.reason = "shop"
+  elif festival:
+    result.reason = "festival"
+  elif titleScreen:
+    result.reason = "title"
+  elif rainPass:
+    result.reason = "rain"
+  elif cinemaOpen:
+    result.reason = "cinema"
+  else:
+    result.useIcons = true
+    result.reason = "free"
+
+proc buffIconSrcRect*(iconIndex, sheetWidth, sheetHeight: int):
+    tuple[x, y, w, h: int] =
+  ## Game1.getSourceRectForStandardTileSheet(texture, index, 16, 16): the
+  ## sheet is read row-major with as many columns as fit at 16 px.
+  if iconIndex < 0 or sheetWidth < BuffIconSheetCell or
+     sheetHeight < BuffIconSheetCell:
+    return (0, 0, 0, 0)
+  let columns = max(1, sheetWidth div BuffIconSheetCell)
+  if iconIndex >= columns * max(1, sheetHeight div BuffIconSheetCell):
+    return (0, 0, 0, 0)
+  (x: (iconIndex mod columns) * BuffIconSheetCell,
+   y: (iconIndex div columns) * BuffIconSheetCell,
+   w: BuffIconSheetCell, h: BuffIconSheetCell)
 
 proc formatBuffTime*(secondsLeft: int): string =
   ## Buff.getTimeLeft's mm:ss shape (Buff.cs:238-242); ENDLESS has no timer.
@@ -58,26 +107,83 @@ proc buffHudEntries*(manager: BuffManager): seq[BuffHudEntry] =
       elif buff.id.len > 0: buff.id
       else: "buff"
     result.add BuffHudEntry(label: label, secondsLeft: buff.timeLeftSeconds(),
-                            isDebuff: buff.isDebuff)
+                            isDebuff: buff.isDebuff,
+                            iconIndex: buff.iconSheetIndex)
 
 proc buffHudHeight*(entries: openArray[BuffHudEntry]): int =
   ## 720p UI height of the whole list, zero when empty.
   entries.len * BuffRowHeight
 
+proc emitBuffIcon(commands: ptr RhiCmd, index: cint, maxCommands: cint,
+                  slot, sheetWidth, sheetHeight: int,
+                  iconIndex, dx, dy, size: int): cint =
+  ## One textured 16x16 cell from BuffsIcons. Same encoding as
+  ## menu_view.emitMenuSprite; the index only advances on a written command.
+  result = index
+  if index >= maxCommands:
+    return
+  let src = buffIconSrcRect(iconIndex, sheetWidth, sheetHeight)
+  if src.w <= 0 or src.h <= 0:
+    return
+  let mapped = spriteUv(src.x, src.y, src.w, src.h, sheetWidth, sheetHeight,
+                        RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, slot)
+  command.x = int32(dx)
+  command.y = int32(dy)
+  command.w = int32(size)
+  command.h = int32(size)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = 0xFFFFFFFF'u32
+  table[int(index)] = command
+  inc result
+
 proc drawBuffHud*(commands: ptr RhiCmd, count, maxCommands: cint,
                   entries: openArray[BuffHudEntry],
-                  screenWidth, screenHeight: int): cint =
+                  screenWidth, screenHeight: int,
+                  iconSlot = -1, iconSheetWidth = 0,
+                  iconSheetHeight = 0): cint =
   ## Draws the list at the top-left, under nothing else the HUD owns (the
-  ## clock is top-right, the hotbar bottom-centre). Returns the new command
-  ## count. Every emission is capped by maxCommands, so a full FIFO truncates
-  ## instead of overflowing.
+  ## clock is top-right, the hotbar bottom-centre). When `iconSlot` is bound
+  ## (the host only passes it while planBuffIconSlot says the overlay slot is
+  ## free) each row shows its BuffsIcons cell; otherwise it keeps the compact
+  ## text row. Returns the new command count, capped by maxCommands.
   result = count
   if entries.len == 0:
     return
   discard beginText(fontSmall)
   let baseY = BuffHudMargin
+  let useIcons = iconSlot >= 0 and iconSheetWidth > 0 and iconSheetHeight > 0
   for row, entry in entries:
     let y = baseY + row * BuffRowHeight
+    if useIcons:
+      let before = result
+      result = emitBuffIcon(commands, result, maxCommands, iconSlot,
+                            iconSheetWidth, iconSheetHeight, entry.iconIndex,
+                            uiPx(BuffHudMargin), uiPx(y + 2), uiPx(BuffIconSize))
+      if result == before:
+        # The buff has no icon of its own: a coloured marker keeps the row.
+        if result < maxCommands:
+          let color = if entry.isDebuff: 0xC0D03030'u32 else: 0xC030A030'u32
+          result = cint(uiBlend(commands, int(result), int(maxCommands),
+                               int32(uiPx(BuffHudMargin)),
+                               int32(uiPx(y + 4)),
+                               int32(uiPx(BuffMarkerSize)),
+                               int32(uiPx(BuffMarkerSize)), color))
+      if result >= maxCommands:
+        break
+      let tint = if entry.isDebuff: 0xFFFFB0B0'u32 else: 0xFFFFFFFF'u32
+      result = textCmds(commands, result, maxCommands, fontSmall,
+                        cint(BuffHudMargin + BuffIconSize + 4), cint(y),
+                        entry.label & "  " & formatBuffTime(entry.secondsLeft),
+                        cint(1), tint)
+      continue
     if result < maxCommands:
       let color = if entry.isDebuff: 0xC0D03030'u32 else: 0xC030A030'u32
       result = cint(uiBlend(commands, int(result), int(maxCommands),

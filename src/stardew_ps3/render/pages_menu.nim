@@ -22,7 +22,7 @@ import ../content/world_map_data
 import ../ui/[game_menu, layout, pages_animals, pages_collections,
             pages_common, pages_map, pages_options, pages_powers,
             pages_skills, pages_social, ui_scale]
-import ./[font, menu_box, uv]
+import ./[font, menu_box, perfection_view, uv]
 
 type
   MapAtlas* = object
@@ -388,6 +388,12 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
                      data: MenuData) =
   let r = contentRect(menu)
   let small = vanillaScale(fontSmall, 1)
+  if pages.collections.showPerfection:
+    index = drawPerfectionPanel(commands, index, maxCommands, r.x, r.y, r.w,
+                                r.h, data)
+    pageFooter(commands, index, maxCommands, menu,
+               "Square: back to the collection tabs.  Read-only tracker.")
+    return
   # Tab strip: the active collection is highlighted; Left/Right cycles it and
   # each tab carries its own got/total counter (CollectionsPage.cs tabs).
   let tabW = r.w div collectionTabCount()
@@ -446,6 +452,7 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
              "Left/Right collection   Up/Down entries   Cross " &
              (if pages.collections.missingOnly: "show all"
               else: "missing only") &
+             "   Square perfection" &
              rangeText(first, visible, entries.len))
 
 

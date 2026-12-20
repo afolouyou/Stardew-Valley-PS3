@@ -61,7 +61,7 @@ import ../sim/minigames/cranegame
 import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
               machine_adapter, machine_ui, mastery_ui, menu_data, museum_ui,
-              new_game_ui, pages_map, pages_options,
+              new_game_ui, pages_map, pages_options, perfection_ui,
               question_ui, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page,
               shop_session,
@@ -352,6 +352,13 @@ type
     ## TileSheets/rain bound on the shared overlay slot for the climate pass.
     ## Released (logically) whenever a menu takes the slot over.
     rainAtlasBound*: bool
+    ## TileSheets/BuffsIcons bound on the overlay slot for the buff HUD.
+    ## Cleared whenever another overlay owner needs slot 12, so the HUD falls
+    ## back to text instead of sampling stale art.
+    buffIconAtlasBound*: bool
+    ## Set when the atlas is not staged: the HUD keeps the text fallback and
+    ## stops retrying the disk every frame.
+    buffIconAtlasMissing*: bool
     ## Festival-day MVP (Feast of the Winter Star). The pure event state lives
     ## in world.festival; these are the host-side bits: the resolved actor
     ## roster, the cached temporary map and the exit confirmation.
@@ -1213,6 +1220,11 @@ proc closeTitleToWorld*(s: Session) =
   gFade = 255
   gFadeDirection = -1
 
+# Forward declarations for procs defined with the progression code further
+# down: refreshMenuData fills the perfection tracker snapshot before them.
+proc perfectionInputs(s: Session): PerfectionInputs
+proc grandpaScoreNow*(s: Session): int
+
 proc refreshMenuData*(s: Session) =
   ## Rebuilds the page snapshot once, when the menu opens. The pages only read
   ## it while open and nothing in the menu mutates skills/friendships/animals,
@@ -1240,6 +1252,15 @@ proc refreshMenuData*(s: Session) =
       if seasonIdx < 0:
         return ""
       seasonName(Season(seasonIdx)) & " " & $birthday.day)
+  # Perfection tracker: the host owns the save/content gathering, the pure
+  # page only formats it (ui/perfection_ui). grandpaScore is the stored candle
+  # count's raw score companion, both from sim/grandpa.
+  let inputs = s.perfectionInputs()
+  s.menuData.perfectionPercent = percentGameComplete(inputs)
+  s.menuData.perfectionRows = perfectionRows(inputs)
+  s.menuData.grandpaScore = s.grandpaScoreNow()
+  s.menuData.grandpaCandles = grandpaCandlesFromScore(s.menuData.grandpaScore)
+  s.menuData.grandpaMaxScore = MaxGrandpaScore
   # Map page snapshot: the world-map data is static, the player position is
   # taken once because the world is frozen while the menu is open.
   s.gameMenu.pages.map.worldMap = s.worldMap
@@ -4925,6 +4946,7 @@ proc masteryClaim(s: Session): bool =
       discard
   s.masteryMenu.notice = "Claimed " & masterySkillName(track) & " mastery"
   s.masteryMenu.noticeTicks = 180
+  s.masteryMenu.claimElapsedMs = 0
   s.playSfx(sfxBigSelect)
   true
 
@@ -4946,6 +4968,7 @@ proc masteryTick(s: Session, up, down, left, right, use, back: bool): bool =
   of mmaNone:
     discard
   s.masteryMenu.tickNotice()
+  s.masteryMenu.tickClaimAnimation()
   true
 
 proc masteryView(s: Session): mastery_view.MasteryView =
@@ -4961,6 +4984,7 @@ proc masteryView(s: Session): mastery_view.MasteryView =
   result.currentLevel = currentMasteryLevel(data.state.exp)
   result.claimed = data.state.claimed
   result.notice = s.masteryMenu.notice
+  result.claimElapsedMs = s.masteryMenu.claimElapsedMs
 
 proc drawMasteryPanel(s: Session, commands: ptr RhiCmd, count,
                       maxCommands: cint): cint =
@@ -8502,8 +8526,46 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
      s.cinemaScreening.phase == spIdle:
     count = int(drawHud(commands, cint(count), maxCommands, hudState, s.hudCache))
     let buffEntries = buffHudEntries(s.world.state.farmer.buffs)
+    # BuffsIcons borrows overlay slot 12 only while no other owner needs it.
+    # Rain/climate is the non-obvious one: it binds the same slot later in the
+    # frame, so a raining HUD keeps the text fallback.
+    let rainPass = s.world.state.isRaining or s.world.state.isLightning or
+      s.world.state.isSnowing or s.world.state.isDebrisWeather or
+      isGreenRainDay(s.world.state.date.day, s.world.state.date.season,
+                     s.world.state.date.year,
+                     s.world.state.uniqueIdForThisGame)
+    let buffPlan = planBuffIconSlot(
+      menuOpen = s.gameMenu.open or s.shop.open or s.carpentry.open or
+        s.animalShopMenu.open or s.animalShop.open or s.masteryMenu.open or
+        s.craftOpen or s.cookPage.open or s.questLog.open or s.forge.open,
+      shopOpen = s.shop.open,
+      festival = s.world.festival.phase != fpInactive,
+      titleScreen = false,
+      rainPass = rainPass,
+      cinemaOpen = s.cinemaMenu.open or s.cinemaScreening.phase != spIdle,
+      slot = BuffIconsSlot)
+    var buffIconSlot = -1
+    if buffPlan.useIcons and not s.buffIconAtlasMissing:
+      if not s.buffIconAtlasBound:
+        var tex = loadTexture(
+          s.assetRoot & "/textures/TileSheets_BuffsIcons.rgba")
+        if tex.width > 0 and tex.height > 0:
+          gView.bank[BuffIconsSlot] = tex
+          s.uploadTextureSlot(gView.bank, BuffIconsSlot)
+          s.buffIconAtlasBound = true
+        else:
+          s.buffIconAtlasMissing = true
+      if s.buffIconAtlasBound:
+        buffIconSlot = BuffIconsSlot
+    else:
+      s.buffIconAtlasBound = false
     count = int(drawBuffHud(commands, cint(count), maxCommands,
-      buffEntries, s.screenWidth, s.screenHeight))
+      buffEntries, s.screenWidth, s.screenHeight,
+      iconSlot = buffIconSlot,
+      iconSheetWidth = (if buffIconSlot >= 0: gView.bank[buffIconSlot].width
+                        else: 0),
+      iconSheetHeight = (if buffIconSlot >= 0: gView.bank[buffIconSlot].height
+                         else: 0)))
     count = int(drawMasteryHud(commands, cint(count), maxCommands,
       masteryState(s.world.state.farmer.playerStats), buffEntries.len,
       s.screenWidth, s.screenHeight))

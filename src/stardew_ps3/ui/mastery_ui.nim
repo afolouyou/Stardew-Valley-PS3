@@ -42,8 +42,95 @@ type
     cursor*: int
     notice*: string
     noticeTicks*: int
+    ## Milliseconds into the plaque/candle claim animation, -1 when idle
+    ## (MasteryTrackerMenu.cs:280-309).
+    claimElapsedMs*: int
 
 const MasteryTrackCount* = ord(high(MasterySkill)) + 1
+
+# --- claim presentation ----------------------------------------------------
+# MasteryTrackerMenu.cs:280-309 increments masteryLevelsSpent, stamps the
+# skill plaque (:282 addSkillFlairPlaque) and, when the fifth plaque is
+# complete, schedules the spirit candles and the completion toast:
+#   :296 addSpiritCandles() after 500 ms
+#   :299 freezePause 2000
+#   :301 grandpas_theme after 2000 ms
+#   :305 the toast + newArtifact sound after 4000 ms
+# addSpiritCandles (:311-336) places five candles at (58,67), (88,51),
+# (120,51), (152,51), (183,67) with 500..1300 ms delays and the Grandpa hat
+# at (61,82) after 250 ms. addSkillFlairPlaque (:356-406) places one plaque
+# per track. The port draws simple shapes for these sprites (no extra sheet),
+# but keeps the exact timings and positions so the sequence matches.
+
+const
+  MasteryClaimAnimMs* = 4000
+  MasteryCandleDelays* = [500, 700, 900, 1100, 1300]
+  MasteryCandlePoints* = [(58, 67), (88, 51), (120, 51), (152, 51), (183, 67)]
+  MasteryHatPoint* = (61, 82)
+  MasteryHatDelayMs* = 250
+  MasteryThemeDelayMs* = 2000
+  MasteryToastDelayMs* = 4000
+
+type
+  MasteryCandle* = object
+    x*, y*: int
+    delayMs*: int
+  MasteryPlaque* = object
+    skill*: MasterySkill
+    x*, y*, w*, h*: int
+    delayMs*: int
+  MasteryPresentation* = object
+    ## What the claim animation shows at one moment.
+    visibleCandles*: int
+    showHat*: bool
+    playTheme*: bool
+    showToast*: bool
+    completed*: bool
+
+proc masteryCandles*(): seq[MasteryCandle] =
+  for i in 0 ..< MasteryCandlePoints.len:
+    result.add MasteryCandle(x: MasteryCandlePoints[i][0],
+                             y: MasteryCandlePoints[i][1],
+                             delayMs: MasteryCandleDelays[i])
+
+proc masteryPlaque*(skill: MasterySkill): MasteryPlaque =
+  ## addSkillFlairPlaque's switch (MasteryTrackerMenu.cs:356-406). Sizes and
+  ## origins are the decompiled 4x game-pixel values.
+  result = MasteryPlaque(skill: skill, delayMs: 0)
+  case skill
+  of msCombat: result.x = 53; result.y = 75; result.w = 9; result.h = 21
+  of msForaging: result.x = 82; result.y = 61; result.w = 10; result.h = 21
+  of msFarming: result.x = 113; result.y = 61; result.w = 15; result.h = 21
+  of msFishing: result.x = 143; result.y = 63; result.w = 16; result.h = 21
+  of msMining: result.x = 175; result.y = 75; result.w = 16; result.h = 21
+
+proc allMasteryPlaquesClaimed*(claimed: set[MasterySkill]): bool =
+  ## hasCompletedAllMasteryPlaques (MasteryTrackerMenu.cs:408-416).
+  for skill in MasterySkill:
+    if skill notin claimed:
+      return false
+  true
+
+proc masteryPresentation*(claimed: set[MasterySkill],
+                          elapsedMs: int): MasteryPresentation =
+  ## `elapsedMs` < 0 means "not animating": a save that already has every
+  ## plaque shows the finished shrine instantly (addSpiritCandles(instant)).
+  result.completed = allMasteryPlaquesClaimed(claimed)
+  if not result.completed:
+    return
+  if elapsedMs < 0:
+    result.visibleCandles = MasteryCandleDelays.len
+    result.showHat = true
+    result.playTheme = false
+    result.showToast = false
+    return
+  for delay in MasteryCandleDelays:
+    if elapsedMs >= delay:
+      inc result.visibleCandles
+  result.showHat = elapsedMs >= MasteryHatDelayMs
+  result.playTheme = elapsedMs >= MasteryThemeDelayMs
+  result.showToast = elapsedMs >= MasteryToastDelayMs
+
 
 proc masterySkillName*(skill: MasterySkill): string =
   ## The names SkillsPage and the reward strings use.
@@ -81,6 +168,7 @@ proc openMasteryMenu*(state: var MasteryMenuState, which = -1) =
   state.cursor = 0
   state.notice = ""
   state.noticeTicks = 0
+  state.claimElapsedMs = -1
   if which < 0 or which >= MasteryTrackCount:
     state.page = mpOverview
     state.track = msFarming
@@ -146,3 +234,12 @@ proc tickNotice*(state: var MasteryMenuState) =
     dec state.noticeTicks
     if state.noticeTicks == 0:
       state.notice = ""
+
+proc tickClaimAnimation*(state: var MasteryMenuState, deltaMs = 16) =
+  ## Advances the claim timeline; stops right after the toast delay. The host
+  ## calls it once per fixed step while the panel is open.
+  if state.claimElapsedMs < 0:
+    return
+  state.claimElapsedMs += deltaMs
+  if state.claimElapsedMs > MasteryClaimAnimMs:
+    state.claimElapsedMs = -1
