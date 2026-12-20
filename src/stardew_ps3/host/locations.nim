@@ -788,11 +788,14 @@ proc advanceFade*(world: FarmWorld) =
 
 proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
                  festivalLocationName = "", festivalStart = 0,
-                 festivalEnd = 0, timeOfDay = 0): bool =
+                 festivalEnd = 0, timeOfDay = 0,
+                 nightMarketActive = false): bool =
   ## festival* describe today's festival when there is one. Before its start
   ## time a warp INTO the festival location is refused and the player is sent
   ## to BusStop instead (Game1.cs:9956-9985); during the window the warp is
   ## allowed. Defaults disable the gate, so debug/test callers are unchanged.
+  ## nightMarketActive applies the passive-festival map replacement
+  ## (Game1.cs:9692): Beach becomes BeachNightMarket on winter 15-17.
   if not gWarpArmed or gFadeDirection != 0:
     return false
   let found = warps.findWarp(
@@ -826,7 +829,15 @@ proc tryMapWarp*(world: FarmWorld, input: PlayerInput,
          found.get.targetName == "Farm" and gInteriorDoorX >= 0:
         beginWarp(locationFarm, gInteriorDoorX, gInteriorDoorY, sfxDoorClose)
         return true
-      beginWarp(target.get, found.get.targetX, found.get.targetY,
+      # Passive-festival map replacement (Game1.cs:9692): on Night Market
+      # days the Beach warp lands on the BeachNightMarket map. Both maps are
+      # 104x50, so the source coordinates stay valid.
+      let resolved =
+        if nightMarketActive and target.get == locationBeach:
+          locationBeachNightMarket
+        else:
+          target.get
+      beginWarp(resolved, found.get.targetX, found.get.targetY,
                 sfxDoorClose)
       return true
     else:
