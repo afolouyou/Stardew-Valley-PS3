@@ -24,7 +24,7 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   `src/linux_main.nim` drives the same session on desktop Linux with
   keyboard/gamepad input and headless, X11 or SDL3/Vulkan hosts.
 - **World and locations.** 107 `LocationKind` rows over 259 staged map JSONs,
-  80 data tables and 588 `.rgba` texture sheets (plus `.png` previews): Farm,
+  80 data tables and 589 `.rgba` texture sheets (plus `.png` previews): Farm,
   FarmHouse upgrades/Cellar/Greenhouse, BusStop, Town and its shops/interiors,
   Community Center variants, JojaMart, Forest/Backwoods/Mountain/Railroad,
   Sewer/WitchHut/WitchSwamp/WitchWarpCave/BugLand/Summit, Desert, SkullCave
@@ -35,9 +35,11 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   MovieTheater and MovieTheaterScreen, BathHouse, Club, Submarine,
   MermaidHouse, AnimalShop, SlimeHutch, MasteryCave, QiNutRoom,
   RaccoonHouse/Stump, SandyHouse, BeachNightMarket, and the remaining staged
-  interiors. xTile draw groups,
-  per-layer tile properties, collision, warps, seasonal sheets and map actions
-  are handled from the converted maps.
+  interiors. xTile draw groups, per-layer tile properties, collision, warps,
+  seasonal sheets and map actions are handled from the converted maps.
+  Submarine (ticket/submerge/curtain fishing), MermaidHouse (tone sequence and
+  pearl), BeachNightMarket (passive-festival stalls, warper, magic boat) are
+  wired; Quarry day rules live in `sim/quarry.nim` (host spawning pending).
 - **Save, new game and options.** Multi-save folders under
   `saves/slotN/save.xml` with `info.txt`/`active.txt`; a legacy root
   `save.xml` is migrated into the first free slot on first save/load. Full
@@ -45,12 +47,15 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   type, pet, difficulty, seed) with an on-screen keyboard; clean vanilla New
   Game state; GrandpaStory -> Intro chain; paginated LoadGameMenu with version
   check and two-step deletion; zlib-compressed 1.6 save reading (pure-Nim
-  inflate) plus an opt-in stored-block zlib writer; `save.xml_old` backup.
+  inflate) plus a pure-Nim writer with stored and fixed-Huffman deflate
+  (`toXml(compress=true)`, ~26x smaller on the test save; `saveNow` still
+  writes plain XML by default); `save.xml_old` backup.
   The full XML DOM is preserved byte-for-byte (round-trip test) and typed
   mutation covers inventory/equipment, quests, mail, friendships, eventsSeen,
   skills/professions, mastery, qiGems, grandpa score, containers, buildings,
-  animals and shippables while unknown nodes stay untouched. UI scale, audio
-  volumes and auto-run persist in `startup_preferences` at the install root.
+  animals, shippables, `chestConsumedMineLevels`, slime balls and player-sold
+  shop stock while unknown nodes stay untouched. UI scale, audio volumes and
+  auto-run persist in `startup_preferences` at the install root.
 - **Farming, animals and world simulation.** Crops (growth, harvest, forage
   crops, scythe, double harvest, sunflower/seeds rules), tools including
   charged hoe/watering-can AoE, pickaxe/axe/fishing rod/pan/milk pail/shears/
@@ -70,24 +75,32 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   profession rolls (Miner/Geologist/Excavator/Prospector) and charged tool
   power; Skull Cavern area-121+ floors and SkullDoor/altar state; Volcano
   Dungeon floors built from the extracted `VolcanoLayouts` texture with set
-  pieces, lava cooling, chests/barrels/nodes, monsters/damage/drops/XP,
-  Spikers/switches/gates, Well and DwarfShop, and Caldera forge/day update.
-- **NPCs, social and story.** The full 48-character 1.6 roster (41 characters
-  packed into the 256x2944 NPC atlas; 7 sheet-less actors documented), home
-  tiles and condition-gated homes, season/weather/day/hearts/marriage/bus
-  schedule selection, pathfinding, and live `dayContext` updates. Dialogue
-  supports `$c/$d/$v/$y/$q/$r/$p/$t/$1/$action/$query` commands, gender
-  blocks, `%spouse/%kid/%pet/%favorite/%adj/%noun/%place/%name/%season/...`
-  tokens, `%revealtaste`, `$b` continuations and interaction with event VM.
-  Portrait/emotion sheets stream into the shared overlay slot 13 outside
-  festivals; Social/Profile detail shows birthday/gift info; EngagementDialogue
-  is loaded; gifting follows vanilla taste/reaction order including birthday,
-  divorce refusal, spouse kiss and stardrop; friendship fields round-trip.
-  Marriage/wedding ceremony, spouse rooms, children and pets are playable.
-  The Event VM runs heart/local/seasonal events (movement, actors, camera,
-  fades, dialogue commands, map actions, quests, items, end behaviors) and
-  full-screen Intro, GrandpaStory and four-season BoatJourney cutscenes; the
-  event overlay draws temporary messages/emotes/shake offsets/text-above-head.
+  pieces, lava cooling, chests/barrels/nodes, monster AI/damage/drops/XP
+  (LavaLurk, HotHead, Tiger Slime, Spiker, Dwarvish Sentry), projectiles,
+  sentry/limited-nut drops, Well and DwarfShop, and Caldera forge/day update.
+- **NPCs, social and story.** The full 48-character 1.6 roster (44 characters
+  packed into the 256x3008 NPC atlas; 4 sheet-less actors: ???, Gil, Welwick,
+  Grandpa), `canBeRomanced`/`canSocialize`/`perfectionScore` metadata, home
+  tiles and condition-gated homes (broad GameStateQuery subset, fail-closed),
+  season/weather/day/hearts/marriage/bus/passive-festival schedule selection,
+  `preferRain2`, pathfinding and live `dayContext` updates. Dialogue supports
+  `$c/$d/$v/$y/$q/$r/$p/$t/$1/$action/$query` commands (delegated to the
+  shared trigger-action registry), gender blocks, `%spouse/%kid/%pet/%favorite/
+  %adj/%noun/%place/%name/%band/%book/%season/...` tokens, `%revealtaste`,
+  `$b` continuations and event VM interaction. Portrait/emotion sheets stream
+  into slot 13 outside festivals and slot 14 inside festivals (never stealing
+  the festival NPC atlas), with `_Beach` and event-suffix variants; full
+  Social/Profile detail includes birthday and the categorized gift log;
+  EngagementDialogue is loaded; gifting follows vanilla taste/reaction order
+  including birthday, divorce refusal, spouse kiss and stardrop; friendship
+  fields round-trip. Marriage/wedding ceremony, spouse rooms, children and
+  pets are playable. The Event VM runs heart/local/seasonal events (movement,
+  actors, camera, fades, dialogue commands, map actions, quests, items, end
+  behaviors) and full-screen Intro, GrandpaStory, four-season BoatJourney,
+  MaruComet and GreenTea scripts; the event overlay draws temporary messages/
+  emotes/text-above-head, real scene shake and `TemporaryAnimatedSprite`
+  row/static sprites from the staged `TileSheets_animations` sheet (slot
+  planner 14/13/12, released at event end).
 - **Quests, economy and progression.** Quest log, mail/letters, Community
   Center bundles/rewards/restore variants, Joja route, special orders, TV,
   Collections/achievements, shipping, cooking and crafting, 1.6 held-item shop
@@ -95,7 +108,11 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   tokens, golden walnuts), floor refill, museum/forage/geode/tailoring/forge
   stations; six skills with vanilla XP tables, 30 professions and their perks,
   LevelUpMenu, Mastery thresholds/rewards/claim menu and HUD bar; Grandpa
-  score/candles/shrine evaluation and perfection percentages.
+  score/candles/shrine evaluation and perfection percentages; Collections has
+  a live perfection/Grandpa tracker, mastery claim has presentation animation
+  and buff icons use a slot manager with text fallback. Shops include the
+  1.6 held-item flow, buyback, wallet currencies/trades, the ClubSeller
+  million-gold item and nightly player-sold stock updates with persistence.
 - **Cinema, minigames and fair.** Real MovieTheater/MovieTheaterScreen maps,
   film rotation by season/week, screenings drawn from `LooseSprites_Movies`,
   audience reactions, concessions and friendship, weekly rule, CraneGame,
@@ -132,43 +149,49 @@ has the long form):
 - **Out of scope by design:** online multiplayer/co-op, netcode, Steam
   integration, mods, chat/emotes, and non-English localized asset variants /
   language switching.
-- **World leftovers:** the Quarry is not registered; Stadium and
-  Forest_RaccoonHouse/Stump are debug views because vanilla reaches them via
-  events/overrides; Submarine ride, MermaidHouse show/pearl and full
-  NightMarket interactions are not complete; `ClubSeller` rare item, nightly
-  consumption of player-sold shop stock, and full `ActionsOnPurchase` verb
-  coverage remain partial.
-- **Simulation depth:** several dynamic world objects (mined stones, forage,
-  slime balls, some interior objects) are runtime-only and not written back to
-  the save; some profession perks are partial (Tracker UI, Acrobat special
-  cooldown, Trapper crab-pot recipe); Volcano monster movement AI/projectiles/
-  Spikers, sentry dwarf/limited-nut spawns, one quality-2 item id and
-  SlimeHutch `specialNumber` remain documented gaps; some buff
-  `ActionsOnApply` verbs are reported unsupported.
-- **Events/story:** real atlas-driven `TemporaryAnimatedSprite` animation
-  sheets are not staged (the overlay handles text/emote/temporary state and
-  shake offset, not full viewport shake); some rare end behaviors/credits/
-  complex scripted sequences and `$action` registry entries are partial;
-  `$r` uses a next-page fallback when no speaker lines exist.
-- **Dialogue/NPC edges:** portraits are text-only inside festivals because the
-  festival NPC atlas owns slot 13; `_Beach`/`_Winter` portrait variants,
-  full Profile gift log, `%band/%book/%favorite` profile fields, Dwarvish
-  beyond the Dwarf speaker and complete EngagementDialogue branches are not
-  implemented. Seven sheet-less actors are not spawned; unsupported home
-  conditions fail closed; `rain2` remains caller-driven; blessing-latch state
-  is session/day-scoped.
-- **Progression edges:** mastery claim pedestal animations/candles and a full
-  Collections perfection tracker UI are missing; `characters.json` lacks
-  `PerfectionScore/CanSocialize/CanBeRomanced` so the friendship-share
-  denominator uses vanilla defaults; `chestConsumedMineLevels[100]` is not
-  typed; graphic buff icons wait for a per-frame slot manager; ClubSeller and
-  some model variants (quality 2 of item 851, `specialNumber`) are absent.
-- **Saves/audio/visuals:** compressed save writing is an opt-in stored-block
-  API and is not used by `saveNow` (default saves stay plain XML); `lightLevel`
-  is only a pure seam, not read from map runtime; weather effects of lightning
-  on the farm (rods/trees/crops) are not applied and rain stop is not a
-  backend loop; thunder flash alpha uses a deterministic stream; physical PS3
-  hardware has not been tested (validation is on RPCS3).
+- **World leftovers:** Quarry day-update rules exist in `sim/quarry.nim`, but
+  host object spawning and minecart destination integration are not wired;
+  Stadium and Forest_RaccoonHouse/Stump remain debug views because vanilla
+  reaches them via events/overrides; Submarine/Mermaid/NightMarket purchases
+  skip some confirm dialogues (direct actions/notices); `ClubSeller` skips its
+  confirmation; Animal Catalogue, seasonal stock limits and the 4% NPC-buyer
+  dialogue branch for nightly sold stock are not implemented.
+- **Simulation depth:** dynamic MineShaft/VolcanoDungeon objects are not saved
+  by vanilla (only mine stats are persisted); SlimeHutch slime balls/interior
+  objects and player-sold shop stock persist, while AnimalHouse floor items
+  and Beach/Forest/FarmCave objects remain runtime-only/DOM-only. Some
+  profession perks are partial (Tracker UI, Acrobat special cooldown, Trapper
+  crab-pot recipe); Volcano monster sprites remain markers, Spiker initial
+  direction follows the generator, HotHead explosions do not hurt other
+  monsters and player projectiles are not integrated in the volcano (melee
+  only); some buff `ActionsOnApply` verbs are reported unsupported.
+- **Events/story:** `TemporaryAnimatedSprite` row sprites and real scene shake
+  are implemented, but bespoke MaruComet/GreenTea overlay painting (telescope/
+  tea artwork) is not drawn yet; credits has no screen (status flag only);
+  BoatTunnel is absent, spouse reset at the wedding is not modeled, only
+  heart/static/remove specific-sprite ids are resolved, and some complex
+  scripted sequences remain partial; `_Winter` portrait override awaits the
+  event VM `changePortrait` handoff; `$r` uses a next-page fallback when no
+  speaker lines exist.
+- **Dialogue/NPC edges:** Penny/Emily rain dialogue guards are deferred (mail
+  not in resolver context); four sheet-less actors are not spawned;
+  unsupported home conditions fail closed; `preferRain2` uses one draw per
+  rainy day instead of vanilla's in-schedule order; `$action` aliases/registry
+  are shared with events/shops; blessing-latch state is session/day-scoped.
+- **Progression edges:** mastery claim animation uses procedural shapes (no
+  Cursor sprite sheet) and the perfection tracker toggle is read-only; buff
+  icons fall back to the text list whenever slot 12 is busy; some minor menu
+  tooltips/model variants remain simplified.
+- **Saves/audio/visuals:** the real deflate-fixed zlib writer is opt-in via
+  `toXml(compress=true)` and `saveNow` still writes plain XML by default;
+  `lightLevel` and farm lightning rods/crop strikes are wired, but fruit-tree
+  lightning countdowns, the bolt sprite and a true rain loop/`csRainStop` are
+  not implemented; thunder flash alpha uses a deterministic stream; heap is
+  ~86 MB in Town (TAS animation upload can peak ~103 MB during events, still
+  inside 128 MiB) with profiling notes but no safe reduction committed;
+  location-scene command budgets are tracked on device rather than in a host
+  harness; physical PS3 hardware has not been tested (validation is on
+  RPCS3).
 - **Positioned/layered audio:** distance maths and positional duplicates exist,
   but the backend has no per-voice gain and only one music ring/track; several
   location/season tracks and layered ambience remain unsupported.
@@ -383,7 +406,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2145 checks at the wave-13
+measurements are recorded in `docs/ACCEPTANCE.md` (2302 checks at the wave-14
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
