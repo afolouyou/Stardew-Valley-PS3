@@ -158,6 +158,13 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # Utility.CalculateMinutesUntilMorning(timeWentToSleep); whole-day outputs
   # complete even when that is zero.
   world.state.advanceMachineOvernight(max(minutesUntilMorning, 0))
+  # ShopLocation DayUpdate + Game1.UpdateShopPlayerItemInventory
+  # (Game1.cs:8431 then :8446-8447). Runs on a copy of the morning stream so the
+  # pinned litter/crafting sequence does not move; the shop draws stay
+  # deterministic from the same seed (same seam as the family pass above).
+  if world.state.shopPlayerItems.len > 0:
+    var shopRng = world.rng
+    discard world.state.advanceShopLocations(shopRng)
   # CrabPot.DayUpdate (CrabPot.cs:351-449) runs from the location's DayUpdate
   # on the same shared morning stream. Each pot uses its own location's water
   # types; the Farm map property is the only ocean override the port models

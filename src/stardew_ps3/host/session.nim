@@ -2789,11 +2789,17 @@ proc tryMapActionAt*(s: Session,
         s.showActionNotice("You need 1000g for the starter Qi coins.")
     return true
   of mapActionClubSeller:
-    # GameLocation.cs:9969-9975 / :12254-12266: a rare item for 1,000,000g.
-    # The item is a big craftable the port has no placement path for, so the
-    # money is deliberately not charged until the reward can be delivered.
-    s.showActionNotice("The club seller wants 1,000,000g for a rare item " &
-                       "(not available yet).")
+    # GameLocation.cs:9969-9975 / :12254-12266: the confirmation dialogue's
+    # "I'll" branch charges 1,000,000g and hands over (BC)127. The port skips
+    # the yes/no prompt (like the other casino counters) and runs it directly.
+    # Vanilla has no single-purchase flag: only the money is checked.
+    if clubSellerPurchase(s.world.state, s.content):
+      s.playSfx(sfxCoin)
+      s.showActionNotice("Bought the Statue Of Endless Fortune for 1,000,000g.")
+    elif s.world.state.farmer.money < int64(ClubSellerPrice):
+      s.showActionNotice("You need 1,000,000g for this item.")
+    else:
+      s.showActionNotice("Your inventory is full.")
     return true
   of mapActionClubComputer:
     # GameLocation.cs:9965-9968: FarmerFile page.

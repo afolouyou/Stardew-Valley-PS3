@@ -193,6 +193,12 @@ type
     charactersNode: XmlNode
     childNodes: seq[XmlNode]
     petNode: XmlNode
+    # ShopLocation player-sold stock (ShopLocation.cs:9-13): the retained
+    # <itemsFromPlayerToSell> and <itemsToStartSellingTomorrow> nodes per
+    # location name ("SeedShop"/"FishShop"). Optional: a save without them
+    # keeps default state and sync never fabricates a whole GameLocation.
+    shopSellNodes: Table[string, XmlNode]
+    shopTomorrowNodes: Table[string, XmlNode]
 
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
@@ -1156,6 +1162,36 @@ proc parseShippingBin(save: SaveDocument) =
     if item.isSome:
       save.state.shippingBin.add item.get
 
+proc loadShopPlayerItems(save: SaveDocument) =
+  ## Types ShopLocation.itemsFromPlayerToSell/itemsToStartSellingTomorrow for
+  ## SeedShop and FishShop (ShopLocation.cs:9-13). The location and list nodes
+  ## are retained so sync rewrites only these lists; a save without them keeps
+  ## an empty table and the round trip untouched.
+  for name in ["SeedShop", "FishShop"]:
+    let location = locationNamed(save.root, name)
+    if location.isNil:
+      continue
+    var entry = ShopPlayerItems()
+    let sellNode = childNamed(location, "itemsFromPlayerToSell")
+    if not sellNode.isNil:
+      save.shopSellNodes[name] = sellNode
+      for node in sellNode:
+        if node.kind != xnElement:
+          continue
+        let item = save.parseItemNode(node)
+        if item.isSome:
+          entry.itemsFromPlayerToSell.add item.get
+    let tomorrowNode = childNamed(location, "itemsToStartSellingTomorrow")
+    if not tomorrowNode.isNil:
+      save.shopTomorrowNodes[name] = tomorrowNode
+      for node in tomorrowNode:
+        if node.kind != xnElement:
+          continue
+        let item = save.parseItemNode(node)
+        if item.isSome:
+          entry.itemsToStartSellingTomorrow.add item.get
+    save.state.shopPlayerItems[name] = entry
+
 proc friendshipStatusFromText(value: string): FriendshipStatus =
   ## Maps the vanilla <Status> enum name (Friendship.cs / FriendshipStatus) to
   ## the port's FriendshipStatus. Unknown values fall back to Friendly so a
@@ -1970,6 +2006,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
 
   result.parseInventory(result.state.farmer.maxItems)
   result.parseShippingBin()
+  result.loadShopPlayerItems()
   if not result.farmNode.isNil:
     result.loadFarm()
   result.loadFurniture()
@@ -2078,6 +2115,18 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.initialState.island = cloneIslandState(result.state.island)
   result.initialState.islandProgress =
     cloneIslandProgress(result.state.islandProgress)
+  # ShopLocation lists are seqs the day pass deletes from in place; the
+  # baseline needs its own backing store so the change is visible to sync.
+  result.initialState.shopPlayerItems = initTable[string, ShopPlayerItems]()
+  for name, entry in result.state.shopPlayerItems:
+    var copy = entry
+    copy.itemsFromPlayerToSell = @[]
+    for item in entry.itemsFromPlayerToSell:
+      copy.itemsFromPlayerToSell.add item
+    copy.itemsToStartSellingTomorrow = @[]
+    for item in entry.itemsToStartSellingTomorrow:
+      copy.itemsToStartSellingTomorrow.add item
+    result.initialState.shopPlayerItems[name] = copy
 
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
@@ -2228,6 +2277,49 @@ proc syncShippingBin(save: SaveDocument) =
     node.tag = "Item"
     save.shippingBinNode.add node
 
+proc rebuildShopList(save: SaveDocument, items: var seq[ItemStack],
+                     parent: XmlNode) =
+  ## Rewrite one ShopLocation list, reusing each item's retained node so
+  ## unknown Object fields survive. UIDs are written back to the typed list.
+  clearChildren(parent)
+  for item in items.mitems:
+    if item.uid == 0:
+      item.uid = save.allocUid()
+    var node: XmlNode
+    if not save.itemNodes.hasKey(item.uid):
+      node = createItemNode(item)
+      save.itemNodes[item.uid] = node
+    else:
+      node = save.itemNodes[item.uid]
+      syncItemNode(node, item)
+    node.tag = "Item"
+    parent.add node
+
+proc syncShopPlayerItems(save: SaveDocument) =
+  ## Only the locations whose two lists changed are rewritten; everything else
+  ## keeps its original bytes. The location element itself is never created.
+  for name, entry in save.state.shopPlayerItems.mpairs:
+    if save.initialState.shopPlayerItems.getOrDefault(name) == entry:
+      continue
+    let location = locationNamed(save.root, name)
+    if location.isNil:
+      continue
+    if save.shopSellNodes.hasKey(name) or entry.itemsFromPlayerToSell.len > 0:
+      if not save.shopSellNodes.hasKey(name):
+        let node = newElement("itemsFromPlayerToSell")
+        location.add node
+        save.shopSellNodes[name] = node
+      save.rebuildShopList(entry.itemsFromPlayerToSell,
+                           save.shopSellNodes[name])
+    if save.shopTomorrowNodes.hasKey(name) or
+       entry.itemsToStartSellingTomorrow.len > 0:
+      if not save.shopTomorrowNodes.hasKey(name):
+        let node = newElement("itemsToStartSellingTomorrow")
+        location.add node
+        save.shopTomorrowNodes[name] = node
+      save.rebuildShopList(entry.itemsToStartSellingTomorrow,
+                           save.shopTomorrowNodes[name])
+
 proc syncCrop(save: SaveDocument, dirt: HoeDirtState) =
   let dirtNode = save.dirtNodes[dirt.uid]
   discard setChildText(dirtNode, "state", $dirt.state)
@@ -2303,6 +2395,13 @@ proc ensureItemUids(save: SaveDocument) =
   for item in save.state.shippingBin.mitems:
     if item.uid == 0:
       item.uid = save.allocUid()
+  for name, entry in save.state.shopPlayerItems.mpairs:
+    for item in entry.itemsFromPlayerToSell.mitems:
+      if item.uid == 0:
+        item.uid = save.allocUid()
+    for item in entry.itemsToStartSellingTomorrow.mitems:
+      if item.uid == 0:
+        item.uid = save.allocUid()
 
 proc setGameState*(save: SaveDocument, state: var GameSave) =
   ## Adopt a simulation state (for example from FarmWorld) before serializing.
@@ -4608,6 +4707,8 @@ proc syncState(save: SaveDocument) =
     save.syncInventory()
   if save.state.shippingBin != save.initialState.shippingBin:
     save.syncShippingBin()
+  if save.state.shopPlayerItems != save.initialState.shopPlayerItems:
+    save.syncShopPlayerItems()
   if save.state.friendships != save.initialState.friendships:
     save.syncFriendships()
   if save.state.farmer.spouse != save.initialState.farmer.spouse or
