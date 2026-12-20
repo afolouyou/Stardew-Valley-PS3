@@ -426,9 +426,21 @@ proc volcanoCamera(map: GameMap, farmer: FarmerState,
   else:
     result.y = clamp(centreY - viewportHeight div 2, 0, mapHeight - viewportHeight)
 
+proc volcanoMonsterTint(kind: VolcanoMonsterKind): uint32 =
+  case kind
+  of vmBat: 0xC07040A0'u32
+  of vmDuggy: 0xC0C08020'u32
+  of vmRockCrab: 0xC0808080'u32
+  of vmLavaLurk: 0xC0E06020'u32
+  of vmHotHead: 0xC0E0A020'u32
+  of vmTigerSlime: 0xC0E0C040'u32
+  of vmSpiker: 0xC0A0A0C0'u32
+  of vmDwarvishSentry: 0xC0C0C0E0'u32
+
 proc buildVolcanoScene*(view: var FarmView, map: GameMap, floor: VolcanoFloor,
                         farmer: FarmerState,
-                        viewportWidth = 1280, viewportHeight = 720) =
+                        viewportWidth = 1280, viewportHeight = 720,
+                        monsters: seq[VolcanoMonsterState] = @[]) =
   ## Draws the same layer order as VolcanoDungeon: Back, Buildings, Front,
   ## AlwaysFront, with the entities as simple markers until their atlases are
   ## packed. Reuses the map-slot path of scene.
@@ -459,18 +471,18 @@ proc buildVolcanoScene*(view: var FarmView, map: GameMap, floor: VolcanoFloor,
     view.addBlend(chest.x * 64 - view.cameraX, chest.y * 64 - view.cameraY,
                   64, 64, 0xE0C8A030'u32)
 
-  for monster in floor.entities.monsters:
-    let tint =
-      case monster.kind
-      of vmBat: 0xC07040A0'u32
-      of vmDuggy: 0xC0C08020'u32
-      of vmRockCrab: 0xC0808080'u32
-      of vmLavaLurk: 0xC0E06020'u32
-      of vmHotHead: 0xC0E0A020'u32
-      of vmTigerSlime: 0xC0E0C040'u32
-      of vmSpiker: 0xC0A0A0C0'u32
-    view.addBlend(monster.x * 64 - view.cameraX, monster.y * 64 - view.cameraY,
-                  48, 64, tint)
+  if monsters.len > 0:
+    # Live runtime positions (pixels) once the host is simulating the floor.
+    for monster in monsters:
+      if monster.dead:
+        continue
+      view.addBlend(int(monster.positionX) - view.cameraX,
+                    int(monster.positionY) - view.cameraY,
+                    48, 64, volcanoMonsterTint(monster.kind))
+  else:
+    for monster in floor.entities.monsters:
+      view.addBlend(monster.x * 64 - view.cameraX, monster.y * 64 - view.cameraY,
+                    48, 64, volcanoMonsterTint(monster.kind))
 
   view.addBlend(int(farmer.positionX) - view.cameraX,
                 int(farmer.positionY) - view.cameraY,

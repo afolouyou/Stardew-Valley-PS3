@@ -21,7 +21,7 @@
 ## exercises the same code the real one will.
 
 import std/[math, options, sets, strutils, tables]
-import ./[combat, mines, monster_data, progression, rng]
+import ./[combat, mines, monster, monster_data, progression, rng]
 import ../content/volcano_data
 export volcano_data
 
@@ -454,7 +454,11 @@ type
 
   VolcanoMonsterKind* = enum
     vmBat, vmDuggy, vmRockCrab, vmLavaLurk, vmHotHead, vmTigerSlime,
-    vmSpiker
+    vmSpiker, vmDwarvishSentry
+
+  ## LavaLurk.State (LavaLurk.cs:13-20).
+  VolcanoLurkState* = enum
+    vlsSubmerged, vlsLurking, vlsEmerged, vlsFiring, vlsDiving
 
   VolcanoMonster* = object
     x*, y*: int
@@ -1027,6 +1031,32 @@ type
     dead*: bool
     hotHeadFuseMs*: int       ## -1 until a Hot Head is hit below 25 HP
     submerged*: bool         ## LavaLurk.State.Submerged blocks hits
+    ## --- Runtime AI, mirroring the vanilla behaviour methods ---------------
+    ## Pixel position: the generation pass stores tile x/y, the runtime moves
+    ## in pixels exactly like Monster.Position.
+    positionX*, positionY*: float32
+    speed*: int
+    facing*: int
+    ## LavaLurk (LavaLurk.cs:259-399).
+    lurkState*: VolcanoLurkState
+    stateTimerMs*: int
+    fireTimerMs*: int
+    swimSpeed*: int
+    approachFarmer*: bool
+    velocityX*, velocityY*: int
+    ## GreenSlime jump (GreenSlime.cs:972-1030).
+    jumpTimerMs*: int
+    ## Spiker (Spiker.cs:44-160).
+    spikerDirection*: int
+    spikerMoving*: bool
+    spikerMoveCheckMs*: int
+    ## DwarvishSentry (DwarvishSentry.cs:106-119).
+    sentryPauseMs*: int
+    ## HotHead.angry (HotHead.cs:20, :47).
+    angry*: bool
+    ## GreenSlime.specialNumber (GreenSlime.cs:67-68, :136): the slime hutch
+    ## extra drop keys off value 1 (:721-734).
+    specialNumber*: int
 
   VolcanoMonsterDeath* = object
     xp*: int
@@ -1053,6 +1083,7 @@ proc volcanoMonsterDataName*(kind: VolcanoMonsterKind): string =
   of vmHotHead: "Hot Head"
   of vmTigerSlime: "Tiger Slime"
   of vmSpiker: "Spiker"
+  of vmDwarvishSentry: "Dwarvish Sentry"
 
 proc initVolcanoMonster*(kind: VolcanoMonsterKind, data: MonsterData,
                          x, y: int, rng: var CompatRandom,
@@ -1078,6 +1109,34 @@ proc initVolcanoMonster*(kind: VolcanoMonsterKind, data: MonsterData,
   result.resilience = buffed.resilience
   result.missChance = buffed.missChance
   result.experience = buffed.experience
+  result.positionX = float32(x * 64)
+  result.positionY = float32(y * 64)
+  result.speed = buffed.speed
+  # Constructor side effects that drive behaviour, in vanilla order.
+  case kind
+  of vmLavaLurk:
+    # LavaLurk.cs:72-82: SetRandomMovement (two Next(2) draws) then
+    # stateTimer = RandomFloat(3, 5).
+    result.lurkState = vlsSubmerged
+    result.velocityX = if rng.nextInt(2) != 1: 1 else: -1
+    result.velocityY = if rng.nextInt(2) != 1: 1 else: -1
+    result.stateTimerMs = int(3000.0 + rng.nextDouble() * 2000.0)
+  of vmHotHead:
+    # HotHead.cs:32-36 is a MetalHead: Slipperiness doubles, nothing random.
+    result.speed = max(result.speed, 1)
+  of vmTigerSlime:
+    # GreenSlime.cs:136 specialNumber, then :973-989 jump timer.
+    result.specialNumber = int(rng.nextInt(100))
+    result.jumpTimerMs = SlimeJumpIntervalMs
+  of vmSpiker:
+    # Spiker.cs:26-36: direction from the map tile, speed 14.
+    result.spikerDirection = 1
+    result.speed = 14
+  of vmDwarvishSentry:
+    # DwarvishSentry.cs:21-32: hovers, starts with a 10 s pause timer.
+    result.sentryPauseMs = 10000
+  else:
+    discard
 
 proc takeVolcanoMonsterDamage*(m: var VolcanoMonsterState, damage: int,
                                isBomb: bool, addedPrecision: float64,
@@ -1088,6 +1147,10 @@ proc takeVolcanoMonsterDamage*(m: var VolcanoMonsterState, damage: int,
   discard isBomb
   if m.dead:
     return -1
+  if m.kind == vmSpiker:
+    # Spiker.cs:92-95: takeDamage always returns -1, so neither a weapon nor
+    # a bomb nor the pickaxe can hurt it.
+    return -1
   if m.kind == vmLavaLurk and m.submerged:
     return -1
   let num = max(1, damage - m.resilience)
@@ -1096,6 +1159,8 @@ proc takeVolcanoMonsterDamage*(m: var VolcanoMonsterState, damage: int,
   m.health -= num
   if m.kind == vmHotHead and m.hotHeadFuseMs < 0 and m.health < 25:
     m.hotHeadFuseMs = 2400             # 2.4 s fuse (HotHead.cs:44-49)
+    m.angry = true                    # :47
+    m.speed = 5                       # :46
   if m.health <= 0:
     m.dead = true
   num
@@ -1112,6 +1177,287 @@ proc updateVolcanoMonster*(m: var VolcanoMonsterState, dtMs: int): bool =
       m.dead = true
       return true
   false
+
+# ---------------------------------------------------------------------------
+# Runtime AI for the Volcano monsters
+# ---------------------------------------------------------------------------
+## Every rule below cites its decompiled method. The port keeps the vanilla
+## timers and draws; map collision is the decoded VolcanoLayout (a lava pixel is
+## the "water" LavaLurk swims in, a wall/void pixel is solid for Spiker), since
+## that layout is the only map representation this pure module has.
+
+const
+  LavaLurkRangePx* = 640       ## LavaLurk.cs:234
+  LavaLurkFireballDamage* = 25 ## LavaLurk.cs:330
+  LavaLurkFireballSpeed* = 7   ## LavaLurk.cs:328
+  LavaLurkFireballMs* = 250    ## LavaLurk.cs:306, :322
+  TigerSlimeJumpMs* = 800      ## GreenSlime.cs:1030
+
+proc volcanoMonsterCenter*(m: VolcanoMonsterState): tuple[x, y: int] =
+  ## Character.GetBoundingBox (Character.cs:1347-1353): a 48x32 box at
+  ## position + (8, 16) for a 16px-wide sprite.
+  (x: int(m.positionX) + 8 + 24, y: int(m.positionY) + 16 + 16)
+
+proc volcanoMonsterBox*(m: VolcanoMonsterState): tuple[x, y, w, h: int] =
+  (x: int(m.positionX) + 8, y: int(m.positionY) + 16, w: 48, h: 32)
+
+proc targetInRange*(m: VolcanoMonsterState, farmerX, farmerY: int): bool =
+  ## LavaLurk.TargetInRange (LavaLurk.cs:228-239).
+  abs(farmerX - int(m.positionX)) <= LavaLurkRangePx and
+    abs(farmerY - int(m.positionY)) <= LavaLurkRangePx
+
+proc moveTowardFarmer(m: var VolcanoMonsterState, farmerX, farmerY, dtMs,
+                      speedOverride = -1) =
+  ## The chase shared by MetalHead/Hot Head and the glider kinds
+  ## (Monster.behaviorAtGameTick, Monster.cs:637-740).
+  let c = m.volcanoMonsterCenter
+  var dx = float32(farmerX - c.x)
+  var dy = float32(farmerY - c.y)
+  let length = sqrt(dx * dx + dy * dy)
+  if length <= 0.0'f32:
+    return
+  dx /= length
+  dy /= length
+  let speed = float32(if speedOverride >= 0: speedOverride else: m.speed)
+  let step = speed * float32(dtMs) / 16.0'f32
+  m.positionX += dx * step
+  m.positionY += dy * step
+
+proc volcanoAwayVector(rng: var CompatRandom, m: VolcanoMonsterState,
+                       farmerX, farmerY: int): tuple[x, y: float32] =
+  ## Utility.getAwayFromPlayerTrajectory reduced to the two jitter draws
+  ## (Utility.cs:3953-3980); GreenSlime negates and halves it.
+  let c = m.volcanoMonsterCenter
+  var x = float32(-(farmerX - c.x))
+  var y = float32(farmerY - c.y)
+  let length = sqrt(x * x + y * y)
+  if length > 0:
+    x /= length
+    y /= length
+  x *= float32(50 + int(rng.nextInt(-20, 20)))
+  y *= float32(50 + int(rng.nextInt(-20, 20)))
+  (x: x, y: y)
+
+proc checkInLava(layout: VolcanoLayout, x, y: float32): bool =
+  ## LavaLurk.CheckInWater (LavaLurk.cs:406-419): every tile touched by the
+  ## inflated bounding box must be lava.
+  let boxX = int(x) + 8
+  let boxY = int(y) + 16
+  let left = boxX - 48
+  let right = boxX + 48 + 48
+  let top = boxY - 48
+  let bottom = boxY + 32 + 48
+  for i in left div 64 .. right div 64:
+    for j in top div 64 .. bottom div 64:
+      if layout.pixelKindAt(i, j) != vpLava:
+        return false
+  true
+
+proc shootVolcanoProjectile(m: VolcanoMonsterState, farmerX, farmerY: int,
+                            projectiles: var seq[MonsterProjectile],
+                            damage, speed: int, maxDistance = 640,
+                            height = 0) =
+  ## BasicProjectile spawn from LavaLurk.Firing (LavaLurk.cs:325-334): the
+  ## origin is position + (0, -32) and the velocity is normalised * speed.
+  let originX = m.positionX
+  let originY = m.positionY - 32.0'f32
+  var dx = float32(farmerX) - originX
+  var dy = float32(farmerY) - originY
+  let length = sqrt(dx * dx + dy * dy)
+  if length <= 0.0'f32:
+    return
+  dx = dx / length * float32(speed)
+  dy = dy / length * float32(speed)
+  projectiles.add MonsterProjectile(
+    kind: mpkBasic, x: originX, y: originY, vx: dx, vy: dy,
+    damage: damage, maxDistance: float32(maxDistance),
+    height: float32(height), alive: true)
+
+type VolcanoTick* = object
+  ## Gameplay events one AI step produced. The host reacts to them with
+  ## existing systems (farmer damage, bomb explosion, drops).
+  exploded*: bool        ## HotHead fuse expired: drop the bomb
+  fired*: bool           ## LavaLurk launched a fireball
+
+proc updateVolcanoMonsterAI*(m: var VolcanoMonsterState, dtMs,
+                             farmerX, farmerY: int, layout: VolcanoLayout,
+                             rng: var CompatRandom,
+                             projectiles: var seq[MonsterProjectile]):
+                               VolcanoTick =
+  ## One fixed-step behaviour tick for a Volcano monster. Faithful to each
+  ## class's behaviorAtGameTick; presentation-only animation is skipped.
+  if m.dead or m.health <= 0:
+    return
+  if m.invincibleMs > 0:
+    m.invincibleMs = max(0, m.invincibleMs - dtMs)
+  case m.kind
+  of vmLavaLurk:
+    # LavaLurk.behaviorAtGameTick (LavaLurk.cs:259-399).
+    if m.stateTimerMs > 0:
+      m.stateTimerMs = max(0, m.stateTimerMs - dtMs)
+    case m.lurkState
+    of vlsSubmerged:
+      m.swimSpeed = 2
+      if m.stateTimerMs == 0:
+        m.lurkState = vlsLurking
+        m.stateTimerMs = 1000
+    of vlsLurking:
+      m.swimSpeed = 1
+      if m.stateTimerMs == 0:
+        if m.targetInRange(farmerX, farmerY):
+          m.lurkState = vlsEmerged
+          m.stateTimerMs = 1000
+          m.swimSpeed = 0
+        else:
+          m.lurkState = vlsDiving
+          m.stateTimerMs = 1000
+    of vlsEmerged:
+      if m.stateTimerMs == 0:
+        m.lurkState = vlsFiring
+        m.stateTimerMs = 1000
+        m.fireTimerMs = LavaLurkFireballMs
+    of vlsFiring:
+      if m.stateTimerMs == 0:
+        m.lurkState = vlsDiving
+        m.stateTimerMs = 1000
+      if m.fireTimerMs > 0:
+        m.fireTimerMs -= dtMs
+        if m.fireTimerMs <= 0:
+          m.fireTimerMs = LavaLurkFireballMs
+          m.shootVolcanoProjectile(farmerX, farmerY, projectiles,
+                                   LavaLurkFireballDamage,
+                                   LavaLurkFireballSpeed)
+          result.fired = true
+    of vlsDiving:
+      if m.stateTimerMs == 0:
+        m.lurkState = vlsSubmerged
+        m.stateTimerMs = int(3000.0 + rng.nextDouble() * 2000.0)
+        m.approachFarmer = not m.approachFarmer
+        m.velocityX = if rng.nextInt(2) != 1: 1 else: -1
+        m.velocityY = if rng.nextInt(2) != 1: 1 else: -1
+    m.submerged = m.lurkState == vlsSubmerged
+    # Steering toward the farmer while approachFarmer (LavaLurk.cs:352-372).
+    if m.approachFarmer:
+      let tileX = int(m.positionX) div 64
+      let tileY = int(m.positionY) div 64
+      let farmerTileX = farmerX div 64
+      let farmerTileY = farmerY div 64
+      if tileX > farmerTileX: m.velocityX = -1
+      elif tileX < farmerTileX: m.velocityX = 1
+      if tileY > farmerTileY: m.velocityY = -1
+      elif tileY < farmerTileY: m.velocityY = 1
+    # Swim with lava collision (LavaLurk.cs:373-398).
+    if m.velocityX != 0 or m.velocityY != 0:
+      var nextX = m.positionX + float32(m.velocityX * m.swimSpeed)
+      if not checkInLava(layout, nextX, m.positionY):
+        m.velocityX = -m.velocityX
+        nextX = m.positionX + float32(m.velocityX * m.swimSpeed)
+      var nextY = m.positionY + float32(m.velocityY * m.swimSpeed)
+      if not checkInLava(layout, nextX, nextY):
+        m.velocityY = -m.velocityY
+        nextY = m.positionY + float32(m.velocityY * m.swimSpeed)
+      m.positionX = nextX
+      m.positionY = nextY
+  of vmHotHead:
+    # HotHead.cs:52-67: the fuse ticks, then MetalHead's chase continues.
+    # The bomb itself drops when the fuse reaches zero.
+    if m.hotHeadFuseMs >= 0:
+      m.hotHeadFuseMs -= dtMs
+      if m.hotHeadFuseMs <= 0:
+        m.hotHeadFuseMs = 0
+        m.health = -9999
+        m.dead = true
+        result.exploded = true
+        return
+    m.moveTowardFarmer(farmerX, farmerY, dtMs,
+                       speedOverride = (if m.angry: 5 else: -1))
+  of vmTigerSlime:
+    # GreenSlime.behaviorAtGameTick (GreenSlime.cs:972-1030): 800 ms wind-up,
+    # then a jump away from the farmer (negated and halved), decaying.
+    if m.jumpTimerMs > 0:
+      m.jumpTimerMs -= dtMs
+      if m.jumpTimerMs <= 0:
+        let away = volcanoAwayVector(rng, m, farmerX, farmerY)
+        m.velocityX = int(-away.x / 2.0'f32)
+        m.velocityY = int(-away.y / 2.0'f32)
+        m.jumpTimerMs = TigerSlimeJumpMs
+    m.positionX += float32(m.velocityX) * float32(dtMs) / 16.0'f32
+    m.positionY += float32(m.velocityY) * float32(dtMs) / 16.0'f32
+    m.velocityX = int(float32(m.velocityX) * 0.92'f32)
+    m.velocityY = int(float32(m.velocityY) * 0.92'f32)
+  of vmSpiker:
+    # Spiker.behaviorAtGameTick (Spiker.cs:97-160).
+    if m.spikerMoveCheckMs > 0:
+      m.spikerMoveCheckMs -= dtMs
+    if m.spikerMoveCheckMs <= 0:
+      m.spikerMoveCheckMs = 250
+      let farmerTileX = farmerX div 64
+      let farmerTileY = farmerY div 64
+      let tileX = int(m.positionX) div 64
+      let tileY = int(m.positionY) div 64
+      if (m.spikerDirection == 0 or m.spikerDirection == 2) and
+         abs(farmerTileX - tileX) <= 1:
+        if m.spikerDirection == 0 and farmerY < int(m.positionY):
+          m.spikerMoving = true
+        if m.spikerDirection == 2 and farmerY > int(m.positionY):
+          m.spikerMoving = true
+      if (m.spikerDirection == 3 or m.spikerDirection == 1) and
+         abs(farmerTileY - tileY) <= 1:
+        if m.spikerDirection == 3 and farmerX < int(m.positionX):
+          m.spikerMoving = true
+        if m.spikerDirection == 1 and farmerX > int(m.positionX):
+          m.spikerMoving = true
+    if m.spikerMoving:
+      var dx = 0
+      var dy = 0
+      case m.spikerDirection
+      of 0: dy = -1
+      of 2: dy = 1
+      of 3: dx = -1
+      of 1: dx = 1
+      else: discard
+      let step = m.speed * dtMs div 16
+      let nextTileX = (int(m.positionX) + dx * step) div 64
+      let nextTileY = (int(m.positionY) + dy * step) div 64
+      if layout.pixelKindAt(nextTileX, nextTileY) == vpFloor:
+        m.positionX += float32(dx * step)
+        m.positionY += float32(dy * step)
+      else:
+        # Spiker.collide (Spiker.cs:70-86): reverse and wait 0.75 s.
+        m.spikerMoving = false
+        m.spikerDirection = (m.spikerDirection + 2) mod 4
+        m.spikerMoveCheckMs = 750
+    m.facing = 2
+  of vmDwarvishSentry:
+    # DwarvishSentry.behaviorAtGameTick (DwarvishSentry.cs:106-119).
+    m.sentryPauseMs += dtMs
+    if float32(m.sentryPauseMs) < 10000.0'f32:
+      # setTrajectory(velocityToward(player, 1) * (1, -1)): the Y flip is
+      # vanilla's own oddity and is kept.
+      let c = m.volcanoMonsterCenter
+      var dx = float32(farmerX - c.x)
+      var dy = float32(-(farmerY - c.y))
+      let length = sqrt(dx * dx + dy * dy)
+      if length > 0:
+        dx /= length
+        dy /= length
+        m.positionX += dx * float32(dtMs) / 16.0'f32
+        m.positionY += dy * float32(dtMs) / 16.0'f32
+    elif rng.nextDouble() < 0.01:
+      m.sentryPauseMs = int(rng.nextInt(5000))
+  of vmBat, vmRockCrab, vmDuggy:
+    # Bat is a glider (Bat.cs:524-560); Rock Crab walks when its shell is off
+    # and Duggy resurfaces next to the farmer. The port keeps the shared chase
+    # for all three and leaves their per-class phases to sim/monster.
+    m.moveTowardFarmer(farmerX, farmerY, dtMs)
+
+proc hotHeadBombHits*(m: VolcanoMonsterState, farmerX, farmerY: int): bool =
+  ## HotHead.DropBomb bombRadius 2 (HotHead.cs:86-97): the explosion reaches
+  ## two tiles around the bomb tile.
+  let bombX = int(m.positionX) div 64
+  let bombY = int(m.positionY) div 64
+  abs(farmerX div 64 - bombX) <= 2 and abs(farmerY div 64 - bombY) <= 2
+
 
 proc volcanoMonsterExplosionDamage*(m: VolcanoMonsterState): int =
   ## HotHead.DropBomb (HotHead.cs:78-130): bombRadius 2, bombDamage is the
@@ -1162,9 +1508,10 @@ proc volcanoMonsterDeath*(m: VolcanoMonsterState, rng: var CompatRandom,
     elif rng.nextDouble() < 0.006:
       result.drops.add MineLoot(kind: mlkObject, itemId: "835", count: 1)
     if slimeHutchBuilt:
-      # :726-734 only fires when the slime's specialNumber is 1; the slime
-      # runtime here does not carry that per-instance number yet.
-      discard
+      # GreenSlime.cs:721-734: only a slime whose specialNumber is 1 rolls
+      # the hutch drop; Tiger Slime's is 857.
+      if m.specialNumber == 1:
+        result.drops.add MineLoot(kind: mlkObject, itemId: "(O)857", count: 1)
 
 proc hasId(ids: openArray[int], id: int): bool =
   for value in ids:

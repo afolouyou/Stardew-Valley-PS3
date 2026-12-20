@@ -5775,14 +5775,26 @@ proc breakVolcanoAndLoot(s: Session, x, y: int): bool =
   if broken.xp > 0:
     discard s.world.state.farmer.gainExperience(skMining, broken.xp)
   if broken.special851Quality2:
-    # ItemStack has no quality field yet, so the well barrel's quality-2 851
-    # is handed over as a plain one and the status says what it was.
-    discard s.addItemToInventory(initItemStack("Object", "851", 1))
+    # BreakableContainer.cs:562-566: the well barrel's 851 is quality 2 (gold).
+    var item = initItemStack("Object", "851", 1, quality = 2)
+    let data = s.world.content.objectById("851")
+    if data.isSome:
+      item.applyObjectData(data.get)
+    discard s.addItemToInventory(item)
     s.setStatus("A polished cinder shard")
   elif broken.spawnDwarvishSentry:
+    spawnVolcanoSentry(s.world, x, y)
     s.setStatus("A Dwarvish Sentry appears!")
   elif broken.requestLimitedNuts:
-    s.setStatus("Something rattled loose")
+    # BreakableContainer.cs:557 -> FarmerTeam.RequestLimitedNutDrops; the pool
+    # drops a golden walnut up to five times (FarmerTeam.cs:853-887).
+    let drop = s.world.state.island.requestLimitedNutDrops("VolcanoBarrel", 5)
+    if drop.dropped and s.world.state.island.addWalnuts(drop.amount):
+      s.setStatus("Golden walnut! " &
+        $s.world.state.island.goldenWalnutsFound & "/130")
+      s.playSfx(sfxCoin)
+    else:
+      s.setStatus("Something rattled loose")
   true
 
 proc volcanoLootItem(qualifiedId: string): ItemStack =
@@ -7808,6 +7820,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
   # returned, so an open modal freezes them exactly like vanilla.
   if gMineFloorActive:
     updateMineMonsters(s.world, int(FixedStepSeconds * 1000.0))
+  if gVolcanoActive:
+    updateVolcanoMonsters(s.world, int(FixedStepSeconds * 1000.0))
 
   let oldSlot = s.world.selectedSlot
   if prevSlot:
@@ -7935,6 +7949,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       discard
     elif s.tryIslandInteraction(dialogueTarget.x, dialogueTarget.y):
       discard
+    elif gVolcanoActive and
+         attackVolcanoMonsters(s.world, dialogueTarget.x, dialogueTarget.y):
+      s.playSfxAt(sfxHoe, float(dialogueTarget.x), float(dialogueTarget.y))
     elif gVolcanoActive and s.tryVolcanoAction(dialogueTarget.x, dialogueTarget.y):
       discard
     elif gVolcanoActive and
@@ -8238,7 +8255,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     # Generated Volcano floor: the same map-slot draw path as the mine, with
     # lava blob tiles on Buildings and simple markers for entities.
     gView.buildVolcanoScene(gVolcanoMap, gVolcanoFloor, s.world.state.farmer,
-                            s.screenWidth, s.screenHeight)
+                            s.screenWidth, s.screenHeight,
+                            monsters = gVolcanoMonsters)
   elif gMineFloorActive:
     # Generated mina floor: the mine map layers plus stones/ores/ladder and
     # real monster sprites. Slot 7 is re-bound to the packed monster atlas
