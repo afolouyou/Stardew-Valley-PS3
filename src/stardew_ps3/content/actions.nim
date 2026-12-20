@@ -85,6 +85,10 @@ type
     mapActionChangeOutOfSwimsuit
     mapActionMensLocker
     mapActionWomensLocker
+    ## Mastery Cave pedestals (GameLocation.cs:8769-8798): the centre stone
+    ## opens the overview and the five skill pedestals open one reward track.
+    mapActionMasteryPedestal
+    mapActionMasteryTrack
 
   MapAction* = object
     kind*: MapActionKind
@@ -308,6 +312,16 @@ proc parseMapAction*(value: string): MapAction =
     result.kind = mapActionMessage
     if parts.len > 1:
       result.targetName = parts[1].strip(chars = {'"', '\''})
+  of "MasteryCave_Pedestal":
+    # Centre stone: MasteryTrackerMenu() with whichSkill == -1
+    # (GameLocation.cs:8769-8773).
+    result.kind = mapActionMasteryPedestal
+  of "MasteryCave_Farming", "MasteryCave_Fishing", "MasteryCave_Foraging",
+     "MasteryCave_Mining", "MasteryCave_Combat":
+    # One pedestal per track (GameLocation.cs:8774-8798). The suffix names the
+    # skill; the host maps it with masterySkillFromName.
+    result.kind = mapActionMasteryTrack
+    result.targetName = result.name["MasteryCave_".len .. ^1]
   of "SkullDoor":
     # GameLocation.cs:9388-9408.
     result.kind = mapActionSkullDoor
