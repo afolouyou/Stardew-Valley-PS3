@@ -44,6 +44,10 @@ type
     spriteIndex*: int
     isDrink*: bool
     contextTags*: seq[string]
+    ## ObjectData.ExcludeFromShippingCollection: excluded from the shipped
+    ## collection and from the perfection denominator
+    ## (Object.cs:5136-5178).
+    excludeFromShippingCollection*: bool
     ## Inline food/drink buffs (Object.cs:5195-5268). Empty when the object is
     ## not edible or the dump predates the Buffs field.
     buffs*: seq[FoodBuffData]
@@ -257,6 +261,8 @@ proc parseObject(itemId: string, node: JsonNode): ObjectData =
   result.spriteIndex = jsonInt(node, "SpriteIndex")
   result.isDrink = jsonBool(node, "IsDrink")
   result.contextTags = stringArray(node, "ContextTags")
+  result.excludeFromShippingCollection =
+    jsonBool(node, "ExcludeFromShippingCollection")
   result.buffs = parseFoodBuffs(node{"Buffs"})
 
 proc jsonOptBool(node: JsonNode, key: string): Option[bool] =

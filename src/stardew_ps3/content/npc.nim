@@ -20,7 +20,7 @@
 ## Home rows (default map/tile/direction), animation cell size, schedules and
 ## the packed atlas origin. Extend it when the pipeline grows.
 
-import std/[json, options, sets, strutils, tables]
+import std/[json, options, os, sets, strutils, tables]
 import ../sim/calendar
 
 type
@@ -56,6 +56,15 @@ type
     cellWidth*, cellHeight*: int
     home*: seq[NpcHomeEntry]  ## Real default map/tile/direction per character.
     datable*: bool
+    ## CharacterData.CanBeRomanced: the 8-heart cap in the perfection friendship
+    ## check (Utility.cs:3013-3021).
+    canBeRomanced*: bool
+    ## CharacterData.CanSocialize is a game-state query; only an immutably
+    ## false value excludes the NPC from perfection (Utility.cs:3016). The dump
+    ## may omit it, which means "social".
+    canSocialize*: bool
+    ## CharacterData.PerfectionScore: counted in maxedFriendshipPercent.
+    perfectionScore*: bool
     socialAnxieties*: int
     spritePath*: string   ## e.g. "Characters/Pierre"
     portraitPath*: string
@@ -525,6 +534,22 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
     result.datable = datableNode.getBool(false)
   else:
     result.datable = parseBoolSafe(datableNode.getStr("false"), false)
+  # Perfection fields (Utility.cs:3004-3031). A dump that predates them omits
+  # the keys and gets the vanilla defaults: romanceable follows datable,
+  # social and counted are true.
+  result.canBeRomanced =
+    if node.hasKey("canBeRomanced"): node{"canBeRomanced"}.getBool(result.datable)
+    else: result.datable
+  let socialNode = node{"canSocialize"}
+  if socialNode.isNil:
+    result.canSocialize = true
+  elif socialNode.kind == JBool:
+    result.canSocialize = socialNode.getBool(true)
+  else:
+    # A game-state query: only an immutably false literal excludes the NPC.
+    let raw = socialNode.getStr("").strip.toLowerAscii
+    result.canSocialize = raw notin ["false", "f"]
+  result.perfectionScore = node{"perfectionScore"}.getBool(true)
   result.socialAnxieties = node{"socialAnxieties"}.getInt(0)
   result.spritePath = node{"spritePath"}.getStr("Characters/" & result.name)
   result.portraitPath = node{"portraitPath"}.getStr("Portraits/" & result.name)
@@ -697,6 +722,14 @@ proc loadCharactersJson*(root: JsonNode): seq[CharacterData] =
   for node in root:
     if node.kind == JObject:
       result.add loadCharacterData(node)
+
+proc loadCharactersFile*(path: string): seq[CharacterData] =
+  ## Load data/characters.json from disk. Callers that need the roster outside
+  ## the NPC runtime (perfection) can use this instead of duplicating the JSON
+  ## parse; a missing file is an empty roster, matching the runtime fallback.
+  if not fileExists(path):
+    return @[]
+  result = loadCharactersJson(parseFile(path))
 
 proc hasSchedule*(character: CharacterData, key: string): bool =
   ## Schedule-table lookup that tolerates a default (nil) Table in fixtures.
