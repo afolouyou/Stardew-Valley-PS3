@@ -21,7 +21,7 @@
 ## exercises the same code the real one will.
 
 import std/[math, options, sets, strutils, tables]
-import ./[progression, rng]
+import ./[combat, mines, monster_data, progression, rng]
 import ../content/volcano_data
 export volcano_data
 
@@ -1002,3 +1002,326 @@ proc generateVolcanoContents*(layout: VolcanoLayout, level: int, seed: int32,
       chest.x = x
       chest.y = y
       result.chests.add chest
+
+# ---------------------------------------------------------------------------
+# Runtime monsters, combat, object breaking and floor transitions
+# ---------------------------------------------------------------------------
+##
+## The generation pass above decides *where* a monster or node sits; this part
+## is the per-frame state that follows. It stays presentation-free like the
+## rest of sim/ and mirrors the vanilla classes named in each doc comment.
+
+type
+  VolcanoMonsterState* = object
+    ## Runtime view of one `VolcanoMonster`. Stats come from Data/Monsters
+    ## through Monster.parseMonsterInfo (Monster.cs:424-464).
+    kind*: VolcanoMonsterKind
+    dataName*: string
+    x*, y*: int
+    health*, maxHealth*: int
+    damageToFarmer*, resilience*: int
+    missChance*: float64
+    experience*: int
+    drops*: seq[string]        ## objectsToDrop, rolled at construction
+    invincibleMs*: int
+    dead*: bool
+    hotHeadFuseMs*: int       ## -1 until a Hot Head is hit below 25 HP
+    submerged*: bool         ## LavaLurk.State.Submerged blocks hits
+
+  VolcanoMonsterDeath* = object
+    xp*: int
+    drops*: seq[MineLoot]
+
+  VolcanoBreakResult* = object
+    broke*: bool
+    itemId*: string
+    loot*: seq[MineLoot]
+    xp*: int
+    spawnDwarvishSentry*: bool
+    requestLimitedNuts*: bool
+    special851Quality2*: bool
+
+proc volcanoMonsterDataName*(kind: VolcanoMonsterKind): string =
+  ## Data/Monsters key each constructor reads. VolcanoDungeon.cs:1384-1513
+  ## spawns Duggy, Rock Crab ("False Magma Cap"), Bat, Lava Lurk, Hot Head,
+  ## Tiger Slime and Spiker.
+  case kind
+  of vmBat: "Bat"
+  of vmDuggy: "Duggy"
+  of vmRockCrab: "Rock Crab"
+  of vmLavaLurk: "Lava Lurk"
+  of vmHotHead: "Hot Head"
+  of vmTigerSlime: "Tiger Slime"
+  of vmSpiker: "Spiker"
+
+proc initVolcanoMonster*(kind: VolcanoMonsterKind, data: MonsterData,
+                         x, y: int, rng: var CompatRandom,
+                         timesReachedMineBottom = 0): VolcanoMonsterState =
+  ## Monster(string, Vector2) -> parseMonsterInfo (Monster.cs:424-464).
+  ## Drop chances roll at construction (:432-440), then the "reached bottom"
+  ## buff (:442-448) draws its own numbers; keeping that order matters for the
+  ## shared stream.
+  result.kind = kind
+  result.dataName = volcanoMonsterDataName(kind)
+  result.x = x
+  result.y = y
+  result.hotHeadFuseMs = -1
+  result.submerged = kind == vmLavaLurk   # LavaLurk.State defaults to Submerged
+  for drop in data.drops:
+    if rng.nextDouble() < drop.chance:
+      result.drops.add drop.itemId
+  var buffed = data
+  applyMineBottomBonus(buffed, rng, timesReachedMineBottom)
+  result.maxHealth = buffed.health
+  result.health = buffed.health
+  result.damageToFarmer = buffed.damageToFarmer
+  result.resilience = buffed.resilience
+  result.missChance = buffed.missChance
+  result.experience = buffed.experience
+
+proc takeVolcanoMonsterDamage*(m: var VolcanoMonsterState, damage: int,
+                               isBomb: bool, addedPrecision: float64,
+                               rng: var CompatRandom): int =
+  ## Monster.takeDamage (Monster.cs:596-618), plus LavaLurk's submerged guard
+  ## (LavaLurk.cs:250-256) and Hot Head's fuse (HotHead.cs:38-51).
+  ## `isBomb` only changes presentation in vanilla; it is kept for the API.
+  discard isBomb
+  if m.dead:
+    return -1
+  if m.kind == vmLavaLurk and m.submerged:
+    return -1
+  let num = max(1, damage - m.resilience)
+  if rng.nextDouble() < m.missChance - m.missChance * addedPrecision:
+    return -1
+  m.health -= num
+  if m.kind == vmHotHead and m.hotHeadFuseMs < 0 and m.health < 25:
+    m.hotHeadFuseMs = 2400             # 2.4 s fuse (HotHead.cs:44-49)
+  if m.health <= 0:
+    m.dead = true
+  num
+
+proc updateVolcanoMonster*(m: var VolcanoMonsterState, dtMs: int): bool =
+  ## HotHead.behaviorAtGameTick fuse countdown (HotHead.cs:54-75). Returns
+  ## true on the tick the fuse expires: the bomb is dropped and the monster
+  ## dies (`Health = -9999`).
+  if m.kind == vmHotHead and m.hotHeadFuseMs >= 0:
+    m.hotHeadFuseMs -= dtMs
+    if m.hotHeadFuseMs <= 0:
+      m.hotHeadFuseMs = 0
+      m.health = -9999
+      m.dead = true
+      return true
+  false
+
+proc volcanoMonsterExplosionDamage*(m: VolcanoMonsterState): int =
+  ## HotHead.DropBomb (HotHead.cs:78-130): bombRadius 2, bombDamage is the
+  ## monster's DamageToFarmer.
+  if m.kind == vmHotHead: m.damageToFarmer else: 0
+
+proc volcanoMonsterContactDamage*(m: VolcanoMonsterState,
+                                  rng: var CompatRandom): int =
+  ## Farmer.checkDamage range for a monster touch (Farmer.cs:7416-7441);
+  ## the caller feeds this to combat.farmerTakeDamage for defense and the
+  ## 1200 ms invulnerability window.
+  if m.dead: return 0
+  contactDamage(rng, m.damageToFarmer)
+
+proc volcanoMonsterDeath*(m: VolcanoMonsterState, rng: var CompatRandom,
+                          slimeHutchBuilt = false): VolcanoMonsterDeath =
+  ## GameLocation.monsterDrop (GameLocation.cs:4485-4518) plus
+  ## GameLocation.damageMonster's XP hand-off (:4900-4904). Negative ids are
+  ## money debris: `Debris(Math.Abs(id), Next(1,4), ...)` (:4505-4508).
+  ## Tiger Slime's extra drops come from GreenSlime.getExtraDropItems
+  ## (GreenSlime.cs:736-767).
+  result.xp = m.experience
+  for id in m.drops:
+    if id.startsWith("-"):
+      var parsed = 0
+      try:
+        parsed = parseInt(id)
+      except ValueError:
+        parsed = 0
+      if parsed != 0:
+        result.drops.add MineLoot(kind: mlkMoney, itemId: "",
+                                  count: int(rng.nextInt(1, 4)))
+        continue
+    result.drops.add MineLoot(kind: mlkObject, itemId: id, count: 1)
+  if m.kind == vmTigerSlime:
+    if rng.nextDouble() < 0.001:
+      result.drops.add MineLoot(kind: mlkObject, itemId: "(H)91", count: 1)
+    if rng.nextDouble() < 0.1:
+      result.drops.add MineLoot(kind: mlkObject, itemId: "831", count: 1)
+      while rng.nextBool():
+        result.drops.add MineLoot(kind: mlkObject, itemId: "831", count: 1)
+    elif rng.nextDouble() < 0.1:
+      result.drops.add MineLoot(kind: mlkObject, itemId: "829", count: 1)
+    elif rng.nextDouble() < 0.02:
+      result.drops.add MineLoot(kind: mlkObject, itemId: "833", count: 1)
+      while rng.nextBool():
+        result.drops.add MineLoot(kind: mlkObject, itemId: "833", count: 1)
+    elif rng.nextDouble() < 0.006:
+      result.drops.add MineLoot(kind: mlkObject, itemId: "835", count: 1)
+    if slimeHutchBuilt:
+      # :726-734 only fires when the slime's specialNumber is 1; the slime
+      # runtime here does not carry that per-instance number yet.
+      discard
+
+proc hasId(ids: openArray[int], id: int): bool =
+  for value in ids:
+    if value == id:
+      return true
+  false
+
+proc breakVolcanoStone*(stoneId: string, rng: var CompatRandom, level: int,
+                        miningLevel = 0, luckLevel = 0, dailyLuck = 0.0,
+                        professions: openArray[int] = [],
+                        dwarfStatueBuffs: openArray[int] = [],
+                        masteryMining = false):
+    tuple[loot: seq[MineLoot], xp: int] =
+  ## GameLocation.breakStone (GameLocation.cs:14884-15114) for the node ids
+  ## the Volcano generator produces, falling back to the regular-mine drop
+  ## code (sim/mines.rollStoneDrops) for every id it already handles.
+  var id = stoneId
+  if id == "44":                       # :14890-14893
+    id = $(int(rng.nextInt(1, 8)) * 2)
+  let miner = if hasId(professions, 18): 1 else: 0
+  var extra = miner
+  if hasId(dwarfStatueBuffs, 0):       # dwarfStatue_0
+    inc extra
+  let luckRoll = float64(luckLevel) / 100.0
+  let miningRoll = float64(miningLevel) / 100.0
+  template addLoot(lootId: string, lootCount: int) =
+    if lootCount > 0:
+      result.loot.add MineLoot(kind: mlkObject, itemId: lootId,
+                               count: lootCount)
+  template standard(itemId: string) =
+    addLoot(itemId, extra + int(rng.nextInt(1, 4)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll: 1 else: 0))
+  let masteryCount = if masteryMining: 2 else: 1
+  var handled = true
+  case id
+  of "843", "844":                    # :14906-14912
+    addLoot("848", extra + int(rng.nextInt(1, 3)) +
+      (if rng.nextDouble() < luckRoll: 1 else: 0) +
+      (if rng.nextDouble() < miningRoll / 2.0: 1 else: 0))
+    result.xp = 12
+  of "845", "846", "847", "668", "670": # :14984-15004
+    standard("390")
+    result.xp = 3
+    if rng.nextDouble() < 0.08:
+      addLoot("382", 1 + extra)
+      result.xp = 4
+  of "849", "751":                    # :15005-15013
+    standard("378")
+    result.xp = 5
+  of "850", "290":                    # :15014-15022
+    standard("380")
+    result.xp = 12
+  of "VolcanoCoalNode0", "VolcanoCoalNode1",
+     "BasicCoalNode0", "BasicCoalNode1": # :15011-15017
+    standard("382")
+    result.xp = 10
+  of "764", "VolcanoGoldNode":        # :15017-15023
+    standard("384")
+    result.xp = 18
+  of "765":                           # :15023-15030
+    standard("386")
+    result.xp = 50
+    if rng.nextDouble() < 0.035:
+      addLoot("74", 1)
+  of "819":                           # :14945-14950
+    addLoot("749", 1)
+    result.xp = 64
+  of "8":                             # :14951-14957
+    addLoot("66", masteryCount); result.xp = 16
+  of "10":
+    addLoot("68", masteryCount); result.xp = 16
+  of "12":
+    addLoot("60", masteryCount); result.xp = 80
+  of "14":
+    addLoot("62", masteryCount); result.xp = 40
+  of "6":
+    addLoot("70", masteryCount); result.xp = 40
+  of "4":
+    addLoot("64", masteryCount); result.xp = 80
+  of "2":
+    addLoot("72", masteryCount); result.xp = 150
+  else:
+    handled = false
+  if not handled:
+    return mines.rollStoneDrops(rng, id, level, miningLevel, luckLevel,
+                                dailyLuck, professions, dwarfStatueBuffs)
+  # Geologist (19) duplication (:15064-15100). None of the ids above is a gem
+  # stone, but vanilla still draws the NextBool whenever the profession is
+  # owned, so the shared stream advances here too.
+  if hasId(professions, 19):
+    discard rng.nextBool()
+
+proc breakVolcanoObject*(floor: var VolcanoFloor, x, y: int,
+                         rng: var CompatRandom, daysPlayed = 0,
+                         miningLevel = 0, luckLevel = 0, dailyLuck = 0.0,
+                         professions: openArray[int] = [],
+                         dwarfStatueBuffs: openArray[int] = [],
+                         masteryMining = false): VolcanoBreakResult =
+  ## Pickaxe/bomb on one generated Volcano object. Stones and ore use
+  ## breakStone; barrels use BreakableContainer's "174" case; loose items are
+  ## just picked up.
+  var index = -1
+  for i, obj in floor.entities.objects:
+    if obj.x == x and obj.y == y:
+      index = i
+      break
+  if index < 0:
+    return
+  let obj = floor.entities.objects[index]
+  floor.entities.objects.delete(index)
+  result.broke = true
+  result.itemId = obj.id
+  case obj.kind
+  of vokBarrel:
+    let barrel = rollVolcanoBarrelLoot(x, y, daysPlayed,
+                                      wellLevel5 = floor.state.level ==
+                                                   VolcanoWellLevel)
+    result.loot = barrel.loot
+    result.spawnDwarvishSentry = barrel.spawnDwarvishSentry
+    result.requestLimitedNuts = barrel.requestLimitedNuts
+    result.special851Quality2 = barrel.special851Quality2
+  of vokItem:
+    result.loot.add MineLoot(kind: mlkObject, itemId: "851", count: 1)
+  of vokStone, vokOre:
+    let drops = breakVolcanoStone(obj.id, rng, floor.state.level,
+                                  miningLevel, luckLevel, dailyLuck,
+                                  professions, dwarfStatueBuffs, masteryMining)
+    result.loot = drops.loot
+    result.xp = drops.xp
+  of vokPlant:
+    discard
+
+# ---------------------------------------------------------------------------
+# Floor transitions and lava passability
+# ---------------------------------------------------------------------------
+
+proc volcanoNextLevel*(level: int): Option[int] =
+  ## Warp target of a floor's exit stairs (:699-735): the next floor, or the
+  ## Caldera after level 9 (VolcanoCalderaLevel).
+  if level >= VolcanoCalderaLevel: none(int) else: some(level + 1)
+
+proc volcanoPreviousLevel*(level: int): Option[int] =
+  ## Warp target of a floor's entrance stairs; level 0 goes back to IslandNorth.
+  if level <= 0: none(int) else: some(level - 1)
+
+proc volcanoExitTarget*(level: int): string =
+  ## Location name a floor's exit warp points at.
+  if level >= VolcanoCalderaLevel: "Caldera" else: volcanoLevelName(level + 1)
+
+proc volcanoEntryTarget*(level: int): string =
+  ## Location name a floor's entrance warp points at.
+  if level <= 0: "IslandNorth" else: volcanoLevelName(level - 1)
+
+proc volcanoLavaIsPassable*(kind: VolcanoPixelKind, cooled: bool): bool =
+  ## Lava is water collision (VolcanoDungeon.cs:750-763 sets "Water" on the
+  ## tile) and only a cooled tile loses the water property (:198-224). There
+  ## is no lava contact damage in vanilla: a farmer can never stand in it, so
+  ## nothing is invented here. Damage comes from monsters and Hot Head bombs.
+  kind != vpLava or cooled

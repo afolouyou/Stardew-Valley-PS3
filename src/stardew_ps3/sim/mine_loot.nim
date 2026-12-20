@@ -57,6 +57,67 @@ proc addObject(loot: var seq[MineLoot], itemId: string, count: int) =
   if count > 0:
     loot.add MineLoot(kind: mlkObject, itemId: itemId, count: count)
 
+type
+  VolcanoBarrelResult* = object
+    ## One broken VolcanoDungeon barrel (BreakableContainer.cs:554-660).
+    ## Non-item side effects stay explicit fields instead of fake loot ids, so
+    ## the host can spawn the Dwarvish Sentry or request the limited nut drop.
+    loot*: seq[MineLoot]
+    spawnDwarvishSentry*: bool
+    requestLimitedNuts*: bool
+    special851Quality2*: bool
+
+proc rollVolcanoBarrelLoot*(x, y, daysPlayed: int,
+                            wellLevel5 = false): VolcanoBarrelResult =
+  ## BreakableContainer.releaseContents, case "174" (Volcano barrels,
+  ## BreakableContainer.cs:554-660). The container RNG is seeded exactly like
+  ## :199 with the location's mine level; a VolcanoDungeon is not a MineShaft,
+  ## so that term is 0 (`(location as MineShaft)?.mineLevel ?? 0`).
+  ## The well-floor barrel at (34, y) on level 5 always holds a quality-2 851.
+  var random = createRandom(float64(x), float64(y) * 10000.0,
+                            float64(daysPlayed), 0.0)
+  template addObject(lootId: string, lootCount: int) =
+    if lootCount > 0:
+      result.loot.add MineLoot(kind: mlkObject, itemId: lootId,
+                               count: lootCount)
+  if random.nextDouble() < 0.1:
+    result.requestLimitedNuts = true                  # :557
+  if wellLevel5 and x == 34:
+    result.special851Quality2 = true                  # :562-566
+  elif random.nextDouble() < 0.75:                     # :568
+    if random.nextDouble() < 0.8:                      # :570
+      case random.nextInt(7)
+      of 0: addObject("382", int(random.nextInt(1, 3)))
+      of 1: addObject("384", int(random.nextInt(1, 4)))
+      of 2: result.spawnDwarvishSentry = true
+      of 3: addObject("380", int(random.nextInt(2, 6)))
+      of 4: addObject("378", int(random.nextInt(2, 6)))
+      of 5: addObject("66", 1)
+      of 6: addObject("709", int(random.nextInt(2, 6)))
+      else: discard
+    else:
+      case random.nextInt(5)                          # :598
+      of 0: addObject("78", int(random.nextInt(1, 3)))
+      of 1: addObject("749", int(random.nextInt(1, 3)))
+      of 2: addObject("60", 1)
+      of 3: addObject("64", 1)
+      of 4: addObject("68", 1)
+      else: discard
+  elif random.nextDouble() < 0.4:                      # :626
+    case random.nextInt(9)
+    of 0: addObject("72", 1)
+    of 1: addObject("831", int(random.nextInt(1, 4)))
+    of 2: addObject("833", int(random.nextInt(1, 3)))
+    of 3: addObject("749", 1)
+    of 4: addObject("386", 1)
+    of 5: addObject("848", 1)
+    of 6: addObject("856", 1)
+    of 7: addObject("886", 1)
+    of 8: addObject("688", 1)
+    else: discard
+  else:
+    result.spawnDwarvishSentry = true                  # :655
+
 proc rollChestLoot*(x, y, level, daysPlayed, count = 3): seq[MineLoot]
   ## Forward declaration: barrel case 4 reuses the chest pool.
 

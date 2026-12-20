@@ -5051,6 +5051,58 @@ proc breakMineAndLoot(s: Session, x, y: int): bool =
     return true
   false
 
+proc breakVolcanoAndLoot(s: Session, x, y: int): bool =
+  ## Pickaxe/axe on a generated Volcano node or barrel. The rules (stone ids,
+  ## container loot, sentry spawn) live in sim/volcano + sim/mine_loot; this is
+  ## the same host glue as the mine's breakMineAndLoot.
+  if not gVolcanoActive:
+    return false
+  var hasObject = false
+  for obj in gVolcanoFloor.entities.objects:
+    if obj.x == x and obj.y == y:
+      hasObject = true
+      break
+  if not hasObject:
+    return false
+  let slot = s.world.state.farmer.currentToolIndex
+  if slot < 0 or slot >= s.world.state.farmer.inventory.slots.len:
+    return false
+  if s.world.state.farmer.inventory.slots[slot].isNone:
+    return false
+  let toolId = s.world.state.farmer.inventory.slots[slot].get.itemId.toLowerAscii
+  if toolId != "pickaxe" and toolId != "axe":
+    return false
+  var professions: seq[int]
+  for profession in s.world.state.farmer.professions:
+    professions.add profession
+  var rng = createDaySaveRandom(uint32(s.world.state.daysPlayed),
+    s.world.state.uniqueIdForThisGame, float64(x * 1000), float64(y),
+    float64(gVolcanoLevel))
+  let farmer = s.world.state.farmer
+  let broken = breakVolcanoObject(
+    gVolcanoFloor, x, y, rng,
+    daysPlayed = int(s.world.state.daysPlayed),
+    miningLevel = farmer.miningLevel, luckLevel = farmer.luckLevel,
+    dailyLuck = s.world.state.dailyLuck, professions = professions)
+  if not broken.broke:
+    return false
+  gVolcanoBrokenObjects.incl (x: x, y: y)
+  s.playSfx(sfxStoneStep)
+  if broken.loot.len > 0:
+    s.addMineLoot(broken.loot)
+  if broken.xp > 0:
+    discard s.world.state.farmer.gainExperience(skMining, broken.xp)
+  if broken.special851Quality2:
+    # ItemStack has no quality field yet, so the well barrel's quality-2 851
+    # is handed over as a plain one and the status says what it was.
+    discard s.addItemToInventory(initItemStack("Object", "851", 1))
+    s.setStatus("A polished cinder shard")
+  elif broken.spawnDwarvishSentry:
+    s.setStatus("A Dwarvish Sentry appears!")
+  elif broken.requestLimitedNuts:
+    s.setStatus("Something rattled loose")
+  true
+
 proc volcanoLootItem(qualifiedId: string): ItemStack =
   ## Volcano chest loot uses vanilla's qualified spellings ("(O)848",
   ## "(B)854", "(W)57", "(H)76"); split the type letter off.
@@ -7151,6 +7203,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif s.tryIslandInteraction(dialogueTarget.x, dialogueTarget.y):
       discard
     elif gVolcanoActive and s.tryVolcanoAction(dialogueTarget.x, dialogueTarget.y):
+      discard
+    elif gVolcanoActive and
+         s.breakVolcanoAndLoot(dialogueTarget.x, dialogueTarget.y):
       discard
     elif gVolcanoActive and
          volcanoToolAction(s.world, dialogueTarget.x, dialogueTarget.y):
