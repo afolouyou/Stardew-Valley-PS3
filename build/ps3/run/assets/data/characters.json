@@ -13,6 +13,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Monsters\\Shadow_Brute",
     "portraitPath": "Portraits/Monsters\\Shadow_Brute",
@@ -43,6 +46,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Abigail",
     "portraitPath": "Portraits/Abigail",
@@ -97,6 +103,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Alex",
     "portraitPath": "Portraits/Alex",
@@ -135,13 +144,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Bear",
     "portraitPath": "Portraits/Bear",
     "schedules": {},
-    "atlasRows": 1,
-    "atlasX": -1,
-    "atlasY": -1
+    "atlasRows": 5,
+    "atlasX": 128,
+    "atlasY": 0
   },
   {
     "name": "Birdie",
@@ -165,12 +177,15 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Birdie",
     "portraitPath": "Portraits/Birdie",
     "schedules": {},
     "atlasRows": 6,
-    "atlasX": 128,
+    "atlasX": 192,
     "atlasY": 0
   },
   {
@@ -195,13 +210,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Bouncer",
     "portraitPath": "Portraits/Bouncer",
     "schedules": {},
     "atlasRows": 1,
-    "atlasX": -1,
-    "atlasY": -1
+    "atlasX": 128,
+    "atlasY": 160
   },
   {
     "name": "Caroline",
@@ -225,6 +243,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Caroline",
     "portraitPath": "Portraits/Caroline",
@@ -242,8 +263,8 @@
       "spring": "800 SeedShop 37 6 3/1000 Sunroom 5 7 1/1200 SeedShop 15 23 0/1330 Town 23 71 2/1600 SeedShop 25 18 2 square_9_9/2100 SeedShop 25 4 1 caroline_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 192,
-    "atlasY": 0
+    "atlasX": 128,
+    "atlasY": 192
   },
   {
     "name": "Clint",
@@ -267,6 +288,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Clint",
     "portraitPath": "Portraits/Clint",
@@ -281,7 +305,7 @@
       "spring": "850 Blacksmith 3 13 2/1700 Blacksmith 8 12 1 clint_hammer/1900 Saloon 19 23 3/2400 Blacksmith 10 4 1 clint_sleep"
     },
     "atlasRows": 11,
-    "atlasX": 128,
+    "atlasX": 192,
     "atlasY": 192
   },
   {
@@ -306,6 +330,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Demetrius",
     "portraitPath": "Portraits/Demetrius",
@@ -322,8 +349,8 @@
       "spring": "750 ScienceHouse 29 9 0/1100 ScienceHouse 22 20 1 demetrius_notes/1430 Mountain 15 26 1/1530 Mountain 30 36 2/1900 ScienceHouse 27 9 0/2040 ScienceHouse 28 9 0/2100 ScienceHouse 15 4 0/2230 ScienceHouse 19 4 11 demetrius_sleep"
     },
     "atlasRows": 8,
-    "atlasX": 192,
-    "atlasY": 224
+    "atlasX": 64,
+    "atlasY": 416
   },
   {
     "name": "Dwarf",
@@ -347,12 +374,15 @@
     "cellWidth": 16,
     "cellHeight": 24,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Dwarf",
     "portraitPath": "Portraits/Dwarf",
     "schedules": {},
     "atlasRows": 5,
-    "atlasX": 64,
+    "atlasX": 128,
     "atlasY": 416
   },
   {
@@ -377,6 +407,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Elliott",
     "portraitPath": "Portraits/Elliott",
@@ -424,6 +457,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Emily",
     "portraitPath": "Portraits/Emily",
@@ -446,7 +482,7 @@
     },
     "atlasRows": 14,
     "atlasX": 192,
-    "atlasY": 480
+    "atlasY": 544
   },
   {
     "name": "Evelyn",
@@ -470,6 +506,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Evelyn",
     "portraitPath": "Portraits/Evelyn",
@@ -489,7 +528,7 @@
     },
     "atlasRows": 6,
     "atlasX": 128,
-    "atlasY": 544
+    "atlasY": 576
   },
   {
     "name": "George",
@@ -513,6 +552,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/George",
     "portraitPath": "Portraits/George",
@@ -529,7 +571,7 @@
     },
     "atlasRows": 6,
     "atlasX": 64,
-    "atlasY": 576
+    "atlasY": 672
   },
   {
     "name": "Gil",
@@ -553,6 +595,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Gil",
     "portraitPath": "Portraits/Gil",
@@ -575,13 +620,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Governor",
     "portraitPath": "Portraits/Governor",
     "schedules": {},
     "atlasRows": 4,
     "atlasX": 128,
-    "atlasY": 736
+    "atlasY": 768
   },
   {
     "name": "Grandpa",
@@ -597,6 +645,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Grandpa",
     "portraitPath": "Portraits/Grandpa",
@@ -627,13 +678,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Gunther",
     "portraitPath": "Portraits/Gunther",
     "schedules": {},
     "atlasRows": 4,
-    "atlasX": 64,
-    "atlasY": 768
+    "atlasX": 0,
+    "atlasY": 864
   },
   {
     "name": "Gus",
@@ -657,6 +711,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Gus",
     "portraitPath": "Portraits/Gus",
@@ -671,7 +728,7 @@
       "Sun": "MAIL saloonSportsRoom/GOTO spring/800 Saloon 16 4 2 gus_sit_down/1140 Saloon 34 8 0 \u0022Strings\\schedules\\Gus:Sun.000\u0022/1500 Saloon 12 18 0/1850 Saloon 10 18 2/1940 Saloon 12 18 0/1950 Saloon 10 18 2/2030 Saloon 12 18 0/2040 Saloon 10 18 2/2400 Saloon 23 4 1 gus_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 0,
+    "atlasX": 64,
     "atlasY": 864
   },
   {
@@ -696,6 +753,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Haley",
     "portraitPath": "Portraits/Haley",
@@ -719,7 +779,7 @@
     },
     "atlasRows": 13,
     "atlasX": 128,
-    "atlasY": 864
+    "atlasY": 896
   },
   {
     "name": "Harvey",
@@ -743,6 +803,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Harvey",
     "portraitPath": "Portraits/Harvey",
@@ -764,8 +827,8 @@
       "spring": "700 HarveyRoom 21 7 0/830 Hospital 6 15 2/1200 Town 10 64 2 square_5_5/1730 Hospital 9 15 3/1840 HarveyRoom 11 5 3 harvey_read/2200 HarveyRoom 13 4 1 harvey_sleep"
     },
     "atlasRows": 14,
-    "atlasX": 64,
-    "atlasY": 896
+    "atlasX": 0,
+    "atlasY": 992
   },
   {
     "name": "Henchman",
@@ -789,13 +852,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Henchman",
     "portraitPath": "Portraits/Henchman",
     "schedules": {},
     "atlasRows": 3,
     "atlasX": 192,
-    "atlasY": 928
+    "atlasY": 992
   },
   {
     "name": "Jas",
@@ -819,6 +885,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Jas",
     "portraitPath": "Portraits/Jas",
@@ -838,8 +907,8 @@
       "spring": "900 AnimalShop 7 5 0/1100 Forest 38 10 2 jas_jumprope \u0022Strings\\schedules\\Jas:spring.000\u0022/1500 AnimalShop 17 15 3 jas_read/1900 AnimalShop 4 7 2/2100 AnimalShop 1 7 3 jas_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 192,
-    "atlasY": 1024
+    "atlasX": 64,
+    "atlasY": 1088
   },
   {
     "name": "Jodi",
@@ -863,6 +932,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Jodi",
     "portraitPath": "Portraits/Jodi",
@@ -882,7 +954,7 @@
       "spring": "800 SamHouse 6 5 0 jodi_dishes/940 SamHouse 5 5 0/1000 SamHouse 7 5 0/1020 SamHouse 4 5 0/1040 SamHouse 6 5 0 jodi_dishes/1130 SamHouse 4 12 2 jodi_sit_down/1330 Town 22 72 1/1600 SamHouse 5 5 0/1900 SamHouse 6 5 0 jodi_dishes/1930 SamHouse 8 13 1/2100 SamHouse 10 22 3 \u0022Strings\\schedules\\Jodi:spring.000\u0022/2200 SamHouse 22 5 1 jodi_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 0,
+    "atlasX": 192,
     "atlasY": 1088
   },
   {
@@ -907,6 +979,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Kent",
     "portraitPath": "Portraits/Kent",
@@ -920,8 +995,8 @@
       "spring": "700 Town 42 102 2/1030 SamHouse 8 12 2/1400 Town 6 72 1/1700 SamHouse 2 21 0/1900 SamHouse 8 5 3/2100 Town 6 89 2/2300 SamHouse 21 5 3 kent_sleep"
     },
     "atlasRows": 5,
-    "atlasX": 192,
-    "atlasY": 1248
+    "atlasX": 64,
+    "atlasY": 1312
   },
   {
     "name": "Krobus",
@@ -945,13 +1020,16 @@
     "cellWidth": 16,
     "cellHeight": 24,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Krobus",
     "portraitPath": "Portraits/Krobus",
     "schedules": {},
     "atlasRows": 6,
     "atlasX": 128,
-    "atlasY": 1280
+    "atlasY": 1312
   },
   {
     "name": "Leah",
@@ -975,6 +1053,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Leah",
     "portraitPath": "Portraits/Leah",
@@ -996,7 +1077,7 @@
       "spring": "900 LeahHouse 3 7 3 leah_sculpt/1200 Forest 68 50 2/1500 Forest 33 25 2 leah_draw/1830 Forest 21 29 1/1930 LeahHouse 8 5 0/2200 LeahHouse 13 10 2/2400 LeahHouse 2 4 3 leah_sleep"
     },
     "atlasRows": 13,
-    "atlasX": 0,
+    "atlasX": 192,
     "atlasY": 1312
   },
   {
@@ -1028,6 +1109,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/ParrotBoy",
     "portraitPath": "Portraits/ParrotBoy",
@@ -1038,8 +1122,8 @@
       "spring": "900 IslandHut 7 7 0/1030 IslandEast 21 11 2/1200 IslandSouth 7 9 2/1500 IslandNorth 14 15 0/2000 IslandHut 11 10 1 leo_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 64,
-    "atlasY": 1344
+    "atlasX": 0,
+    "atlasY": 1440
   },
   {
     "name": "Lewis",
@@ -1063,6 +1147,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Lewis",
     "portraitPath": "Portraits/Lewis",
@@ -1089,8 +1176,8 @@
       "default": "800 ManorHouse 8 5 0/1000 Town 62 88 0/1040 Town 65 86 3 lewis_garden/1140 Town 30 56 2/1400 Town 41 57 0/1600 ManorHouse 7 5 0 square_5_1_0/2000 ManorHouse 3 6 0/2200 ManorHouse 22 4 1 lewis_sleep"
     },
     "atlasRows": 8,
-    "atlasX": 192,
-    "atlasY": 1408
+    "atlasX": 64,
+    "atlasY": 1472
   },
   {
     "name": "Linus",
@@ -1114,6 +1201,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Linus",
     "portraitPath": "Portraits/Linus",
@@ -1129,7 +1219,7 @@
     },
     "atlasRows": 7,
     "atlasX": 128,
-    "atlasY": 1472
+    "atlasY": 1504
   },
   {
     "name": "Marlon",
@@ -1153,13 +1243,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 0,
     "spritePath": "Characters/Marlon",
     "portraitPath": "Portraits/Marlon",
     "schedules": {},
     "atlasRows": 4,
-    "atlasX": 64,
-    "atlasY": 1568
+    "atlasX": 0,
+    "atlasY": 1664
   },
   {
     "name": "Marnie",
@@ -1183,6 +1276,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Marnie",
     "portraitPath": "Portraits/Marnie",
@@ -1202,8 +1298,8 @@
       "spring": "830 AnimalShop 17 5 0/850 AnimalShop 12 14 2/1600 AnimalShop 24 15 0/1800 AnimalShop 17 8 1/2100 AnimalShop 12 5 3 marnie_sleep"
     },
     "atlasRows": 9,
-    "atlasX": 192,
-    "atlasY": 1664
+    "atlasX": 64,
+    "atlasY": 1728
   },
   {
     "name": "Maru",
@@ -1227,6 +1323,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Maru",
     "portraitPath": "Portraits/Maru",
@@ -1250,8 +1349,8 @@
       "spring": "800 ScienceHouse 5 6 1 maru_tinker/1000 ScienceHouse 19 18 0/1400 Town 63 15 2 maru_sit_down/1800 ScienceHouse 5 6 1 maru_tinker/2200 ScienceHouse 2 4 3 maru_sleep"
     },
     "atlasRows": 12,
-    "atlasX": 64,
-    "atlasY": 1696
+    "atlasX": 128,
+    "atlasY": 1728
   },
   {
     "name": "Mister Qi",
@@ -1282,13 +1381,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/MrQi",
     "portraitPath": "Portraits/MrQi",
     "schedules": {},
     "atlasRows": 4,
-    "atlasX": 128,
-    "atlasY": 1696
+    "atlasX": 192,
+    "atlasY": 1728
   },
   {
     "name": "Morris",
@@ -1312,13 +1414,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Morris",
     "portraitPath": "Portraits/Morris",
     "schedules": {},
     "atlasRows": 6,
     "atlasX": 0,
-    "atlasY": 1728
+    "atlasY": 1792
   },
   {
     "name": "Old Mariner",
@@ -1342,13 +1447,16 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Mariner",
     "portraitPath": "Portraits/Mariner",
     "schedules": {},
     "atlasRows": 1,
-    "atlasX": -1,
-    "atlasY": -1
+    "atlasX": 192,
+    "atlasY": 1856
   },
   {
     "name": "Pam",
@@ -1372,6 +1480,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Pam",
     "portraitPath": "Portraits/Pam",
@@ -1387,8 +1498,8 @@
       "JojaMart_Replacement": "SeedShop 2 24 3"
     },
     "atlasRows": 10,
-    "atlasX": 128,
-    "atlasY": 1824
+    "atlasX": 192,
+    "atlasY": 1888
   },
   {
     "name": "Penny",
@@ -1412,6 +1523,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Penny",
     "portraitPath": "Portraits/Penny",
@@ -1441,7 +1555,7 @@
     },
     "atlasRows": 13,
     "atlasX": 0,
-    "atlasY": 1920
+    "atlasY": 1984
   },
   {
     "name": "Pierre",
@@ -1465,6 +1579,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Pierre",
     "portraitPath": "Portraits/Pierre",
@@ -1476,8 +1593,8 @@
       "spring": "700 SeedShop 10 20 0/830 SeedShop 4 17 2/1700 SeedShop 11 20 0/1900 SeedShop 37 5 0/2100 SeedShop 20 5 0/2300 SeedShop 24 4 1 pierre_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 192,
-    "atlasY": 1952
+    "atlasX": 64,
+    "atlasY": 2016
   },
   {
     "name": "Robin",
@@ -1501,6 +1618,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Robin",
     "portraitPath": "Portraits/Robin",
@@ -1516,8 +1636,8 @@
       "spring": "800 ScienceHouse 8 18 2/1700 Mountain 29 36 2/1930 ScienceHouse 16 5 0/2100 ScienceHouse 21 4 1 robin_sleep"
     },
     "atlasRows": 10,
-    "atlasX": 64,
-    "atlasY": 2080
+    "atlasX": 128,
+    "atlasY": 2112
   },
   {
     "name": "Sam",
@@ -1541,6 +1661,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Sam",
     "portraitPath": "Portraits/Sam",
@@ -1569,8 +1692,8 @@
       "spring": "1000 SamHouse 15 13 0/1040 SamHouse 17 15 2 sam_guitar/1340 Town 71 99 2/1830 SamHouse 22 16 1/2100 SamHouse 22 13 1 sam_sleep"
     },
     "atlasRows": 14,
-    "atlasX": 128,
-    "atlasY": 2144
+    "atlasX": 192,
+    "atlasY": 2208
   },
   {
     "name": "Sandy",
@@ -1594,6 +1717,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "PLAYER_HAS_SEEN_EVENT Any 67",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Sandy",
     "portraitPath": "Portraits/Sandy",
@@ -1603,8 +1729,8 @@
       "fall_15": "MAIL ccVault/GOTO spring/630 SandyHouse 2 5 2/a1200 SandyHouse 3 5 1 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Greeting\u0022/1300 Desert 2 51 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/1500 Desert 11 18 0 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Lake\u0022/1700 Desert 7 33 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Bones\u0022/1800 Desert 25 30 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/1900 37 25 1 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Camel\u0022/2000 Desert 7 55 2 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Hangout\u0022/a2330 Desert 29 24 3 \u0022Strings\\schedules\\Sandy:Sandy_Birthday_Bye\u0022/2400 Desert 29 24 3 sandy_wave/2410 SandyHouse 2 5 2"
     },
     "atlasRows": 5,
-    "atlasX": 192,
-    "atlasY": 2176
+    "atlasX": 64,
+    "atlasY": 2240
   },
   {
     "name": "Sebastian",
@@ -1628,6 +1754,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Sebastian",
     "portraitPath": "Portraits/Sebastian",
@@ -1654,7 +1783,7 @@
     },
     "atlasRows": 15,
     "atlasX": 0,
-    "atlasY": 2336
+    "atlasY": 2400
   },
   {
     "name": "Shane",
@@ -1678,6 +1807,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": true,
+    "canBeRomanced": true,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 1,
     "spritePath": "Characters/Shane",
     "portraitPath": "Portraits/Shane",
@@ -1699,8 +1831,8 @@
       "default": "900 AnimalShop 24 17 1/1000 AnimalShop 24 15 0/1100 AnimalShop 24 5 0/1200 AnimalShop 5 14 2/1400 Saloon 11 20 0/1630 Saloon 21 17 2 shane_drink/1900 Saloon 27 23 1/2100 Saloon 24 17 2 shane_drink/2300 AnimalShop 27 4 1 shane_sleep"
     },
     "atlasRows": 13,
-    "atlasX": 192,
-    "atlasY": 2336
+    "atlasX": 64,
+    "atlasY": 2400
   },
   {
     "name": "Vincent",
@@ -1724,6 +1856,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 0,
     "spritePath": "Characters/Vincent",
     "portraitPath": "Portraits/Vincent",
@@ -1743,8 +1878,8 @@
       "spring": "900 SamHouse 4 8 0/1100 SamHouse 2 15 2 vincent_play/1400 Town 12 72 2 square_5_3/1700 SamHouse 5 7 3/1900 SamHouse 11 22 2 vincent_play/2000 SamHouse 8 22 3 vincent_sleep"
     },
     "atlasRows": 7,
-    "atlasX": 64,
-    "atlasY": 2400
+    "atlasX": 128,
+    "atlasY": 2432
   },
   {
     "name": "Welwick",
@@ -1760,6 +1895,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "FALSE",
+    "perfectionScore": false,
     "socialAnxieties": 2,
     "spritePath": "Characters/Welwick",
     "portraitPath": "Portraits/Welwick",
@@ -1790,6 +1928,9 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Willy",
     "portraitPath": "Portraits/Willy",
@@ -1810,7 +1951,7 @@
     },
     "atlasRows": 11,
     "atlasX": 128,
-    "atlasY": 2592
+    "atlasY": 2656
   },
   {
     "name": "Wizard",
@@ -1834,12 +1975,15 @@
     "cellWidth": 16,
     "cellHeight": 32,
     "datable": false,
+    "canBeRomanced": false,
+    "canSocialize": "",
+    "perfectionScore": true,
     "socialAnxieties": 2,
     "spritePath": "Characters/Wizard",
     "portraitPath": "Portraits/Wizard",
     "schedules": {},
     "atlasRows": 6,
-    "atlasX": 64,
-    "atlasY": 2624
+    "atlasX": 192,
+    "atlasY": 2656
   }
 ]
