@@ -364,6 +364,13 @@ type
     ## Set when the atlas is not staged: the HUD keeps the text fallback and
     ## stops retrying the disk every frame.
     buffIconAtlasMissing*: bool
+    ## TileSheets/animations bound on an overlay-pool slot for event
+    ## TemporaryAnimatedSprite row sprites (Event.cs:1264-1275). The slot is
+    ## picked by render/slots.eventSpriteSlot and dropped logically at event
+    ## end; another overlay owner may rebind it afterwards.
+    eventAnimBound*: bool
+    eventAnimSlot*: int
+    eventAnimAtlasMissing*: bool
     ## Festival-day MVP (Feast of the Winter Star). The pure event state lives
     ## in world.festival; these are the host-side bits: the resolved actor
     ## roster, the cached temporary map and the exit confirmation.
@@ -4212,6 +4219,8 @@ proc endFestival(s: Session) =
   s.eventActive = false
   s.eventIsFestival = false
   s.eventTempMapActive = false
+  s.eventAnimBound = false
+  s.eventAnimSlot = -1
   s.eventMusic = ""
   s.eventLine = ""
   s.eventChoices = @[]
@@ -4728,6 +4737,8 @@ proc finishLocalEvent(s: Session) =
   s.eventEndNewDay = false
   s.eventActive = false
   s.eventMusic = ""
+  s.eventAnimBound = false
+  s.eventAnimSlot = -1
   s.eventLine = ""
   s.eventChoices = @[]
   s.eventScanLocation = ""
@@ -8631,10 +8642,42 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     emitSceneQuad(commands, count, shaken)
     inc count
   if s.eventActive and s.eventVm.tempSprites.len > 0:
-    ## TemporaryAnimatedSprite records from the event VM. Only sheets the
-    ## current bank actually holds are drawn; the default row sheet
-    ## (TileSheets/animations) is not staged yet, so row sprites wait for it.
+    ## TemporaryAnimatedSprite records from the event VM. Row sprites index
+    ## TileSheets/animations, bound on an overlay-pool slot chosen by
+    ## render/slots.eventSpriteSlot; the binding is dropped at event end.
+    let eventRainPass = s.world.state.isRaining or s.world.state.isLightning or
+      s.world.state.isSnowing or s.world.state.isDebrisWeather or
+      isGreenRainDay(s.world.state.date.day, s.world.state.date.season,
+                     s.world.state.date.year,
+                     s.world.state.uniqueIdForThisGame)
+    let eventBuffIcons = buffHudEntries(s.world.state.farmer.buffs).len > 0
+    let eventMenuOpen = s.gameMenu.open or s.shop.open or s.carpentry.open or
+      s.animalShopMenu.open or s.animalShop.open or s.masteryMenu.open or
+      s.craftOpen or s.cookPage.open or s.questLog.open or s.forge.open
+    let animSlot = eventSpriteSlot(
+      cutsceneOpen = s.cutscene.open,
+      festival = s.world.festival.phase != fpInactive,
+      menuOpen = eventMenuOpen, rainPass = eventRainPass,
+      buffIcons = eventBuffIcons, dialoguePortraitSlot = s.dialoguePortraitSlot)
+    if s.eventAnimBound and s.eventAnimSlot != animSlot:
+      s.eventAnimBound = false
+      s.eventAnimSlot = -1
+    if animSlot >= 0 and not s.eventAnimBound and not s.eventAnimAtlasMissing:
+      var tex = loadTexture(
+        s.assetRoot & "/textures/TileSheets_animations.rgba")
+      if tex.width > 0 and tex.height > 0:
+        gView.bank[animSlot] = tex
+        s.uploadTextureSlot(gView.bank, animSlot)
+        s.eventAnimBound = true
+        s.eventAnimSlot = animSlot
+      else:
+        s.eventAnimAtlasMissing = true
     var tempTextures: seq[event_overlay.TempSpriteTexture] = @[]
+    if s.eventAnimBound and s.eventAnimSlot >= 0:
+      tempTextures.add event_overlay.TempSpriteTexture(
+        name: event_overlay.DefaultTempSheet, slot: s.eventAnimSlot,
+        width: gView.bank[s.eventAnimSlot].width,
+        height: gView.bank[s.eventAnimSlot].height)
     if gView.bank[CursorsSlot].width > 0:
       tempTextures.add event_overlay.TempSpriteTexture(
         name: "LooseSprites/Cursors", slot: CursorsSlot,
