@@ -8,17 +8,35 @@
 ##
 ## 720p UI space like every other text path (render/font.textCmds).
 
+import std/algorithm
 import bones_rhi
 
-import ./font
+import ../sim/event_commands
+import ./[font, scene]
 
 type
+  TempSpriteTexture* = object
+    ## One drawable sheet the event sprites can reference. The host fills this
+    ## from the bound texture bank: a row sprite uses TileSheets/animations, a
+    ## specific sprite its own sheet (LooseSprites/Cursors, Effects/...).
+    name*: string
+    slot*: int
+    width*, height*: int
+
   EventOverlayView* = object
     ## Screen-space anchor of the actor that owns the bubble.
     actorX*, actorY*: int
     textAboveHead*: string
     emoteId*: int
     shakeX*, shakeY*: int
+    ## Live TemporaryAnimatedSprite records from the VM.
+    tempSprites*: seq[EventTempSprite]
+    tempTextures*: seq[TempSpriteTexture]
+    ## Cell size of the default row sheet (TileSheets/animations is 64x64).
+    tempCellWidth*, tempCellHeight*: int
+
+const
+  DefaultTempSheet* = "TileSheets/animations"
 
 const
   BubbleInk = 0xFFFFFFFF'u32
@@ -63,3 +81,53 @@ proc eventOverlayCmds*(cmds: ptr RhiCmd, index, maxCommands: cint,
     result = textCmds(cmds, result, maxCommands, fontSmall,
                       cint(x + 6), cint(y + 4), emoteSymbol(view.emoteId),
                       cint(1), EmoteInk)
+
+proc tempSpriteDepth(sprite: EventTempSprite): float32 =
+  ## A row sprite's default layerDepth is computed from its Y
+  ## (TemporaryAnimatedSprite.cs:616-619); explicit depths win.
+  if sprite.layerDepth >= 0:
+    sprite.layerDepth
+  else:
+    float32(sprite.y * 64 + sprite.pixelY + 32) / 10000.0'f32
+
+proc tempSpriteQuads*(view: EventOverlayView, cameraX, cameraY: int):
+    seq[SceneQuad] =
+  ## TemporaryAnimatedSprite draws in layer order (GameLocation draws
+  ## TemporarySprites sorted by layerDepth). Each live record becomes one
+  ## textured quad; records whose sheet is not bound are skipped, never drawn
+  ## with the wrong texture.
+  var order = newSeq[int](view.tempSprites.len)
+  for i in 0 ..< order.len:
+    order[i] = i
+  order.sort(proc(a, b: int): int =
+    cmp(tempSpriteDepth(view.tempSprites[a]),
+        tempSpriteDepth(view.tempSprites[b])))
+  for index in order:
+    let sprite = view.tempSprites[index]
+    let name = if sprite.textureName.len > 0: sprite.textureName
+               else: DefaultTempSheet
+    var texture: TempSpriteTexture
+    var bound = false
+    for candidate in view.tempTextures:
+      if candidate.name == name:
+        texture = candidate
+        bound = true
+        break
+    if not bound or texture.width <= 0 or texture.height <= 0:
+      continue
+    let src = tempSpriteSourceRect(sprite, view.tempCellWidth,
+                                   view.tempCellHeight)
+    if src.w <= 0 or src.h <= 0:
+      continue
+    let scale = if sprite.scale > 0: sprite.scale else: 1.0'f32
+    let alpha = max(0.0'f32, min(1.0'f32, sprite.alpha))
+    result.add SceneQuad(
+      kind: quadSprite, slot: texture.slot,
+      dstX: sprite.x * 64 + sprite.pixelX - cameraX,
+      dstY: sprite.y * 64 + sprite.pixelY - cameraY,
+      dstW: int(float32(src.w) * scale),
+      dstH: int(float32(src.h) * scale),
+      srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
+      texW: texture.width, texH: texture.height,
+      color: 0xFFFFFF'u32, alpha: uint8(alpha * 255.0'f32 + 0.5'f32),
+      flipX: sprite.flipped)

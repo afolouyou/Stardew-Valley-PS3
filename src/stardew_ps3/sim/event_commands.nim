@@ -162,17 +162,32 @@ type
     efPlayFramesAhead    ## playFramesAhead: text actor, durationMs frames.
 
   EventTempSprite* = object
-    ## One entry of GameLocation.TemporarySprites spawned by temporarySprite /
-    ## specificTemporarySprite (Event.cs:1264-1296). The host draws it; the VM
-    ## only ages it so a script that never removes it still expires.
-    spriteId*: string          ## specificTemporarySprite key, or "" for a row sprite.
+    ## One entry of GameLocation.TemporarySprites spawned by temporarySprite,
+    ## temporaryAnimatedSprite or specificTemporarySprite (Event.cs:1180-1296).
+    ## The host draws it; the VM only ages it so a script that never removes it
+    ## still expires. Field names follow TemporaryAnimatedSprite.cs.
+    spriteId*: string          ## specificTemporarySprite key, or "" for a scripted sprite.
+    id*: int                   ## TemporaryAnimatedSprite.id, for removeSprite lookups.
     x*, y*: int                ## tile position.
-    row*: int                  ## row in the animation sheet.
-    length*: int               ## animation frames.
-    intervalMs*: int
+    pixelX*, pixelY*: int       ## extra pixel offset added to the tile position.
+    row*: int                  ## row in the animation sheet (row-sprite form).
+    length*: int               ## animationLength: frames in one loop.
+    intervalMs*: int           ## animation interval.
     flipped*: bool
     layerDepth*: float32
     remainingMs*: int          ## <= 0 means "until removeTemporarySprites".
+    totalLoops*: int           ## totalNumberOfLoops (0 = play forever).
+    elapsedMs*: int            ## timer, carries the fraction of the current frame.
+    pingPong*: bool
+    pingPongMotion*: int       ## +1 forward, -1 backward while ping-ponging.
+    motionX*, motionY*: float32 ## per 16 ms tick, like TemporaryAnimatedSprite.motion.
+    scale*: float32
+    alpha*: float32
+    alphaFade*: float32         ## subtracted per update tick (TemporaryAnimatedSprite.cs:1745).
+    sourceX*, sourceY*, sourceW*, sourceH*: int
+                               ## explicit source rect (long form / specific sprites).
+    textureName*: string       ## sheet name; the default row sheet is TileSheets/animations.
+    drawAboveAlwaysFront*: bool
 
   EventEffect* = object
     kind*: EventEffectKind
@@ -277,6 +292,11 @@ type
     ## the VM so the final line is still shown before the event exits.
     endBehavior*: string
     endAfterDialogue*: bool
+    ## `end dialogueWarpOut` still has to warp after the final line closes
+    ## (Event.cs:4578-4602). closeDialogue cannot push an effect (the next
+    ## stepEvent clears the buffer), so it raises this flag and stepEvent emits
+    ## the warp once.
+    pendingEndWarp*: bool
     ## Presentation state of the non-blocking event commands. The host reads it
     ## every frame to draw actors' bubbles, temporary sprites and screen shake;
     ## stepEvent ages it exactly like Character/GameLocation update.
@@ -327,6 +347,8 @@ type
     ebQiSummitCheat
     ebIslandDepart
     ebTunnelDepart
+    ebMaru1
+    ebLeo
     ebOther
 
   EndBehavior* = object
@@ -465,6 +487,8 @@ proc parseEndBehavior*(command: EventCommand): EndBehavior =
   of "qisummitcheat": result.kind = ebQiSummitCheat
   of "islanddepart": result.kind = ebIslandDepart
   of "tunnelldepart", "tunneldepart": result.kind = ebTunnelDepart
+  of "maru1": result.kind = ebMaru1
+  of "leo": result.kind = ebLeo
   else: result.kind = ebOther
 
 proc hasActiveOverlay*(vm: EventVm): bool =
@@ -473,8 +497,9 @@ proc hasActiveOverlay*(vm: EventVm): bool =
     vm.jumpMs > 0 or vm.tempSprites.len > 0
 
 proc shakeOffset*(vm: EventVm): tuple[x, y: int] =
-  ## Vanilla shakes the viewport by a few pixels (Game1.shakeScreen). A
-  ## deterministic alternating offset keeps the port reproducible.
+  ## Vanilla shakes the drawn NPC by a random +/-1 px while NPC.shakeTimer
+  ## runs (NPC.cs:5078, 5084). A deterministic alternating offset keeps the
+  ## port reproducible.
   if vm.shakeMs <= 0:
     return (0, 0)
   let phase = (vm.shakeMs div 50) mod 4
@@ -483,6 +508,115 @@ proc shakeOffset*(vm: EventVm): tuple[x, y: int] =
   of 1: (0, 2)
   of 2: (-2, 0)
   else: (0, -2)
+
+proc sceneShakeOffset*(vm: EventVm): tuple[x, y: int] =
+  ## Same deterministic shake, exposed for the whole scene pass. The vanilla
+  ## `shake` command only nudges the named NPC, but the port has no per-actor
+  ## sprite hook in the world draw, so the host applies this to the world quads
+  ## (documented deviation) to keep the effect visible and reproducible.
+  vm.shakeOffset()
+
+proc tempSpriteFrame*(sprite: EventTempSprite): int =
+  ## Current frame of a TemporaryAnimatedSprite from its elapsed time
+  ## (TemporaryAnimatedSprite.cs:1860-1910). The vanilla timer advances one
+  ## frame per update when `timer > interval`; using elapsed time instead makes
+  ## the frame independent of the fixed-step size. Ping-pong bounces over
+  ## `2*(length-1)` steps, otherwise it wraps every `length`.
+  if sprite.length <= 1:
+    return 0
+  let step = if sprite.intervalMs > 0: sprite.elapsedMs div sprite.intervalMs
+             else: 0
+  if sprite.pingPong:
+    let cycle = 2 * (sprite.length - 1)
+    let m = step mod cycle
+    if m < sprite.length: m else: cycle - m
+  else:
+    step mod sprite.length
+
+proc tempSpriteSourceRect*(sprite: EventTempSprite,
+                           cellW = 64, cellH = 64): tuple[x, y, w, h: int] =
+  ## Source cell for the sprite. Specific/static sprites carry an explicit
+  ## rectangle; row sprites walk horizontally in the animation sheet
+  ## (TemporaryAnimatedSprite.cs:1868-1869 advances sourceRect.X by the cell
+  ## width, not Y).
+  if sprite.sourceW > 0 and sprite.sourceH > 0:
+    return (sprite.sourceX + tempSpriteFrame(sprite) * sprite.sourceW,
+            sprite.sourceY, sprite.sourceW, sprite.sourceH)
+  (tempSpriteFrame(sprite) * cellW, sprite.row * cellH, cellW, cellH)
+
+proc advanceTempSprite*(sprite: var EventTempSprite, dtMs: int): bool =
+  ## One update tick of a TemporaryAnimatedSprite (TemporaryAnimatedSprite.cs:
+  ## 1683-1910). Returns false once it unloads (faded out or scaled away).
+  ## Lifetime (`remainingMs`) is aged separately by ageOverlay, which keeps the
+  ## "0 = until removeTemporarySprites" contract. Motion is applied per 16 ms
+  ## so it does not depend on the step size.
+  if dtMs <= 0:
+    return true
+  sprite.elapsedMs += dtMs
+  let ticks = float32(dtMs) / 16.0'f32
+  if sprite.alphaFade > 0:
+    sprite.alpha = max(0.0'f32, sprite.alpha - sprite.alphaFade * ticks)
+  if sprite.motionX != 0 or sprite.motionY != 0:
+    sprite.pixelX += int(sprite.motionX * ticks)
+    sprite.pixelY += int(sprite.motionY * ticks)
+  sprite.alpha > 0 and sprite.scale > 0
+
+proc baseTempSprite(): EventTempSprite =
+  EventTempSprite(scale: 1.0'f32, alpha: 1.0'f32, pingPongMotion: 1,
+                  length: 1, intervalMs: 100)
+
+proc specificTempSprites*(spriteId: string, args: seq[string]):
+    seq[EventTempSprite] =
+  ## The subset of Event.addSpecificTemporarySprite the port resolves
+  ## (Event.cs:6220-10836). Each entry cites the exact vanilla construction.
+  ## Unknown ids keep the old behaviour: one raw record held until
+  ## removeTemporarySprites, so a script never stalls.
+  case spriteId
+  of "heart":
+    ## Event.cs:10624-10632: Cursors(211,428,7,6), 2000 ms, 1 frame, at
+    ## tile*64 + (-16,-16), layerDepth 1, scale 4, drifting up while fading.
+    var sprite = baseTempSprite()
+    sprite.spriteId = spriteId
+    sprite.textureName = "LooseSprites/Cursors"
+    sprite.x = argInt(args, 2, 0)
+    sprite.y = argInt(args, 3, 0)
+    sprite.pixelX = -16
+    sprite.pixelY = -16
+    sprite.sourceX = 211
+    sprite.sourceY = 428
+    sprite.sourceW = 7
+    sprite.sourceH = 6
+    sprite.intervalMs = 2000
+    sprite.length = 1
+    sprite.layerDepth = 1.0'f32
+    sprite.scale = 4.0'f32
+    sprite.motionY = -0.5'f32
+    sprite.alphaFade = 0.01'f32
+    result.add sprite
+  of "staticSprite":
+    ## Event.cs:9810-9835: staticSprite <texture> <rect x y w h> <tile x y>
+    ## [id=999] [layerDepth=1]; one frame held for 999999 ms at scale 4.
+    var sprite = baseTempSprite()
+    sprite.spriteId = spriteId
+    sprite.textureName = argStr(args, 2).replace("\\", "/")
+    sprite.sourceX = argInt(args, 3, 0)
+    sprite.sourceY = argInt(args, 4, 0)
+    sprite.sourceW = argInt(args, 5, 0)
+    sprite.sourceH = argInt(args, 6, 0)
+    sprite.x = argInt(args, 7, 0)
+    sprite.y = argInt(args, 8, 0)
+    sprite.id = argInt(args, 9, 999)
+    sprite.layerDepth = float32(parseFloatOr(argStr(args, 10), 1.0))
+    sprite.intervalMs = 999999
+    sprite.scale = 4.0'f32
+    result.add sprite
+  else:
+    var sprite = baseTempSprite()
+    sprite.spriteId = spriteId
+    sprite.x = argInt(args, 2, 0)
+    sprite.y = argInt(args, 3, 0)
+    sprite.remainingMs = 0
+    result.add sprite
 
 proc updateViewportPixels(vm: var EventVm, tileX, tileY: int, doClamp: bool) =
   ## Event.DefaultCommands.Viewport's centring and clamping on the real
@@ -1138,17 +1272,77 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     let row = parseIntOr(args[3], 0)
     let length = max(1, parseIntOr(args[4], 1))
     let interval = max(1, parseIntOr(if args.len > 5: args[5] else: "300", 300))
-    var sprite = EventTempSprite(
-      x: parseIntOr(args[1], 0), y: parseIntOr(args[2], 0),
-      row: row, length: length, intervalMs: interval,
-      flipped: args.len > 6 and args[6].toLowerAscii == "true",
-      layerDepth: if args.len > 7: float32(parseFloatOr(args[7], -1.0))
-                  else: -1.0'f32,
-      remainingMs: length * interval)
+    var sprite = baseTempSprite()
+    sprite.x = parseIntOr(args[1], 0)
+    sprite.y = parseIntOr(args[2], 0)
+    sprite.row = row
+    sprite.length = length
+    sprite.intervalMs = interval
+    sprite.flipped = args.len > 6 and args[6].toLowerAscii == "true"
+    sprite.layerDepth =
+      if args.len > 7: float32(parseFloatOr(args[7], -1.0)) else: -1.0'f32
+    sprite.remainingMs = length * interval
     vm.tempSprites.add sprite
     vm.pushEffect EventEffect(
       kind: efTemporarySprite,
       x: sprite.x, y: sprite.y, text: $row,
+      durationMs: sprite.remainingMs, flipped: sprite.flipped,
+      layerDepth: sprite.layerDepth)
+    inc vm.commandIndex
+    return true
+
+  of ecTemporaryAnimatedSprite:
+    ## temporaryAnimatedSprite <texture> <rect x y w h> <interval> <length>
+    ## <loops> <tile x y> <flicker> <flipped> <layerDepth> <alphaFade> <scale>
+    ## <scaleChange> <rotation> <rotationChange> [options]
+    ## (Event.cs:1180-1256). The port keeps the fields that affect drawing;
+    ## flicker/rotation are recorded but not rendered (no rotation support).
+    let args = command.args
+    if args.len < 19:
+      vm.errors.add "temporaryAnimatedSprite: too few arguments"
+      inc vm.commandIndex
+      return true
+    var sprite = baseTempSprite()
+    sprite.textureName = args[1].replace("\\", "/")
+    sprite.sourceX = parseIntOr(args[2], 0)
+    sprite.sourceY = parseIntOr(args[3], 0)
+    sprite.sourceW = parseIntOr(args[4], 0)
+    sprite.sourceH = parseIntOr(args[5], 0)
+    sprite.intervalMs = max(1, parseIntOr(args[6], 100))
+    sprite.length = max(1, parseIntOr(args[7], 1))
+    sprite.totalLoops = parseIntOr(args[8], 0)
+    sprite.x = parseIntOr(args[9], 0)
+    sprite.y = parseIntOr(args[10], 0)
+    sprite.flipped = boolArg(args, 12, false)
+    sprite.layerDepth = float32(parseFloatOr(args[13], -1.0))
+    sprite.alphaFade = float32(parseFloatOr(args[14], 0.0))
+    sprite.scale = float32(max(1, parseIntOr(args[15], 1))) * 4.0'f32
+    ## Vanilla's constructor takes 4*scale for pixel-art sheets
+    ## (Event.cs:1194); the field already stores the final draw scale.
+    if sprite.totalLoops > 0:
+      sprite.remainingMs = sprite.length * sprite.intervalMs * sprite.totalLoops
+    var i = 19
+    while i < args.len:
+      case args[i]
+      of "motion":
+        sprite.motionX = float32(parseFloatOr(argStr(args, i + 1), 0.0))
+        sprite.motionY = float32(parseFloatOr(argStr(args, i + 2), 0.0))
+        i += 3
+      of "ping_pong":
+        sprite.pingPong = true
+        inc i
+      of "hold_last_frame":
+        inc i
+      of "color":
+        i += 2
+      of "acceleration", "acceleration_change":
+        i += 3
+      else:
+        inc i
+    vm.tempSprites.add sprite
+    vm.pushEffect EventEffect(
+      kind: efTemporarySprite,
+      x: sprite.x, y: sprite.y, text: sprite.textureName,
       durationMs: sprite.remainingMs, flipped: sprite.flipped,
       layerDepth: sprite.layerDepth)
     inc vm.commandIndex
@@ -1270,7 +1464,11 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
                                 x: parsed.x, y: parsed.y)
     of ebDialogue, ebDialogueWarpOut:
       ## end dialogue <npc> <text>: the NPC queues the line and the event
-      ## exits after it is dismissed (Event.cs:4578-4663).
+      ## exits after it is dismissed (Event.cs:4578-4663). dialogueWarpOut
+      ## also warps home once the line closes (pendingEndWarp, Event.cs:
+      ## 4606-4620).
+      if parsed.kind == ebDialogueWarpOut:
+        vm.pendingEndWarp = true
       vm.pushEffect EventEffect(kind: efDialogue, text: parsed.dialogue)
       vm.dialogueUp = true
       vm.endAfterDialogue = true
@@ -1931,12 +2129,22 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
   of ecSpecificTemporarySprite:
     ## specificTemporarySprite <spriteId> ... (Event.cs:1289-1296): the id is
     ## resolved by Event.addSpecificTemporarySprite into one or more sprites.
-    ## The VM cannot resolve ids, so it records the raw request and keeps the
-    ## sprite alive until removeTemporarySprites or the event ends.
+    ## Known ids become drawable records; unknown ids stay as one raw record
+    ## held until removeTemporarySprites or the event ends.
     let spriteId = argStr(command.args, 1)
-    vm.tempSprites.add EventTempSprite(
-      spriteId: spriteId, remainingMs: 0,
-      x: argInt(command.args, 2, 0), y: argInt(command.args, 3, 0))
+    if spriteId == "removeSprite":
+      ## Event.cs:9838-9850: removeTemporarySpritesWithID(args[2]).
+      let target = argInt(command.args, 2, -1)
+      var kept: seq[EventTempSprite] = @[]
+      for sprite in vm.tempSprites:
+        if sprite.id != target:
+          kept.add sprite
+      vm.tempSprites = kept
+      inc vm.commandIndex
+      return true
+    let resolved = specificTempSprites(spriteId, command.args)
+    for sprite in resolved:
+      vm.tempSprites.add sprite
     vm.pushEffect EventEffect(kind: efSpecificTemporarySprite,
                               text: remainderAfter(command.args, 1))
     inc vm.commandIndex
@@ -2015,12 +2223,18 @@ proc ageOverlay(vm: var EventVm, dtMs: int) =
       sprite.remainingMs -= dtMs
       if sprite.remainingMs <= 0:
         continue
+    if not advanceTempSprite(sprite, dtMs):
+      continue
     kept.add sprite
   vm.tempSprites = kept
 
 proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
   ## One fixed-step update. Returns only the effects produced in this call.
   vm.effects = @[]
+  if vm.pendingEndWarp:
+    ## `end dialogueWarpOut` after its line closed (Event.cs:4606-4620).
+    vm.pendingEndWarp = false
+    vm.pushEffect EventEffect(kind: efWarpOut, text: "farmer")
   if vm.phase == epDone:
     return @[]
   vm.ageOverlay(dtMs)

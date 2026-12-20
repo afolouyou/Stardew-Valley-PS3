@@ -1228,6 +1228,11 @@ internal static class Program
         textureNames.Add("TerrainFeatures/hoeDirt");
         textureNames.Add("TileSheets/furniture");
         textureNames.Add("TileSheets/craftables");
+        // Event/festival TemporaryAnimatedSprite row sprites (the
+        // `temporarySprite` command) index rows of this 64x64-cell sheet
+        // (Event.cs:1264-1275). Not yet bound at runtime; dumped so the
+        // event overlay can draw row sprites once a free slot is assigned.
+        textureNames.Add("TileSheets/animations");
         textureNames.Add("LooseSprites/Cursors");
         // 1.6 UI sheets: Cursors_1_6 holds the powers/animals tab icons and
         // MenuTiles the inventory/hotbar cells. Only the rects the UI needs

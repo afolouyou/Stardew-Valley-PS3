@@ -46,6 +46,7 @@ type
     ecQuestion
     ecQuickQuestion
     ecTemporarySprite
+    ecTemporaryAnimatedSprite
     ecRemoveTemporarySprites
     ecShowFrame
     ecAnimate
@@ -309,6 +310,7 @@ proc commandKind(name: string): EventCommandKind =
   of "question": ecQuestion
   of "quickquestion": ecQuickQuestion
   of "temporarysprite": ecTemporarySprite
+  of "temporaryanimatedsprite": ecTemporaryAnimatedSprite
   of "removetemporarysprites": ecRemoveTemporarySprites
   of "showframe": ecShowFrame
   of "animate": ecAnimate
