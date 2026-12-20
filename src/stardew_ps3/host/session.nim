@@ -24,8 +24,8 @@ import ./options_store
 import ../save_store
 import ../save_xml
 import ../content/[actions, achievements_data, animal_data, building_data,
-                   cc_data, cinema_data, cooking_data, data, events_data,
-                   festival_data,
+                   cc_data, cinema_data, cooking_data, data, dialogue_data,
+                   events_data, festival_data,
                    fish_data, forge_data, island_data, map, monster_data,
                    museum_data, npc, quests_data, special_orders_data, tv_data,
                    warps, world_data, world_map_data]
@@ -111,6 +111,13 @@ type
     dialogues*: Table[string, Table[string, string]]
     ## Flat Characters/Dialogue/rainy payload keyed by NPC name.
     rainyLines*: Table[string, string]
+    ## Data/EngagementDialogue keyed "<Name><variant>" (NPC.cs:3845-3854).
+    engagementDialogue*: Table[string, string]
+    ## Portraits sheet currently uploaded for the open dialogue box and the
+    ## slot holding it (-1 when none). Cleared when the box closes so the
+    ## festival/title/shop owner of that slot is never left with stale art.
+    dialoguePortraitAsset*: string
+    dialoguePortraitSlot*: int
     ## Data/LocationContexts weather conditions (LocationWeather.cs:171-178).
     locationContexts*: Table[string, LocationContext]
     festivals*: seq[FestivalInfo]
@@ -626,6 +633,8 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       dateText: seasonName(s.world.state.date.season) & " " &
                 $s.world.state.date.day & ", Year " & $s.world.state.date.year))
 
+proc bindDialoguePortrait*(s: Session)
+
 proc drawDialogueBox*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Host adapter: resolve the live dialogue state into the flat view. The
   ## typewriter progress, page split and wrapping stay in host/dialogue;
@@ -633,6 +642,12 @@ proc drawDialogueBox*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint
   var speaker = ""
   if int(s.npcHandle) != -1 and gDialogueNpcIndex >= 0:
     speaker = npcName(s.npcHandle, gDialogueNpcIndex)
+  s.bindDialoguePortrait()
+  let portraitSlot = s.dialoguePortraitSlot
+  let portraitW =
+    if portraitSlot >= 0: gView.bank[portraitSlot].width else: 0
+  let portraitH =
+    if portraitSlot >= 0: gView.bank[portraitSlot].height else: 0
   dialogue_view.drawDialogueBox(commands, count, maxCommands,
     dialogue_view.DialogueView(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
@@ -641,7 +656,10 @@ proc drawDialogueBox*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint
       pageIndex: gDialoguePageIndex, pageCount: gDialoguePages.len,
       responses: dialogueResponseLabels(),
       selectedResponse: gDialogueResponseIndex,
-      responsesShown: gDialogueResponding))
+      responsesShown: gDialogueResponding,
+      portraitSlot: portraitSlot,
+      portraitTexW: portraitW, portraitTexH: portraitH,
+      portraitIndex: gDialoguePortraitIndex))
 
 proc drawSleepConfirm*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a
@@ -1193,7 +1211,24 @@ proc refreshMenuData*(s: Session) =
   s.menuData = buildMenuData(s.world.state, s.content, s.world.map,
     seasonName(s.world.state.date.season) & " " &
     $s.world.state.date.day & ", Year " & $s.world.state.date.year,
-    s.world.fishing.fishTable, s.cooking, s.achievementDefs)
+    s.world.fishing.fishTable, s.cooking, s.achievementDefs,
+    birthdayFor = proc(name: string): string =
+      let index = npcIndexByName(s.npcHandle, name)
+      if index < 0:
+        return ""
+      let birthday = npcBirthday(s.npcHandle, index)
+      if birthday.day <= 0:
+        return ""
+      let seasonIdx = block:
+        var found = -1
+        for i in 0 .. 3:
+          if seasonName(Season(i)).toLowerAscii == birthday.season.toLowerAscii:
+            found = i
+            break
+        found
+      if seasonIdx < 0:
+        return ""
+      seasonName(Season(seasonIdx)) & " " & $birthday.day)
   # Map page snapshot: the world-map data is static, the player position is
   # taken once because the world is frozen while the menu is open.
   s.gameMenu.pages.map.worldMap = s.worldMap
@@ -1387,6 +1422,41 @@ proc bindShopPortrait*(s: Session) =
   if gView.bank[ShopPortraitSlot].width > 0 and
      gView.bank[ShopPortraitSlot].height > 0:
     s.uploadTextureSlot(gView.bank, ShopPortraitSlot)
+
+proc releaseDialoguePortrait*(s: Session) =
+  ## Drops the dialogue portrait sheet when the box closes (RHI_CONTRACT §8.3
+  ## R5). Guarded against a shop that took slot 13 meanwhile.
+  if s.dialoguePortraitSlot >= 0 and not s.shop.open and
+     s.world.festival.phase == fpInactive:
+    # Never clear a slot another owner claimed meanwhile (a festival map's
+    # NPC atlas also lives on slot 13, RHI_CONTRACT §8.3 R2).
+    rhiClearTextureSlot(s.dialoguePortraitSlot)
+    gView.bank[s.dialoguePortraitSlot] = default(Texture)
+  s.dialoguePortraitSlot = -1
+  s.dialoguePortraitAsset = ""
+
+proc bindDialoguePortrait*(s: Session) =
+  ## Uploads the speaker's Portraits sheet for the open dialogue box. Slot 13
+  ## is the shared portrait overlay (render/slots.nim ShopPortraitSlot); the
+  ## festival NPC atlas owns it while a festival map is active, and that
+  ## dialogue runs through the event VM, so the box stays text-only there
+  ## rather than stealing a live slot.
+  if gDialogueNpcIndex < 0 or gDialoguePortraitAsset.len == 0 or
+     s.shop.open or s.world.festival.phase != fpInactive:
+    s.releaseDialoguePortrait()
+    return
+  let slot = ShopPortraitSlot
+  if s.dialoguePortraitSlot == slot and
+     s.dialoguePortraitAsset == gDialoguePortraitAsset and
+     gView.bank[slot].width > 0:
+    return
+  s.releaseDialoguePortrait()
+  gView.bank[slot] =
+    loadTexture(s.assetRoot & "/textures/" & gDialoguePortraitAsset & ".rgba")
+  if gView.bank[slot].width > 0 and gView.bank[slot].height > 0:
+    s.uploadTextureSlot(gView.bank, slot)
+    s.dialoguePortraitSlot = slot
+    s.dialoguePortraitAsset = gDialoguePortraitAsset
 
 proc openShopMenu*(s: Session, shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
@@ -4074,6 +4144,129 @@ proc tickFestival(s: Session, up, down, left, right, use, useHeld,
 
 # --- heart / local events ----------------------------------------------------
 
+proc beginEventScript(s: Session, script, eventId: string): bool =
+  ## Shared Event VM start for auto-triggered Data/Events rows and $v
+  ## (Dialogue.cs:939-960). Seeds the actor layer from the live NPC registry
+  ## and leaves the seen-set bookkeeping to finishLocalEvent.
+  let tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
+  let tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
+  var actorLayer: seq[EventActor] = @[]
+  let setup = actorLayer(s.world.map, "Set-Up")
+  if setup.isSome:
+    for actor in parseActorLayer(setup.get):
+      let name = npcFestivalActorName(s.npcHandle, actor.actorIndex)
+      if name.len == 0:
+        continue
+      actorLayer.add EventActor(name: name, kind: akNpc,
+                                px: float32(actor.tileX * PixelsPerTile),
+                                py: float32(actor.tileY * PixelsPerTile),
+                                facing: actor.direction, speed: 2,
+                                visible: true)
+  # Event.setUpCharacters attaches the location's existing NPCs by name when
+  # the header uses x == -1, and move/speak address them directly
+  # (Event.cs:5846-5856). The VM has no character database, so seed the actor
+  # layer with where those NPCs actually stand right now.
+  if int(s.npcHandle) != -1:
+    for i in 0 ..< npcCount(s.npcHandle):
+      if npcLocationName(s.npcHandle, i) != s.world.map.name:
+        continue
+      let name = npcName(s.npcHandle, i)
+      if name.len == 0:
+        continue
+      var present = false
+      for actor in actorLayer:
+        if actor.name == name:
+          present = true
+          break
+      if present:
+        continue
+      actorLayer.add EventActor(name: name, kind: akNpc,
+                                px: float32(npcTileX(s.npcHandle, i) * PixelsPerTile),
+                                py: float32(npcTileY(s.npcHandle, i) * PixelsPerTile),
+                                facing: 2, speed: 2, visible: true)
+  s.eventVm = initEventVm(script, tileX, tileY,
+                          int(s.world.state.farmer.facing),
+                          actorLayer = actorLayer)
+  s.setViewportBoundsForEvent()
+  s.eventActive = true
+  s.eventIsFestival = false
+  s.eventMusic = ""
+  s.eventLine = ""
+  s.eventChoices = @[]
+  s.eventTempMapActive = false
+  ## Event ids are recorded when the event ends, not when it starts:
+  ## Event.exitEvent (Event.cs:4746-4754) adds to Farmer.eventsSeen only when
+  ## markEventSeen is still true, and always to the per-visit set. Keeping the
+  ## id here lets finishLocalEvent do exactly that.
+  s.eventVm.eventId = eventId
+  s.setStatus("Event: " & eventId)
+  true
+
+proc playDialogueEvent(s: Session, eventId: string,
+                       checkPreconditions, checkSeen: bool): bool =
+  ## $v <id> [checkPreconditions] [checkSeen] (Dialogue.cs:939-960). The
+  ## preconditions flag maps to GameLocation.checkEventPrecondition and the
+  ## seen flag to its check_seen argument; forking off the seen check removes
+  ## the id from a COPY of the context so preconditionsMet's own seen gate
+  ## stays intact.
+  if s.eventActive or s.world.festival.phase != fpInactive:
+    return false
+  if not s.eventsLoaded:
+    return false
+  let row = s.eventsData.anyRowById(eventId)
+  if row.isNone:
+    return false
+  var ctx = s.buildEventContext()
+  if not checkSeen:
+    ctx.eventsSeen.excl eventId
+    ctx.eventsSeenSinceLastLocationChange.excl eventId
+  if checkPreconditions and not preconditionsMet(row.get, ctx):
+    return false
+  result = s.beginEventScript(row.get.script, row.get.eventId)
+  if result:
+    # The dialogue closes as the event takes over; its portrait sheet must not
+    # outlive the box (Dialogue.cs:939-960 calls exitCurrentDialogue).
+    s.releaseDialoguePortrait()
+
+proc runDialogueAction(s: Session, action: string): bool =
+  ## TriggerActionManager.TryRunAction for the $action commands dialogue
+  ## actually uses (Dialogue.cs:625-655). The full registry belongs to the
+  ## content pipeline, so this supports the state-changing subset the port can
+  ## honour today and logs the rest instead of pretending to run it.
+  ## Supported: mail <flag>, friendship <npc> <points>, money <amount>.
+  let parts = action.splitWhitespace
+  if parts.len == 0:
+    return false
+  case parts[0]
+  of "mail":
+    if parts.len >= 2:
+      if parts[1] notin s.world.state.farmer.mail.received:
+        s.world.state.farmer.mail.received.add parts[1]
+      return true
+  of "friendship":
+    if parts.len >= 3:
+      let npcName = parts[1]
+      var points = 0
+      try: points = parseInt(parts[2])
+      except ValueError: points = 0
+      let index = npcIndexByName(s.npcHandle, npcName)
+      var friendship = s.world.state.friendships.getOrDefault(npcName)
+      discard applyFriendshipChange(
+        friendship, points,
+        index >= 0 and npcDatable(s.npcHandle, index),
+        marriage.isMarried(friendship.status), false)
+      s.world.state.friendships[npcName] = friendship
+      return true
+  of "money":
+    if parts.len >= 2:
+      try: s.world.state.farmer.money += int64(parseInt(parts[1]))
+      except ValueError: discard
+      return true
+  else:
+    discard
+  s.setStatus("Dialogue action unavailable: " & action)
+  false
+
 proc startLocalEvent(s: Session): bool =
   ## GameLocation.checkForEvents scans Data/Events/<location> and starts the
   ## first row whose preconditions pass (GameLocation.cs:16480-16504,
@@ -4123,59 +4316,7 @@ proc startLocalEvent(s: Session): bool =
   # Map swaps, location changes and actor-layer loading now have VM and host
   # support (changeToTemporaryMap/changeLocation/loadActors); no command is
   # skipped up front any more.
-  let tileX = int(s.world.state.farmer.positionX) div PixelsPerTile
-  let tileY = int(s.world.state.farmer.positionY) div PixelsPerTile
-  var actorLayer: seq[EventActor] = @[]
-  let setup = actorLayer(s.world.map, "Set-Up")
-  if setup.isSome:
-    for actor in parseActorLayer(setup.get):
-      let name = npcFestivalActorName(s.npcHandle, actor.actorIndex)
-      if name.len == 0:
-        continue
-      actorLayer.add EventActor(name: name, kind: akNpc,
-                                px: float32(actor.tileX * PixelsPerTile),
-                                py: float32(actor.tileY * PixelsPerTile),
-                                facing: actor.direction, speed: 2,
-                                visible: true)
-  # Event.setUpCharacters attaches the location's existing NPCs by name when
-  # the header uses x == -1, and move/speak address them directly
-  # (Event.cs:5846-5856). The VM has no character database, so seed the actor
-  # layer with where those NPCs actually stand right now.
-  if int(s.npcHandle) != -1:
-    for i in 0 ..< npcCount(s.npcHandle):
-      if npcLocationName(s.npcHandle, i) != s.world.map.name:
-        continue
-      let name = npcName(s.npcHandle, i)
-      if name.len == 0:
-        continue
-      var present = false
-      for actor in actorLayer:
-        if actor.name == name:
-          present = true
-          break
-      if present:
-        continue
-      actorLayer.add EventActor(name: name, kind: akNpc,
-                                px: float32(npcTileX(s.npcHandle, i) * PixelsPerTile),
-                                py: float32(npcTileY(s.npcHandle, i) * PixelsPerTile),
-                                facing: 2, speed: 2, visible: true)
-  s.eventVm = initEventVm(row.script, tileX, tileY,
-                          int(s.world.state.farmer.facing),
-                          actorLayer = actorLayer)
-  s.setViewportBoundsForEvent()
-  s.eventActive = true
-  s.eventIsFestival = false
-  s.eventMusic = ""
-  s.eventLine = ""
-  s.eventChoices = @[]
-  s.eventTempMapActive = false
-  ## Event ids are recorded when the event ends, not when it starts:
-  ## Event.exitEvent (Event.cs:4746-4754) adds to Farmer.eventsSeen only when
-  ## markEventSeen is still true, and always to the per-visit set. Keeping the
-  ## id here lets finishLocalEvent do exactly that.
-  s.eventVm.eventId = row.eventId
-  s.setStatus("Event: " & row.eventId)
-  true
+  s.beginEventScript(row.script, row.eventId)
 
 proc finishLocalEvent(s: Session) =
   if s.eventTempMapActive:
@@ -6922,8 +7063,12 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # hard close for debugging without waiting for the typewriter to finish.
     if advanceDay:
       closeDialogue()
+      s.releaseDialoguePortrait()
       return
     tickDialogueInput(use, upPressed, downPressed)
+    # The typewriter path closes the box internally on the last page.
+    if gDialogueNpcIndex < 0:
+      s.releaseDialoguePortrait()
     advanceClockAndTickNpcs()
     return
 
@@ -8252,6 +8397,10 @@ proc initSession*(s: Session): bool =
     # matching a missing Characters/Dialogue/rainy XNB in vanilla.
     s.rainyLines = loadRainyDialogue(s.assetRoot & "/data/rainy.json")
     platformLog(("rainy dialogue loaded: " & $s.rainyLines.len & " NPCs").cstring)
+    s.engagementDialogue =
+      dialogue_data.loadEngagementDialogue(s.assetRoot & "/data/engagement_dialogue.json")
+    platformLog(("engagement dialogue loaded: " &
+                 $s.engagementDialogue.len & " lines").cstring)
     # Wave 3 stochastic weather: Data/LocationContexts WeatherConditions table.
     # Optional like every other dump artifact; an empty table keeps the
     # anchor-only roll in sim/model.nim's applyWeatherForNewDay so a pre-dump
@@ -8623,10 +8772,21 @@ proc initSession*(s: Session): bool =
     dialogueEnv.npcHandle = s.npcHandle
     dialogueEnv.dialogues = s.dialogues
     dialogueEnv.rainyLines = s.rainyLines
+    dialogueEnv.engagement = s.engagementDialogue
     dialogueEnv.festivals = s.festivals
     dialogueEnv.strings = s.content.strings
     dialogueEnv.uniqueId = s.saveDocument.summary.uniqueIDForThisGame
     dialogueHooks.notice = proc(message: string) = s.showActionNotice(message)
+    dialogueHooks.action = proc(action: string) =
+      discard s.runDialogueAction(action)
+    dialogueHooks.playEvent = proc(eventId: string; checkPreconditions,
+                                   checkSeen: bool): bool =
+      s.playDialogueEvent(eventId, checkPreconditions, checkSeen)
+    # Portraits are only promised when the sheet is actually staged: the
+    # wrapping width reserves the portrait column from this answer alone.
+    dialogueHooks.portraitAsset = proc(internalName: string): string =
+      let stem = "Portraits_" & internalName
+      if fileExists(s.assetRoot & "/textures/" & stem & ".rgba"): stem else: ""
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the
     # module-global s.npcHandle at call time rather than capturing a snapshot,

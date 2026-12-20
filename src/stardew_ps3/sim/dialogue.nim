@@ -408,6 +408,61 @@ proc portraitIndex*(emotion: string): int =
     else:
       0
 
+proc portraitCell*(index, texW, texH: int): tuple[x, y: int] =
+  ## Source cell of one 64x64 portrait in a Portraits sheet. Game1.
+  ## getSourceRectForStandardTileSheet lays a sheet out row-major with
+  ## `texture.Width / 64` columns (Game1.cs:15897-15905), and DialogueBox
+  ## falls back to cell (0,0) when the index is outside the texture
+  ## (DialogueBox.cs:697-701). texH is only consulted for that bounds check.
+  result = (x: 0, y: 0)
+  if texW < 64 or texH < 64:
+    return
+  let columns = texW div 64
+  let rows = texH div 64
+  if columns <= 0 or rows <= 0 or index < 0 or index >= columns * rows:
+    return
+  result = (x: (index mod columns) * 64, y: (index div columns) * 64)
+
+proc convertToDwarvish*(str: string): string =
+  ## Dialogue.convertToDwarvish, English branch (Dialogue.cs:1662-1795). The
+  ## Chinese branch (:1667-1695) is not ported: the port ships English only.
+  ## Every mapped character is replaced, unknown letters/digits shift by +2,
+  ## punctuation and whitespace are kept, and the final "nhu" -> "doo" fix-up
+  ## is applied to the whole result.
+  result = ""
+  for c in str:
+    case c
+    of 'a': result.add 'o'
+    of 'e': result.add 'u'
+    of 'i': result.add "e"
+    of 'o': result.add 'a'
+    of 'u': result.add "i"
+    of 'y': result.add "ol"
+    of 'z': result.add 'b'
+    of 'A': result.add 'O'
+    of 'E': result.add 'U'
+    of 'I': result.add "E"
+    of 'O': result.add 'A'
+    of 'U': result.add "I"
+    of 'Y': result.add "Ol"
+    of 'Z': result.add 'B'
+    of '1': result.add 'M'
+    of '5': result.add 'X'
+    of '9': result.add 'V'
+    of '0': result.add 'Q'
+    of 'g': result.add 'l'
+    of 'c': result.add 't'
+    of 't': result.add 'n'
+    of 'd': result.add 'p'
+    of ' ', '!', '"', '\'', ',', '.', '?', 'h', 'm', 's':
+      result.add c
+    of '\n', 'n', 'p':
+      discard
+    else:
+      if c.isAlphaNumeric:
+        result.add char(int(c) + 2)
+  result = result.replace("nhu", "doo")
+
 proc substituteTokens(raw: string, ctx: DialogueContext): string =
   ## ReplacePlayerEnteredStrings + the deterministic half of
   ## checkForSpecialCharacters (Dialogue.cs:1097-1166). Tokens whose
