@@ -143,6 +143,12 @@ proc fishCaughtPercent*(caught, total: int): float =
   ## Utility.getFishCaughtPercent (Utility.cs:3074-3094).
   ratioPercent(caught, total)
 
+proc minesStardrop*(hasCfMines, consumedChest100: bool): bool =
+  ## The mines stardrop counts when CF_Mines was received or the level-100
+  ## treasure chest was opened (Utility.cs:6080). Kept here so the save
+  ## mapping and the perfection read share one rule.
+  hasCfMines or consumedChest100
+
 proc numStardropsFound*(sources: set[StardropSource]): int =
   ## Utility.numStardropsFound (Utility.cs:6065-6104): one per source, max 7.
   for source in StardropSource:

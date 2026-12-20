@@ -414,6 +414,12 @@ type
     minePermanentChanges*: Table[int, MineInfo]
     deepestMineLevel*: int
     timesReachedMineBottom*: int
+    ## Farmer.chestConsumedMineLevels (Farmer.cs:893-894,
+    ## NetIntDictionary<bool, NetBool>): shaft levels whose treasure chest was
+    ## already opened. Level 100 is one of Utility.numStardropsFound's
+    ## stardrop sources (Utility.cs:6075-6083), so it is typed rather than
+    ## left in the DOM.
+    chestConsumedMineLevels*: Table[int, bool]
     ## Community Center / Joja progress, mapped to the CommunityCenter
     ## location's saved net fields (CommunityCenter.cs:42-51, :103-107).
     communityCenter*: CommunityCenterState
