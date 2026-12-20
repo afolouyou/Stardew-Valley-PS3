@@ -339,6 +339,12 @@ type
     weddingDate*: Option[GameDate]      # <WeddingDate>
     nextBirthingDate*: Option[GameDate] # <NextBirthingDate>
 
+  ShopPlayerItems* = object
+    ## One ShopLocation's player-sold inventory (ShopLocation.cs:9-13): the
+    ## items currently on sale plus the queue that joins them tomorrow.
+    itemsFromPlayerToSell*: seq[ItemStack]
+    itemsToStartSellingTomorrow*: seq[ItemStack]
+
   GameSave* = object
     date*: GameDate
     farmer*: FarmerState
@@ -434,6 +440,11 @@ type
     ## GameLocations; the save layer parses the nodes it owns and preserves
     ## every other location field verbatim.
     islandProgress*: IslandProgress
+    ## Player-sold stock per ShopLocation, keyed by location name ("SeedShop",
+    ## "FishShop"). Typed view of <itemsFromPlayerToSell> and
+    ## <itemsToStartSellingTomorrow>; the save layer keeps the location nodes
+    ## and rewrites only these two lists when they change.
+    shopPlayerItems*: Table[string, ShopPlayerItems]
 
 proc hasProfession*(farmer: FarmerState, id: int): bool =
   ## Farmer.professions.Contains(id).
@@ -486,6 +497,7 @@ proc initGameSave*(): GameSave =
   result.farmer.buffs = initBuffManager()
   result.farmer.equipment = initEquipmentState()
   result.friendships = initTable[string, FriendshipState]()
+  result.shopPlayerItems = initTable[string, ShopPlayerItems]()
   result.minePermanentChanges = initTable[int, MineInfo]()
   result.communityCenter = initCommunityCenter()
   result.museum = initMuseumState()
@@ -653,6 +665,116 @@ proc beginNextDay*(state: var GameSave) =
     updated.talkedToToday = false
     state.friendships[name] = updated
 
+# --- ShopLocation player-sold stock -----------------------------------------
+#
+# SeedShop and FishShop are ShopLocation instances (ShopLocation.cs): anything
+# the player sells there is queued on itemsToStartSellingTomorrow, joins the
+# shelf on the next DayUpdate, and slowly "sells" to imaginary customers the
+# following mornings. Both lists live per location in GameSave.shopPlayerItems
+# and are persisted through the location XML.
+
+const
+  MaxItemsToSellFromPlayer* = 11
+    ## ShopLocation.maxItemsToSellFromPlayer (ShopLocation.cs:9).
+
+proc isShopLocation*(locationName: string): bool =
+  ## The two locations vanilla types as ShopLocation and updates in
+  ## Game1.UpdateShopPlayerItemInventory (Game1.cs:8446-8447).
+  locationName == "SeedShop" or locationName == "FishShop"
+
+proc mergeShopItem(list: var seq[ItemStack], item: ItemStack) =
+  ## ShopLocation.DayUpdate merge (ShopLocation.cs:145-151): the first row with
+  ## the same Name and Quality absorbs the stack, otherwise a new row is added.
+  for row in list.mitems:
+    if row.name == item.name and row.quality == item.quality:
+      row.stack += item.stack
+      return
+  list.add item
+
+proc shopLocationDayUpdate*(entry: var ShopPlayerItems) =
+  ## ShopLocation.DayUpdate (ShopLocation.cs:135-160): the tomorrow queue moves
+  ## onto the shelf while it has fewer than 11 rows, merging equal stacks. It
+  ## walks the queue backwards like vanilla, so appended rows keep that order.
+  if entry.itemsToStartSellingTomorrow.len == 0:
+    return
+  var keep = newSeq[bool](entry.itemsToStartSellingTomorrow.len)
+  for i in countdown(entry.itemsToStartSellingTomorrow.len - 1, 0):
+    if entry.itemsFromPlayerToSell.len < MaxItemsToSellFromPlayer:
+      mergeShopItem(entry.itemsFromPlayerToSell,
+                    entry.itemsToStartSellingTomorrow[i])
+    else:
+      keep[i] = true
+  var remaining: seq[ItemStack]
+  for i, item in entry.itemsToStartSellingTomorrow:
+    if keep[i]:
+      remaining.add item
+  entry.itemsToStartSellingTomorrow = remaining
+
+proc updateShopPlayerItemInventory*(entry: var ShopPlayerItems,
+                                    rng: var CompatRandom): int =
+  ## The item half of Game1.UpdateShopPlayerItemInventory (Game1.cs:8902-8948):
+  ## each stocked unit may be "sold" to a passing NPC. Non-Objects are dropped.
+  ## The 4% NPC-comment branch is not modelled (the port has no NPC purchase
+  ## dialogue), but its NextDouble is still drawn so the stream advances like
+  ## vanilla; only the 15% silent sale consumes units. Returns units consumed.
+  ## Mirrors C#'s `for (i = 0; i < obj.Stack; i++)`: the bound re-reads the
+  ## shrinking stack and ConsumeStack returns null without mutating at 1, so a
+  ## multi-unit stack keeps its last unit after one pass.
+  var index = entry.itemsFromPlayerToSell.len - 1
+  while index >= 0:
+    var item = entry.itemsFromPlayerToSell[index]
+    if item.itemType != "Object":
+      entry.itemsFromPlayerToSell.delete(index)
+      dec index
+      continue
+    var removeRow = false
+    var i = 0
+    while i < item.stack:
+      var consumed = false
+      if item.edibility != -300 and rng.nextDouble() < 0.04:
+        discard # NPC comment branch deferred; no unit is consumed here.
+      if not consumed and rng.nextDouble() < 0.15:
+        if item.stack - 1 <= 0:
+          removeRow = true
+          inc result
+          break
+        item.stack -= 1
+        inc result
+      inc i
+    if removeRow:
+      entry.itemsFromPlayerToSell.delete(index)
+    else:
+      entry.itemsFromPlayerToSell[index] = item
+    dec index
+
+proc advanceShopLocations*(state: var GameSave, rng: var CompatRandom): int =
+  ## Overnight ShopLocation pass: DayUpdate moves yesterday's sales onto the
+  ## shelf, then UpdateShopPlayerItemInventory lets them sell. Called after the
+  ## location DayUpdate on the morning stream (Game1.cs:8431 then :8446-8447).
+  for name in ["SeedShop", "FishShop"]:
+    if not state.shopPlayerItems.hasKey(name):
+      continue
+    var entry = state.shopPlayerItems[name]
+    shopLocationDayUpdate(entry)
+    result += updateShopPlayerItemInventory(entry, rng)
+    state.shopPlayerItems[name] = entry
+
+proc recordPlayerSoldItem*(state: var GameSave, locationName: string,
+                           item: ItemStack, units: int) =
+  ## ShopMenu's sell branch (ShopMenu.cs:1063-1078): an edible Object sold at a
+  ## ShopLocation is queued for resale tomorrow. `units` is how many left the
+  ## slot; vanilla queues the whole sold stack.
+  if not isShopLocation(locationName) or units <= 0:
+    return
+  if item.itemType != "Object" or item.edibility == -300:
+    return
+  var one = item
+  one.uid = 0
+  one.stack = units
+  var entry = state.shopPlayerItems.getOrDefault(locationName)
+  entry.itemsToStartSellingTomorrow.add one
+  state.shopPlayerItems[locationName] = entry
+
 proc advanceToNextDay*(state: var GameSave) =
   ## Direct host/tool day advance for callers without a FarmWorld: seed the
   ## same morning Game1.random stream the world would build (new daysPlayed and
@@ -667,6 +789,12 @@ proc advanceToNextDay*(state: var GameSave) =
                               state.farmer.stepsTaken, nextDate.day)
   state.beginNextDay()
   state.farm.updateDay(rng, state.date.season)
+  # ShopLocation DayUpdate + morning item sales. Runs on a copy of the stream so
+  # the already-pinned farm/litter draws do not move; the shop pass stays
+  # deterministic from the same seed (see the stream-parity note on the family
+  # pass in interaction.advanceToNextDay).
+  var shopRng = rng
+  discard state.advanceShopLocations(shopRng)
 
 proc clearShippingSummary*(state: var GameSave) =
   ## Convenience wrapper for the UI: drop the runtime shipping breakdown.

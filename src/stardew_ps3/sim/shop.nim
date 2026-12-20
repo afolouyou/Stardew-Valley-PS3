@@ -20,7 +20,7 @@
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data
-import ./[calendar, items, model]
+import ./[calendar, items, model, rng]
 
 type
   ShopConditionEnv* = object
@@ -826,3 +826,30 @@ proc sellFromSlot*(state: var GameSave, slot: int,
   else:
     state.farmer.inventory.slots[slot] = some(item)
   sold
+
+# --- Club seller ------------------------------------------------------------
+
+const
+  ClubSellerPrice* = 1_000_000
+    ## GameLocation.cs:12256, the flat price of the club seller's item.
+  ClubSellerItemId* = "(BC)127"
+    ## Statue Of Endless Fortune (Data/BigCraftables 127), granted by
+    ## GameLocation.cs:12260.
+
+proc clubSellerPurchase*(state: var GameSave, content: ContentData): bool =
+  ## GameLocation.cs:12254-12266: the club seller charges 1,000,000g and hands
+  ## over (BC)127. Vanilla has no single-purchase flag - the action only checks
+  ## the money - so repeat purchases are allowed. Returns false when the player
+  ## cannot pay or the bag cannot take the statue (vanilla would hold it up;
+  ## the port refuses rather than charge for an undeliverable item).
+  if state.farmer.money < int64(ClubSellerPrice):
+    return false
+  var item = initItemStack("BigCraftable", "127", 1)
+  if content.bigCraftables.hasKey("127"):
+    item.applyBigCraftableData(content.bigCraftables["127"])
+  var probe = state.farmer.inventory
+  if probe.add(item) > 0:
+    return false
+  discard state.farmer.inventory.add(item)
+  state.farmer.money -= int64(ClubSellerPrice)
+  true

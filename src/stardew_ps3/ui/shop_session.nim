@@ -8,7 +8,7 @@
 import std/[options, sets, strutils, tables]
 
 import ../content/data
-import ../sim/[items, shop, world]
+import ../sim/[items, model, shop, world]
 import ../render/menu_layout   # ShopVisibleRows: the stock window height
 import ./[layout, shop_page]
 
@@ -235,6 +235,9 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
       # it paid.
       discard session.buyback.addBuybackItem(
         soldItem.get, sellUnitPrice(soldItem.get), sold)
+      # ShopMenu.cs:1063-1078: an edible Object sold at a ShopLocation is also
+      # queued for resale tomorrow.
+      world.state.recordPlayerSoldItem(session.shopId, soldItem.get, sold)
     wallet = session.sessionWallet(world)
     result.kind = if sold > 0: seSold else: seRefused
     result.units = sold
