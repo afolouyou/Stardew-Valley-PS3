@@ -12,6 +12,7 @@
 
 import std/[math, options, sets, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
+import ../content/dialogue_data # Data/EngagementDialogue keys and lines
 import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, model, npc_facade, rng, shop, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
@@ -31,6 +32,10 @@ type
       ## $v runner. Returns true when the event VM took over the screen; the
       ## dialogue then closes like Game1.PlayEvent + exitCurrentDialogue
       ## (Dialogue.cs:939-960). No hook = record the request and stop.
+    portraitAsset*: proc(internalName: string): string
+      ## Returns the Portraits sheet stem ("Portraits_Abigail") when the asset
+      ## exists, else "". The session owns the asset root and texture slot, so
+      ## the check stays there; tests without a hook keep the text-only box.
 
   DialogueEnv* = object
     ## Live world plus the loaded dialogue/festival tables.
@@ -42,6 +47,8 @@ type
       ## The dumped Strings assets (ContentData.strings); [LocalizedText ...]
       ## tokens are resolved through this before the line is wrapped.
     festivals*: seq[FestivalInfo]
+    engagement*: Table[string, string]
+      ## Data/EngagementDialogue, keyed "<Name><variant>" (content/dialogue_data).
     uniqueId*: uint64
 
 const
@@ -51,7 +58,6 @@ const
   ## pagination below is derived from the same numbers so wrapping can never
   ## disagree with what fits on screen.
   DialogueLineH* = 34
-  DialogueInnerW* = dialogue_view.DialoguePanelW - dialogue_view.DialoguePadX * 2
   ## A paginated page may use at most the lines that fit in the tallest box.
   ## (360 - 40 header - 44 hint) / 34 = 8 lines.
   DialogueMaxLines* =
@@ -111,6 +117,14 @@ var
   ## renderer does not draw a face; the state is exposed for when it can.
   gDialogueEmotion* = ""
   gDialoguePortraitIndex* = 0
+  ## Portraits sheet stem bound for this conversation ("" = text-only box).
+  ## The session resolves it against the staged assets and uploads the sheet;
+  ## the wrapping width reserves the portrait column only when this is set.
+  gDialoguePortraitAsset* = ""
+  ## Speaker speaks Dwarvish and the player lacks the translation guide:
+  ## convert each page like Dialogue.prepareCurrentDialogueForDisplay
+  ## (Dialogue.cs:1049-1053).
+  gDialogueDwarvish* = false
   ## Emotion per paginated page, parallel to gDialoguePages.
   gDialoguePageEmotions*: seq[string] = @[]
   ## $b continuation marker of the current page (isCurrentStringContinuedOnNextScreen).
@@ -160,7 +174,11 @@ proc openDialogueLine*(line: string): bool =
   gDialoguePages = @[]
   for page in splitPages(resolveLocalizedText(line, dialogueEnv.strings)):
     let emotion = takeEmotion(page)
-    for chunk in paginatePages(@[emotion.text], DialogueInnerW,
+    let shown = if gDialogueDwarvish: convertToDwarvish(emotion.text)
+                else: emotion.text
+    for chunk in paginatePages(@[shown],
+                               dialogue_view.dialogueInnerWidth(
+                                 gDialoguePortraitAsset.len > 0),
                                DialogueMaxLines, dialogueMeasure):
       gDialoguePages.add chunk
       gDialoguePageEmotions.add emotion.emotion
@@ -192,6 +210,8 @@ proc closeDialogue*() =
   gDialoguePageEmotions = @[]
   gDialogueEmotion = ""
   gDialoguePortraitIndex = 0
+  gDialoguePortraitAsset = ""
+  gDialogueDwarvish = false
   gDialogueContinued = false
   gDialogueDontFaceFarmer = false
   gDialogueNpcIndex = -1
@@ -211,8 +231,10 @@ proc loadDialoguePages(pageTexts: seq[string]) =
   var emotions: seq[string] = @[]
   for page in pageTexts:
     let emotion = takeEmotion(page)
-    let text = resolveLocalizedText(decorateLine(emotion.text, gDialogueCtx),
+    var text = resolveLocalizedText(decorateLine(emotion.text, gDialogueCtx),
                                    dialogueEnv.strings)
+    if gDialogueDwarvish:
+      text = convertToDwarvish(text)
     if text.strip.len > 0:
       decorated.add text
       emotions.add emotion.emotion
@@ -221,8 +243,10 @@ proc loadDialoguePages(pageTexts: seq[string]) =
   gDialoguePages = @[]
   gDialoguePageEmotions = @[]
   for idx, page in decorated:
-    for chunk in paginatePages(@[page], DialogueInnerW, DialogueMaxLines,
-                               dialogueMeasure):
+    for chunk in paginatePages(@[page],
+                               dialogue_view.dialogueInnerWidth(
+                                 gDialoguePortraitAsset.len > 0),
+                               DialogueMaxLines, dialogueMeasure):
       gDialoguePages.add chunk
       gDialoguePageEmotions.add emotions[idx]
   gDialoguePageIndex = 0
@@ -410,6 +434,32 @@ proc chooseDialogueResponse*(): bool =
     return false
   true
 
+proc armPortrait(internalName: string) =
+  ## Resolve the Portraits sheet for this speaker through the session hook.
+  ## Empty when the asset is not staged, which keeps the text-only layout.
+  gDialoguePortraitAsset =
+    if dialogueHooks.portraitAsset.isNil: ""
+    else: dialogueHooks.portraitAsset(internalName)
+
+proc armDwarvish(world: FarmWorld, internalName: string) =
+  ## NPC.SpeaksDwarvish + Farmer.canUnderstandDwarves (NPC.cs:4887-4895,
+  ## Farmer.cs:1318-1328). Data/Characters' Language field is not in the dump,
+  ## so the one Dwarvish speaker the game ships, Dwarf, is named explicitly;
+  ## the translation guide is the real mail flag.
+  gDialogueDwarvish = internalName == "Dwarf" and
+    "HasDwarvishTranslationGuide" notin world.state.farmer.mail.received
+
+proc engagementVariant(world: FarmWorld): int =
+  ## NPC.cs:3848/3854 rolls random.Next(2) on Game1.random. The port has no
+  ## global RNG, so the same day-seeded stream the dialogue resolver uses picks
+  ## the variant; it is stable across a reload of the same day.
+  var rng = createDaySaveRandom(
+    uint32(world.state.daysPlayed), dialogueEnv.uniqueId,
+    float64(world.state.daysPlayed) * 77.0,
+    2.0 + float64(int(world.state.farmer.positionX) div 64) * 77.0,
+    float64(int(world.state.farmer.positionY) div 64) * 777.0)
+  int(rng.nextInt(1'i32))
+
 proc giveGiftToNpc*(index: int): bool =
   ## Offers the selected inventory item to the villager at spawn index
   ## `index` and opens the reaction box. The caller gives this priority over
@@ -422,6 +472,8 @@ proc giveGiftToNpc*(index: int): bool =
   let internalName = npcInternalName(dialogueEnv.npcHandle, index)
   if internalName.len == 0:
     return false
+  armPortrait(internalName)
+  armDwarvish(world, internalName)
   let datable = npcDatable(dialogueEnv.npcHandle, index)
   # Courtship items are NOT gifts: NPC.checkAction branches on the held item
   # before the gift path (bouquet NPC.cs:2080-2160, pendant :2200-2300). The
@@ -455,13 +507,27 @@ proc giveGiftToNpc*(index: int): bool =
         if outcome == marriage.poEngaged:
           discard gifting.consumeOne(world.state.farmer.inventory, slot)
           world.state.farmer.spouse = internalName
-          reaction = internalName & " accepted the pendant! The wedding is in " &
-            $marriage.countdownToWedding(friendship.weddingDate,
-                                         world.state.date) & " days."
+          # NPC.cs:1681 pushes Data/EngagementDialogue:<Name>0 right after the
+          # engagement, then the Engaged strings line when it exists.
+          let engagement = engagementLine(dialogueEnv.engagement,
+                                          internalName, 0)
+          if engagement.len > 0:
+            reaction = engagement
+            let engagedMsg =
+              dialogueEnv.strings.getOrDefault(internalName & "_Engaged")
+            if engagedMsg.len > 0:
+              reaction = reaction & "#" & engagedMsg
+          else:
+            reaction = internalName & " accepted the pendant! The wedding is in " &
+              $marriage.countdownToWedding(friendship.weddingDate,
+                                           world.state.date) & " days."
         else:
           reaction = internalName & " did not accept the pendant."
       world.state.friendships[internalName] = friendship
       emitSfx(sfxSelect)
+      # A reaction is a modal box: without the NPC index the tick loop would
+      # never route the pad to it and the line would stay undrawn.
+      gDialogueNpcIndex = index
       discard openDialogueLine(reaction)
       return true
   # Birthday comes from Data/Characters (birthdaySeason/birthdayDay) compared
@@ -487,7 +553,8 @@ proc giveGiftToNpc*(index: int): bool =
   if not result.attempted or result.reaction.len == 0:
     return false
   emitSfx(sfxSelect)
-  openDialogueLine(result.reaction)
+  gDialogueNpcIndex = index
+  discard openDialogueLine(result.reaction)
 
 proc talkToNpc*(index: int) =
   ## Grant the daily first-talk friendship bonus and open the speech modal for
@@ -507,6 +574,8 @@ proc talkToNpc*(index: int) =
   if displayName.len == 0:
     displayName = internalName
   let datable = npcDatable(dialogueEnv.npcHandle, index)
+  armPortrait(internalName)
+  armDwarvish(world, internalName)
   # Spouse checkAction (NPC.cs:2560-2645): the one-time 3125-point stardrop,
   # then the daily kiss. The port has no NPC.hasBeenKissedToday field in the
   # save, so the kiss latch is per session/day; sleptInBed is the persisted
@@ -524,6 +593,7 @@ proc talkToNpc*(index: int) =
       let speakerLines = dialogueEnv.dialogues.getOrDefault(internalName)
       let line = speakerLines.getOrDefault("SpouseStardrop")
       emitSfx(sfxSelect)
+      gDialogueNpcIndex = index
       discard openDialogueLine(
         if line.len > 0: line
         else: "You received a Stardrop from " & displayName & "!")
@@ -553,6 +623,22 @@ proc talkToNpc*(index: int) =
     world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0
   let updated = conversationFriendship(old, datable, spouse, bookFriendship)
   world.state.friendships[internalName] = updated
+  # Engaged spouse talk (NPC.cs:3845-3854): while engaged, the spouse's
+  # EngagementDialogue row replaces the ordinary daily line, with a 0/1
+  # variant rolled from the day stream. The Engaged strings line follows when
+  # the dump has one (only Krobus_Engaged exists in strings_all.json).
+  if internalName == world.state.farmer.spouse and
+     updated.status == friendEngaged:
+    var line = engagementLine(dialogueEnv.engagement, internalName,
+                              engagementVariant(world))
+    if line.len > 0:
+      let engagedMsg =
+        dialogueEnv.strings.getOrDefault(internalName & "_Engaged")
+      if engagedMsg.len > 0:
+        line = line & "#" & engagedMsg
+      gDialogueNpcIndex = index
+      if startDialogue(line):
+        return
   # Build the display context before choosing the source row: festival rows
   # bypass resolveLine, but still need the same gender/token/code pass
   # (decorateLine) so neither path leaks a raw %token or mood code.

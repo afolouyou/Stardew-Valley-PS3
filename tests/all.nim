@@ -11,6 +11,7 @@ import ./wave12_buffs_mastery
 import ./wave12_npc_schedules
 import ./wave12_locations
 import ./wave12_dialogue
+import ./wave13_dialogue
 import ./wave11_ui_scale
 import ./wave12_farm_animals
 import ./wave12_items

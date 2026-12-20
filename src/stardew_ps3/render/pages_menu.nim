@@ -241,8 +241,11 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
           fit(fontSmall, entry.status & "   gifts " & $entry.giftsThisWeek &
               "/2", r.x + r.w - rightX - 12, small), 1, DimText)
     label(commands, index, maxCommands, rightX, y + 36,
-          $entry.points & " points" &
-          (if entry.talkedToToday: "   talked today" else: ""), 1, DimText)
+          fit(fontSmall, $entry.points & " points" &
+              (if entry.birthday.len > 0: "   bday " & entry.birthday else: "") &
+              (if entry.lastGift.len > 0: "   last gift " & entry.lastGift else: "") &
+              (if entry.talkedToToday: "   talked today" else: ""),
+              r.x + r.w - rightX - 12, small), 1, DimText)
     y += SocialPitch
   pageFooter(commands, index, maxCommands, menu,
              "Page " & $(pages.social.pageOf() + 1) & "/" & $pageCount(data) &

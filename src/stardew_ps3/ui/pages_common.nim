@@ -35,7 +35,10 @@ type
     hearts*: int
     status*: string
     giftsThisWeek*: int
+    giftsToday*: int
     talkedToToday*: bool
+    birthday*: string       ## "Fall 13"; "" when Data/Characters has no row
+    lastGift*: string       ## "<Season> <day>, Year <n>"; "" when never gifted
 
   AnimalEntry* = object
     ## One FarmAnimal from a building's <indoors> (FarmAnimal.cs:77-156).

@@ -12,7 +12,7 @@ import bones_rhi
 import text
 
 import ../ui/ui_scale
-import ./font
+import ./[font, uv]
 
 const
   ## Panel geometry shared with host/dialogue's pagination (the number of
@@ -27,6 +27,19 @@ const
   ## 40 px let the first body line overlap the speaker by 12 px.
   DialogueHeaderH* = 56
   DialogueHintH* = 44
+  ## Portrait column. DialogueBox draws the 64x64 face at 4x (256 px) inside a
+  ## 1240-wide box (DialogueBox.cs:686-706); the port's 760-wide 720p box uses
+  ## half that, 128 px, which still fits the 180 px minimum height.
+  DialoguePortraitSize* = 128
+  DialoguePortraitGap* = 12
+  DialoguePortraitTop* = 24
+
+proc dialogueInnerWidth*(hasPortrait: bool): int =
+  ## Wrapping width shared by host/dialogue pagination and this renderer. The
+  ## portrait column is only reserved when the session actually bound a
+  ## portrait sheet, so host tests without assets keep the old width.
+  DialoguePanelW - DialoguePadX * 2 -
+    (if hasPortrait: DialoguePortraitSize + DialoguePortraitGap else: 0)
 
 type
   DialogueView* = object
@@ -40,6 +53,33 @@ type
                               ## page text finishes typing
     selectedResponse*: int    ## highlighted answer (wraps in the host)
     responsesShown*: bool     ## draw the answer list instead of more pages
+    portraitSlot*: int        ## -1 when no portrait sheet is bound
+    portraitTexW*, portraitTexH*: int
+    portraitIndex*: int       ## Dialogue.getPortraitIndex cell in the sheet
+
+proc emitPortrait(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                  slot, texW, texH, srcX, srcY, dstX, dstY, dstSize: int) =
+  ## One 64x64 portrait cell scaled into the dialogue box. Same texel-centre
+  ## UV mapping as the shop portrait (render/menu_draw.emitIcon).
+  if index >= maxCommands or slot < 0 or texW < 64 or texH < 64:
+    return
+  let mapped = spriteUv(srcX, srcY, 64, 64, texW, texH, RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, slot)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstSize)
+  command.h = int32(dstSize)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = 0xFFFFFFFF'u32
+  table[int(index)] = command
+  inc index
 
 proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                       view: DialogueView): cint =
@@ -84,9 +124,31 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   result = cint(uiFill(commands, int(result), int(maxCommands), px,
                        py + panelH - cint(uiPx(4)), panelW, cint(uiPx(4)),
                        0xFFC8A050'u32))
+  # Portrait column: the 64x64 face cell scaled to 128 px, matching the
+  # 4x/1240-wide vanilla box at half size (DialogueBox.cs:697-706). Text shifts
+  # right by the same reservation dialogueInnerWidth computes.
+  let hasPortrait = view.portraitSlot >= 0 and view.portraitTexW >= 64 and
+                    view.portraitTexH >= 64
+  let textX720 = px720 + DialoguePadX +
+    (if hasPortrait: DialoguePortraitSize + DialoguePortraitGap else: 0)
+  if hasPortrait:
+    let columns = max(1, view.portraitTexW div 64)
+    let rows = max(1, view.portraitTexH div 64)
+    let cell = if view.portraitIndex >= 0 and
+                  view.portraitIndex < columns * rows:
+                 view.portraitIndex else: 0
+    let srcX = (cell mod columns) * 64
+    let srcY = (cell div columns) * 64
+    var portraitCount = result
+    emitPortrait(commands, portraitCount, maxCommands, view.portraitSlot,
+                 view.portraitTexW, view.portraitTexH, srcX, srcY,
+                 int(uiPx(px720 + DialoguePadX)),
+                 int(uiPx(py720 + DialoguePortraitTop)),
+                 int(uiPx(DialoguePortraitSize)))
+    result = portraitCount
   if view.speaker.len > 0:
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(px720 + DialoguePadX), cint(py720 + 10),
+                      cint(textX720), cint(py720 + 10),
                       view.speaker, cint(bodySize), 0xFFFFE0A0'u32)
   # Body text: the page is pre-wrapped, so the typewriter only reveals whole
   # lines plus a prefix of the line it is currently typing. That keeps the line
@@ -100,7 +162,7 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
     let visible = min(line.len, remaining)
     let text = if visible >= line.len: line else: line[0 ..< visible]
     result = textCmds(commands, result, maxCommands, fontSprite,
-                      cint(px720 + DialoguePadX), cint(y), text,
+                      cint(textX720), cint(y), text,
                       cint(bodySize), 0xFFFFFFFF'u32)
     remaining -= line.len + 1
     y += bodyStep
@@ -112,7 +174,7 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
       let selected = i == view.selectedResponse
       let label = (if selected: "> " else: "  ") & response
       result = textCmds(commands, result, maxCommands, fontSprite,
-                        cint(px720 + DialoguePadX), cint(y), label,
+                        cint(textX720), cint(y), label,
                         cint(bodySize),
                         if selected: 0xFFFFE0A0'u32 else: 0xFFD8D0C0'u32)
       y += bodyStep

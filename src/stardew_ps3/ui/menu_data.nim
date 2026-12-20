@@ -5,8 +5,8 @@
 ## once per menu frame and hands the result to both the input handler and the
 ## renderer.
 
-import std/[algorithm, sets, strutils, tables]
-import ../sim/[achievements, animals, cooking, fishing, model]
+import std/[algorithm, options, sets, strutils, tables]
+import ../sim/[achievements, animals, calendar, cooking, fishing, model]
 import ../content/[data, cooking_data, map, warps]
 import ./pages_common
 
@@ -71,15 +71,27 @@ proc buildSkills(save: GameSave): seq[SkillInfo] =
     SkillInfo(name: "Luck", level: save.farmer.luckLevel,
               xp: -1, tracked: true)]
 
-proc buildSocial(save: GameSave): seq[SocialEntry] =
+proc buildSocial(save: GameSave,
+                 birthdayFor: proc(name: string): string = nil): seq[SocialEntry] =
+  ## One row per <friendshipData> entry. The birthday lives in
+  ## Data/Characters, not the save, so the host passes a lookup; without one
+  ## the field stays empty instead of being guessed.
   for name, friendship in save.friendships.pairs:
+    let lastGift =
+      if friendship.lastGiftDate.isSome:
+        let d = friendship.lastGiftDate.get
+        seasonName(d.season) & " " & $d.day & ", Year " & $d.year
+      else: ""
     result.add SocialEntry(
       name: name,
       points: friendship.points,
       hearts: heartsForPoints(friendship.points),
       status: statusName(friendship.status),
       giftsThisWeek: friendship.giftsThisWeek,
-      talkedToToday: friendship.talkedToToday)
+      giftsToday: friendship.giftsToday,
+      talkedToToday: friendship.talkedToToday,
+      birthday: (if birthdayFor.isNil: "" else: birthdayFor(name)),
+      lastGift: lastGift)
   result.sort(proc(a, b: SocialEntry): int = cmp(a.name, b.name))
 
 proc buildAnimals(save: GameSave): seq[AnimalEntry] =
@@ -208,7 +220,8 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
                     dateText: string,
                     fishTable: FishTable = default(FishTable),
                     cooking: CookingData = CookingData(),
-                    achievementDefs: seq[AchievementDef] = @[]): MenuData =
+                    achievementDefs: seq[AchievementDef] = @[],
+                    birthdayFor: proc(name: string): string = nil): MenuData =
   ## One snapshot for the pages. Everything comes from the typed save view or
   ## the loaded map; missing systems stay empty instead of being guessed.
   result.playerName = save.farmer.name
@@ -218,7 +231,7 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.locationName = map.name
   result.skills = buildSkills(save)
   result.luck = effectiveDailyLuck(save)
-  result.social = buildSocial(save)
+  result.social = buildSocial(save, birthdayFor)
   result.animals = buildAnimals(save)
   result.powers = buildPowers(save)
   result.collections = buildCollections(save, content, fishTable, cooking,
