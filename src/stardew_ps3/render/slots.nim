@@ -105,3 +105,22 @@ proc dialoguePortraitSlot*(festival, shopOpen: bool): int =
   if shopOpen: -1
   elif festival: DialogueFestivalPortraitSlot
   else: ShopPortraitSlot
+
+proc eventSpriteSlot*(cutsceneOpen, festival, menuOpen, rainPass,
+                      buffIcons: bool, dialoguePortraitSlot: int): int =
+  ## Texture slot for the event TemporaryAnimatedSprite sheet
+  ## (TileSheets/animations), or -1 when every overlay-pool slot is busy.
+  ##
+  ## The three candidates are the overlay pool's slots 14, 13, 12:
+  ##   14 - cutscene art (CutsceneSlotA) or the festival dialogue portrait;
+  ##   13 - the festival NPC atlas, or a shop/dialogue portrait;
+  ##   12 - menu chrome, the rain wash, or buff icons.
+  ## Pure so the rebind policy is testable without a Session. The caller must
+  ## bind only while an event is active and stop using the slot at event end.
+  if not cutsceneOpen and dialoguePortraitSlot != DialogueFestivalPortraitSlot:
+    return DialogueFestivalPortraitSlot
+  if not festival and dialoguePortraitSlot != ShopPortraitSlot:
+    return ShopPortraitSlot
+  if not (menuOpen or rainPass or buffIcons):
+    return MenuChromeSlot
+  -1

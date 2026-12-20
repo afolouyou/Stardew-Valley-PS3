@@ -6,7 +6,7 @@
 import std/[options, strutils, unittest]
 
 import stardew_ps3/sim/[event_commands, event_script]
-import stardew_ps3/render/event_overlay
+import stardew_ps3/render/[event_overlay, slots]
 
 proc newVm(script: string): EventVm =
   initEventVm("none/-1000 -1000/farmer 1 1 2/" & script,
@@ -194,3 +194,35 @@ suite "wave14 temp sprite drawing":
       EventOverlayView(tempSprites: @[sprite], tempTextures: @[]),
       cameraX = 0, cameraY = 0)
     check quads.len == 0
+
+suite "wave14 event sprite sheet slot":
+  test "prefers 14 when no cutscene or festival portrait owns it":
+    check eventSpriteSlot(cutsceneOpen = false, festival = true, menuOpen = true,
+      rainPass = true, buffIcons = true,
+      dialoguePortraitSlot = -1) == DialogueFestivalPortraitSlot
+
+  test "falls to 13 for a non-festival event without a portrait":
+    check eventSpriteSlot(cutsceneOpen = true, festival = false,
+      menuOpen = false, rainPass = true, buffIcons = true,
+      dialoguePortraitSlot = -1) == ShopPortraitSlot
+
+  test "a non-festival portrait blocks 13, leaving 12 when idle":
+    check eventSpriteSlot(cutsceneOpen = true, festival = false,
+      menuOpen = false, rainPass = false, buffIcons = false,
+      dialoguePortraitSlot = ShopPortraitSlot) == MenuChromeSlot
+
+  test "festival NPC atlas and portrait leave only 12 when idle":
+    check eventSpriteSlot(cutsceneOpen = true, festival = true,
+      menuOpen = false, rainPass = false, buffIcons = false,
+      dialoguePortraitSlot = DialogueFestivalPortraitSlot) == MenuChromeSlot
+
+  test "no slot when every owner is active":
+    check eventSpriteSlot(cutsceneOpen = true, festival = true,
+      menuOpen = true, rainPass = true, buffIcons = true,
+      dialoguePortraitSlot = DialogueFestivalPortraitSlot) == -1
+
+  test "animation sheet dims are 64x64 cells of TileSheets/animations":
+    ## Staged dump: 640x3328 (10 columns x 52 rows), each cell 64x64 like the
+    ## TemporaryAnimatedSprite row constructor (TemporaryAnimatedSprite.cs:603-620).
+    let sprite = EventTempSprite(row: 3, length: 4, intervalMs: 100)
+    check sprite.tempSpriteSourceRect(64, 64) == (0, 192, 64, 64)
