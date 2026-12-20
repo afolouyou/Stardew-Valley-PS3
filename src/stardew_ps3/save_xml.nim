@@ -87,6 +87,10 @@ type
     # <eventsSeen> (Farmer.cs:237, serialized :2129). Retained like the mail
     # containers so sync rewrites only this node.
     eventsSeenNode: XmlNode
+    # <basicShipped> (Farmer.cs:748-749, serialized :2187). Retained so the
+    # perfection reader can consult membership and new shipments append to the
+    # existing dictionary without rewriting the untouched counts.
+    basicShippedNode: XmlNode
     # <questLog> plus one retained <Quest> node per typed entry, so sync edits
     # only owned fields (and removes only entries the day pass expired).
     questLogNode: XmlNode
@@ -932,6 +936,12 @@ proc loadMuseum(save: SaveDocument) =
 proc loadFarm(save: SaveDocument) =
   save.loadFarmObjects()
   save.state.piecesOfHay = parseIntOr(childNamed(save.farmNode, "piecesOfHay"), 0)
+  # Farm.grandpaScore / hasSeenGrandpaNote (Farm.cs:90-91, :106). The score is
+  # really the candle count; the shrine interaction reads and rewrites it.
+  save.state.farm.grandpaScore =
+    parseIntOr(childNamed(save.farmNode, "grandpaScore"), 0)
+  save.state.farm.hasSeenGrandpaNote =
+    save_dom.parseBool(nodeText(childNamed(save.farmNode, "hasSeenGrandpaNote")))
   save.terrainNode = childNamed(save.farmNode, "terrainFeatures")
   if save.terrainNode.isNil:
     return
@@ -1099,8 +1109,10 @@ proc loadCraftingRecipes(save: SaveDocument) =
     if recipeName.len == 0:
       continue
     save.state.farmer.knownRecipes.incl(recipeName)
-    save.craftingRecipesValues[recipeName] =
-      parseIntOr(childNamed(valueNode, "int"), 0)
+    let timesCrafted = parseIntOr(childNamed(valueNode, "int"), 0)
+    save.craftingRecipesValues[recipeName] = timesCrafted
+    if timesCrafted > 0:
+      save.state.farmer.craftedRecipes.incl(recipeName)
 
 proc loadCookingRecipes(save: SaveDocument) =
   ## Reads <cookingRecipes> (Farmer.cs:220-221), the cooking sibling of
@@ -1657,6 +1669,35 @@ proc loadSaveXml*(xml: string): SaveDocument =
     for eventId in loadStringList(result.eventsSeenNode):
       result.state.farmer.eventsSeen.incl eventId
 
+  # <basicShipped> (Farmer.cs:748-749, :2187): NetStringDictionary<int> of
+  # unqualified object id -> times shipped. Perfection only asks whether an id
+  # is present, so only the keys are typed; the counts stay in the DOM.
+  result.basicShippedNode = childNamed(result.playerNode, "basicShipped")
+  if not result.basicShippedNode.isNil:
+    for item in result.basicShippedNode:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let id = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+      if id.len > 0:
+        result.state.farmer.basicShipped.incl id
+
+  # <recipesCooked> (Farmer.cs:746-747): NetStringDictionary keyed by the
+  # cooked output item id. Only the keys are typed; counts stay in the DOM.
+  let recipesCookedNode = childNamed(result.playerNode, "recipesCooked")
+  if not recipesCookedNode.isNil:
+    for item in recipesCookedNode:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let id = nodeText(childNamed(childNamed(item, "key"), "string")).strip
+      if id.len > 0:
+        result.state.farmer.recipesCooked.incl id
+
+  # Farmer.hasCompletedAllMonsterSlayerQuests (Farmer.cs:827-828), a NetBool
+  # serialized as a plain player bool.
+  result.state.farmer.hasCompletedAllMonsterSlayerQuests =
+    save_dom.parseBool(nodeText(childNamed(result.playerNode,
+                         "hasCompletedAllMonsterSlayerQuests")))
+
   # <questLog>: polymorphic <Quest xsi:type="..."> entries (Farmer.cs:199,
   # :2149). Only the shared mutable fields are typed; every per-type field and
   # unknown element stays in the retained node.
@@ -1858,6 +1899,11 @@ proc loadSaveXml*(xml: string): SaveDocument =
   # Mail seqs share their backing store after the object copy; clone them for
   # the same reason as the mine table.
   result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
+  # basicShipped is a HashSet (seq-backed) and sellShippingBin adds to it in
+  # place; the baseline needs its own copy so the change is visible.
+  result.initialState.farmer.basicShipped = initHashSet[string]()
+  for id in result.state.farmer.basicShipped:
+    result.initialState.farmer.basicShipped.incl id
   # Children live in a seq the family day pass appends to; give the baseline
   # its own backing store so growth is visible to the state != baseline check.
   result.initialState.farmer.children = @[]
@@ -2998,6 +3044,29 @@ proc syncMailList(save: SaveDocument, node: var XmlNode, tag: string,
   for value in values:
     node.add newItemText("string", value)
 
+proc syncBasicShipped(save: SaveDocument) =
+  ## Appends only the newly shipped object ids to <basicShipped>. Existing
+  ## entries keep their original count nodes, so an untouched save is never
+  ## rewritten; a fresh shipment gets the vanilla Item/key/value shape with a
+  ## count of one (the exact count is not read by perfection).
+  if save.basicShippedNode.isNil:
+    save.basicShippedNode = newElement("basicShipped")
+    save.playerNode.add save.basicShippedNode
+  var added: seq[string] = @[]
+  for id in save.state.farmer.basicShipped:
+    if id notin save.initialState.farmer.basicShipped:
+      added.add id
+  added.sort()
+  for id in added:
+    let item = newElement("item")
+    let key = newElement("key")
+    key.add newItemText("string", id)
+    item.add key
+    let value = newElement("value")
+    value.add newIntText("int", 1)
+    item.add value
+    save.basicShippedNode.add item
+
 proc syncQuests(save: SaveDocument) =
   ## Writes back only the shared mutable quest fields on retained <Quest>
   ## nodes, and deletes a node only when the timed-quest pass removed it
@@ -3932,6 +4001,15 @@ proc syncState(save: SaveDocument) =
   if not save.farmNode.isNil:
     discard setChildText(save.farmNode, "piecesOfHay",
                          $save.state.piecesOfHay)
+    # Farm.grandpaScore / hasSeenGrandpaNote (Farm.cs:90-91, :106). Update in
+    # place only; a save without these nodes keeps round-tripping unchanged.
+    if save.state.farm.grandpaScore != save.initialState.farm.grandpaScore:
+      discard setChildText(save.farmNode, "grandpaScore",
+                           $save.state.farm.grandpaScore)
+    if save.state.farm.hasSeenGrandpaNote !=
+         save.initialState.farm.hasSeenGrandpaNote:
+      discard setChildText(save.farmNode, "hasSeenGrandpaNote",
+                           $save.state.farm.hasSeenGrandpaNote)
   save.ensureTerrainNodes()
   save.syncTerrainFeatures()
   save.syncFarmObjects()
@@ -4121,6 +4199,8 @@ proc syncState(save: SaveDocument) =
       ids.add eventId
     ids.sort()
     save.syncMailList(save.eventsSeenNode, "eventsSeen", ids)
+  if save.state.farmer.basicShipped != save.initialState.farmer.basicShipped:
+    save.syncBasicShipped()
   if save.state.farmer.questLog != save.initialState.farmer.questLog:
     save.syncQuests()
   save.syncSpecialOrders()

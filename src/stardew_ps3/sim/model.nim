@@ -172,6 +172,18 @@ type
     ## Derived convenience for PLAYER_HAS_ALL_ACHIEVEMENTS; false unless the
     ## save or a test explicitly says otherwise.
     hasAllAchievements*: bool
+    ## Farmer.basicShipped (Farmer.cs:748-749): unqualified object ids that
+    ## have ever been shipped. Perfection reads membership, not the counts.
+    basicShipped*: HashSet[string]
+    ## Farmer.recipesCooked keys (Farmer.cs:746-747): output item ids cooked
+    ## at least once. Perfection reads membership only.
+    recipesCooked*: HashSet[string]
+    ## Crafting recipe names whose retained count is > 0 (crafted at least
+    ## once), the value getCraftedRecipesPercent checks (Utility.cs:3068-3070).
+    craftedRecipes*: HashSet[string]
+    ## Farmer.hasCompletedAllMonsterSlayerQuests (Farmer.cs:827-828), the
+    ## perfection requirement. Serialized as a player bool.
+    hasCompletedAllMonsterSlayerQuests*: bool
     ## Farmer.stats counters by vanilla key ("Book_Roe", "ticketPrizesClaimed",
     ## "daysPlayed", ...). Shops read these through PLAYER_STAT.
     playerStats*: Table[string, int]
@@ -474,6 +486,10 @@ proc sellShippingBin*(state: var GameSave): int64 =
   for item in state.shippingBin:
     if item.itemType == "Object":
       result += int64(item.sellPrice(state.farmer.professions))
+      # Farmer.shippedBasic (Farmer.cs:2848-2855) records the unqualified
+      # object id for the shipped-items collection; perfection reads
+      # membership (Utility.cs:1110-1134).
+      state.farmer.basicShipped.incl item.itemId
   state.farmer.money += result
   state.shippingBin.setLen(0)
 

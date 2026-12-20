@@ -96,6 +96,13 @@ type
     ## loadObjects() from the map constructor, never from XML deserialization,
     ## so a save that already has a Farm node must not re-spawn litter.
     objectsLoaded*: bool
+    ## Farm.grandpaScore (Farm.cs:90-91): despite the name the save stores the
+    ## *candle count* (1..4) written by Event.GrandpaCandles
+    ## (Event.cs:3212-3213), not the raw 21-point Utility.getGrandpaScore.
+    grandpaScore*: int
+    ## Farm.hasSeenGrandpaNote (Farm.cs:106): the shrine interaction shows the
+    ## note letter once and records mail "hasSeenGrandpaNote".
+    hasSeenGrandpaNote*: bool
     ## Tiles carrying a terrain feature the port does not simulate yet (trees,
     ## grass, flooring). Vanilla's spawnWeedsAndStones refuses to place
     ## overnight debris on any terrainFeatures tile, and the port only types

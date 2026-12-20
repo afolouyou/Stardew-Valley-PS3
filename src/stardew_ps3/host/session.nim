@@ -46,9 +46,10 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                cutscenes,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               forage, forge, geode, island, items, mines, mine_loot, machines,
+               forage, forge, geode, grandpa, island, items, mines, mine_loot,
+               machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
-               npc_facade, pets, placement, professions, progression,
+               npc_facade, perfection, pets, placement, professions, progression,
                quests, rng, shop, skills, skull_cavern, sound, tailoring,
                volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
@@ -2171,6 +2172,8 @@ proc refreshSpecialOrderBoard(s: Session)
 # Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
 # and grants items, both implemented further down with the menu/ inventory code.
 proc addItemToInventory(s: Session, item: ItemStack): bool
+proc consumeSelectedItem(s: Session): Option[ItemStack]
+proc grandpaCandlesNow*(s: Session): int
 proc cinemaTodayMovieId(s: Session): string
 proc cinemaTheaterBuilt(s: Session): GameDate
 proc cinemaMovieTitle(s: Session, id: string): string
@@ -2219,6 +2222,79 @@ proc craneTick(s: Session, left, right, use, back: bool): bool =
     s.craneGame.phase = cpIdle
     s.craneGame.won.setLen(0)
   true
+proc grandpaNoteBody(): string =
+  ## Strings\Locations:Farm_GrandpaNote is not in the dumped string table, so
+  ## this is a short fallback with the same @ player-name token the letter
+  ## viewer already substitutes. The shrine flow around it is faithful.
+  "My dear @...^It's been many years since you came to the valley.^" &
+  "I left you this old farm, and I hope it has treated you well.^" &
+  "When you are ready, come to my shrine. I would like to see how you have grown.^" &
+  "-- Grandpa"
+
+proc hasPerfectionStatue(s: Session): bool =
+  ## Utility.doesItemExistAnywhere("(BC)160") reduced to the farmer's
+  ## inventory (chest/building storage is not searched yet).
+  let farmer = s.world.state.farmer
+  if "grandpaPerfect" in farmer.mail.received:
+    return true
+  for slot in farmer.inventory.slots:
+    if slot.isSome and slot.get.itemId == "160":
+      return true
+
+proc tryGrandpaShrine*(s: Session, tx, ty: int): bool =
+  ## Farm.checkAction's shrine branch (Farm.cs:948-1001). Runs before the
+  ## ordinary Buildings.Action lookup, like the vanilla override.
+  if s.world.map.name != "Farm":
+    return false
+  let shrine = parseGrandpaShrinePosition(
+    s.world.map.properties.getOrDefault("GrandpaShrineLocation", ""))
+  if not isGrandpaShrineTile(tx, ty, shrine.x, shrine.y):
+    return false
+  if not s.world.state.farm.hasSeenGrandpaNote:
+    if "hasSeenGrandpaNote" notin s.world.state.farmer.mail.received:
+      s.world.state.farmer.mail.received.add "hasSeenGrandpaNote"
+    s.world.state.farm.hasSeenGrandpaNote = true
+    s.letterView.openLetter("Farm_GrandpaNote", grandpaNoteBody(),
+                            s.world.state.farmer.name)
+    return true
+  let year = s.world.state.date.year
+  if year >= 3 and s.world.state.farm.grandpaScore > 0 and
+     s.world.state.farm.grandpaScore < 4:
+    let selected = s.world.selectedItem()
+    let holdingDiamond = selected.isSome and selected.get.itemType == "Object" and
+                         selected.get.itemId == "72"
+    if holdingDiamond:
+      discard s.consumeSelectedItem()
+      s.playSfx(sfxStoneStep)
+      # requestGrandpaReevaluation (Farm.cs:906-914) queues the replay through
+      # the two event ids; the event system may also run them.
+      s.world.state.farmer.eventsSeen.excl "558292"
+      s.world.state.farmer.eventsSeen.incl "321777"
+      let candles = s.grandpaCandlesNow()
+      s.world.state.farm.grandpaScore = candles
+      s.showActionNotice("You place the diamond on the shrine. " &
+        $candles & " candle" & (if candles == 1: "" else: "s") & " light up.")
+      return true
+    s.showActionNotice(
+      "There is a diamond-shaped slot in the shrine.")
+    return true
+  if s.world.state.farm.grandpaScore >= 4 and not s.hasPerfectionStatue():
+    if s.addItemToInventory(initItemStack("BigCraftable", "160", 1)):
+      s.world.state.farmer.mail.received.add "grandpaPerfect"
+      s.showActionNotice("You received the Statue Of Perfection.")
+    else:
+      s.showActionNotice("Your inventory is full.")
+    return true
+  if s.world.state.farm.grandpaScore == 0 and year >= 3:
+    s.world.state.farmer.eventsSeen.excl "558292"
+    s.world.state.farmer.eventsSeen.incl "321777"
+    let candles = s.grandpaCandlesNow()
+    s.world.state.farm.grandpaScore = candles
+    s.showActionNotice("Grandpa's spirit stirs. " & $candles &
+      " candle" & (if candles == 1: "" else: "s") & " light up.")
+    return true
+  false
+
 proc tryMapActionAt*(s: Session,
                      target: tuple[x, y: int]): bool =
   ## GameLocation.checkAction resolves Buildings.Action on one tile. Layer-tile
@@ -2232,6 +2308,10 @@ proc tryMapActionAt*(s: Session,
   # Coop/Barn interior: hay, animal door, produce and petting on the tile in
   # front of the farmer (AnimalHouse.checkAction / FarmAnimal.pet).
   if s.tryHusbandryAction(target.x, target.y):
+    return true
+  # Farm's shrine override runs before the generic Buildings.Action lookup
+  # (Farm.cs:948-1001), so hook it at the same point.
+  if s.tryGrandpaShrine(target.x, target.y):
     return true
   # FarmHouse kitchen: the stove (Kitchen action) opens cooking and the fridge
   # tile opens the same page on its storage side (FarmHouse.cs:694-704,
@@ -4666,6 +4746,122 @@ proc achievementStats(s: Session): AchievementStats =
     farmer.playerStats.getOrDefault("completedHelpWanted", 0)
   result.houseUpgradeLevel = farmer.houseUpgradeLevel
   result.deepestMineLevel = s.world.state.deepestMineLevel
+
+proc stardropSources(s: Session): set[StardropSource] =
+  ## Utility.numStardropsFound's seven mail flags (Utility.cs:6065-6104). The
+  ## level-100 mine chest is not typed in the save yet, so only CF_Mines is
+  ## read; the mail is set when that stardrop is collected in vanilla.
+  let mail = s.world.state.farmer.mail
+  if mail.hasOrWillReceiveMail("CF_Fair"): result.incl ssFair
+  if mail.hasOrWillReceiveMail("CF_Fish"): result.incl ssFish
+  if mail.hasOrWillReceiveMail("CF_Mines"): result.incl ssMines
+  if mail.hasOrWillReceiveMail("CF_Sewer"): result.incl ssSewer
+  if mail.hasOrWillReceiveMail("museumComplete"): result.incl ssMuseum
+  if mail.hasOrWillReceiveMail("CF_Spouse"): result.incl ssSpouse
+  if mail.hasOrWillReceiveMail("CF_Statue"): result.incl ssStatue
+
+proc grandpaInputs(s: Session): GrandpaInputs =
+  ## Gathers Utility.getGrandpaScore's inputs from the live world.
+  let farmer = s.world.state.farmer
+  result.totalMoneyEarned = max(farmer.money,
+    int64(farmer.playerStats.getOrDefault("totalMoneyEarned", 0)))
+  result.achievements = farmer.achievements
+  result.hasSkullKey = "HasSkullKey" in farmer.mail.received
+  result.communityCenterAccessible = "191393" in farmer.eventsSeen
+  result.completedCommunityCenter =
+    hasCompletedCommunityCenter(farmer.mail)
+  result.marriedOrRoommates = farmer.spouse.len > 0
+  result.homeUpgradeLevel = farmer.houseUpgradeLevel
+  result.hasRustyKey = "HasRustyKey" in farmer.mail.received
+  for friendship in s.world.state.friendships.values:
+    if friendship.points >= 1975 and friendship.points <= 999999:
+      inc result.friendsAt1975Plus
+  result.farmerLevel = farmerLevel(farmer.farmingLevel, farmer.fishingLevel,
+    farmer.foragingLevel, farmer.combatLevel, farmer.miningLevel,
+    farmer.luckLevel)
+  result.petLoveMessage = "petLoveMessage" in farmer.mail.received
+
+proc perfectionInputs(s: Session): PerfectionInputs =
+  ## Gathers Utility.percentGameComplete's inputs. Every denominator comes
+  ## from the loaded content tables, so a dump with fewer rows simply lowers
+  ## the denominator instead of hard-coding a count.
+  let farmer = s.world.state.farmer
+  var potentialShipped: seq[string] = @[]
+  var fishIds = initHashSet[string]()
+  for id, obj in s.content.objects:
+    if isPotentialBasicShipped(id, obj.category, obj.kind,
+                               obj.excludeFromShippingCollection):
+      potentialShipped.add id
+    if obj.kind == "Fish" and not obj.excludeFromShippingCollection:
+      fishIds.incl id
+  result.shippedPercent = shippedPercent(farmer.basicShipped, potentialShipped)
+
+  var water, earth, desert, island, goldClock = false
+  for building in s.world.state.buildings:
+    case building.buildingType
+    of "Water Obelisk": water = true
+    of "Earth Obelisk": earth = true
+    of "Desert Obelisk": desert = true
+    of "Island Obelisk": island = true
+    of "Gold Clock": goldClock = true
+    else: discard
+  result.obeliskTypesBuilt = obeliskTypesBuilt(water, earth, desert, island)
+  result.hasGoldClock = goldClock
+  result.completedAllMonsterSlayerQuests =
+    farmer.hasCompletedAllMonsterSlayerQuests
+
+  let characters = loadCharactersFile(s.assetRoot & "/data/characters.json")
+  var counted, maxed = 0
+  for character in characters:
+    if not character.perfectionScore or not character.canSocialize:
+      continue
+    inc counted
+    let friendship =
+      s.world.state.friendships.getOrDefault(character.name)
+    let needed = (if character.canBeRomanced: 8 else: 10) * 250
+    if friendship.points >= needed:
+      inc maxed
+  result.maxedFriendshipPercent = maxedFriendshipPercent(maxed, counted)
+
+  result.farmerLevel = farmerLevel(farmer.farmingLevel, farmer.fishingLevel,
+    farmer.foragingLevel, farmer.combatLevel, farmer.miningLevel,
+    farmer.luckLevel)
+  let sources = s.stardropSources()
+  result.foundAllStardrops =
+    foundAllStardrops(sources, "gotMaxStamina" in farmer.mail.received)
+
+  var cooked = 0
+  for name, recipe in s.cooking.recipes:
+    if name in farmer.knownCookingRecipes and recipe.outputs.len > 0 and
+       recipe.outputs[0].itemId in farmer.recipesCooked:
+      inc cooked
+  result.cookedRecipesPercent = recipePercent(cooked, s.cooking.recipes.len)
+
+  var crafted = 0
+  for name in s.content.craftingRecipes.keys:
+    if name != "Wedding Ring" and name in farmer.craftedRecipes:
+      inc crafted
+  result.craftedRecipesPercent =
+    recipePercent(crafted, max(0, s.content.craftingRecipes.len - 1))
+
+  var fishCaught = 0
+  for fish in farmer.fishCaught:
+    if unqualifiedObjectId(fish.itemId) in fishIds:
+      inc fishCaught
+  result.fishCaughtPercent = fishCaughtPercent(fishCaught, fishIds.len)
+  result.goldenWalnutsFound = s.world.state.island.goldenWalnutsFound
+
+proc grandpaScoreNow*(s: Session): int =
+  ## Raw 0..21 Utility.getGrandpaScore for the shrine.
+  grandpaScore(s.grandpaInputs())
+
+proc grandpaCandlesNow*(s: Session): int =
+  ## The candle count the shrine stores in Farm.grandpaScore.
+  grandpaCandlesFromScore(s.grandpaScoreNow())
+
+proc perfectionPercentNow*(s: Session): float =
+  ## Utility.percentGameComplete for this save, 0..1.
+  percentGameComplete(s.perfectionInputs())
 
 proc refreshAchievements(s: Session): seq[int] =
   ## Unlocks every achievement whose condition and prerequisite are met.
