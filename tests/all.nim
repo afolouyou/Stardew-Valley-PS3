@@ -6798,9 +6798,9 @@ suite "NPC atlas two-column layout":
     let path = "build/ps3/run/assets/data/characters.json"
     check fileExists(path)
     let chars = loadCharactersJson(parseJson(readFile(path)))
-    # Wave-11 NPC-FIX packs the full 1.6 roster: 41 characters with sheets
-    # (including 16x24 Krobus/Dwarf padded to the 16x32 quad) and 7
-    # sheet-less actors (atlasX = -1).
+    # Wave-14 NPC-DATA packs 44 of the 48 characters (adding Bear, Bouncer and
+    # Old Mariner after width normalization); 4 actors remain sheet-less
+    # (??? / Gil / Welwick / Grandpa).
     check chars.len == 48
     var packed = 0
     var unpacked = 0
@@ -6824,13 +6824,13 @@ suite "NPC atlas two-column layout":
         maxY = bottom
       let (ox, oy) = atlasOrigin(chars, i)
       check ox == c.atlasX and oy == c.atlasY
-    check packed == 41
-    check unpacked == 7
+    check packed == 44
+    check unpacked == 4
     var columnCount = 0
     for used in columns:
       if used: inc columnCount
     check columnCount == 4
-    check maxY == 2944
+    check maxY == 3008
     # Same-column rectangles must not overlap (packed characters only).
     for i in 0 ..< chars.len:
       if chars[i].atlasX < 0:
