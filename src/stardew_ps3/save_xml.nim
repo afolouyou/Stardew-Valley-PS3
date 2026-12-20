@@ -325,6 +325,52 @@ proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
       moodMessage: parseIntOr(childNamed(animalNode, "moodMessage"), 0))
     save.animalNodes[animalId] = animalNode
 
+proc loadSlimeHutchInto(save: SaveDocument, building: var BuildingState,
+                        buildingNode: XmlNode) =
+  ## SlimeHutch fields inside the building's <indoors><GameLocation>:
+  ## <slimeMatingsLeft>, <waterSpots> (NetArray<bool>, SlimeHutch.cs:14-18)
+  ## and the <characters> GreenSlime entries (GreenSlime.cs:40-97). Every
+  ## node stays in the DOM; only the values the sim owns are typed.
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  building.slimeMatingsLeft =
+    parseIntOr(childNamed(location, "slimeMatingsLeft"), 0)
+  let spots = childNamed(location, "waterSpots")
+  if not spots.isNil:
+    var i = 0
+    for child in spots:
+      if child.kind != xnElement or i >= building.slimeWaterSpots.len:
+        continue
+      building.slimeWaterSpots[i] = save_dom.parseBool(nodeText(child))
+      inc i
+  let characters = childNamed(location, "characters")
+  if characters.isNil:
+    return
+  for node in characters:
+    if node.kind != xnElement or node.xmlType != "GreenSlime":
+      continue
+    let pos = childNamed(node, "Position")
+    let colorNode = childNamed(node, "color")
+    var color = ""
+    if not colorNode.isNil:
+      color = nodeText(childNamed(colorNode, "R")).strip & "," &
+              nodeText(childNamed(colorNode, "G")).strip & "," &
+              nodeText(childNamed(colorNode, "B")).strip & "," &
+              nodeText(childNamed(colorNode, "A")).strip
+    building.slimes.add SlimeSaveState(
+      id: building.slimes.len + 1,
+      name: nodeText(childNamed(node, "name")).strip,
+      color: color,
+      cute: save_dom.parseBool(nodeText(childNamed(node, "cute"))),
+      ageUntilFullGrown: parseIntOr(childNamed(node, "ageUntilFullGrown"), 0),
+      health: parseIntOr(childNamed(node, "health"), 0),
+      tileX: int(parseFloatOr(childNamed(pos, "X"), 0) / 64.0),
+      tileY: int(parseFloatOr(childNamed(pos, "Y"), 0) / 64.0))
+
 proc hayObjectNode(item: XmlNode): XmlNode =
   ## The <Object> of a <item> in a GameLocation <objects> dictionary, or nil.
   if item.kind != xnElement or item.tag != "item":
@@ -464,6 +510,7 @@ proc loadBuildings(save: SaveDocument) =
             building.warpTargetName = nodeText(childNamed(warp, "targetName"))
             break
     save.loadAnimalsInto(building, node)
+    save.loadSlimeHutchInto(building, node)
     save.state.buildings.add building
     save.buildingNodes.add node
 
@@ -3444,6 +3491,8 @@ proc syncBuildingChildField(node: XmlNode, parentTag, tag, value: string) =
     return
   discard setChildText(parent, tag, value)
 
+proc syncSlimeHutchFields(buildingNode: XmlNode, building: BuildingState)
+
 proc syncBuildingFields(node: XmlNode, building: BuildingState) =
   ## Only fields already present in the DOM are rewritten, so a minimal
   ## hand-written fixture round-trips byte-for-byte while a real save keeps
@@ -3470,6 +3519,125 @@ proc syncBuildingFields(node: XmlNode, building: BuildingState) =
   node.syncBuildingChildField("animalDoor", "X", $building.animalDoorX)
   node.syncBuildingChildField("animalDoor", "Y", $building.animalDoorY)
   node.syncHayInBuilding(building)
+  node.syncSlimeHutchFields(building)
+proc replaceNodeText(node: XmlNode, value: string) =
+  ## In-place text edit: keeps the element's tag and attributes.
+  if node.isNil or nodeText(node).strip == value:
+    return
+  while node.len > 0:
+    node.delete(0)
+  node.add newText(value)
+
+proc createSlimeNode(slime: SlimeSaveState): XmlNode =
+  ## Minimal GreenSlime node for a slime born in the port. GreenSlime.cs:40-97
+  ## declares the NetFields; the order here follows that declaration, with the
+  ## Character name/Position fields first as in the FarmHouse characters the
+  ## port already reads. Unknown fields the game adds are untouched on
+  ## existing nodes; only brand-new slimes use this shape.
+  var colorChildren: seq[XmlNode]
+  let parts = slime.color.split(',')
+  if parts.len == 4:
+    colorChildren = @[
+      newItemText("R", parts[0].strip),
+      newItemText("G", parts[1].strip),
+      newItemText("B", parts[2].strip),
+      newItemText("A", parts[3].strip)]
+  newXmlTree("GreenSlime", @[
+    newItemText("name", if slime.name.len > 0: slime.name else: "Green Slime"),
+    newItemText("health", $slime.health),
+    newXmlTree("Position", @[
+      newItemText("X", $(slime.tileX * 64)),
+      newItemText("Y", $(slime.tileY * 64))]),
+    newItemText("cute", $slime.cute),
+    newItemText("ageUntilFullGrown", $slime.ageUntilFullGrown),
+    newXmlTree("color", colorChildren)],
+    {XsiTypeAttr: "GreenSlime"}.toXmlAttributes)
+
+proc syncSlimeHutchFields(buildingNode: XmlNode, building: BuildingState) =
+  ## Writes only the SlimeHutch values the sim owns. Untouched documents (no
+  ## hutch fields, no typed slimes) are left byte-for-byte alone.
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  let matings = childNamed(location, "slimeMatingsLeft")
+  if not matings.isNil:
+    replaceNodeText(matings, $building.slimeMatingsLeft)
+  var spots = childNamed(location, "waterSpots")
+  if spots.isNil:
+    var anySpot = false
+    for spot in building.slimeWaterSpots:
+      anySpot = anySpot or spot
+    if anySpot:
+      # XmlSerializer writes a List<bool> as repeated <boolean> elements; the
+      # NetArray is an IList<bool>, so the port uses the same element name.
+      spots = newElement("waterSpots")
+      for spot in building.slimeWaterSpots:
+        spots.add newItemText("boolean", $spot)
+      location.add spots
+  else:
+    var i = 0
+    for child in spots:
+      if child.kind != xnElement or i >= building.slimeWaterSpots.len:
+        continue
+      replaceNodeText(child, $building.slimeWaterSpots[i])
+      inc i
+  var characters = childNamed(location, "characters")
+  if characters.isNil:
+    if building.slimes.len == 0:
+      return
+    characters = newElement("characters")
+    location.add characters
+  var typed: seq[XmlNode]
+  for child in characters:
+    if child.kind == xnElement and child.xmlType == "GreenSlime":
+      typed.add child
+  for i, slime in building.slimes:
+    var node: XmlNode
+    if i < typed.len:
+      node = typed[i]
+    else:
+      node = createSlimeNode(slime)
+      characters.add node
+    let name = childNamed(node, "name")
+    if not name.isNil:
+      replaceNodeText(name, slime.name)
+    let health = childNamed(node, "health")
+    if not health.isNil:
+      replaceNodeText(health, $slime.health)
+    let pos = childNamed(node, "Position")
+    if not pos.isNil:
+      let x = childNamed(pos, "X")
+      let y = childNamed(pos, "Y")
+      if not x.isNil:
+        replaceNodeText(x, $(slime.tileX * 64))
+      if not y.isNil:
+        replaceNodeText(y, $(slime.tileY * 64))
+    let cute = childNamed(node, "cute")
+    if not cute.isNil:
+      replaceNodeText(cute, $slime.cute)
+    let age = childNamed(node, "ageUntilFullGrown")
+    if not age.isNil:
+      replaceNodeText(age, $slime.ageUntilFullGrown)
+    let color = childNamed(node, "color")
+    let parts = slime.color.split(',')
+    if not color.isNil and parts.len == 4:
+      for channelValue in [("R", parts[0]), ("G", parts[1]),
+                           ("B", parts[2]), ("A", parts[3])]:
+        let channel = childNamed(color, channelValue[0])
+        if not channel.isNil:
+          replaceNodeText(channel, channelValue[1].strip)
+  # Drop trailing typed slimes the port removed (sold or moved). Unknown
+  # non-GreenSlime characters are never touched.
+  if typed.len > building.slimes.len:
+    for i in countdown(typed.len - 1, building.slimes.len):
+      for j in 0 ..< characters.len:
+        if characters[j] == typed[i]:
+          characters.delete(j)
+          break
+
 proc sameFootprint(node: XmlNode, building: BuildingState): bool =
   nodeText(childNamed(node, "buildingType")) == building.buildingType and
     parseIntOr(childNamed(node, "tileX"), -1) == building.tileX and

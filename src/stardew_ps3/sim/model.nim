@@ -216,6 +216,27 @@ type
     currentRotation*: int
     isTable*: bool
 
+  SlimeSaveState* = object
+    ## Typed view of one <GreenSlime> in a Slime Hutch interior's
+    ## <characters>. GreenSlime.cs:40-97 declares the persisted NetFields
+    ## (cute, ageUntilFullGrown, color, ...); Character.cs supplies name and
+    ## Position. Unknown fields stay in the DOM.
+    id*: int                  ## runtime id, not persisted
+    name*: string
+    ## "r,g,b,a" when the <color> node exposes R/G/B/A; otherwise empty and
+    ## the colour node is preserved untouched.
+    color*: string
+    cute*: bool
+    ageUntilFullGrown*: int
+    health*: int
+    tileX*, tileY*: int
+
+  SlimeBall* = object
+    ## One (BC)56 Slime Ball dropped by SlimeHutch.DayUpdate
+    ## (SlimeHutch.cs:91-105). Live state: vanilla persists it as an ordinary
+    ## object in the interior <objects>, which the port does not write yet.
+    x*, y*: int
+
   BuildingState* = object
     buildingType*: string
     tileX*, tileY*: int
@@ -262,6 +283,13 @@ type
     ## (AnimalHouse.cs:108-160, MachineData.IsIncubator). Live state.
     incubatorEgg*: string
     incubatorDays*: int
+    ## Slime Hutch interior (SlimeHutch.cs:14-18): the two persisted
+    ## NetFields plus a typed view of its GreenSlime characters.
+    slimeMatingsLeft*: int
+    slimeWaterSpots*: array[4, bool]  ## SlimeHutch.cs:17 NetArray size 4
+    slimes*: seq[SlimeSaveState]
+    ## Live (BC)56 balls dropped by the day pass; collected on their tile.
+    slimeBalls*: seq[SlimeBall]
 
   FriendshipStatus* = enum
     ## Mirrors StardewValley.FriendshipStatus (Friendship.cs / the Status enum).
