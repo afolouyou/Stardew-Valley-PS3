@@ -245,8 +245,9 @@ type
 
   SlimeBall* = object
     ## One (BC)56 Slime Ball dropped by SlimeHutch.DayUpdate
-    ## (SlimeHutch.cs:91-105). Live state: vanilla persists it as an ordinary
-    ## object in the interior <objects>, which the port does not write yet.
+    ## (SlimeHutch.cs:91-105). Vanilla persists it as an ordinary object in
+    ## the hutch interior <objects>; save_xml types exactly those nodes and
+    ## syncs collected/dropped balls back into that dictionary.
     x*, y*: int
 
   BuildingState* = object
@@ -301,6 +302,7 @@ type
     slimeWaterSpots*: array[4, bool]  ## SlimeHutch.cs:17 NetArray size 4
     slimes*: seq[SlimeSaveState]
     ## Live (BC)56 balls dropped by the day pass; collected on their tile.
+    ## Loaded from and synced back into the hutch interior <objects>.
     slimeBalls*: seq[SlimeBall]
 
   FriendshipStatus* = enum

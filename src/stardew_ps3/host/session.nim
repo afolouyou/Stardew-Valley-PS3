@@ -9002,7 +9002,15 @@ proc initSession*(s: Session): bool =
                       else: 0))
         hutch.writeBack(building)
         for ball in hutch.slimeBalls:
-          building.slimeBalls.add SlimeBall(x: ball.x, y: ball.y)
+          # GameLocation.objects is tile-keyed: a ball already on that tile
+          # (loaded from the save) can never be duplicated.
+          var occupied = false
+          for existing in building.slimeBalls:
+            if existing.x == ball.x and existing.y == ball.y:
+              occupied = true
+              break
+          if not occupied:
+            building.slimeBalls.add SlimeBall(x: ball.x, y: ball.y)
         hutch.slimeBalls.setLen(0)
         discard pass
       world.rng = rng)

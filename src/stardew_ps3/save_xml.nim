@@ -165,6 +165,13 @@ type
     crabPotNodes: Table[(string, int, int), XmlNode]
     crabPotObjectsNodes: Table[string, XmlNode]
     crabPotKeys: seq[(string, int, int)]
+    # Slime Hutch interior <objects> (SlimeHutch.cs:91-105): typed (BC)56
+    # Slime Balls. One <objects> node per building key plus the exact <item>
+    # nodes it came from, so a collected ball deletes only its entry and a
+    # newly dropped ball appends a full node while every other hutch object
+    # (troughs, sprinklers) stays in the DOM verbatim.
+    slimeBallObjectsNodes: Table[string, XmlNode]
+    slimeBallNodes: Table[(string, int, int), XmlNode]
     # FarmHouse <furniture> container plus one retained node per typed entry,
     # in the same order as state.furniture. Added furniture appends a node;
     # removed furniture deletes exactly its node.
@@ -190,6 +197,16 @@ type
 proc allocUid(save: SaveDocument): int =
   inc save.nextUid
   save.nextUid
+
+proc buildingKey(building: BuildingState, index: int): string =
+  ## Stable key for per-building interior bookkeeping across load and sync.
+  ## Buildings normally carry a GUID; hand-written fixtures may not, so the
+  ## typed list index is the fallback.
+  if building.id.len > 0: building.id else: "#" & $index
+
+proc isSlimeHutch(building: BuildingState): bool =
+  building.indoorsName == "SlimeHutch" or
+    building.buildingType.contains("Slime Hutch")
 
 proc collectCombinedRings(node: XmlNode, tags: var seq[string]) =
   ## CombinedRing.combinedRings (CombinedRing.cs:15) is a NetList of Ring
@@ -329,8 +346,11 @@ proc loadAnimalsInto(save: SaveDocument, building: var BuildingState,
       moodMessage: parseIntOr(childNamed(animalNode, "moodMessage"), 0))
     save.animalNodes[animalId] = animalNode
 
+proc objectValueNode(item: XmlNode): XmlNode
+proc isSlimeBallObject(obj: XmlNode): bool
+
 proc loadSlimeHutchInto(save: SaveDocument, building: var BuildingState,
-                        buildingNode: XmlNode) =
+                        buildingNode: XmlNode, buildingIndex: int) =
   ## SlimeHutch fields inside the building's <indoors><GameLocation>:
   ## <slimeMatingsLeft>, <waterSpots> (NetArray<bool>, SlimeHutch.cs:14-18)
   ## and the <characters> GreenSlime entries (GreenSlime.cs:40-97). Every
@@ -351,6 +371,31 @@ proc loadSlimeHutchInto(save: SaveDocument, building: var BuildingState,
         continue
       building.slimeWaterSpots[i] = save_dom.parseBool(nodeText(child))
       inc i
+  if building.isSlimeHutch:
+    # SlimeHutch.DayUpdate parks each (BC)56 ball in the interior
+    # <objects> dictionary (SlimeHutch.cs:91-105), so a save made before the
+    # ball is collected must restore it as a collectible ball. Every other
+    # object in the dictionary stays untouched in the DOM.
+    let objects = childNamed(location, "objects")
+    if not objects.isNil:
+      let key = buildingKey(building, buildingIndex)
+      save.slimeBallObjectsNodes[key] = objects
+      for entry in objects:
+        if entry.kind != xnElement or entry.tag != "item":
+          continue
+        let objectNode = objectValueNode(entry)
+        if not objectNode.isSlimeBallObject:
+          continue
+        let keyTile = childNamed(childNamed(entry, "key"), "Vector2")
+        let valueTile = childNamed(objectNode, "tileLocation")
+        let tileX = parseIntOr(childNamed(keyTile, "X"),
+                               parseIntOr(childNamed(valueTile, "X"), 0))
+        let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                               parseIntOr(childNamed(valueTile, "Y"), 0))
+        if save.slimeBallNodes.hasKey((key, tileX, tileY)):
+          continue
+        building.slimeBalls.add SlimeBall(x: tileX, y: tileY)
+        save.slimeBallNodes[(key, tileX, tileY)] = entry
   let characters = childNamed(location, "characters")
   if characters.isNil:
     return
@@ -375,7 +420,7 @@ proc loadSlimeHutchInto(save: SaveDocument, building: var BuildingState,
       tileX: int(parseFloatOr(childNamed(pos, "X"), 0) / 64.0),
       tileY: int(parseFloatOr(childNamed(pos, "Y"), 0) / 64.0))
 
-proc hayObjectNode(item: XmlNode): XmlNode =
+proc objectValueNode(item: XmlNode): XmlNode =
   ## The <Object> of a <item> in a GameLocation <objects> dictionary, or nil.
   if item.kind != xnElement or item.tag != "item":
     return nil
@@ -386,6 +431,22 @@ proc hayObjectNode(item: XmlNode): XmlNode =
     if child.kind == xnElement:
       return child
   nil
+
+proc isSlimeBallObject(obj: XmlNode): bool =
+  ## A (BC)56 Slime Ball is a big-craftable Object (SlimeHutch.cs:100). 1.6
+  ## writes itemId "56"; legacy-shaped fixtures may only carry
+  ## parentSheetIndex, so both are accepted when bigCraftable is true.
+  if obj.isNil or not save_dom.parseBool(
+      nodeText(childNamed(obj, "bigCraftable"))):
+    return false
+  let itemId = nodeText(childNamed(obj, "itemId")).strip
+  if itemId.len > 0:
+    return itemId == "56"
+  nodeText(childNamed(obj, "parentSheetIndex")).strip == "56"
+
+proc hayObjectNode(item: XmlNode): XmlNode =
+  ## The <Object> of a <item> in a GameLocation <objects> dictionary, or nil.
+  objectValueNode(item)
 
 proc isHayObject(item: XmlNode): bool =
   ## Hay is Object item 178 (AnimalHouse.cs:64-82, :195-225).
@@ -467,6 +528,7 @@ proc loadBuildings(save: SaveDocument) =
   let buildingsNode = childNamed(save.farmNode, "buildings")
   if buildingsNode.isNil:
     return
+  var buildingIndex = 0
   for node in buildingsNode:
     if node.kind != xnElement or node.tag != "Building":
       continue
@@ -514,9 +576,10 @@ proc loadBuildings(save: SaveDocument) =
             building.warpTargetName = nodeText(childNamed(warp, "targetName"))
             break
     save.loadAnimalsInto(building, node)
-    save.loadSlimeHutchInto(building, node)
+    save.loadSlimeHutchInto(building, node, buildingIndex)
     save.state.buildings.add building
     save.buildingNodes.add node
+    inc buildingIndex
 
 proc loadFurniture(save: SaveDocument) =
   let locations = childNamed(save.root, "locations")
@@ -1524,6 +1587,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.dirtNodes = initTable[int, XmlNode]()
   result.objectNodes = initTable[(int, int), XmlNode]()
   result.tapperNodes = initTable[(int, int), XmlNode]()
+  result.slimeBallObjectsNodes = initTable[string, XmlNode]()
+  result.slimeBallNodes = initTable[(string, int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
   result.cookingRecipesValues = initTable[string, int]()
@@ -1937,6 +2002,17 @@ proc loadSaveXml*(xml: string): SaveDocument =
     copy.animals = @[]
     for animal in building.animals:
       copy.animals.add animal
+    # These seqs are mutated in place by the day pass and by slime-ball
+    # collection; clone them so state != initialState still sees the change.
+    copy.slimes = @[]
+    for slime in building.slimes:
+      copy.slimes.add slime
+    copy.slimeBalls = @[]
+    for ball in building.slimeBalls:
+      copy.slimeBalls.add ball
+    copy.floor = @[]
+    for item in building.floor:
+      copy.floor.add item
     result.initialState.buildings.add copy
   result.initialState.farmer.inventory.slots = @[]
   for slot in result.state.farmer.inventory.slots:
@@ -3707,6 +3783,127 @@ proc syncSlimeHutchFields(buildingNode: XmlNode, building: BuildingState) =
           characters.delete(j)
           break
 
+proc createSlimeBallEntry(x, y: int): XmlNode =
+  ## XmlSerializer shape for a new <item> in a Slime Hutch <objects>
+  ## dictionary: <key><Vector2/></key><value><Object>...</Object></value></item>.
+  ## Vanilla creates the ball with ItemRegistry.Create<Object>("(BC)56") and
+  ## sets fragility = 2 (SlimeHutch.cs:100-101). Existing nodes are never
+  ## rebuilt; this shape is only used for a ball dropped after load.
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", -9)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", "Slime Ball")
+  children.add newIntText("parentSheetIndex", 56)
+  children.add newItemText("itemId", "56")
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", 0)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", x)
+  tileLocation.add newIntText("Y", y)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "Crafting")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "true")
+  children.add newItemText("isSpawnedObject", "false")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "true")
+  children.add newIntText("fragility", 2)
+  children.add newIntText("price", 0)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "true")
+  children.add newItemText("setOutdoors", "true")
+  children.add newItemText("setIndoors", "true")
+  children.add newItemText("readyForHarvest", "false")
+  children.add newItemText("showNextIndex", "false")
+  children.add newItemText("flipped", "false")
+  children.add newItemText("isLamp", "false")
+  children.add newIntText("minutesUntilReady", 0)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", x * 64)
+  box.add newIntText("Y", y * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let boxLocation = newElement("Location")
+  boxLocation.add newIntText("X", x * 64)
+  boxLocation.add newIntText("Y", y * 64)
+  box.add boxLocation
+  let boxSize = newElement("Size")
+  boxSize.add newIntText("X", 64)
+  boxSize.add newIntText("Y", 64)
+  box.add boxSize
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  let objectNode = newXmlTree("Object", children)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", x)
+  vector.add newIntText("Y", y)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let item = newElement("item")
+  item.add key
+  item.add value
+  item
+
+proc syncSlimeHutchObjects(save: SaveDocument, buildingNode: XmlNode,
+                           building: BuildingState, buildingIndex: int) =
+  ## Mirrors typed Slime Balls into the hutch interior <objects> dictionary.
+  ## A collected ball deletes exactly its retained <item>; a ball dropped by
+  ## the day pass appends a full entry. Retained nodes and every other hutch
+  ## object keep their bytes.
+  if not building.isSlimeHutch:
+    return
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  let key = buildingKey(building, buildingIndex)
+  var live = initHashSet[(int, int)]()
+  for ball in building.slimeBalls:
+    live.incl (ball.x, ball.y)
+  var objects = save.slimeBallObjectsNodes.getOrDefault(key)
+  var removals: seq[(int, int)]
+  for (k, x, y) in save.slimeBallNodes.keys:
+    if k == key and not live.contains((x, y)):
+      removals.add (x, y)
+  for tile in removals:
+    let node = save.slimeBallNodes[(key, tile[0], tile[1])]
+    save.slimeBallNodes.del((key, tile[0], tile[1]))
+    if objects.isNil:
+      continue
+    for i in 0 ..< objects.len:
+      if objects[i] == node:
+        objects.delete(i)
+        break
+  var additions: seq[(int, int)]
+  for ball in building.slimeBalls:
+    if not save.slimeBallNodes.hasKey((key, ball.x, ball.y)):
+      additions.add (ball.x, ball.y)
+  if additions.len == 0:
+    return
+  if objects.isNil:
+    objects = childNamed(location, "objects")
+    if objects.isNil:
+      objects = newElement("objects")
+      location.add objects
+    save.slimeBallObjectsNodes[key] = objects
+  for tile in additions:
+    let entry = createSlimeBallEntry(tile[0], tile[1])
+    objects.add entry
+    save.slimeBallNodes[(key, tile[0], tile[1])] = entry
+
 proc sameFootprint(node: XmlNode, building: BuildingState): bool =
   nodeText(childNamed(node, "buildingType")) == building.buildingType and
     parseIntOr(childNamed(node, "tileX"), -1) == building.tileX and
@@ -3756,6 +3953,7 @@ proc syncBuildings(save: SaveDocument) =
       discard setChildText(node, "id", "")
 
     syncBuildingFields(node, building)
+    save.syncSlimeHutchObjects(node, building, i)
     syncAnimalsInBuilding(save, node, building, animalHome, i)
   # Demolished buildings: drop their nodes, keep the document order of the
   # survivors and append the new ones after them.
