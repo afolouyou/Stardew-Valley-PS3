@@ -1702,6 +1702,29 @@ proc loadSaveXml*(xml: string): SaveDocument =
     parseIntOr(childNamed(result.playerNode, "deepestMineLevel"), 0)
   result.state.timesReachedMineBottom =
     parseIntOr(childNamed(result.playerNode, "timesReachedMineBottom"), 0)
+  # Farmer.chestConsumedMineLevels (Farmer.cs:893-894): a NetIntDictionary of
+  # level -> opened. The XML serializer emits one <item> per entry; the key and
+  # value wrappers are read tolerantly so a different numeric/bool element name
+  # still loads. The node stays in the DOM for byte-for-byte round-tripping.
+  let consumedChests = childNamed(result.playerNode, "chestConsumedMineLevels")
+  if not consumedChests.isNil:
+    for item in consumedChests:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let keyNode = childNamed(item, "key")
+      var level = parseIntOr(childNamed(keyNode, "int"), -1)
+      if level < 0:
+        level = parseIntOr(childNamed(keyNode, "long"), -1)
+      if level < 0:
+        continue
+      let valueNode = childNamed(item, "value")
+      var consumed = true
+      if not valueNode.isNil:
+        var flag = childNamed(valueNode, "boolean")
+        if flag.isNil: flag = childNamed(valueNode, "bool")
+        consumed = if flag.isNil: save_dom.parseBool(nodeText(valueNode))
+                   else: save_dom.parseBool(nodeText(flag))
+      result.state.chestConsumedMineLevels[level] = consumed
   result.state.farmer.farmingLevel = parseIntOr(childNamed(result.playerNode, "farmingLevel"), 0)
   # Other skill levels and professions feed the farming tool formulas
   # (Axe/Pickaxe stamina discounts, Forester/Lumberjack, Agriculturist,
@@ -2022,6 +2045,10 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.initialState.minePermanentChanges = initTable[int, MineInfo]()
   for level, info in result.state.minePermanentChanges:
     result.initialState.minePermanentChanges[level] = info
+  # Same sharing hazard for the consumed-chest table.
+  result.initialState.chestConsumedMineLevels = initTable[int, bool]()
+  for level, consumed in result.state.chestConsumedMineLevels:
+    result.initialState.chestConsumedMineLevels[level] = consumed
   # Mail seqs share their backing store after the object copy; clone them for
   # the same reason as the mine table.
   result.initialState.farmer.mail = cloneMail(result.state.farmer.mail)
@@ -4015,6 +4042,54 @@ proc setElementText(node: XmlNode, value: string) =
       return
   node.add newText(value)
 
+proc syncChestConsumedMineLevels(save: SaveDocument) =
+  ## Writes Farmer.chestConsumedMineLevels (Farmer.cs:893-894). Existing
+  ## <item> entries are updated in place and only new levels are appended, so
+  ## every unrelated DOM node stays byte-for-byte. The container is created
+  ## only when the typed table actually has an entry to persist.
+  var node = childNamed(save.playerNode, "chestConsumedMineLevels")
+  if node.isNil:
+    if save.state.chestConsumedMineLevels.len == 0:
+      return
+    node = newElement("chestConsumedMineLevels")
+    save.playerNode.add node
+  var seen = initHashSet[int]()
+  for item in node:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let keyNode = childNamed(item, "key")
+    var level = parseIntOr(childNamed(keyNode, "int"), -1)
+    if level < 0:
+      level = parseIntOr(childNamed(keyNode, "long"), -1)
+    if level < 0:
+      continue
+    seen.incl level
+    let valueNode = childNamed(item, "value")
+    if valueNode.isNil:
+      continue
+    var flag = childNamed(valueNode, "boolean")
+    if flag.isNil:
+      flag = childNamed(valueNode, "bool")
+    if flag.isNil:
+      continue
+    setElementText(flag, if save.state.chestConsumedMineLevels.getOrDefault(
+                    level): "true" else: "false")
+  var levels: seq[int]
+  for level in save.state.chestConsumedMineLevels.keys:
+    if level notin seen:
+      levels.add level
+  levels.sort()
+  for level in levels:
+    let item = newElement("item")
+    let key = newElement("key")
+    key.add newIntText("int", level)
+    item.add key
+    let value = newElement("value")
+    value.add newItemText("boolean", if save.state.chestConsumedMineLevels[
+                                 level]: "true" else: "false")
+    item.add value
+    node.add item
+
 proc ensureRootElement(save: SaveDocument, tag: string): XmlNode =
   ## Returns the root-level element, appending it when a changed save did not
   ## carry it (synthetic fixtures and pre-1.5 saves lack island fields).
@@ -4458,6 +4533,9 @@ proc syncState(save: SaveDocument) =
        save.initialState.timesReachedMineBottom:
     discard setChildText(save.playerNode, "timesReachedMineBottom",
                          $save.state.timesReachedMineBottom)
+  if save.state.chestConsumedMineLevels !=
+       save.initialState.chestConsumedMineLevels:
+    save.syncChestConsumedMineLevels()
   # S2: ROOT-level ids. setChildText only updates an existing node and returns
   # false otherwise; we never fabricate <uniqueIDForThisGame>/<latestID> into a
   # vanilla save that lacks them (they are always present in real 1.6.15 files,
@@ -4611,7 +4689,8 @@ proc toXml*(save: SaveDocument, compress = false): string =
   ## `compress` is opt-in and defaults to false: plain XML keeps the
   ## byte-for-byte round-trip contract and SaveGame.Load reads both forms.
   ## When true the result is wrapped in an RFC 1950 zlib stream by
-  ## save_zlib.deflateZlib (stored DEFLATE blocks, PS3-safe).
+  ## save_zlib.deflateZlibBest: fixed-Huffman LZ77 when it beats the stored
+  ## writer, both PS3-safe pure Nim.
   if save.state == save.initialState:
     result = save.originalXml
   else:
@@ -4620,7 +4699,7 @@ proc toXml*(save: SaveDocument, compress = false): string =
     result = save.prolog
     result.add save.root, 0, 0, false
   if compress:
-    result = deflateZlib(result)
+    result = deflateZlibBest(result)
 
 # --- New Game profile -------------------------------------------------------
 #
@@ -4770,7 +4849,7 @@ proc resetPlayerProgress(save: SaveDocument, player: XmlNode) =
               "eventsSeen", "locationsVisited", "songsHeard", "mailbox",
               "basicShipped", "mineralsFound", "recipesCooked", "fishCaught",
               "archaeologyFound", "giftedItems", "tailoredItems",
-              "callsReceived"]:
+              "callsReceived", "chestConsumedMineLevels"]:
     clearChildren(childNamed(player, tag))
   for tag in ["hat", "boots", "shirtItem", "pantsItem", "leftRing",
               "rightRing", "trinket"]:

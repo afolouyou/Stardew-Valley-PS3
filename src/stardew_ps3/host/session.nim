@@ -5258,13 +5258,16 @@ proc achievementStats(s: Session): AchievementStats =
   result.deepestMineLevel = s.world.state.deepestMineLevel
 
 proc stardropSources(s: Session): set[StardropSource] =
-  ## Utility.numStardropsFound's seven mail flags (Utility.cs:6065-6104). The
-  ## level-100 mine chest is not typed in the save yet, so only CF_Mines is
-  ## read; the mail is set when that stardrop is collected in vanilla.
+  ## Utility.numStardropsFound's seven sources (Utility.cs:6065-6104). The
+  ## mines stardrop counts when either CF_Mines was received or the level-100
+  ## treasure chest was opened (chestConsumedMineLevels[100]).
   let mail = s.world.state.farmer.mail
   if mail.hasOrWillReceiveMail("CF_Fair"): result.incl ssFair
   if mail.hasOrWillReceiveMail("CF_Fish"): result.incl ssFish
-  if mail.hasOrWillReceiveMail("CF_Mines"): result.incl ssMines
+  if minesStardrop(mail.hasOrWillReceiveMail("CF_Mines"),
+                   s.world.state.chestConsumedMineLevels.getOrDefault(
+                     100, false)):
+    result.incl ssMines
   if mail.hasOrWillReceiveMail("CF_Sewer"): result.incl ssSewer
   if mail.hasOrWillReceiveMail("museumComplete"): result.incl ssMuseum
   if mail.hasOrWillReceiveMail("CF_Spouse"): result.incl ssSpouse

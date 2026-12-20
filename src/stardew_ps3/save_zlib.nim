@@ -6,12 +6,15 @@
 ## strings and the language itself - no C zlib, no std/regex, nothing that
 ## would drag a new dependency into the PS3 cross build.
 ##
-## Compression is opt-in (`deflateZlib`): it emits RFC 1951 *stored* blocks
-## (no Huffman coding, so no compressor state and no C dependency) inside a
-## valid RFC 1950 wrapper. Saving defaults to plain XML because
-## SaveGame.Load reads both forms and that keeps the byte-for-byte XML
-## round-trip contract; callers that want a compressed file ask for it
-## explicitly (save_xml.toXml(compress = true)).
+## Compression is opt-in. Two writers are offered: `deflateZlib` emits RFC
+## 1951 *stored* blocks (no Huffman coding, no compressor state, no C
+## dependency) inside a valid RFC 1950 wrapper, and `deflateFixed` adds LZ77
+## matching with the fixed Huffman code (RFC 1951 §3.2.6) for real
+## compression on repetitive XML. `deflateZlibBest` keeps whichever output is
+## smaller. Saving defaults to plain XML because SaveGame.Load reads both
+## forms and that keeps the byte-for-byte XML round-trip contract; callers
+## that want a compressed file ask for it explicitly
+## (save_xml.toXml(compress = true)).
 
 type
   BitReader = object
@@ -258,16 +261,174 @@ proc deflateStored*(data: string): string =
     if final:
       break
 
-proc deflateZlib*(data: string): string =
-  ## Compress `data` into one RFC 1950 stream the inflateZlib above reads back.
-  ## CMF 0x78 (deflate, 32K window) and FLG 0x01: no preset dictionary and the
-  ## header checksum is valid ((0x78 shl 8) or 0x01 = 30721 = 31 * 991).
-  ## Stored blocks make the output larger than the input, but they are exact,
-  ## allocation-light and need no entropy coder on the PS3's big-endian PPU.
+proc zlibWrap(payload: string, data: string): string =
+  ## RFC 1950 wrapper: CMF 0x78 (deflate, 32K window) and FLG 0x01 (no preset
+  ## dictionary, header checksum valid: 0x7801 = 30721 = 31 * 991), then the
+  ## Adler-32 of the *uncompressed* data, big-endian.
   result = "\x78\x01"
-  result.add deflateStored(data)
+  result.add payload
   let sum = adler32(data)
   result.add char((sum shr 24) and 0xff)
   result.add char((sum shr 16) and 0xff)
   result.add char((sum shr 8) and 0xff)
   result.add char(sum and 0xff)
+
+proc deflateZlib*(data: string): string =
+  ## Compress `data` into one RFC 1950 stream the inflateZlib above reads back.
+  ## Stored blocks make the output larger than the input, but they are exact,
+  ## allocation-light and need no entropy coder on the PS3's big-endian PPU.
+  zlibWrap(deflateStored(data), data)
+
+# ---------------------------------------------------------------------------
+# Fixed-Huffman writer (RFC 1951 §3.2.6) with greedy LZ77 matching
+# ---------------------------------------------------------------------------
+
+type
+  BitWriter = object
+    ## DEFLATE packs data fields LSB-first but Huffman codes MSB-first
+    ## (RFC 1951 §3.1.1), so both writers below share one bit accumulator.
+    data: string
+    bitBuf: uint32
+    bitCount: int
+
+const
+  WindowSize = 32768
+  MinMatch = 3
+  MaxMatch = 258
+  HashBits = 15
+  HashSize = 1 shl HashBits
+  ## Chain depth cap: real saves are XML with long runs of repeated tags, and a
+  ## deeper search only slows the opt-in writer down.
+  MaxChain = 48
+
+proc writeBits(w: var BitWriter, value, count: int) =
+  ## Plain data field, least significant bit first.
+  for i in 0 ..< count:
+    w.bitBuf = w.bitBuf or (uint32((value shr i) and 1) shl w.bitCount)
+    inc w.bitCount
+    if w.bitCount == 8:
+      w.data.add char(w.bitBuf)
+      w.bitBuf = 0
+      w.bitCount = 0
+
+proc writeCode(w: var BitWriter, code, count: int) =
+  ## Huffman code, most significant bit first.
+  for i in countdown(count - 1, 0):
+    w.writeBits((code shr i) and 1, 1)
+
+proc flushBits(w: var BitWriter) =
+  if w.bitCount > 0:
+    w.data.add char(w.bitBuf)
+    w.bitBuf = 0
+    w.bitCount = 0
+
+proc fixedLiteralCode(symbol: int): tuple[code, bits: int] =
+  ## RFC 1951 §3.2.6 fixed literal/length code lengths.
+  if symbol <= 143: (0x30 + symbol, 8)
+  elif symbol <= 255: (0x190 + symbol - 144, 9)
+  elif symbol <= 279: (symbol - 256, 7)
+  else: (0xC0 + symbol - 280, 8)
+
+proc lengthCode(length: int): tuple[symbol, extra, extraBits: int] =
+  ## Length 3..258 -> code 257..285 plus its extra bits (RFC 1951 §3.2.5).
+  ## 258 has two encodings; the canonical one is code 285 with no extra bits.
+  if length == 258:
+    return (285, 0, 0)
+  for i in 0 ..< LengthBase.len - 1:
+    let extra = LengthExtra[i]
+    if extra == 0:
+      if length == LengthBase[i]:
+        return (257 + i, 0, 0)
+    elif length >= LengthBase[i] and length < LengthBase[i] + (1 shl extra):
+      return (257 + i, length - LengthBase[i], extra)
+  (285, 0, 0)
+
+proc distanceCode(distance: int): tuple[symbol, extra, extraBits: int] =
+  for i in 0 ..< DistanceBase.len:
+    let extra = DistanceExtra[i]
+    if extra == 0:
+      if distance == DistanceBase[i]:
+        return (i, 0, 0)
+    elif distance >= DistanceBase[i] and
+         distance < DistanceBase[i] + (1 shl extra):
+      return (i, distance - DistanceBase[i], extra)
+  (0, 0, 0)
+
+proc hashAt(data: string, pos: int): int =
+  ## Rolling-free 3-byte hash; callers guarantee pos + 3 <= data.len.
+  ((int(uint8(data[pos])) shl 10) xor
+   (int(uint8(data[pos + 1])) shl 5) xor
+   int(uint8(data[pos + 2]))) and (HashSize - 1)
+
+proc deflateFixed*(data: string): string =
+  ## One final fixed-Huffman block with greedy LZ77 (RFC 1951 §3.2.6).
+  ## Round-trips through `inflateZlib`; on incompressible input the caller can
+  ## prefer the stored writer (`deflateZlibBest`).
+  var w = BitWriter()
+  w.writeBits(1, 1)        # BFINAL
+  w.writeBits(1, 2)        # BTYPE = 01 (fixed Huffman)
+  var head: array[HashSize, int]
+  for i in 0 ..< HashSize:
+    head[i] = -1
+  var prev = newSeq[int](data.len)
+  for i in 0 ..< prev.len:
+    prev[i] = -1
+  var pos = 0
+  while pos < data.len:
+    var bestLength = 0
+    var bestDistance = 0
+    if pos + MinMatch <= data.len:
+      let h = hashAt(data, pos)
+      var candidate = head[h]
+      var chain = 0
+      let maxLength = min(MaxMatch, data.len - pos)
+      while candidate >= 0 and pos - candidate <= WindowSize and
+            chain < MaxChain:
+        var length = 0
+        while length < maxLength and
+              data[candidate + length] == data[pos + length]:
+          inc length
+        if length > bestLength:
+          bestLength = length
+          bestDistance = pos - candidate
+          if length == maxLength:
+            break
+        candidate = prev[candidate]
+        inc chain
+      prev[pos] = head[h]
+      head[h] = pos
+    if bestLength >= MinMatch:
+      let (lengthSymbol, lengthExtra, lengthBits) = lengthCode(bestLength)
+      let (lengthCodeValue, lengthCodeBits) =
+        fixedLiteralCode(lengthSymbol)
+      w.writeCode(lengthCodeValue, lengthCodeBits)
+      if lengthBits > 0:
+        w.writeBits(lengthExtra, lengthBits)
+      let (distSymbol, distExtra, distBits) = distanceCode(bestDistance)
+      w.writeCode(distSymbol, 5)  # fixed distance codes are all 5 bits
+      if distBits > 0:
+        w.writeBits(distExtra, distBits)
+      # Every skipped position still enters the hash chain, or later matches
+      # could never reference it.
+      for offset in 1 ..< bestLength:
+        let at = pos + offset
+        if at + MinMatch <= data.len:
+          let h = hashAt(data, at)
+          prev[at] = head[h]
+          head[h] = at
+      pos += bestLength
+    else:
+      let (code, bits) = fixedLiteralCode(int(uint8(data[pos])))
+      w.writeCode(code, bits)
+      inc pos
+  let (endCode, endBits) = fixedLiteralCode(256)
+  w.writeCode(endCode, endBits)
+  w.flushBits()
+  zlibWrap(w.data, data)
+
+proc deflateZlibBest*(data: string): string =
+  ## Pick the smaller of the stored and fixed-Huffman streams. Both are valid
+  ## zlib and decode through `inflateZlib`; the choice only affects size.
+  let stored = deflateZlib(data)
+  let fixed = deflateFixed(data)
+  if fixed.len < stored.len: fixed else: stored
