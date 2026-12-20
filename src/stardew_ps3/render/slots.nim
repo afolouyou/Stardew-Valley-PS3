@@ -22,7 +22,8 @@
 ##   11    FontSlot                   font pipeline (Fonts_UiFont)
 ##   12    CloudsSlot                 title screen only
 ##   13    TitleSlot                  title screen only (TitleButtons)
-##   14    IntroSlot                  splash only (TitleButtons crop)
+##   14    IntroSlot                  splash (TitleButtons crop); festival
+##         DialogueFestivalPortraitSlot  dialogue portrait while box is open
 ##
 ## Slot 7 is shared by three mutually exclusive roles: a farm indoor map has
 ## furniture, a farm outdoor map has buildings, and a non-farm outdoor map has
@@ -79,9 +80,28 @@ const
                         ## so the usual NpcSlot (7) and ObjectsSlot (8) are
                         ## taken; 13 is free in the world (title/shop/fishing
                         ## overlays never draw during a festival).
+  DialogueFestivalPortraitSlot* = 14
+                       ## Portraits/<speaker> while a dialogue box is open on a
+                       ## festival map. FestivalNpcSlot (13) holds the NPC
+                       ## atlas there and must not be stolen, so the portrait
+                       ## takes IntroSlot instead: the splash is over by the
+                       ## time a festival runs, and the cutscene slot reuses it
+                       ## only while an event owns the screen (a dialogue box
+                       ## is released before an event starts, session
+                       ## releaseDialoguePortrait). Cleared when the box closes.
   BobbersSlot* = 13    ## TileSheets/bobbers (39 styles, 16x32) - RESERVED for
                         ## the fishing view once tools/assetdump emits it
                         ## (requested from Arq C). Unused today: the bobber is
                         ## a procedural placeholder. Shares 13 with TitleSlot
                         ## and ShopPortraitSlot because the title, the shop and
                         ## the fishing minigame never draw together.
+
+proc dialoguePortraitSlot*(festival, shopOpen: bool): int =
+  ## Slot the open dialogue box may use for its speaker portrait, or -1 when
+  ## it must stay text-only. A shop owns 13 for its merchant portrait, so the
+  ## dialogue never steals it; a festival owns 13 for the NPC atlas, so the
+  ## portrait moves to 14 (DialogueFestivalPortraitSlot). Pure so the policy
+  ## is pinned by host tests without constructing a Session.
+  if shopOpen: -1
+  elif festival: DialogueFestivalPortraitSlot
+  else: ShopPortraitSlot

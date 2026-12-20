@@ -159,6 +159,11 @@ proc handle*(state: var GameMenuState, farmer: var FarmerState,
       state.notice = ""
 
   if input.back:
+    # The Social profile overlay is modal inside the page: Circle closes it
+    # before the GameMenu itself (ProfileMenu is its own menu in vanilla).
+    if state.tab == gmSocial and state.pages.social.profileOpen:
+      if state.pages.social.handleSocial(input, data): return gmaChanged
+      return gmaNone
     if state.tab == gmInventory and state.equipCursor >= 0:
       # Back out of the equipment icons to the grid before closing the menu.
       state.equipCursor = -1

@@ -469,6 +469,10 @@ proc giftToNpc*(world: FarmWorld, npcName: string,
     # Written only on acceptance: vanilla creates the entry after the limit
     # check passes (NPC.cs:2391-2394).
     world.state.friendships[npcName] = friendship
+    # Farmer.onGiftGiven (Farmer.cs:3154-3166) records accepted non-big-
+    # craftable gifts; the count is what reveals the taste in ProfileMenu.
+    if item.itemType != "BigCraftable":
+      recordGiftGiven(world.state, npcName, item.itemId)
     result.reaction = giftReaction(result.outcome.taste)
     if reactionLookup != nil:
       for key in giftReactionKeys(result.outcome.taste,

@@ -6,7 +6,7 @@
 ## renderer.
 
 import std/[algorithm, options, sets, strutils, tables]
-import ../sim/[achievements, animals, calendar, cooking, fishing, model]
+import ../sim/[achievements, animals, calendar, cooking, fishing, gifting, items, model]
 import ../content/[data, cooking_data, map, warps]
 import ./pages_common
 
@@ -71,7 +71,78 @@ proc buildSkills(save: GameSave): seq[SkillInfo] =
     SkillInfo(name: "Luck", level: save.farmer.luckLevel,
               xp: -1, tracked: true)]
 
-proc buildSocial(save: GameSave,
+type
+  GiftLogCategoryDef = tuple[key, name: string, categories: seq[int]]
+
+const
+  ## ProfileMenu.itemCategories (ProfileMenu.cs:133-145), same order. An empty
+  ## `categories` list marks the two special tabs: liked gifts filters by
+  ## taste, misc takes everything no other tab claimed.
+  GiftLogCategories: array[10, GiftLogCategoryDef] = [
+    (key: "Profile_Gift_Category_LikedGifts", name: "Liked Gifts", categories: @[]),
+    (key: "Profile_Gift_Category_FruitsAndVegetables", name: "Fruits & Vegetables", categories: @[-75, -79]),
+    (key: "Profile_Gift_Category_AnimalProduce", name: "Animal Produce", categories: @[-6, -5, -14, -18]),
+    (key: "Profile_Gift_Category_ArtisanItems", name: "Artisan Items", categories: @[-26]),
+    (key: "Profile_Gift_Category_CookedItems", name: "Cooked Items", categories: @[-7]),
+    (key: "Profile_Gift_Category_ForagedItems", name: "Foraged Items", categories: @[-80, -81, -23, -17]),
+    (key: "Profile_Gift_Category_Fish", name: "Fish", categories: @[-4]),
+    (key: "Profile_Gift_Category_Ingredients", name: "Ingredients", categories: @[-27, -25]),
+    (key: "Profile_Gift_Category_MineralsAndGems", name: "Minerals & Gems", categories: @[-15, -12, -2]),
+    (key: "Profile_Gift_Category_Misc", name: "Misc", categories: @[])]
+
+proc tasteLabel(taste: GiftTaste): string =
+  case taste
+  of gtLove, gtStardropTea: "Loved"
+  of gtLike: "Liked"
+  of gtNeutral: "Neutral"
+  of gtDislike: "Disliked"
+  of gtHate: "Hated"
+
+proc buildGiftLog*(save: GameSave, content: ContentData,
+                   npcName: string): seq[GiftLogCategory] =
+  ## ProfileMenu's gift log (ProfileMenu.cs:193-250, :299-355). Vanilla walks
+  ## every object type definition but only keeps items whose taste the player
+  ## has revealed; hasGiftTasteBeenRevealed is exactly a giftedItems entry
+  ## (Farmer.cs:3176-3200), so the revealed item ids are that dictionary's
+  ## keys. Each item lands in every matching category tab; Misc only takes
+  ## what no other tab claimed. Items are sorted by name for a stable page.
+  result = @[]
+  if not save.farmer.giftedItems.hasKey(npcName):
+    return
+  for def in GiftLogCategories:
+    result.add GiftLogCategory(key: def.key, name: def.name)
+  var itemIds: seq[string] = @[]
+  for itemId in save.farmer.giftedItems[npcName].keys:
+    if content.objects.hasKey(itemId):
+      itemIds.add itemId
+  itemIds.sort()
+  for itemId in itemIds:
+    let row = content.objects[itemId]
+    var item = initItemStack("Object", itemId, 1)
+    item.applyObjectData(row)
+    let taste = tasteFor(content.giftTastes, npcName, item,
+                         tags = row.contextTags)
+    var claimed = false
+    for index, def in GiftLogCategories:
+      var matches = false
+      if def.key == "Profile_Gift_Category_LikedGifts":
+        matches = taste in {gtLove, gtLike}
+      elif def.categories.len > 0:
+        matches = row.category in def.categories
+      if matches:
+        claimed = true
+        result[index].items.add GiftLogItem(
+          itemId: itemId, name: objectName(content, itemId),
+          taste: tasteLabel(taste))
+    if not claimed:
+      for index, def in GiftLogCategories:
+        if def.key == "Profile_Gift_Category_Misc":
+          result[index].items.add GiftLogItem(
+            itemId: itemId, name: objectName(content, itemId),
+            taste: tasteLabel(taste))
+          break
+
+proc buildSocial(save: GameSave, content: ContentData = ContentData(),
                  birthdayFor: proc(name: string): string = nil): seq[SocialEntry] =
   ## One row per <friendshipData> entry. The birthday lives in
   ## Data/Characters, not the save, so the host passes a lookup; without one
@@ -91,7 +162,8 @@ proc buildSocial(save: GameSave,
       giftsToday: friendship.giftsToday,
       talkedToToday: friendship.talkedToToday,
       birthday: (if birthdayFor.isNil: "" else: birthdayFor(name)),
-      lastGift: lastGift)
+      lastGift: lastGift,
+      giftLog: buildGiftLog(save, content, name))
   result.sort(proc(a, b: SocialEntry): int = cmp(a.name, b.name))
 
 proc buildAnimals(save: GameSave): seq[AnimalEntry] =
@@ -231,7 +303,7 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.locationName = map.name
   result.skills = buildSkills(save)
   result.luck = effectiveDailyLuck(save)
-  result.social = buildSocial(save, birthdayFor)
+  result.social = buildSocial(save, content, birthdayFor)
   result.animals = buildAnimals(save)
   result.powers = buildPowers(save)
   result.collections = buildCollections(save, content, fishTable, cooking,

@@ -249,7 +249,50 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     y += SocialPitch
   pageFooter(commands, index, maxCommands, menu,
              "Page " & $(pages.social.pageOf() + 1) & "/" & $pageCount(data) &
-             "   Up/Down scrolls the villager list.")
+             (if pages.social.profileOpen: "   Up/Down switches gift category, Circle closes."
+              else: "   Up/Down scrolls, Cross opens the profile."))
+  # ProfileMenu overlay (ProfileMenu.cs:133-145, :299-355): one category tab at
+  # a time, each item tagged with its revealed taste. The port has no portrait
+  # art for the profile header, so the name and status carry the identity.
+  if pages.social.profileOpen and pages.social.nav.cursor >= 0 and
+     pages.social.nav.cursor < data.social.len:
+    let entry = data.social[pages.social.nav.cursor]
+    index = row(commands, index, maxCommands, r.x, r.y, r.w, r.h, true)
+    var y = r.y + 4
+    label(commands, index, maxCommands, r.x + 12, y,
+          "Profile: " & entry.name & "   " & entry.status, 2, TextColor)
+    y += 40
+    label(commands, index, maxCommands, r.x + 12, y,
+          heartsText(entry.hearts) & "  " & $entry.points & " points" &
+          (if entry.birthday.len > 0: "   birthday " & entry.birthday else: ""),
+          1, DimText)
+    y += 30
+    if entry.giftLog.len == 0:
+      label(commands, index, maxCommands, r.x + 12, y,
+            "No gifts revealed yet.", 1, DimText)
+    else:
+      let categoryIndex = max(0, min(pages.social.profileCategory,
+                                    entry.giftLog.len - 1))
+      let category = entry.giftLog[categoryIndex]
+      label(commands, index, maxCommands, r.x + 12, y,
+            category.name & "  (" & $(categoryIndex + 1) & "/" &
+            $entry.giftLog.len & ")", 2, TextColor)
+      y += 34
+      if category.items.len == 0:
+        label(commands, index, maxCommands, r.x + 24, y,
+              "Nothing revealed in this category.", 1, DimText)
+      else:
+        var shown = 0
+        for item in category.items:
+          if shown >= 9:
+            break
+          label(commands, index, maxCommands, r.x + 24, y,
+                item.taste & "  " & item.name, 1,
+                if item.taste == "Loved": GoodText
+                elif item.taste == "Hated" or item.taste == "Disliked": BadText
+                else: DimText)
+          y += 26
+          inc shown
 
 proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
              menu: layout.Rect, pages: MenuPages, data: MenuData,

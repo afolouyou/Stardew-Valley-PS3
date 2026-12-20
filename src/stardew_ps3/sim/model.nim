@@ -164,6 +164,17 @@ type
     ## Farmer.netSpouse (Farmer.cs:802, :1534-1552): internal NPC name of the
     ## spouse/roommate, "" when unmarried. Serialized as <spouse>.
     spouse*: string
+    ## Farmer.favoriteThing (Farmer.cs:804-806): the answer from character
+    ## creation, shown by dialogue's %favorite token. Serialized as
+    ## <favoriteThing> on the player node.
+    favoriteThing*: string
+    ## Farmer.giftedItems (Farmer.cs:766, :2263): per-NPC item-id counts of
+    ## every gift ever given. It is what hasItemBeenGifted /
+    ## hasGiftTasteBeenRevealed read (Farmer.cs:3176-3200), so it also backs
+    ## the ProfileMenu gift log. Outer key is the NPC name, inner key the
+    ## item id, value the count. Typed view of <giftedItems>; the DOM keeps
+    ## the original node and sync edits only the entries the port writes.
+    giftedItems*: Table[string, Table[string, int]]
     ## FarmHouse.cribStyle (NetInt): 0 no crib, 1 the default crib, other
     ## values are the renovated styles. Loaded from the FarmHouse location.
     cribStyle*: int
@@ -350,6 +361,12 @@ type
   GameSave* = object
     date*: GameDate
     farmer*: FarmerState
+    ## SaveGame root strings (SaveGame.cs:62-64, :370-378, :1082-1083):
+    ## Game1.samBandName and Game1.elliottBookName. Dialogue's %band/%book
+    ## tokens read them (Dialogue.cs:1149-1152). Kept on the root state because
+    ## they are SaveGame fields, not Farmer fields.
+    samBandName*: string
+    elliottBookName*: string
     farm*: FarmState
     ## GameLocation.piecesOfHay on the Farm: the shared silo store that
     ## auto-feed and trough refills draw from (GameLocation.cs:193-194,
@@ -506,6 +523,7 @@ proc initGameSave*(): GameSave =
   result.farmer.pantsColor = 0x2E55B7'u32
   result.farmer.hairColor = 0x592717'u32
   result.farmer.inventory = initInventory(36)
+  result.farmer.giftedItems = initTable[string, Table[string, int]]()
   result.farmer.knownRecipes = initHashSet[string]()
   result.farmer.knownCookingRecipes = initHashSet[string]()
   result.farmer.buffs = initBuffManager()
@@ -529,6 +547,38 @@ proc initGameSave*(): GameSave =
   ## FarmerTeam.sharedDailyLuck's NetDouble default (FarmerTeam.cs:216);
   ## Game1.newGame sets it explicitly to 0.001 (Game1.cs:3354). The morning
   ## roll overwrites it (Game1.cs:7935), but a never-advanced save keeps it.
+
+proc recordGiftGiven*(state: var GameSave, npcName, itemId: string) =
+  ## Farmer.onGiftGiven (Farmer.cs:3154-3166): bump giftedItems[npc][item].
+  ## The inner table is rebuilt rather than mutated in place because
+  ## initialState shares the loaded tables; a fresh table keeps the
+  ## change-detection in save_xml honest.
+  if npcName.len == 0 or itemId.len == 0:
+    return
+  # Rebuild both dictionaries instead of assigning into a shallow copy:
+  # initialState shares the loaded seq storage, and mutating it in place
+  # would make the save layer think nothing changed.
+  var outer = initTable[string, Table[string, int]]()
+  for name, entries in state.farmer.giftedItems:
+    var copy = initTable[string, int]()
+    for key, value in entries:
+      copy[key] = value
+    outer[name] = copy
+  var inner = outer.getOrDefault(npcName, initTable[string, int]())
+  inner[itemId] = inner.getOrDefault(itemId, 0) + 1
+  outer[npcName] = inner
+  state.farmer.giftedItems = outer
+
+proc hasItemBeenGifted*(state: GameSave, npcName, itemId: string): bool =
+  ## Farmer.hasItemBeenGifted (Farmer.cs:3189-3200).
+  state.farmer.giftedItems.hasKey(npcName) and
+    state.farmer.giftedItems[npcName].getOrDefault(itemId, 0) > 0
+
+proc hasGiftTasteBeenRevealed*(state: GameSave, npcName, itemId: string): bool =
+  ## Farmer.hasGiftTasteBeenRevealed (Farmer.cs:3176-3187): a positive count
+  ## means it was gifted; a zero entry means revealGiftTaste marked it seen.
+  state.farmer.giftedItems.hasKey(npcName) and
+    state.farmer.giftedItems[npcName].hasKey(itemId)
 
 proc sellPrice*(item: ItemStack): int =
   item.sellToStorePrice() * item.stack

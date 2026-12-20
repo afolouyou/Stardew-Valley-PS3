@@ -24,6 +24,7 @@ import ./wave14_npc_data
 import ./wave12_locations
 import ./wave12_dialogue
 import ./wave13_dialogue
+import ./wave14_dialogue
 import ./wave11_ui_scale
 import ./wave12_farm_animals
 import ./wave13_animal_hutch
