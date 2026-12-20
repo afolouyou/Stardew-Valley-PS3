@@ -17,7 +17,7 @@
 ##
 ## Pure sim: imports only ./calendar, never render/ui/platform/host.
 
-import std/math
+import std/[math, options, strutils, tables]
 import ./calendar
 
 type
@@ -42,6 +42,56 @@ const
   IndoorNightLight* = LightRgb(r: 150, g: 150, b: 30)
   ## Rain ambient light for outdoor locations (GameLocation.cs:7199).
   RainAmbientLight* = LightRgb(r: 255, g: 200, b: 80)
+
+proc parseMapColor*(value: string): Option[LightRgb] =
+  ## One `GetMapPropertySplitBySpaces` colour: three integers "r g b"
+  ## (GameLocation.TryGetAmbientLightFromMap, GameLocation.cs:7203-7220).
+  ## A malformed value returns none so the caller keeps its default, exactly
+  ## like the vanilla `if (TryGetAmbientLightFromMap(...))` guard.
+  let parts = value.splitWhitespace()
+  if parts.len != 3:
+    return none(LightRgb)
+  var channels: array[3, int]
+  for i in 0 .. 2:
+    try:
+      channels[i] = parseInt(parts[i])
+    except ValueError:
+      return none(LightRgb)
+  some(LightRgb(r: uint8(clamp(channels[0], 0, 255)),
+                g: uint8(clamp(channels[1], 0, 255)),
+                b: uint8(clamp(channels[2], 0, 255))))
+
+proc ambientLightColors*(properties: Table[string, string],
+                         day = IndoorLight,
+                         night = IndoorNightLight): tuple[day, night: LightRgb] =
+  ## GameLocation.setUpLocationSpecificFlair's map overrides
+  ## (GameLocation.cs:6162-6181):
+  ##
+  ##   indoorLightingColor     = AmbientLight      (default 100,120,30)
+  ##   indoorLightingNightColor = AmbientNightLight (default 150,150,30)
+  ##
+  ## A present but malformed property is ignored (the vanilla helper returns
+  ## false and logs). A valid white AmbientLight becomes black, and a missing
+  ## AmbientNightLight copies the resolved day colour rather than the default
+  ## night colour. When AmbientLight is absent both defaults stay untouched.
+  result = (day: day, night: night)
+  if not properties.hasKey("AmbientLight"):
+    return
+  let parsedDay = parseMapColor(properties["AmbientLight"])
+  if parsedDay.isNone:
+    return
+  var resolvedDay = parsedDay.get
+  if resolvedDay == LightWhite:
+    resolvedDay = LightBlack
+  result.day = resolvedDay
+  if properties.hasKey("AmbientNightLight"):
+    let parsedNight = parseMapColor(properties["AmbientNightLight"])
+    if parsedNight.isSome:
+      result.night = parsedNight.get
+    else:
+      result.night = resolvedDay
+  else:
+    result.night = resolvedDay
 
 proc `*`*(c: LightRgb, factor: float): LightRgb =
   ## XNA Color * float: per-channel scale, truncated to a byte and clamped

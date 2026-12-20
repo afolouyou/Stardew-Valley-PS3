@@ -80,6 +80,17 @@ type
     delayMs*: int
     intensity*: float32
 
+  LightningFarmTargets* = object
+    ## The Farm-side candidates Utility.performLightningUpdate walks
+    ## (Utility.cs:3437-3500). Kept as plain data so the sim never imports the
+    ## host's FarmWorld: the caller snapshots its lightning rods and terrain
+    ## count, then applies the returned choice back to the real state.
+    rodTiles*: seq[(int, int)]  ## Every (BC)9 rod on the Farm, save order.
+    rodAvailable*: seq[bool]    ## heldObject == null at pick time.
+    terrainCount*: int
+      ## Number of farm.terrainFeatures entries. The port types HoeDirt only;
+      ## trees/bushes are not in this count (documented approximation).
+
   ClimateState* = object
     ## Everything the climate pass keeps between frames.
     initialized*: bool
@@ -107,6 +118,12 @@ type
     ## Cues fired by this frame's pending effects, drained by the host.
     sounds*: array[MaxPendingEffects, ClimateSound]
     soundCount*: int
+    ## Farm-side outcome of the last big strike (Utility.cs:3437-3500).
+    ## The host charges this rod / kills this terrain entry. Both stay unset
+    ## for a small strike or when the rolls hit nothing.
+    struckRodSet*: bool
+    struckRodX*, struckRodY*: int
+    struckTerrainIndex*: int
 
   ClimateSound* = enum
     ## Sound requests the pure layer can raise; the host maps them to the
@@ -119,7 +136,7 @@ type
 
 proc initClimate*(state: var ClimateState, seed: uint32 = 0x51ED270B'u32) =
   state = ClimateState(randState: (if seed == 0: 0x51ED270B'u32 else: seed),
-                       sky: skyClear)
+                       sky: skyClear, struckTerrainIndex: -1)
 
 proc nextFloat(state: var ClimateState): float32 =
   ## xorshift32, uniform in [0, 1). Private to the presentation layer so the
@@ -375,7 +392,9 @@ proc updateClimate*(state: var ClimateState, sky: SkyKind, season: Season,
 proc rollLightningStrike*(state: var ClimateState, uniqueId: uint64,
                           daysPlayed: int, timeOfDay: int,
                           averageDailyLuck: float64,
-                          averageLuckLevel: float64 = 0.0): LightningStrike =
+                          averageLuckLevel: float64 = 0.0,
+                          farm = LightningFarmTargets(),
+                          globalRng: ptr CompatRandom = nil): LightningStrike =
   ## Utility.performLightningUpdate (Utility.cs:3427-3507):
   ##   var random = CreateRandom(uniqueIDForThisGame, DaysPlayed, time_of_day)
   ##   if random.NextDouble() < 0.125 + AverageDailyLuck + AverageLuckLevel/100:
@@ -389,16 +408,46 @@ proc rollLightningStrike*(state: var ClimateState, uniqueId: uint64,
   ## consumed only when the first fails, exactly like the C# else-if, so the
   ## stream stays aligned with vanilla.
   ##
-  ## Farm-side effects (lightning rods, trees, crops) are outside this lane;
-  ## this is the visual/audio roll only. Vanilla draws the flash alpha from
-  ## Game1.random; the port keeps the deterministic local stream so a strike
-  ## is reproducible in tests.
+  ## `farm` adds the Farm-side branch (:3437-3500): two ChooseFrom picks over
+  ## the rod list charge the first rod with no held object (and return before
+  ## the terrain roll), otherwise a lucky second roll picks one terrain entry.
+  ## The terrain pick uses Game1.random in vanilla (Utility.TryGetRandom defaults
+  ## to it), so `globalRng` is the world stream; nil falls back to the local one
+  ## for standalone tests. Vanilla draws the flash alpha from Game1.random too;
+  ## the port keeps the deterministic local stream for reproducibility, and the
+  ## rod picks happen before that draw so their sequence matches.
   var rng = createRandom(float64(uniqueId), float64(daysPlayed),
                          float64(timeOfDay))
+  state.struckRodSet = false
+  state.struckTerrainIndex = -1
   let chance = 0.125 + averageDailyLuck + averageLuckLevel / 100.0
   if rng.nextDouble() < chance:
-    state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
     result = lsBig
+    if farm.rodTiles.len > 0:
+      var available = farm.rodAvailable
+      for i in 0 ..< 2:
+        let pick = int(rng.nextInt(int32(farm.rodTiles.len)))
+        if pick < available.len and available[pick]:
+          state.struckRodSet = true
+          state.struckRodX = farm.rodTiles[pick][0]
+          state.struckRodY = farm.rodTiles[pick][1]
+          # Utility.performLightningUpdate returns right after Fire() when a
+          # rod was charged, so the terrain roll never consumes its draw.
+          state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
+          state.lastStrike = result
+          return
+        # The same rod can be picked twice; vanilla re-checks heldObject at
+        # pick time, and a rod charged on iteration 0 is occupied on 1.
+        if pick < available.len:
+          available[pick] = false
+    if rng.nextDouble() < 0.25 - averageDailyLuck - averageLuckLevel / 100.0:
+      if farm.terrainCount > 0:
+        if globalRng != nil:
+          state.struckTerrainIndex =
+            int(globalRng[].nextInt(int32(farm.terrainCount)))
+        else:
+          state.struckTerrainIndex = int(rng.nextInt(int32(farm.terrainCount)))
+    state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
   elif rng.nextDouble() < 0.1:
     state.flash = min(1.0, float32(0.5 + rng.nextDouble()))
     if rng.nextBool():
