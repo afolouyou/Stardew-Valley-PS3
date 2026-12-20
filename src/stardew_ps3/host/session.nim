@@ -33,10 +33,10 @@ import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
                   craft_view, cooking_view, customize_view, cutscene_view,
-                  dialogue_view, fishing_view, font, forge_view, hud_view,
-                  intro_view, item_grab_view, levelup_view, loadgame_view,
-                  letter_view as letter_render, mine_view, menu_draw,
-                  menu_view, minigame_view, museum_view, pages_menu,
+                  dialogue_view, event_overlay, fishing_view, font, forge_view,
+                  hud_view, intro_view, item_grab_view, levelup_view,
+                  loadgame_view, letter_view as letter_render, mine_view,
+                  menu_draw, menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv, volcano_view]
 import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
@@ -363,6 +363,10 @@ type
     eventLine*: string
     eventChoices*: seq[string]
     eventChoice*: int
+    ## `end newDay`: the event finished on the overnight cutscene, so the host
+    ## warps to the bed and runs the normal sleep pass instead of restoring the
+    ## pre-event origin (Event.endBehaviors, Event.cs:4511-4530).
+    eventEndNewDay*: bool
     ## Track the running script asked for; driveMusic yields to it.
     eventMusic*: string
     ## Data/Events rows. Farmer.eventsSeen is the persistent id set; the
@@ -3029,6 +3033,12 @@ proc startFestivalSequence(s: Session, key: string): bool
 
 # --- event VM hosting -------------------------------------------------------
 
+const
+  ## Farmer.mostRecentBed default written by the save (save_xml.nim:4329-4330).
+  ## `end bed` puts the player one tile below it (Event.cs:4508-4510).
+  EventBedPixelX = 576
+  EventBedPixelY = 576
+
 proc eventActorLayer(s: Session): seq[EventActor] =
   ## Bridge the resolved Set-Up roster into VM actors. FestivalNamedActor.name
   ## is the Data/Characters internal name, which is exactly the name event
@@ -3250,6 +3260,20 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         s.world.festival.playerControl = true
         s.world.festival.phase = fpRunning
     of efEnd:
+      ## Event.endBehaviors world changes (Event.cs:4480-4742). The VM already
+      ## applied the actor-visible parts; here the host moves the farmer or
+      ## schedules the overnight pass.
+      let endArgs = effect.text.splitWhitespace()
+      let endKind = if endArgs.len > 0: endArgs[0].toLowerAscii else: ""
+      case endKind
+      of "bed":
+        s.world.state.farmer.positionX = float32(EventBedPixelX)
+        s.world.state.farmer.positionY = float32(EventBedPixelY + 64)
+        s.world.state.farmer.facing = 2
+      of "newday":
+        s.eventEndNewDay = true
+      else:
+        discard
       if s.eventIsFestival:
         s.world.festival.phase = fpDone
         s.world.festival.timeOfDayAfterFade = s.eventVm.timeOfDayAfterFade
@@ -3384,6 +3408,15 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
       else:
         s.eventVm.declineScriptRequest("can't load event script '" &
                                        effect.text & "'")
+    of efStartEvent:
+      ## $v <eventId> from a dialogue page (Dialogue.cs:939-960). Vanilla calls
+      ## Game1.PlayEvent after the dialogue closes; starting the script in
+      ## place is the port's equivalent. Preconditions are not rechecked here.
+      let script = s.resolveEventScript(effect.text)
+      if script.isSome:
+        s.eventVm.supplyScript(script.get)
+      else:
+        s.setStatus("Event not available: " & effect.text)
     of efWarpOut:
       ## `end warpOut` sends the farmer home (Event.cs:4750-4770). Festivals
       ## already have their own exit warp in endFestival; a local wedding
@@ -4000,6 +4033,7 @@ proc startLocalEvent(s: Session): bool =
   s.setViewportBoundsForEvent()
   s.eventActive = true
   s.eventIsFestival = false
+  s.eventEndNewDay = false
   s.eventMusic = ""
   s.eventLine = ""
   s.eventChoices = @[]
@@ -4013,10 +4047,7 @@ proc startLocalEvent(s: Session): bool =
   true
 
 proc finishLocalEvent(s: Session) =
-  if s.eventTempMapActive:
-    useLocation(s.world, s.eventOriginLocation, s.eventOriginX, s.eventOriginY)
-    s.eventTempMapActive = false
-  ## Event.exitEvent (Event.cs:4746-4754): a valid id goes into the saved
+  ## Event.exitEvent (Event.cs:4744-4754): a valid id goes into the saved
   ## eventsSeen set unless the script cleared markEventSeen (eventSeen command,
   ## Event.cs:3684-3689), and always into the per-visit set.
   let eventId = s.eventVm.eventId
@@ -4024,6 +4055,8 @@ proc finishLocalEvent(s: Session) =
     if s.eventVm.markEventSeen:
       s.world.state.farmer.eventsSeen.incl eventId
     s.eventsSeenSinceLastLocationChange.incl eventId
+  let newDay = s.eventEndNewDay
+  s.eventEndNewDay = false
   s.eventActive = false
   s.eventMusic = ""
   s.eventLine = ""
@@ -4031,6 +4064,21 @@ proc finishLocalEvent(s: Session) =
   s.eventScanLocation = ""
   s.eventScanTime = -1
   gFade = 0
+  if newDay:
+    ## `end newDay`: Event.endBehaviors warps to the player's home bed and
+    ## calls Game1.NewDay (Event.cs:4511-4530). The pre-event origin is
+    ## deliberately not restored.
+    s.eventTempMapActive = false
+    useLocation(s.world, locationFarmHouse,
+                EventBedPixelX, EventBedPixelY)
+    s.world.state.farmer.positionX = float32(EventBedPixelX)
+    s.world.state.farmer.positionY = float32(EventBedPixelY)
+    s.world.state.farmer.facing = 2
+    performSleep()
+    return
+  if s.eventTempMapActive:
+    useLocation(s.world, s.eventOriginLocation, s.eventOriginX, s.eventOriginY)
+    s.eventTempMapActive = false
 
 proc tickLocalEvent(s: Session, up, down, left, right, use, useHeld: bool): bool =
   ## Same dialogue overlay rules as tickFestival, minus the festival map.
@@ -7372,6 +7420,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     for named in s.festivalActors:
       if named.name.len == 0:
         continue
+      if s.eventActive:
+        let vmIndex = s.eventVm.findActor(named.name)
+        if vmIndex >= 0 and not s.eventVm.actors[vmIndex].visible:
+          continue
       let i = npcIndexByName(s.npcHandle, named.name)
       if i < 0:
         continue
@@ -7386,6 +7438,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     let liveCount = npcCount(s.npcHandle)
     for i in 0 ..< liveCount:
       if npcLocationName(s.npcHandle, i) == locationName(gLocation):
+        if s.eventActive:
+          let vmIndex = s.eventVm.findActor(npcName(s.npcHandle, i))
+          if vmIndex >= 0 and not s.eventVm.actors[vmIndex].visible:
+            continue
         npcList.add NpcDrawInfo(
           positionX: npcPositionX(s.npcHandle, i),
           positionY: npcPositionY(s.npcHandle, i),
@@ -7732,6 +7788,24 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawQuestionPrompt(commands, cint(count), maxCommands))
   if s.festivalPromptOpen:
     count = int(s.drawFestivalConfirm(commands, cint(count), maxCommands))
+  if s.eventActive and s.eventVm.hasActiveOverlay():
+    # Text above head / emote bubbles sit over the world but under the
+    # dialogue box, the same layer order as Character.draw.
+    var actorName = s.eventVm.textAboveHeadActor
+    if actorName.len == 0:
+      actorName = s.eventVm.emoteActor
+    var actorX = int(s.world.state.farmer.positionX) - gView.cameraX
+    var actorY = int(s.world.state.farmer.positionY) - gView.cameraY
+    let actorIndex = s.eventVm.findActor(actorName)
+    if actorIndex >= 0:
+      actorX = int(s.eventVm.actors[actorIndex].px) - gView.cameraX
+      actorY = int(s.eventVm.actors[actorIndex].py) - gView.cameraY
+    let shake = s.eventVm.shakeOffset()
+    count = int(eventOverlayCmds(commands, cint(count), maxCommands,
+      EventOverlayView(actorX: actorX, actorY: actorY,
+                       textAboveHead: s.eventVm.textAboveHeadText,
+                       emoteId: s.eventVm.emoteId,
+                       shakeX: shake.x, shakeY: shake.y)))
   if s.eventLine.len > 0:
     count = int(s.drawEventDialogue(commands, cint(count), maxCommands))
   if gShippingOpen.open:

@@ -24,9 +24,11 @@
 ##
 ## Pure simulation module: imports only std and ./event_script.
 
-import std/[options, strutils]
+import std/[options, sets, strutils, tables]
 
 import ./event_script
+import ./dialogue
+import ./rng
 
 type
   ActorKind* = enum
@@ -113,6 +115,7 @@ type
     efAddCookingRecipe   ## addCookingRecipe: text recipe id.
     efAddCraftingRecipe  ## addCraftingRecipe: text recipe id.
     efScriptRequest      ## fork/switchEvent: text key, flipped = switch.
+    efStartEvent         ## $v in a dialogue: text is the event id to start.
     efChangeLocation     ## changeLocation: text location name.
     efSpecialOrder       ## add/removeSpecialOrder: text id, flipped = remove.
     efAwardFestivalPrize ## awardFestivalPrize: text prize id.
@@ -157,6 +160,19 @@ type
     efEyes               ## eyes: text actor, durationMs eye id.
     efShowKissFrame      ## showKissFrame: text actor.
     efPlayFramesAhead    ## playFramesAhead: text actor, durationMs frames.
+
+  EventTempSprite* = object
+    ## One entry of GameLocation.TemporarySprites spawned by temporarySprite /
+    ## specificTemporarySprite (Event.cs:1264-1296). The host draws it; the VM
+    ## only ages it so a script that never removes it still expires.
+    spriteId*: string          ## specificTemporarySprite key, or "" for a row sprite.
+    x*, y*: int                ## tile position.
+    row*: int                  ## row in the animation sheet.
+    length*: int               ## animation frames.
+    intervalMs*: int
+    flipped*: bool
+    layerDepth*: float32
+    remainingMs*: int          ## <= 0 means "until removeTemporarySprites".
 
   EventEffect* = object
     kind*: EventEffectKind
@@ -261,6 +277,24 @@ type
     ## the VM so the final line is still shown before the event exits.
     endBehavior*: string
     endAfterDialogue*: bool
+    ## Presentation state of the non-blocking event commands. The host reads it
+    ## every frame to draw actors' bubbles, temporary sprites and screen shake;
+    ## stepEvent ages it exactly like Character/GameLocation update.
+    tempSprites*: seq[EventTempSprite]
+    textAboveHeadActor*, textAboveHeadText*: string
+    textAboveHeadMs*: int
+    shakeActor*: string
+    shakeMs*: int
+    emoteActor*: string
+    emoteId*: int
+    emoteMs*: int
+    jumpActor*: string
+    jumpMs*: int
+    ## Speak/message text that carried interactive dialogue commands ($q/$r/$y).
+    ## The VM shows the responses through the normal question overlay and
+    ## splices the chosen branch back as a message when answered.
+    dialoguePending*: bool
+    dialogueBranches*: seq[string]
     errors*: seq[string]
     effects*: seq[EventEffect]
 
@@ -272,6 +306,37 @@ const
   FestivalExitFreezeMs* = 1500
   EggHuntDurationMs* = 52000
   IceFishingDurationMs* = 120000
+  TextAboveHeadDurationMs* = 3000   ## NPC.showTextAboveHead default duration
+  EmoteDurationMs* = 1080           ## Character.updateEmote: 4*250 ms in + out.
+  JumpDurationMs* = 400
+
+type
+  EndBehaviorKind* = enum
+    ebNone
+    ebBed
+    ebNewDay
+    ebInvisible
+    ebInvisibleWarpOut
+    ebWarpOut
+    ebDialogueWarpOut
+    ebDialogue
+    ebPosition
+    ebBeginGame
+    ebCredits
+    ebWedding
+    ebQiSummitCheat
+    ebIslandDepart
+    ebTunnelDepart
+    ebOther
+
+  EndBehavior* = object
+    ## Parsed `end <behavior> ...` argument (Event.endBehaviors,
+    ## Event.cs:4480-4742). The VM applies the parts it can see; the host
+    ## performs the world changes (bed warp, day advance, invisibility).
+    kind*: EndBehaviorKind
+    npc*: string
+    dialogue*: string
+    x*, y*: int
 
 # --- actor helpers -----------------------------------------------------------
 
@@ -328,6 +393,9 @@ proc parseIntOr(text: string, fallback: int): int =
 proc argInt(args: seq[string], index: int, fallback: int): int =
   if index < args.len: parseIntOr(args[index], fallback) else: fallback
 
+proc argStr(args: seq[string], index: int): string =
+  if index < args.len: args[index] else: ""
+
 proc parseFloatOr(text: string, fallback: float): float =
   try:
     parseFloat(text)
@@ -361,6 +429,60 @@ proc clampInt(value, low, high: int): int =
   if high < low:
     return low
   max(low, min(high, value))
+
+proc parseEndBehavior*(command: EventCommand): EndBehavior =
+  ## Event.endBehaviors switch (Event.cs:4486-4740). Only the behavior name and
+  ## the arguments it reads are kept; the VM/host decide what to do with them.
+  if command.args.len < 2:
+    return EndBehavior(kind: ebNone)
+  let behavior = command.args[1].toLowerAscii
+  result = EndBehavior(kind: ebOther)
+  case behavior
+  of "bed": result.kind = ebBed
+  of "newday": result.kind = ebNewDay
+  of "invisible":
+    result.kind = ebInvisible
+    result.npc = argStr(command.args, 2)
+  of "invisiblewarpout":
+    result.kind = ebInvisibleWarpOut
+    result.npc = argStr(command.args, 2)
+  of "warpout": result.kind = ebWarpOut
+  of "dialoguewarpout":
+    result.kind = ebDialogueWarpOut
+    result.npc = argStr(command.args, 2)
+    result.dialogue = argStr(command.args, 3)
+  of "dialogue":
+    result.kind = ebDialogue
+    result.npc = argStr(command.args, 2)
+    result.dialogue = argStr(command.args, 3)
+  of "position":
+    result.kind = ebPosition
+    result.x = argInt(command.args, 2, 0)
+    result.y = argInt(command.args, 3, 0)
+  of "begingame": result.kind = ebBeginGame
+  of "credits": result.kind = ebCredits
+  of "wedding": result.kind = ebWedding
+  of "qisummitcheat": result.kind = ebQiSummitCheat
+  of "islanddepart": result.kind = ebIslandDepart
+  of "tunnelldepart", "tunneldepart": result.kind = ebTunnelDepart
+  else: result.kind = ebOther
+
+proc hasActiveOverlay*(vm: EventVm): bool =
+  ## True while anything the host draws outside the dialogue box is alive.
+  vm.textAboveHeadMs > 0 or vm.shakeMs > 0 or vm.emoteMs > 0 or
+    vm.jumpMs > 0 or vm.tempSprites.len > 0
+
+proc shakeOffset*(vm: EventVm): tuple[x, y: int] =
+  ## Vanilla shakes the viewport by a few pixels (Game1.shakeScreen). A
+  ## deterministic alternating offset keeps the port reproducible.
+  if vm.shakeMs <= 0:
+    return (0, 0)
+  let phase = (vm.shakeMs div 50) mod 4
+  case phase
+  of 0: (2, 0)
+  of 1: (0, 2)
+  of 2: (-2, 0)
+  else: (0, -2)
 
 proc updateViewportPixels(vm: var EventVm, tileX, tileY: int, doClamp: bool) =
   ## Event.DefaultCommands.Viewport's centring and clamping on the real
@@ -582,6 +704,54 @@ proc advanceFade(vm: var EventVm, dtMs: int): bool =
   vm.fadeLevel == vm.fadeTarget
 
 # --- command execution -------------------------------------------------------
+
+proc hasDialogueCommands(text: string): bool =
+  ## Cheap gate so ordinary lines never pay for the dialogue interpreter.
+  for marker in ["$q", "$r", "$y", "$1", "$action", "$v", "$t", "$query", "$d", "$p"]:
+    if text.contains(marker):
+      return true
+  false
+
+proc resolveEventDialogue(vm: var EventVm, raw: string):
+    tuple[text: string, interactive: bool, choices: seq[string]] =
+  ## Run a speak/message payload through Dialogue.parseDialogueString
+  ## (sim/dialogue.interpretDialogue, Dialogue.cs:609-913) so $1/$q/$r/$y/$p/$d,
+  ## $t, $action and $v behave inside events too. Interactive $q/$r/$y become
+  ## the event's normal question overlay; the chosen branch is queued back as a
+  ## message by answerQuestion.
+  var ctx = DialogueCommandContext()
+  for answer in vm.questionsAnswered:
+    ctx.answers.incl answer
+  for mail in vm.mailReceived:
+    ctx.mailReceived.incl mail
+  ctx.daysPlayed = uint32(max(0, vm.commandIndex))
+  var rng = initCompatRandom(int32(vm.commandIndex + 1))
+  let speakerLines = initTable[string, string]()
+  let script = interpretDialogue(raw, ctx, speakerLines, rng)
+  for topic in script.timedTopics:
+    if topic.topic notin vm.conversationTopics:
+      vm.conversationTopics.add topic.topic
+    vm.pushEffect EventEffect(kind: efAddConversationTopic, text: topic.topic)
+  for mail in script.mailsToAdd:
+    if mail notin vm.mailReceived:
+      vm.mailReceived.add mail
+    vm.pushEffect EventEffect(kind: efMail, text: mail)
+  for action in script.actions:
+    vm.pushEffect EventEffect(kind: efAction, text: action)
+  if script.eventId.len > 0:
+    vm.pushEffect EventEffect(kind: efStartEvent, text: script.eventId)
+  result.text = script.pages.join("#")
+  result.interactive = script.interactive and script.responses.len > 0
+  if result.interactive:
+    vm.dialogueBranches = @[]
+    for response in script.responses:
+      result.choices.add displayText(response)
+      var branch = branchFor(response, speakerLines)
+      if branch.len == 0:
+        branch = response.nextPage
+      vm.dialogueBranches.add branch
+    if result.text.len == 0 and result.choices.len > 0:
+      result.text = result.choices[0]
 
 proc executeCommand(vm: var EventVm, command: EventCommand): bool =
   ## Run one command. Returns true when the VM should immediately try the next
@@ -856,15 +1026,37 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
 
   of ecMessage:
     let text = remainderAfter(command.args, 1)
-    vm.pushEffect EventEffect(kind: efDialogue, text: text)
+    if hasDialogueCommands(text):
+      let resolved = resolveEventDialogue(vm, text)
+      if resolved.interactive:
+        vm.pushEffect EventEffect(kind: efQuestion, text: resolved.text,
+                                  choices: resolved.choices)
+        vm.dialoguePending = true
+        vm.questionUp = true
+        vm.phase = epWaitingQuestion
+        return false
+      vm.pushEffect EventEffect(kind: efDialogue, text: resolved.text)
+    else:
+      vm.pushEffect EventEffect(kind: efDialogue, text: text)
     vm.dialogueUp = true
     vm.phase = epWaitingDialogue
     return false
 
   of ecSpeak, ecSplitSpeak:
     let text = remainderAfter(command.args, 2)
+    if hasDialogueCommands(text):
+      let resolved = resolveEventDialogue(vm, text)
+      if resolved.interactive:
+        vm.pushEffect EventEffect(kind: efQuestion, text: resolved.text,
+                                  choices: resolved.choices)
+        vm.dialoguePending = true
+        vm.questionUp = true
+        vm.phase = epWaitingQuestion
+        return false
+      vm.pendingDialogue = some(EventEffect(kind: efDialogue, text: resolved.text))
+    else:
+      vm.pendingDialogue = some(EventEffect(kind: efDialogue, text: text))
     vm.speakWaitMs = 500      # Event.DefaultCommands.Speak, Event.cs:2275
-    vm.pendingDialogue = some(EventEffect(kind: efDialogue, text: text))
     vm.phase = epWaitingSpeak
     return false
 
@@ -936,25 +1128,34 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecTemporarySprite:
-    ## temporarySprite <x> <y> <sheet> <row> <length> [interval] [flipped]
-    ## [layerDepth] (Event.cs:1264-1275).
+    ## temporarySprite <x> <y> <row> <length> [interval] [flipped]
+    ## [layerDepth] (Event.cs:1264-1275): the sheet is the row in the animation
+    ## sheet and the sprite lives length * interval milliseconds.
     let args = command.args
-    if args.len < 6:
+    if args.len < 5:
       inc vm.commandIndex
       return true
+    let row = parseIntOr(args[3], 0)
+    let length = max(1, parseIntOr(args[4], 1))
+    let interval = max(1, parseIntOr(if args.len > 5: args[5] else: "300", 300))
+    var sprite = EventTempSprite(
+      x: parseIntOr(args[1], 0), y: parseIntOr(args[2], 0),
+      row: row, length: length, intervalMs: interval,
+      flipped: args.len > 6 and args[6].toLowerAscii == "true",
+      layerDepth: if args.len > 7: float32(parseFloatOr(args[7], -1.0))
+                  else: -1.0'f32,
+      remainingMs: length * interval)
+    vm.tempSprites.add sprite
     vm.pushEffect EventEffect(
       kind: efTemporarySprite,
-      x: parseIntOr(args[1], 0), y: parseIntOr(args[2], 0),
-      text: args[4],
-      durationMs: parseIntOr(args[5], 0) *
-        parseIntOr(if args.len > 6: args[6] else: "300", 300),
-      flipped: args.len > 7 and args[7].toLowerAscii == "true",
-      layerDepth: if args.len > 8: float32(parseFloatOr(args[8], -1.0))
-                  else: -1.0'f32)
+      x: sprite.x, y: sprite.y, text: $row,
+      durationMs: sprite.remainingMs, flipped: sprite.flipped,
+      layerDepth: sprite.layerDepth)
     inc vm.commandIndex
     return true
 
   of ecRemoveTemporarySprites:
+    vm.tempSprites = @[]
     vm.pushEffect EventEffect(kind: efRemoveTemporarySprites)
     inc vm.commandIndex
     return true
@@ -1040,36 +1241,44 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecEnd:
-    ## EndBehaviors (Event.cs:4480-4740). The VM records the behavior and the
-    ## host performs the world changes; dialogue behaviors keep the event alive
-    ## until the final line is dismissed.
-    let behavior = if command.args.len > 1: command.args[1] else: ""
-    vm.endBehavior = behavior
+    ## EndBehaviors (Event.cs:4480-4742). The VM applies the actor-visible
+    ## parts and records the behavior; the host performs the world changes
+    ## (bed warp, day advance, invisibility, warp home). Every behavior exits
+    ## the event, except `end dialogue` which shows the final line first.
+    let parsed = parseEndBehavior(command)
+    vm.endBehavior = ""
+    if command.args.len > 1:
+      vm.endBehavior = command.args[1]
     let rawArgs = remainderAfter(command.args, 1)
-    case behavior
-    of "position":
-      ## end position <x> <y>: put the player on the tile before exiting.
-      if command.args.len >= 4:
-        let tx = parseIntOr(command.args[2], 0)
-        let ty = parseIntOr(command.args[3], 0)
-        let farmerIndex = vm.findActor("farmer")
-        if farmerIndex >= 0:
-          setActorTile(vm.actors[farmerIndex], tx, ty)
-        vm.pushEffect EventEffect(kind: efWarp, text: "farmer", x: tx, y: ty)
-    of "dialogue", "dialogueWarpOut":
-      ## end dialogue <npc> <text>: the last line is shown, then the event
-      ## exits when the player dismisses it.
-      let text = if command.args.len > 3:
-                   command.args[3 .. ^1].join(" ")
-                 else: ""
-      vm.pushEffect EventEffect(kind: efDialogue, text: text)
+    if parsed.kind in {ebInvisible, ebInvisibleWarpOut} and parsed.npc.len > 0:
+      let index = actorIndex(vm, parsed.npc)
+      if index >= 0:
+        vm.actors[index].visible = false
+      else:
+        vm.errors.add "end " & vm.endBehavior & ": no actor named '" &
+          parsed.npc & "'"
+      vm.pushEffect EventEffect(kind: efMakeInvisible, text: parsed.npc)
+    case parsed.kind
+    of ebPosition:
+      ## end position <x> <y>: Event.endBehaviors stores
+      ## player.positionBeforeEvent (Event.cs:4679-4690); the port moves the
+      ## farmer there so the following location load lands on the tile.
+      let farmerIndex = vm.findActor("farmer")
+      if farmerIndex >= 0:
+        setActorTile(vm.actors[farmerIndex], parsed.x, parsed.y)
+      vm.pushEffect EventEffect(kind: efWarp, text: "farmer",
+                                x: parsed.x, y: parsed.y)
+    of ebDialogue, ebDialogueWarpOut:
+      ## end dialogue <npc> <text>: the NPC queues the line and the event
+      ## exits after it is dismissed (Event.cs:4578-4663).
+      vm.pushEffect EventEffect(kind: efDialogue, text: parsed.dialogue)
       vm.dialogueUp = true
       vm.endAfterDialogue = true
       vm.phase = epWaitingDialogue
       return false
     else:
       discard
-    if behavior in ["warpOut", "invisibleWarpOut", "dialogueWarpOut"]:
+    if parsed.kind in {ebWarpOut, ebInvisibleWarpOut, ebDialogueWarpOut}:
       ## The host performs the real warp; the VM only reports it.
       vm.pushEffect EventEffect(kind: efWarpOut, text: "farmer")
     vm.pushEffect EventEffect(kind: efEnd, text: rawArgs)
@@ -1171,10 +1380,13 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       inc vm.commandIndex
       return true
     vm.pushEffect EventEffect(kind: efEmote, text: name, durationMs: emoteId)
+    vm.emoteActor = vm.actors[index].name
+    vm.emoteId = emoteId
+    vm.emoteMs = EmoteDurationMs
     if immediate:
       inc vm.commandIndex
       return true
-    vm.waitMs = 1080
+    vm.waitMs = EmoteDurationMs
     vm.phase = epWaitingPause
     return false
 
@@ -1296,10 +1508,20 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecTextAboveHead:
+    ## textAboveHead <actor> <text> (Event.cs:782-798): NPC.showTextAboveHead
+    ## uses its 3000 ms default and only draws while the actor is visible.
+    let name = argStr(command.args, 1)
+    let index = actorIndex(vm, name)
+    if index < 0:
+      vm.errors.add "textAboveHead: no actor named '" & name & "'"
+      inc vm.commandIndex
+      return true
+    vm.textAboveHeadActor = vm.actors[index].name
+    vm.textAboveHeadText = argStr(command.args, 2)
+    vm.textAboveHeadMs = TextAboveHeadDurationMs
     vm.pushEffect EventEffect(
-      kind: efTextAboveHead,
-      text: (if command.args.len > 1: command.args[1] else: ""),
-      choices: @[remainderAfter(command.args, 2)])
+      kind: efTextAboveHead, text: vm.actors[index].name,
+      choices: @[vm.textAboveHeadText])
     inc vm.commandIndex
     return true
 
@@ -1332,6 +1554,8 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       vm.errors.add "jump: no actor named '" & name & "'"
     else:
       vm.pushEffect EventEffect(kind: efJump, text: name)
+      vm.jumpActor = vm.actors[index].name
+      vm.jumpMs = JumpDurationMs
     inc vm.commandIndex
     return true
 
@@ -1341,8 +1565,18 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecShake:
-    vm.pushEffect EventEffect(kind: efShake,
-                              durationMs: argInt(command.args, 1, 500))
+    ## shake <actor> <duration> (Event.cs:1163-1188): NPC.shake runs for the
+    ## given milliseconds; a missing actor is logged and skipped.
+    let name = argStr(command.args, 1)
+    let index = actorIndex(vm, name)
+    if index < 0:
+      vm.errors.add "shake: no actor named '" & name & "'"
+      inc vm.commandIndex
+      return true
+    vm.shakeActor = vm.actors[index].name
+    vm.shakeMs = max(0, argInt(command.args, 2, 0))
+    vm.pushEffect EventEffect(kind: efShake, text: vm.shakeActor,
+                              durationMs: vm.shakeMs)
     inc vm.commandIndex
     return true
 
@@ -1694,9 +1928,23 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     inc vm.commandIndex
     return true
 
+  of ecSpecificTemporarySprite:
+    ## specificTemporarySprite <spriteId> ... (Event.cs:1289-1296): the id is
+    ## resolved by Event.addSpecificTemporarySprite into one or more sprites.
+    ## The VM cannot resolve ids, so it records the raw request and keeps the
+    ## sprite alive until removeTemporarySprites or the event ends.
+    let spriteId = argStr(command.args, 1)
+    vm.tempSprites.add EventTempSprite(
+      spriteId: spriteId, remainingMs: 0,
+      x: argInt(command.args, 2, 0), y: argInt(command.args, 3, 0))
+    vm.pushEffect EventEffect(kind: efSpecificTemporarySprite,
+                              text: remainderAfter(command.args, 1))
+    inc vm.commandIndex
+    return true
+
   of ecTutorialMenu, ecAnimalNaming, ecCatQuestion, ecElliottBookTalk,
      ecRequestMovieEnd, ecRestoreStashedItem, ecAttachCharacterToTempSprite,
-     ecWaitForTempSprite, ecSpecificTemporarySprite, ecTossConcession,
+     ecWaitForTempSprite, ecTossConcession,
      ecPlayPetSound, ecMineDeath, ecHospitalDeath, ecShowItemsLost:
     let kind =
       case command.kind
@@ -1708,7 +1956,6 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       of ecRestoreStashedItem: efRestoreStashedItem
       of ecAttachCharacterToTempSprite: efAttachCharacterToTempSprite
       of ecWaitForTempSprite: efWaitForTempSprite
-      of ecSpecificTemporarySprite: efSpecificTemporarySprite
       of ecTossConcession: efTossConcession
       of ecPlayPetSound: efPlayPetSound
       of ecMineDeath: efMineDeath
@@ -1736,11 +1983,47 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
 
 # --- main loop ---------------------------------------------------------------
 
+proc ageOverlay(vm: var EventVm, dtMs: int) =
+  ## Character/GameLocation update of the presentation-only state: text above
+  ## head and emotes count down, shake decays, temporary sprites expire.
+  if vm.textAboveHeadMs > 0:
+    vm.textAboveHeadMs -= dtMs
+    if vm.textAboveHeadMs <= 0:
+      vm.textAboveHeadMs = 0
+      vm.textAboveHeadActor = ""
+      vm.textAboveHeadText = ""
+  if vm.emoteMs > 0:
+    vm.emoteMs -= dtMs
+    if vm.emoteMs <= 0:
+      vm.emoteMs = 0
+      vm.emoteActor = ""
+      vm.emoteId = 0
+  if vm.shakeMs > 0:
+    vm.shakeMs -= dtMs
+    if vm.shakeMs <= 0:
+      vm.shakeMs = 0
+      vm.shakeActor = ""
+  if vm.jumpMs > 0:
+    vm.jumpMs -= dtMs
+    if vm.jumpMs <= 0:
+      vm.jumpMs = 0
+      vm.jumpActor = ""
+  var kept: seq[EventTempSprite] = @[]
+  for i in 0 ..< vm.tempSprites.len:
+    var sprite = vm.tempSprites[i]
+    if sprite.remainingMs > 0:
+      sprite.remainingMs -= dtMs
+      if sprite.remainingMs <= 0:
+        continue
+    kept.add sprite
+  vm.tempSprites = kept
+
 proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
   ## One fixed-step update. Returns only the effects produced in this call.
   vm.effects = @[]
   if vm.phase == epDone:
     return @[]
+  vm.ageOverlay(dtMs)
 
   # viewport move is applied every tick before command dispatch
   # (Event.cs:5136-5200).
@@ -1872,6 +2155,22 @@ proc answerQuestion*(vm: var EventVm, choice: int) =
   ## quickQuestion splices the chosen answer's logic commands (separated by
   ## '\' instead of '/') right after the question.
   if vm.phase != epWaitingQuestion:
+    return
+  if vm.dialoguePending:
+    ## A speak/message $q/$r/$y: show the chosen branch as a message, then let
+    ## the normal dialogue flow close it.
+    let branch = if choice >= 0 and choice < vm.dialogueBranches.len:
+                   vm.dialogueBranches[choice]
+                 else: ""
+    vm.dialoguePending = false
+    vm.dialogueBranches = @[]
+    vm.questionUp = false
+    if branch.len > 0:
+      vm.commands.insert(EventCommand(kind: ecMessage, raw: "message " & branch,
+                                      args: @["message", branch]),
+                         vm.commandIndex + 1)
+    inc vm.commandIndex
+    vm.phase = epRunning
     return
   let index = vm.commandIndex
   if index < vm.commands.len:
