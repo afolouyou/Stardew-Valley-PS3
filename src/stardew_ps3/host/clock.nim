@@ -288,17 +288,23 @@ proc currentSky*(): SkyKind =
              clockEnv.world.state.isRaining,
              clockEnv.world.state.isDebrisWeather)
 
-proc currentLight*(): LightRgb =
+proc currentLight*(lightLevel = 0.0,
+                   indoor = IndoorLight,
+                   night = IndoorNightLight): LightRgb =
   ## Game1.outdoorLight + Game1.ambientLight composited for the current
   ## location and clock. The formulas live in sim/lighting; this only feeds
-  ## them the live clock and location values.
+  ## them the live clock and location values. `lightLevel` is
+  ## GameLocation.lightLevel and `indoor`/`night` are the map's
+  ## AmbientLight/AmbientNightLight overrides (GameLocation.cs:6162-6181,
+  ## :7186); the defaults reproduce a location with no override and no lamp.
   if clockEnv.world.isNil:
     return LightWhite
   let outdoors = outdoorsHere()
   let raining = clockEnv.world.state.isRaining
   let season = clockEnv.world.state.date.season
   let ambient = ambientLight(outdoors, false, raining, gClock.timeOfDay,
-                             gClock.accumulatedMs, season)
+                             gClock.accumulatedMs, season, indoor, night,
+                             lightLevel = lightLevel)
   let outdoor = outdoorLight(gClock.timeOfDay, gClock.accumulatedMs,
                              RealMsPerTenGameMinutes, season, raining,
                              ambient)

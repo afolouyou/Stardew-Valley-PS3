@@ -397,6 +397,12 @@ type
     isSnowing*: bool
     isDebrisWeather*: bool
     dailyLuck*: float64
+    ## GameLocation.lightLevel per location name, read from each saved
+    ## <GameLocation><lightLevel> NetFloat (GameLocation.cs:342-343, :751).
+    ## It is a runtime value (lamps, sleeping indoors) that feeds
+    ## _updateAmbientLighting's dusk branch (:7186); the save layer keeps the
+    ## node untouched and this table is a read-only view of its initial value.
+    locationLightLevels*: Table[string, float]
     ## Game1.stats.DaysPlayed: 0 on Spring 1 of year 1, incremented exactly
     ## once per sleep (Game1.cs:7796). Seeded from <stats> on load because
     ## vanilla RNGs use the stored value directly, not a date derivation.

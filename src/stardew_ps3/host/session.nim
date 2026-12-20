@@ -49,8 +49,8 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                cutscenes,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
-               forage, forge, geode, grandpa, island, items, mines, mine_loot,
-               machines,
+               forage, forge, geode, grandpa, island, items, lighting, mines,
+               mine_loot, machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
                npc_facade, perfection, pets, placement, professions,
                progression, quests, rng, shop, skills, skull_cavern,
@@ -8365,20 +8365,63 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       # Utility.performLightningUpdate runs once per ten-minute step
       # (Game1.cs:5897); the roll is visual-only here.
       s.climate.lastStrikeTime = gClock.timeOfDay
-      if sky == skyStorm and outdoors:
+      # Utility.performLightningUpdate runs whenever Game1.isLightning is set
+      # and it is before 24:00 (Game1.cs:5897), even if the player is indoors:
+      # only the flash/thunder part checks the current location
+      # (Farm.cs:1605-1619). The Farm rod/crop branch always runs.
+      if sky == skyStorm and gClock.timeOfDay < 2400:
+        var targets = LightningFarmTargets(
+          terrainCount: s.world.state.farm.terrain.len)
+        for machine in s.world.state.machines:
+          if machine.kind == machineLightningRod:
+            targets.rodTiles.add (machine.tileX, machine.tileY)
+            targets.rodAvailable.add machine.heldObject.isNone
         # Big flash -> "thunder" now; small flash -> the state queues
         # "thunder_small" 0.5-1.5 s later (Farm.cs:1605-1619), drained below.
-        if rollLightningStrike(s.climate,
-                               s.world.state.uniqueIdForThisGame,
-                               s.world.state.daysPlayed, gClock.timeOfDay,
-                               effectiveDailyLuck(s.world.state)) == lsBig:
+        let strike = rollLightningStrike(
+          s.climate, s.world.state.uniqueIdForThisGame,
+          s.world.state.daysPlayed, gClock.timeOfDay,
+          effectiveDailyLuck(s.world.state),
+          farm = targets, globalRng = addr s.world.rng)
+        if strike == lsBig and outdoors:
           s.playSfx(sfxThunder)
+        # Charge the rod the roll picked (Utility.cs:3444-3455): a battery
+        # pack ready in the morning, plus the 1000 ms shake.
+        if s.climate.struckRodSet:
+          for machine in s.world.state.machines.mitems:
+            if machine.kind == machineLightningRod and
+               machine.tileX == s.climate.struckRodX and
+               machine.tileY == s.climate.struckRodY and
+               machine.heldObject.isNone:
+              machine.heldObject = some(initItemStack("Object", "787", 1))
+              machine.minutesUntilReady =
+                calculateMinutesUntilMorning(gClock.timeOfDay)
+              machine.shakeTimer = 1000
+              break
+        # HoeDirt.performToolAction(null, 50, tile) kills the crop
+        # (HoeDirt.cs:768-778; Crop.Kill Crop.cs:824-828). Fruit trees and the
+        # bolt sprite are not modelled.
+        let terrainIndex = s.climate.struckTerrainIndex
+        if terrainIndex >= 0 and
+           terrainIndex < s.world.state.farm.terrain.len:
+          var dirt = s.world.state.farm.terrain[terrainIndex]
+          if dirt.crop.isSome and not dirt.crop.get.dead:
+            var crop = dirt.crop.get
+            crop.dead = true
+            crop.raisedSeeds = false
+            dirt.crop = some(crop)
+            s.world.state.farm.terrain[terrainIndex] = dirt
     case climateSoundEvent(previousSky, sky, outdoors)
     of csRainStart:
       # sfxRainSound is the staged rain-ambience cue hook; on installs whose
       # audio manifest lacks rainsound files the backend simply stays silent.
       s.playSfx(sfxRainSound)
-    else:
+    of csRainStop:
+      # No-op by design: rainsound is a one-shot and bones_audio exposes no
+      # loop handle or stop call. Not re-triggering it is the whole stop; the
+      # rain music track fades out through the music director.
+      discard
+    of csThunder, csThunderSmall, csNone:
       discard
     # DelayedAction cues fired by updateClimate (small flash's thunder).
     while true:
@@ -8393,8 +8436,16 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     # streak approximation remains the fallback while a menu owns the slot.
     s.syncRainAtlas(outdoors and not gMineFloorActive and
                     sky in {skyRain, skyStorm, skyGreenRain})
+    # GameLocation.lightLevel and the map's AmbientLight overrides feed the
+    # indoor dusk blend (GameLocation.cs:6162-6181, :7186). Both are looked up
+    # once per frame; the defaults keep a map without overrides unchanged.
+    let mapLight = ambientLightColors(s.world.map.properties)
+    let locationLight = s.world.state.locationLightLevels.getOrDefault(
+      locationName(gLocation), 0.0)
     buildClimateQuads(s.climate, s.climateQuads, s.screenWidth,
-                      s.screenHeight, currentLight(), outdoors,
+                      s.screenHeight,
+                      currentLight(locationLight, mapLight.day, mapLight.night),
+                      outdoors,
                       s.world.state.isRaining, gMineFloorActive,
                       CursorsSlot, gView.bank[CursorsSlot].width,
                       gView.bank[CursorsSlot].height,

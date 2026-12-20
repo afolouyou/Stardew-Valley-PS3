@@ -301,12 +301,31 @@ is the single place that would forward it.
   (`Farm.cs:1605-1619`). `sim/climate_visual` keeps a small DelayedAction queue
   (8 entries, drained per fixed step) and the host plays the fired cue. The
   flash alpha still comes from the deterministic strike stream rather than
-  `Game1.random`, and the farm-side strike effects (lightning rods, trees,
-  crops) are not modelled.
-- `csRainStop` has no audio action: `rainsound` is a one-shot cue with no loop
-  or stop in the `bones_audio` ABI, so the rain ambience simply is not
-  re-triggered after the weather clears; the `rain` music track stops through
-  the music director's fade instead.
+  `Game1.random`.
+- The Farm-side branch of a big strike is modelled (`Utility.cs:3437-3500`):
+  two picks over the Farm's lightning rods charge the first rod without a
+  held object with a battery pack (`(O)787`, ready in the morning, 1000 ms
+  shake, `Farm.cs:3447-3452`), and otherwise the `0.25 - luck` roll picks one
+  terrain entry whose crop is killed (`HoeDirt.cs:768-778`, `Crop.Kill`
+  `Crop.cs:824-828`). The terrain pick consumes the world RNG like vanilla's
+  `TryGetRandom` (`Utility.cs:1234-1251`). The roll runs before 24:00 whenever
+  `isLightning` is set (`Game1.cs:5897`), even indoors: only the flash and
+  thunder check the current location. Approximation: the port's terrain
+  dictionary types HoeDirt only, so fruit trees (the 4-day struck countdown)
+  and the bolt sprite are not modelled, and the flash alpha draw still uses
+  the local strike stream.
+- Rain stop has no audio action. `rainsound` is a one-shot cue and the
+  `bones_audio` ABI has no loop handle or stop call, so `csRainStop` is
+  deliberately a no-op: the cue is simply not re-triggered after the weather
+  clears, and the `rain` music track stops through the music director's fade.
+  A true rain loop would need a loop/stop API in the external backend.
+- The numbered location songs (`spring1`..`winter3`) are staged but unused.
+  Vanilla selects them through `GetMorningSong` using each location's
+  `monthlyNonRainyDayCount` (`GameLocation.cs:3133-3164`,
+  `LocationWeather.cs:23`), a per-location weather counter the port does not
+  model yet; with one music track the seasonal ambience already wins the
+  channel. `GetLocationSpecificMusic` / the map `Music` property
+  (`GameLocation.cs:3420-3470`) are likewise not wired.
 - Weather debris draws its random gust/animation branches from the climate
   layer's private xorshift, not `Game1.random`, so the visual never shifts the
   gameplay RNG stream. The distribution is the same; the sequence differs.

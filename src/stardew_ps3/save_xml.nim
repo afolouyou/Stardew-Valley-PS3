@@ -518,6 +518,29 @@ proc loadBuildings(save: SaveDocument) =
     save.state.buildings.add building
     save.buildingNodes.add node
 
+proc loadLocationLightLevels(save: SaveDocument) =
+  ## Typed read of every saved GameLocation's <lightLevel> NetFloat
+  ## (GameLocation.cs:342-343, serialized by :751). The DOM node stays the
+  ## source of truth: nothing here is written back, so an untouched save still
+  ## round-trips byte-for-byte and a runtime lamp toggle is not persisted by
+  ## this lane.
+  let locations = childNamed(save.root, "locations")
+  if locations.isNil:
+    return
+  for location in locations:
+    if location.kind != xnElement:
+      continue
+    let name = nodeText(childNamed(location, "name")).strip()
+    if name.len == 0:
+      continue
+    let raw = nodeText(childNamed(location, "lightLevel")).strip()
+    if raw.len == 0:
+      continue
+    try:
+      save.state.locationLightLevels[name] = parseFloat(raw)
+    except ValueError:
+      discard
+
 proc loadFurniture(save: SaveDocument) =
   let locations = childNamed(save.root, "locations")
   if locations.isNil:
@@ -1529,6 +1552,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.cookingRecipesValues = initTable[string, int]()
   result.questNodes = initTable[string, XmlNode]()
   result.specialOrderNodes = initTable[string, XmlNode]()
+  result.state.locationLightLevels = initTable[string, float]()
 
   # S2: ROOT-level <SaveGame> fields. uniqueIDForThisGame is ulong
   # (SaveGame.cs:110, written :403), latestID is long (SaveGame.cs:167,
@@ -1884,6 +1908,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.parseShippingBin()
   if not result.farmNode.isNil:
     result.loadFarm()
+  result.loadLocationLightLevels()
   result.loadFurniture()
   result.loadContainers()
   result.loadCrabPots()
