@@ -316,7 +316,7 @@ proc drawGrandpa(commands: ptr RhiCmd; index, maxCommands: cint;
   elif s.scene == GrandpaSceneTimePass:
     result = centered(commands, result, maxCommands,
                       uiScreenWidth(screenW) div 2,
-                      uiScreenHeight(screenH) div 2, "The years passed...")
+                      uiScreenHeight(screenH) div 2, GrandpaTimePassString)
   elif s.scene == GrandpaSceneJojaOverhead:
     let fade = 1.0 - (float(s.speechTimer) - 7000.0) / 2000.0
     let a = uint8(max(0, min(255, int(max(0.0, min(1.0, fade)) * 255.0))))

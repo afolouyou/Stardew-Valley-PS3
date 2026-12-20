@@ -26,6 +26,9 @@ const
   GrandpaSceneWidth* = 1294
   GrandpaSceneHeight* = 730
   GrandpaSpeechCount* = 8
+  ## StringsFromCSFiles:GrandpaStory.cs.12059, drawn only in scene 3
+  ## (GrandpaStory.cs:419-424).
+  GrandpaTimePassString* = "XX Years later"
   GrandpaLetterDelayMs* = 17000   ## letter arrives mid-speech (GrandpaStory.cs:161)
   GrandpaSpeechFadeMs* = 60000    ## speech starts fading out (:134)
 

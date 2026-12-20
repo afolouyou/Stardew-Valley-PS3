@@ -9609,6 +9609,17 @@ proc initSession*(s: Session): bool =
         kind = ckIntro
       discard s.openCutscene(kind, season)
       platformLog(("cutscene: " & $kind).cstring)
+    if debugStart in ["marucomet", "greentea"]:
+      ## Event-driven scenes: start a one-command event so the custom script
+      ## (MaruComet / GreenTea) runs through the normal event VM. The farm is
+      ## already loaded by the generic debug entry above.
+      let script =
+        if debugStart == "marucomet":
+          "none/0/farmer 5 5 2/cutscene marucomet/end"
+        else:
+          "none/0/farmer 5 5 2/cutscene greenTea/end"
+      discard s.beginEventScript(script, "debug_" & debugStart)
+      platformLog(("custom event: " & debugStart).cstring)
     return true
     true
   except CatchableError as error:
