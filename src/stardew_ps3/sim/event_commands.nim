@@ -29,6 +29,7 @@ import std/[options, sets, strutils, tables]
 import ./event_script
 import ./dialogue
 import ./rng
+import ./cutscenes/[marucomet, greentea]
 
 type
   ActorKind* = enum
@@ -197,6 +198,7 @@ type
     epWaitingQuestion
     epWaitingScript
     epWaitingLocation
+    epWaitingCustom   ## `cutscene marucomet` / `cutscene greenTea` running.
     epWaitingStationary
     epPlayerControl
     epAwaitingEnd
@@ -297,6 +299,13 @@ type
     dialogueBranches*: seq[string]
     errors*: seq[string]
     effects*: seq[EventEffect]
+    ## `cutscene <id>` custom scripts (Event.cs:1955-2010). While one runs the
+    ## VM waits in epWaitingCustom and steps it until it reports finished,
+    ## exactly like Event.currentCustomEventScript / Game1.currentMinigame.
+    customName*: string
+    maruComet*: MaruCometState
+    greenTea*: GreenTeaState
+    customRng*: CompatRandom
 
 const
   PixelsPerTile* = 64
@@ -585,7 +594,8 @@ proc initEventVm*(rawScript: string,
     festivalId: festivalId,
     actorLayer: actorLayer,
     markEventSeen: true,
-    viewportFrozen: true)
+    viewportFrozen: true,
+    customRng: initCompatRandom(0))
   let parts = splitQuoteAware(rawScript)
   result.commands = @[]
   for part in parts:
@@ -1888,9 +1898,25 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     return true
 
   of ecCutscene:
-    vm.pushEffect EventEffect(kind: efCutscene, text: remainderAfter(command.args, 1))
-    inc vm.commandIndex
-    return true
+    ## Event.DefaultCommands.Cutscene (Event.cs:1949-2010): known ids start a
+    ## custom script or minigame and keep the command current until it reports
+    ## done; everything else is only announced to the host.
+    let id = remainderAfter(command.args, 1)
+    case id.toLowerAscii
+    of "marucomet":
+      vm.maruComet = initMaruComet()
+      vm.customName = "marucomet"
+      vm.phase = epWaitingCustom
+      return false
+    of "greentea":
+      vm.greenTea = initGreenTea(vm.customRng)
+      vm.customName = "greentea"
+      vm.phase = epWaitingCustom
+      return false
+    else:
+      vm.pushEffect EventEffect(kind: efCutscene, text: id)
+      inc vm.commandIndex
+      return true
 
   of ecCave:
     vm.pushEffect EventEffect(kind: efCave, text: remainderAfter(command.args, 1))
@@ -2105,6 +2131,27 @@ proc stepEvent*(vm: var EventVm, dtMs = 16): seq[EventEffect] =
       break
     of epWaitingScript, epWaitingLocation:
       break
+    of epWaitingCustom:
+      ## Drive the `cutscene` custom script. MaruComet ends after its 35 s
+      ## show (:151-163); GreenTea ends when its closing phase counts down
+      ## (:457-462). Either way the command then advances, like
+      ## Event.currentCustomEventScript.update returning true (Event.cs:1968).
+      var finished = false
+      if vm.customName == "marucomet":
+        finished = stepMaruComet(vm.maruComet, dtMs, vm.customRng).finished
+      elif vm.customName == "greentea":
+        let scriptOut = stepGreenTea(vm.greenTea, dtMs, vm.customRng)
+        for sound in scriptOut.sounds:
+          vm.pushEffect EventEffect(kind: efSound, text: sound)
+        finished = scriptOut.finished
+      else:
+        finished = true
+      if finished:
+        vm.customName = ""
+        inc vm.commandIndex
+        vm.phase = epRunning
+      else:
+        break
     of epWaitingDialogue, epWaitingQuestion, epPlayerControl, epAwaitingEnd,
        epDone:
       break
