@@ -237,7 +237,7 @@ suite "wave4 event VM dialogue and questions":
 suite "wave4 event VM music, sprites and control":
   test "playMusic, playSound and temporarySprite emit effects":
     var vm = initEventVm("none/-1000 -1000/farmer 1 1 2/" &
-      "playMusic christmasTheme/playSound dwop/temporarySprite 2 3 4 5 6 300 true 0.5")
+      "playMusic christmasTheme/playSound dwop/temporarySprite 2 3 4 5 300 true 0.5")
     let effects = vm.stepEvent(16)
     check effects.len == 3
     check effects[0].kind == efMusic
@@ -246,7 +246,10 @@ suite "wave4 event VM music, sprites and control":
     check effects[1].text == "dwop"
     check effects[2].kind == efTemporarySprite
     check effects[2].x == 2 and effects[2].y == 3
-    check effects[2].text == "5"
+    # temporarySprite <x> <y> <row> <length> [interval] [flipped] [layerDepth]
+    # (Event.cs:1264-1275): the effect carries the row and the lifetime.
+    check effects[2].text == "4"
+    check effects[2].durationMs == 1500
     check effects[2].flipped
     check vm.music == "christmasTheme"
 
