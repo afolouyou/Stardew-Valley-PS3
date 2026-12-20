@@ -307,6 +307,28 @@ proc npcSetDayContext*(handle: NpcHandle, season: int, dayOfMonth, year: int,
   runtime.dayContext.greenRain = greenRain
   runtime.dayContext.targetLocation = targetLocation
 
+proc npcSetRain2Preference*(handle: NpcHandle, preferRain2: bool) =
+  ## The Game1.random.NextBool() pick between "rain2" and "rain" in
+  ## NPC.TryLoadSchedule (NPC.cs:5838-5845). The host resolves the draw (one
+  ## per rainy day) because the shared random stream lives there; the runtime
+  ## only consumes the answer on the next schedule resolve.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.dayContext.preferRain2 = preferRain2
+
+proc npcSetPassiveFestivals*(handle: NpcHandle, ids: openArray[string],
+                             days: openArray[int]) =
+  ## Active passive festivals today with Utility.GetDayOfPassiveFestival's
+  ## day number (NPC.cs:5775-5797, Utility.cs:5571-5579). Length mismatch is
+  ## truncated to the shorter list.
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.dayContext.passiveFestivals = @[]
+  for i in 0 ..< min(ids.len, days.len):
+    runtime.dayContext.passiveFestivals.add (id: ids[i], day: days[i])
+
 proc npcSetMailReceived*(handle: NpcHandle, flags: openArray[string]) =
   ## Replace the runtime's mail set with the save's mailReceived
   ## (Game1.MasterPlayer.mailReceived).

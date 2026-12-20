@@ -352,14 +352,28 @@ internal static class Program
                 cellWidth,
                 cellHeight,
                 datable = data.CanBeRomanced,
+                // Wave 14: the real 1.6 perfection inputs instead of the
+                // datable stand-in. Utility.getMaxedFriendshipPercent skips a
+                // character when !PerfectionScore or when CanSocialize is
+                // immutably false, and caps romanceable NPCs at 8 hearts
+                // (Utility.cs:3004-3031). CanSocialize is a game-state query,
+                // kept verbatim so content/npc.nim can evaluate it; null means
+                // "use the default" and is emitted as an empty string.
+                canBeRomanced = data.CanBeRomanced,
+                canSocialize = data.CanSocialize ?? "",
+                perfectionScore = data.PerfectionScore,
                 socialAnxieties = (int)data.SocialAnxiety,
                 spritePath = "Characters/" + textureName,
                 portraitPath = "Portraits/" + textureName,
                 schedules = schedule ?? new Dictionary<string, string>(),
                 atlasRows
             });
-            textureNames.Add("Characters/" + textureName);
-            textureNames.Add("Portraits/" + textureName);
+            // Wave 14: normalize backslashes so the atlas lookup and the
+            // extracted texture key agree (loadedTextures is case-insensitive
+            // but not separator-insensitive). "Monsters\Shadow_Brute" became
+            // an unpacked NPC before this.
+            textureNames.Add("Characters/" + textureName.Replace('\\', '/'));
+            textureNames.Add("Portraits/" + textureName.Replace('\\', '/'));
         }
         File.WriteAllText(Path.Combine(output, "data", "characters.json"),
             JsonSerializer.Serialize(townCharacters, Indented));
@@ -1448,6 +1462,66 @@ internal static class Program
         return padded;
     }
 
+    /// <summary>
+    /// Normalize a character sheet to the 64px row width the NPC atlas stores.
+    /// The runtime draws a 16x32 cell at srcX + baseX with baseX in
+    /// {0,16,32,48}, so every packed sheet must expose four 16px columns per
+    /// row:
+    /// - 16px (Bouncer, Old Mariner): one static frame; repeat it in all four
+    ///   direction slots so any facing shows the same art.
+    /// - wider than 64px (Bear is 128px): keep the first 64px of every row.
+    ///   Only four columns are ever sampled, so the remaining frames would be
+    ///   unreachable pixels in the atlas.
+    /// Anything else is skipped with a warning instead of packing unreadable
+    /// UVs.
+    /// </summary>
+    private static DecodedTexture? NormalizeSheetWidth(
+        DecodedTexture sheet, string key)
+    {
+        if (sheet.Width == 64)
+            return sheet;
+        if (sheet.Width == 16)
+        {
+            var widened = new DecodedTexture
+            {
+                Width = 64,
+                Height = sheet.Height,
+                Format = sheet.Format,
+                Rgba = new byte[64 * sheet.Height * 4]
+            };
+            for (int y = 0; y < sheet.Height; y++)
+            {
+                for (int column = 0; column < 4; column++)
+                {
+                    Array.Copy(sheet.Rgba, y * 16 * 4,
+                               widened.Rgba, (y * 64 + column * 16) * 4, 16 * 4);
+                }
+            }
+            Console.WriteLine(
+                $"npc atlas: {key} widened {sheet.Width}x{sheet.Height} -> 64x{sheet.Height} (static frame in all directions)");
+            return widened;
+        }
+        if (sheet.Width > 64)
+        {
+            var cropped = new DecodedTexture
+            {
+                Width = 64,
+                Height = sheet.Height,
+                Format = sheet.Format,
+                Rgba = new byte[64 * sheet.Height * 4]
+            };
+            for (int y = 0; y < sheet.Height; y++)
+                Array.Copy(sheet.Rgba, y * sheet.Width * 4,
+                           cropped.Rgba, y * 64 * 4, 64 * 4);
+            Console.WriteLine(
+                $"npc atlas: {key} cropped {sheet.Width}x{sheet.Height} -> 64x{sheet.Height} (first four frames per row)");
+            return cropped;
+        }
+        Console.WriteLine(
+            $"npc atlas: {key} is {sheet.Width}px wide, expected 16 or at least 64; skipping");
+        return null;
+    }
+
     private static void WriteNpcAtlas(
         Dictionary<string, DecodedTexture> textures, string output)
     {
@@ -1497,11 +1571,12 @@ internal static class Program
                 Console.WriteLine($"npc atlas: missing texture {key}; skipping character");
                 continue;
             }
-            if (sheet.Width != SheetWidth)
-            {
-                Console.WriteLine($"npc atlas: {key} is {sheet.Width}px wide, expected {SheetWidth}; skipping");
+            // Static single-frame and over-wide sheets are normalized to the
+            // 64px row the runtime samples (see NormalizeSheetWidth).
+            var normalized = NormalizeSheetWidth(sheet, key);
+            if (normalized == null)
                 continue;
-            }
+            sheet = normalized;
             // 16x24 characters (Krobus, Dwarf) are padded per row into the
             // runtime's fixed 16x32 source quad, bottom-aligned so the feet stay
             // on the standing tile. See PadCellHeight.

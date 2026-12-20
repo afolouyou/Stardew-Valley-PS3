@@ -127,9 +127,19 @@ proc spawnCharacters*(runtime: NpcRuntime,
       # the registry at all. Conditional rows are evaluated against the day
       # context (mail/date); an unsupported condition falls through to the
       # next row, exactly like ReadNpcHomeData skipping it.
-      let home = character.defaultHome(npcdoc.HomeContext(
+      var homeCtx = npcdoc.HomeContext(
         date: GameDate(day: day.dayOfMonth, season: season, year: day.year),
-        mailReceived: day.mailReceived))
+        mailReceived: day.mailReceived,
+        targetLocation: day.targetLocation,
+        weather: (if day.raining: "Rain" else: "Sunny"))
+      # Friendship-backed Home clauses read the same save data as the heart
+      # keys: points = hearts * 250 (Farmer.cs:2785-2788) and a name in the
+      # table means an entry exists in friendshipData.
+      homeCtx.friendshipPoints = initTable[string, int]()
+      for name, hearts in runtime.heartsByNpc:
+        homeCtx.friendshipPoints[name] = hearts * 250
+        homeCtx.metNpcs.incl name
+      let home = character.defaultHome(homeCtx)
       if home.isNone:
         continue
       parsed.entries = @[ScheduleEntry(

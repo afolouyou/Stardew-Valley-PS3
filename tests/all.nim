@@ -13,6 +13,7 @@ import ./wave12_buffs_mastery
 import ./wave13_casino_bath
 import ./wave13_mastery_ui
 import ./wave12_npc_schedules
+import ./wave14_npc_data
 import ./wave12_locations
 import ./wave12_dialogue
 import ./wave13_dialogue

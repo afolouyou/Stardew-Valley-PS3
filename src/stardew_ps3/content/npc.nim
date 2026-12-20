@@ -104,6 +104,10 @@ type
     ## Defaults keep the pre-context behavior for fixtures without them.
     seasonKey*: string            ## Game1.currentSeason ("spring"...).
     mailReceived*: HashSet[string] ## Game1.MasterPlayer.mailReceived.
+    ## NetWorldState ids, the second half of vanilla's MAIL check
+    ## (NPC.cs:5534-5541: mailReceived.Contains(item) ||
+    ## NetWorldState.checkAnywhereForWorldStateID(item)).
+    worldStateIds*: HashSet[string]
     friendshipHearts*: Table[string, int] ## per NPC heart level for NOT.
     married*: bool                ## NPC.isMarried() for the bed target.
     characterName*: string        ## NPC name, for the <name>_sleep behavior.
@@ -127,6 +131,10 @@ type
                                   ## "rain2" and "rain" (deterministic here).
     targetLocation*: string       ## the location Home conditions resolve for
                                   ## (ReadNpcHomeData's currentLocation).
+    ## Active passive festivals today, in Game1.netWorldState order, with
+    ## Utility.GetDayOfPassiveFestival's day number (NPC.cs:5775-5797,
+    ## Utility.cs:5571-5579). Empty disables the passive-festival schedule keys.
+    passiveFestivals*: seq[tuple[id: string, day: int]]
 
 const SupportedScheduleKeys* = [
   "default", "spring", "summer", "fall", "winter",
@@ -463,7 +471,8 @@ proc parseScheduleScript*(scriptKey: string,
       # command when the flag is already set (the usual MAIL/GOTO pair).
       let parts = commands[0].splitWhitespace
       if parts.len >= 2:
-        index = if parts[1] in ctx.mailReceived: 2 else: 1
+        let flag = parts[1]
+        index = if flag in ctx.mailReceived or flag in ctx.worldStateIds: 2 else: 1
     # GOTO at the (possibly shifted) position (NPC.cs:5542-5562).
     if index < commands.len and commands[index].contains("GOTO"):
       let parts = commands[index].splitWhitespace
@@ -584,18 +593,101 @@ type
   HomeContext* = object
     ## World state a CharacterData.Home row condition can read
     ## (NPC.ReadNpcHomeData -> GameStateQuery.CheckConditions, NPC.cs:854-861).
+    ## Everything beyond date/mail/targetLocation is optional and defaults to
+    ## "unknown": an absent table or empty string makes the corresponding
+    ## clause false, never true.
     date*: GameDate
     mailReceived*: HashSet[string]
     ## Context location for LOCATION_NAME / HAS_TARGET_LOCATION. Empty means
     ## "not known", so those clauses evaluate false.
     targetLocation*: string
+    ## Game1.stats.DaysPlayed, for DAYS_PLAYED and DATE_RANGE.
+    daysPlayed*: int
+    ## Farmer friendship points per NPC (Farmer.friendshipData[name].Points).
+    friendshipPoints*: Table[string, int]
+    ## NPC names in friendshipData, for PLAYER_HAS_MET.
+    metNpcs*: HashSet[string]
+    ## Farmer.eventsSeen, for PLAYER_HAS_SEEN_EVENT.
+    eventsSeen*: HashSet[string]
+    ## Current event id, or "" outside an event, for IS_EVENT.
+    currentEventId*: string
+    ## Weather key of the context location ("Sunny", "Rain", ...), for WEATHER.
+    weather*: string
+    ## True when today is a festival day, for IS_FESTIVAL_DAY.
+    festivalToday*: bool
+    ## Active passive festival ids today / currently open, for
+    ## IS_PASSIVE_FESTIVAL_TODAY / IS_PASSIVE_FESTIVAL_OPEN.
+    passiveFestivalsToday*: HashSet[string]
+    passiveFestivalsOpen*: HashSet[string]
+    ## Locations the player can currently reach, for LOCATION_ACCESSIBLE.
+    locationAccessible*: HashSet[string]
+    ## Location context id of the context location, for LOCATION_CONTEXT.
+    locationContext*: string
+    ## Whether the context location is indoors/outdoors. none = not known
+    ## (the clause is then false, never guessed).
+    locationIndoors*: Option[bool]
+    ## NetWorldState-style fields for WORLD_STATE_FIELD (value as text).
+    worldState*: Table[string, string]
+    ## Game1.player.currentLocation, for PLAYER_LOCATION_NAME/CONTEXT.
+    playerLocationName*: string
+    playerLocationContext*: string
+    ## Farmer.locationsVisited, for PLAYER_VISITED_LOCATION.
+    visitedLocations*: HashSet[string]
+    ## Utility.isGreenRainDay for TOMORROW (the query checks tomorrow's date,
+    ## GameStateQuery.cs:366-372).
+    greenRainTomorrow*: bool
+    ## Game1.timeOfDay, for TIME.
+    timeOfDay*: int
+
+proc argAny(parts: openArray[string], start: int,
+            predicate: proc(value: string): bool): bool =
+  ## Helpers.AnyArgMatches (GameStateQuery.cs:146-172): true when any argument
+  ## from `start` satisfies the predicate.
+  for i in start ..< parts.len:
+    if predicate(parts[i]):
+      return true
+  false
+
+func playerKeyIsCurrent(key: string): bool =
+  ## Single-player port of Helpers.WithPlayer (GameStateQuery.cs:101-145):
+  ## Host/Current/Target/Any/All and player id 0 all name the one farmer.
+  key.len == 0 or key.toLowerAscii in ["host", "current", "target", "any", "all", "0"]
+
+func intInRange(value, minValue, maxValue: int): bool =
+  value >= minValue and value <= maxValue
+
+func locationSelectorIsContext(parts: openArray[string], index: int,
+                               targetLocation: string): bool =
+  ## Helpers.TryGetLocationArg (GameStateQuery.cs:337-390): a leading Here or
+  ## Target names the context location, otherwise the argument is a map name.
+  if index >= parts.len:
+    return false
+  let selector = parts[index].toLowerAscii
+  selector in ["here", "target"] and targetLocation.len > 0
+
+func daysPlayedFor(date: GameDate): int =
+  ## WorldDate.GetDaysPlayed (WorldDate.cs:262-265).
+  ((date.year - 1) * 4 + ord(date.season)) * 28 + (date.day - 1)
+
+func seasonFromArg(value: string): Season =
+  ## ArgUtility.TryGetEnum<Season> for the query vocabulary.
+  case value.toLowerAscii
+  of "summer": Summer
+  of "fall": Fall
+  of "winter": Winter
+  else: Spring
 
 proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
-  ## The small GameStateQuery subset Home rows use in the shipped data.
+  ## GameStateQuery.CheckConditions subset for CharacterData.Home rows.
   ## Comma-separated queries are AND-ed (GameStateQuery.CheckConditionsImpl,
-  ## GameStateQuery.cs:2213-2255). Supported clauses: PLAYER_HAS_MAIL,
-  ## SEASON, DAY_OF_MONTH, DAY_OF_WEEK, YEAR, LOCATION_NAME and
-  ## HAS_TARGET_LOCATION, each optionally negated with '!'. Any other clause
+  ## GameStateQuery.cs:2213-2255), each optionally negated with '!'. The
+  ## supported vocabulary is the world state a Home row can plausibly read:
+  ## date (DATE_RANGE/SEASON/SEASON_DAY/DAY_OF_MONTH/DAY_OF_WEEK/YEAR/TIME/
+  ## DAYS_PLAYED/IS_GREEN_RAIN_DAY/IS_FESTIVAL_DAY/IS_PASSIVE_FESTIVAL_*),
+  ## mail (PLAYER_HAS_MAIL), friendship (PLAYER_FRIENDSHIP_POINTS/HEARTS/
+  ## HAS_MET), events (IS_EVENT/PLAYER_HAS_SEEN_EVENT), location
+  ## (LOCATION_NAME/ACCESSIBLE/CONTEXT/IS_INDOORS/IS_OUTDOORS/SEASON and the
+  ## player-location pair), weather and WORLD_STATE_FIELD. Any other clause
   ## (or a malformed one) is false, so a conditional row falls through to the
   ## next row instead of being guessed true.
   if condition.strip.len == 0 or condition.strip.toUpperAscii == "TRUE":
@@ -614,41 +706,177 @@ proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
     var matched = false
     case key.toUpperAscii
     of "PLAYER_HAS_MAIL":
-      # PLAYER_HAS_MAIL [Host|Current] <flag>
-      var start = 1
-      if start < parts.len and parts[start].toLowerAscii in ["host", "current"]:
-        inc start
-      if start < parts.len:
-        matched = parts[start .. ^1].join(" ") in ctx.mailReceived
+      # PLAYER_HAS_MAIL <playerKey> <mailId> [Mailbox|Tomorrow|Received|Any]
+      # (GameStateQuery.cs:1154-1185). Only Received/Any are modelled; the
+      # mailbox and tomorrow queues are not, so they stay false.
+      if parts.len >= 3 and playerKeyIsCurrent(parts[1]):
+        let mailId = parts[2]
+        let mailType = (if parts.len >= 4: parts[3].toLowerAscii else: "any")
+        matched = mailId in ctx.mailReceived and
+                 mailType in ["received", "any"]
+      elif parts.len == 2 and playerKeyIsCurrent(""):
+        # Lenient bare form kept from the pre-wave-14 parser.
+        matched = parts[1] in ctx.mailReceived
     of "SEASON":
-      for i in 1 ..< parts.len:
+      matched = argAny(parts, 1, proc(value: string): bool =
+        value.toLowerAscii == seasonName(ctx.date.season).toLowerAscii)
+    of "SEASON_DAY":
+      var i = 1
+      while i + 1 < parts.len:
         matched = matched or
-          parts[i].toLowerAscii == seasonName(ctx.date.season).toLowerAscii
+          (parts[i].toLowerAscii == seasonName(ctx.date.season).toLowerAscii and
+           parseIntSafe(parts[i + 1], -1) == ctx.date.day)
+        inc i, 2
     of "DAY_OF_MONTH":
-      for i in 1 ..< parts.len:
-        let raw = parts[i].toLowerAscii
-        if raw == "even":
-          matched = matched or ctx.date.day mod 2 == 0
-        elif raw == "odd":
-          matched = matched or ctx.date.day mod 2 == 1
-        else:
-          matched = matched or parseIntSafe(raw, -1) == ctx.date.day
+      matched = argAny(parts, 1, proc(value: string): bool =
+        let raw = value.toLowerAscii
+        if raw == "even": ctx.date.day mod 2 == 0
+        elif raw == "odd": ctx.date.day mod 2 == 1
+        else: parseIntSafe(raw, -1) == ctx.date.day)
     of "DAY_OF_WEEK":
-      let today = shortDayName(ctx.date.day)
-      for i in 1 ..< parts.len:
-        matched = matched or parts[i].toLowerAscii == today.toLowerAscii
+      matched = argAny(parts, 1, proc(value: string): bool =
+        value.toLowerAscii == shortDayName(ctx.date.day).toLowerAscii)
     of "YEAR":
-      matched = parts.len > 1 and parseIntSafe(parts[1], -1) == ctx.date.year
-    of "LOCATION_NAME":
-      # LOCATION_NAME [Target] <name>: the shipped Home row uses the Target
-      # selector, which refers to the location being resolved.
+      let minYear = if parts.len > 1: parseIntSafe(parts[1], int.low) else: int.low
+      let maxYear = if parts.len > 2: parseIntSafe(parts[2], int.high) else: int.high
+      matched = intInRange(ctx.date.year, minYear, maxYear)
+    of "DATE_RANGE":
+      # DATE_RANGE minSeason minDay minYear [maxSeason maxDay maxYear]
+      if parts.len >= 4:
+        let minDays = daysPlayedFor(GameDate(
+          day: parseIntSafe(parts[2], 1),
+          season: seasonFromArg(parts[1]),
+          year: parseIntSafe(parts[3], 1)))
+        let maxDays =
+          if parts.len >= 7:
+            daysPlayedFor(GameDate(
+              day: parseIntSafe(parts[5], 28),
+              season: seasonFromArg(parts[4]),
+              year: parseIntSafe(parts[6], int.high)))
+          else:
+            int.high
+        matched = intInRange(daysPlayedFor(ctx.date), minDays, maxDays)
+    of "DAYS_PLAYED":
+      let minDays = if parts.len > 1: parseIntSafe(parts[1], int.low) else: int.low
+      let maxDays = if parts.len > 2: parseIntSafe(parts[2], int.high) else: int.high
+      matched = intInRange(ctx.daysPlayed, minDays, maxDays)
+    of "TIME":
+      let minTime = if parts.len > 1: parseIntSafe(parts[1], int.low) else: int.low
+      let maxTime = if parts.len > 2: parseIntSafe(parts[2], int.high) else: int.high
+      matched = intInRange(ctx.timeOfDay, minTime, maxTime)
+    of "IS_GREEN_RAIN_DAY":
+      matched = ctx.greenRainTomorrow
+    of "IS_FESTIVAL_DAY":
+      # Only the default day offset 0 is modelled; a non-zero offset asks
+      # about a future date this context does not carry, so it stays false.
+      matched = ctx.festivalToday and
+               (parts.len < 3 or parseIntSafe(parts[2], 0) == 0)
+    of "IS_PASSIVE_FESTIVAL_TODAY":
+      matched = parts.len > 1 and parts[1] in ctx.passiveFestivalsToday
+    of "IS_PASSIVE_FESTIVAL_OPEN":
+      matched = parts.len > 1 and parts[1] in ctx.passiveFestivalsOpen
+    of "IS_EVENT", "EVENT_ID":
+      if parts.len == 1:
+        matched = ctx.currentEventId.len > 0
+      else:
+        matched = argAny(parts, 1, proc(value: string): bool =
+          value == ctx.currentEventId)
+    of "LOCATION_NAME", "LOCATION_UNIQUE_NAME":
+      # LOCATION_NAME [Here|Target|<map>] <name>+
       var start = 1
-      if start < parts.len and parts[start].toLowerAscii in ["target", "here"]:
+      if parts.len > 1 and parts[1].toLowerAscii in ["here", "target"]:
         inc start
-      if start < parts.len and ctx.targetLocation.len > 0:
-        matched = parts[start .. ^1].join(" ") == ctx.targetLocation
+      if ctx.targetLocation.len > 0:
+        matched = argAny(parts, start, proc(value: string): bool =
+          value.toLowerAscii == ctx.targetLocation.toLowerAscii)
     of "HAS_TARGET_LOCATION":
       matched = ctx.targetLocation.len > 0
+    of "LOCATION_ACCESSIBLE":
+      if locationSelectorIsContext(parts, 1, ctx.targetLocation):
+        matched = true
+      elif parts.len > 1:
+        matched = argAny(parts, 1, proc(value: string): bool =
+          value in ctx.locationAccessible)
+    of "LOCATION_CONTEXT":
+      var start = 1
+      if parts.len > 1 and parts[1].toLowerAscii in ["here", "target"]:
+        inc start
+      if ctx.locationContext.len > 0:
+        matched = argAny(parts, start, proc(value: string): bool =
+          value.toLowerAscii == ctx.locationContext.toLowerAscii)
+    of "LOCATION_IS_INDOORS":
+      matched = ctx.locationIndoors.isSome and ctx.locationIndoors.get
+    of "LOCATION_IS_OUTDOORS":
+      matched = ctx.locationIndoors.isSome and not ctx.locationIndoors.get
+    of "LOCATION_SEASON":
+      matched = argAny(parts, 2, proc(value: string): bool =
+        value.toLowerAscii == seasonName(ctx.date.season).toLowerAscii)
+    of "WEATHER":
+      matched = ctx.weather.len > 0 and
+               argAny(parts, 2, proc(value: string): bool =
+                 value.toLowerAscii == ctx.weather.toLowerAscii)
+    of "WORLD_STATE_FIELD":
+      # WORLD_STATE_FIELD <name> <expected> [maxValue] (GameStateQuery.cs:
+      # 814-872): string field equality, or numeric min/max when both sides
+      # parse as ints. An unknown field is false unless the expected value is
+      # literally "null".
+      if parts.len >= 3:
+        if ctx.worldState.hasKey(parts[1]):
+          let raw = ctx.worldState[parts[1]]
+          let expected = parts[2]
+          let asInt = parseIntSafe(raw, int.low)
+          let expectedInt = parseIntSafe(expected, int.low)
+          if asInt != int.low and expectedInt != int.low:
+            let maxValue =
+              if parts.len > 3: parseIntSafe(parts[3], int.high) else: int.high
+            matched = intInRange(asInt, expectedInt, maxValue)
+          elif raw.toLowerAscii in ["true", "false"] and
+               expected.toLowerAscii in ["true", "false"]:
+            matched = raw.toLowerAscii == expected.toLowerAscii
+          else:
+            matched = raw.toLowerAscii == expected.toLowerAscii
+        else:
+          matched = parts[2].toLowerAscii == "null"
+    of "PLAYER_FRIENDSHIP_POINTS", "PLAYER_HEARTS":
+      # PLAYER_* <playerKey> <npcName> <min> [max] (GameStateQuery.cs:1447+,
+      # :1495+). "Any"/"AnyDateable" scan all entries; the port has no
+      # dateable flag here, so AnyDateable is treated as Any.
+      if parts.len >= 4 and playerKeyIsCurrent(parts[1]):
+        let npcName = parts[2]
+        let minValue = parseIntSafe(parts[3], int.low)
+        let maxValue =
+          if parts.len > 4: parseIntSafe(parts[4], int.high) else: int.high
+        let isHearts = key.toUpperAscii == "PLAYER_HEARTS"
+        template scoreOf(points: int): int =
+          (if isHearts: points div 250 else: points)
+        if npcName.toLowerAscii in ["any", "anydateable"]:
+          for _, points in ctx.friendshipPoints:
+            if intInRange(scoreOf(points), minValue, maxValue):
+              matched = true
+              break
+        else:
+          matched = intInRange(scoreOf(ctx.friendshipPoints.getOrDefault(
+            npcName, 0)), minValue, maxValue)
+    of "PLAYER_HAS_MET":
+      matched = parts.len > 2 and playerKeyIsCurrent(parts[1]) and
+               argAny(parts, 2, proc(value: string): bool =
+                 value in ctx.metNpcs)
+    of "PLAYER_HAS_SEEN_EVENT":
+      matched = parts.len > 2 and playerKeyIsCurrent(parts[1]) and
+               argAny(parts, 2, proc(value: string): bool =
+                 value in ctx.eventsSeen)
+    of "PLAYER_LOCATION_NAME":
+      matched = parts.len > 2 and playerKeyIsCurrent(parts[1]) and
+               argAny(parts, 2, proc(value: string): bool =
+                 value.toLowerAscii == ctx.playerLocationName.toLowerAscii)
+    of "PLAYER_LOCATION_CONTEXT":
+      matched = parts.len > 2 and playerKeyIsCurrent(parts[1]) and
+               argAny(parts, 2, proc(value: string): bool =
+                 value.toLowerAscii == ctx.playerLocationContext.toLowerAscii)
+    of "PLAYER_VISITED_LOCATION":
+      matched = parts.len > 2 and playerKeyIsCurrent(parts[1]) and
+               argAny(parts, 2, proc(value: string): bool =
+                 value in ctx.visitedLocations)
     else:
       matched = false
     if matched == negated:
@@ -739,10 +967,11 @@ proc selectScheduleKey*(character: CharacterData,
                         ctx: ScheduleDayContext): Option[string] =
   ## NPC.TryLoadSchedule's key search (NPC.cs:5754-5920), in vanilla order.
   ## Each candidate counts only when the schedule file has that key, exactly
-  ## like hasMasterScheduleEntry + TryLoadSchedule. Deferred: passive-festival
-  ## keys (no festival data in the sim layer), the island schedule unless the
-  ## caller supplies islandScheduleName, and the random "rain2" pick (ctx
-  ## decides it). A married NPC deliberately stops after the marriage keys:
+  ## like hasMasterScheduleEntry + TryLoadSchedule. The island schedule and the
+  ## passive-festival keys fire only when the caller supplies
+  ## islandScheduleName / passiveFestivals, and the random "rain2" pick only
+  ## when it resolved preferRain2 (vanilla's Game1.random.NextBool). A married
+  ## NPC deliberately stops after the marriage keys:
   ## vanilla calls ClearSchedule instead of falling through to the regular
   ## season script.
   let season = seasonName(ctx.season).toLowerAscii
@@ -753,6 +982,20 @@ proc selectScheduleKey*(character: CharacterData,
   if ctx.islandScheduleName.len > 0 and
      character.hasSchedule(ctx.islandScheduleName):
     return some(ctx.islandScheduleName)
+  # Passive festivals come before the marriage/season ladder (NPC.cs:5775-5797).
+  # A married NPC gets the marriage_ prefixed keys, everyone else the plain
+  # <festival>_<day> / <festival> forms.
+  for passive in ctx.passiveFestivals:
+    if ctx.married:
+      if character.hasSchedule("marriage_" & passive.id & "_" & $passive.day):
+        return some("marriage_" & passive.id & "_" & $passive.day)
+      if character.hasSchedule("marriage_" & passive.id):
+        return some("marriage_" & passive.id)
+    else:
+      if character.hasSchedule(passive.id & "_" & $passive.day):
+        return some(passive.id & "_" & $passive.day)
+      if character.hasSchedule(passive.id):
+        return some(passive.id)
   if ctx.married:
     let dateKey = "marriage_" & season & "_" & $day
     if character.hasSchedule(dateKey):
