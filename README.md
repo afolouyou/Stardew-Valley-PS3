@@ -13,120 +13,185 @@ extend the assets.
 ## Current scope
 
 Implemented and exercised by the host suite; device validation is tracked in
-`docs/ACCEPTANCE.md`. This list is checked against the code; the expansion
-specs live in `.opencode/plan/EXPANSION_*.md` and the gap audit in
-`.opencode/plan/GAP_ANALYSIS.md`.
+`docs/ACCEPTANCE.md`. The list below is checked against the code. The detailed
+1:1 audit (37 reports against the 1.6.15 decompilation, with an older baseline
+noting what has since been closed) lives in `.opencode/plan/AUDIT/SUMMARY.md`,
+and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
 
 - **One shared session, two hosts.** `host/session.nim` owns the world, save
-  document, clock, renderer bank and screen state machines
-  (`src/stardew_ps3/host/session.nim:63`, `:171`, `:1207`).
-  `src/ps3_main.nim` is the PS3 ABI shim (init, pad adapter, install-root
-  resolution; 146 lines) and `src/linux_main.nim` drives the same session on
-  desktop Linux with keyboard/gamepad input and an optional SDL3/Vulkan window
-  (`src/linux_main.nim:1-7`, `:596-606`, `:831`).
-- **Locations and maps.** Ten registered locations: Farm, FarmHouse, BusStop,
-  Town, SeedShop, FarmCave, Forest, Backwoods, Mine and Mountain
-  (`src/stardew_ps3/content/locations_data.nim:24-36`, table at `:49-101`).
-  All xTile draw groups, per-tile collision/action properties, seasonal sheets
-  and warps between ported locations are handled. The Desert map is staged
-  (`build/ps3/run/assets/maps/Desert.json`) but has no `LocationKind` or warp.
-- **Mines.** The lobby and generated `UndergroundMine<level>` floors: pure
-  floor rules in `sim/mines.nim` (stones, ores, ladder/shaft, elevator floors),
-  scene building in `render/mine_view.nim:32`, and host wiring for entering,
-  breaking stones and riding the ladder/elevator
-  (`src/stardew_ps3/host/locations.nim:360-379`, `:401-457`;
-  `src/stardew_ps3/host/session.nim:1711-1714`). No monsters or combat yet.
-- **Fishing.** Cast/bite/hook state machine, the BobberBar minigame, fish
-  selection by location/season/time/level, catch flow and XP in
-  `sim/fishing.nim`, `sim/fishing_flow.nim` and `render/fishing_view.nim`; the
-  console draws the bar at `src/stardew_ps3/host/session.nim:1761-1774` and
-  `<fishCaught>`/fishing XP persist (`save_xml.nim:59-61`, `:623-658`, `:1117`).
-- **NPCs, friendship and gifts.** Spawn, schedules, pathfinding, daily
-  dialogue, friendship points and gifting from the real
-  `Data/NPCGiftTastes` (`sim/gifting.nim`, `sim/gift_data.nim`,
-  `content/data.nim:639`), with `<friendshipData>` round-trip.
-- **Festival day (Feast of the Winter Star MVP).** Parsed event-script subset
-  in `sim/event_script.nim:1-10` and the day flow in
-  `src/stardew_ps3/host/session.nim:1076` (`startFestival`) and `:1151`
-  (`tickFestival`); calendar/weather gates remain in `sim/festival.nim`.
-- **Farming, crafting, machines and buildings.** Crops/tools/resources,
-  crafting, data-driven machine rules from `Data/Machines`
-  (`sim/machines.nim:1-25`), and building data from
-  `content/building_data.nim` loaded in `content/data.nim:640-641`.
-- **Animals (rules and save only).** Pure chicken/coop rules in
-  `sim/animals.nim:1-16`, `<animals>` persistence (`save_xml.nim:1186-1205`)
-  and the animal tab entry in the GameMenu (the page itself is not drawn).
-  There is no coop interaction or animal purchase yet.
-- **Audio.** SFX, the music director (location/season/time/rain plus the
-  vanilla fade envelope, `sim/music_director.nim:1-25`) and ambience selection
-  (`src/stardew_ps3/host/session.nim:587`), with separate master, music and SFX
-  volumes. Positional maths exists (`sim/sound.nim:19`, helper at
-  `session.nim:575-585`) but the backend has no per-voice gain and no gameplay
-  cue calls the positioned helper yet.
-- **UI and presentation.** 720p-authored UI mapped to the video mode in one
-  place (`ui/ui_scale.nim`; Auto is vanilla's 100% default, with an explicit
-  150% option; PS3 call at `src/ps3_main.nim:98-99`, desktop at
-  `src/linux_main.nim`, `nimble uicap` for captures), nine-slice vanilla
-  menu chrome (`render/menu_box.nim:56`), HUD, inventory/hotbar, crafting,
-  dialogue, shipping summary, sleep prompt, shop page against `ShopMenu.cs`
-  (portrait, currency, scrolling, welcome lines) and the opening/title screen.
-- **Shop engine.** `sim/shop.nim:1-20` plus `ui/shop_page.nim`,
-  `ui/shop_session.nim` (welcome lines at `:41-88`) and Pierre's SeedShop
-  (`src/stardew_ps3/host/session.nim:627`).
-- **Save, time and RNG.** Byte-preserving XML DOM round-trip, fixed 60 Hz
-  simulation independent of presentation cadence, calendar/clock, inventory,
-  shipping, sleeping and HUD.
+  document, clock, renderer bank and screen state machines. `src/ps3_main.nim`
+  is the PS3 ABI shim (init, pad adapter, install-root resolution) and
+  `src/linux_main.nim` drives the same session on desktop Linux with
+  keyboard/gamepad input and headless, X11 or SDL3/Vulkan hosts.
+- **World and locations.** 107 `LocationKind` rows over 259 staged map JSONs,
+  80 data tables and 588 `.rgba` texture sheets (plus `.png` previews): Farm,
+  FarmHouse upgrades/Cellar/Greenhouse, BusStop, Town and its shops/interiors,
+  Community Center variants, JojaMart, Forest/Backwoods/Mountain/Railroad,
+  Sewer/WitchHut/WitchSwamp/WitchWarpCave/BugLand/Summit, Desert, SkullCave
+  and SkullCaveAltar, Mines lobby/elevator/generated floors (the Quarry is not
+  registered), Skull Cavern floors 121+, generated VolcanoDungeon0..9 with
+  Caldera, DwarfShop and Well, Ginger Island (FarmHouse, huts, caves,
+  FieldOffice, Shrine, Resort, bridges, obelisk, trader, secret),
+  MovieTheater and MovieTheaterScreen, BathHouse, Club, Submarine,
+  MermaidHouse, AnimalShop, SlimeHutch, MasteryCave, QiNutRoom,
+  RaccoonHouse/Stump, SandyHouse, BeachNightMarket, and the remaining staged
+  interiors. xTile draw groups,
+  per-layer tile properties, collision, warps, seasonal sheets and map actions
+  are handled from the converted maps.
+- **Save, new game and options.** Multi-save folders under
+  `saves/slotN/save.xml` with `info.txt`/`active.txt`; a legacy root
+  `save.xml` is migrated into the first free slot on first save/load. Full
+  CharacterCustomization (farmer/farm name, favorite, gender, appearance, farm
+  type, pet, difficulty, seed) with an on-screen keyboard; clean vanilla New
+  Game state; GrandpaStory -> Intro chain; paginated LoadGameMenu with version
+  check and two-step deletion; zlib-compressed 1.6 save reading (pure-Nim
+  inflate) plus an opt-in stored-block zlib writer; `save.xml_old` backup.
+  The full XML DOM is preserved byte-for-byte (round-trip test) and typed
+  mutation covers inventory/equipment, quests, mail, friendships, eventsSeen,
+  skills/professions, mastery, qiGems, grandpa score, containers, buildings,
+  animals and shippables while unknown nodes stay untouched. UI scale, audio
+  volumes and auto-run persist in `startup_preferences` at the install root.
+- **Farming, animals and world simulation.** Crops (growth, harvest, forage
+  crops, scythe, double harvest, sunflower/seeds rules), tools including
+  charged hoe/watering-can AoE, pickaxe/axe/fishing rod/pan/milk pail/shears/
+  return scepter/slingshot/weapons, sprinklers, fences, torches, chests,
+  shipping bin and placement; data-driven machines with outputs, invalid
+  messages, working effects, tokens, quality/color rules, plus books
+  (SkillBook, Queen of Sauce, Purple Book); buildings and Carpenter menu;
+  chickens/coops/barns, AnimalHouse incubator/auto-feed/limits, pets,
+  AnimalShop flow, SlimeHutch day update and interactions; deep Farm.DayUpdate
+  (crows, autumn mushroom tree, ore by farm type, Beach Farm forage, grass
+  growth, animal door/night mood/deluxe divisor), weather/season/daylight
+  simulation (including early-day guarantees, green rain, special charm luck
+  and `@addDailyLuck`), and the eight festival dates.
+- **Mining, combat and dungeons.** Generated Mines floors (stones, ores,
+  ladders/shafts, elevators), mine monsters, combat/slingshot/projectiles,
+  rings/trinkets/enchantments/forge, geodes, books; mine-node loot with
+  profession rolls (Miner/Geologist/Excavator/Prospector) and charged tool
+  power; Skull Cavern area-121+ floors and SkullDoor/altar state; Volcano
+  Dungeon floors built from the extracted `VolcanoLayouts` texture with set
+  pieces, lava cooling, chests/barrels/nodes, monsters/damage/drops/XP,
+  Spikers/switches/gates, Well and DwarfShop, and Caldera forge/day update.
+- **NPCs, social and story.** The full 48-character 1.6 roster (41 characters
+  packed into the 256x2944 NPC atlas; 7 sheet-less actors documented), home
+  tiles and condition-gated homes, season/weather/day/hearts/marriage/bus
+  schedule selection, pathfinding, and live `dayContext` updates. Dialogue
+  supports `$c/$d/$v/$y/$q/$r/$p/$t/$1/$action/$query` commands, gender
+  blocks, `%spouse/%kid/%pet/%favorite/%adj/%noun/%place/%name/%season/...`
+  tokens, `%revealtaste`, `$b` continuations and interaction with event VM.
+  Portrait/emotion sheets stream into the shared overlay slot 13 outside
+  festivals; Social/Profile detail shows birthday/gift info; EngagementDialogue
+  is loaded; gifting follows vanilla taste/reaction order including birthday,
+  divorce refusal, spouse kiss and stardrop; friendship fields round-trip.
+  Marriage/wedding ceremony, spouse rooms, children and pets are playable.
+  The Event VM runs heart/local/seasonal events (movement, actors, camera,
+  fades, dialogue commands, map actions, quests, items, end behaviors) and
+  full-screen Intro, GrandpaStory and four-season BoatJourney cutscenes; the
+  event overlay draws temporary messages/emotes/shake offsets/text-above-head.
+- **Quests, economy and progression.** Quest log, mail/letters, Community
+  Center bundles/rewards/restore variants, Joja route, special orders, TV,
+  Collections/achievements, shipping, cooking and crafting, 1.6 held-item shop
+  flow, buyback, ShopWallet currencies/trades (Qi coins, Qi gems, festival
+  tokens, golden walnuts), floor refill, museum/forage/geode/tailoring/forge
+  stations; six skills with vanilla XP tables, 30 professions and their perks,
+  LevelUpMenu, Mastery thresholds/rewards/claim menu and HUD bar; Grandpa
+  score/candles/shrine evaluation and perfection percentages.
+- **Cinema, minigames and fair.** Real MovieTheater/MovieTheaterScreen maps,
+  film rotation by season/week, screenings drawn from `LooseSprites_Movies`,
+  audience reactions, concessions and friendship, weekly rule, CraneGame,
+  and the West/Clint console stations wired to the menus. Minigames: Journey
+  of the Prairie King, Junimo Kart, Slots, CalicoJack, Darts, Target,
+  Fair WheelSpin/Strength/Fair FishingGame and CraneGame, with saved
+  `clubCoins`/`jotpkProgress` where vanilla saves them.
+- **Audio.** Staged wave-8 source set inside the 64-cue backend budget, SFX
+  and positional half-gain duplicates, monster-family cues, lightning
+  big/small delayed thunder, music director with vanilla fades and ambience
+  selection for seasons/locations/weather, master/music/SFX volumes persisted
+  in `startup_preferences`, and effect cues for machines/tools/combat/menus.
+  The backend currently exposes a single music stream and no per-voice gain;
+  those limits are documented in `docs/AUDIO.md`.
+- **UI and presentation.** 720p-authored UI mapped through one scale point;
+  Auto is vanilla's 100% default at every video height (including 1080p) with
+  explicit 100%/150% modes and a Linux `--ui-scale` override. All ten GameMenu
+  tabs render real pages; HUD clock/money/energy/health/buffs/mastery,
+  hotbar above night shading, dialogue box with portraits, inventory/equipment,
+  crafting/cooking, shops, shipping summary/sleep prompt, title/customization/
+  load menus, cinema/mastery/levelup/forge/museum/item-grab overlays, and
+  cutscene/minigame views. `nimble uicap` captures 720p/1080p references.
+- **Debug and test affordances.** `debug_start.txt` at the install root opens a
+  location/minigame/cutscene/submenu directly (any non-empty value skips the
+  splash/title); `-DSDV_DEBUG` builds add the debug bindings (Square save,
+  Triangle advance-day+save, R2 location cycle). Host Linux flags include
+  `--title`, `--size`, `--window`, `--ui-scale`, `--menu-at`, `--shop`,
+  `--fishing`, `--clock`, `--spawn`, `--pad-script`, `--screenshot` and
+  `--write-save` (`docs/LINUX.md`).
 
-Not implemented yet (verified against the code; see `GAP_ANALYSIS.md` for the
-long form):
+Not implemented yet / known limitations (verified against the code; the audit
+has the long form):
 
-- **Interiors and destinations.** Beyond FarmHouse, SeedShop and FarmCave
-  there are no house/shop interiors (no Community Center, museum, guild or
-  other shops). The Desert has no warp, and Skull Cavern, the Quarry and the
-  Volcano dungeon are absent.
-- **Combat and monsters.** Mine floors have no monsters, combat, chests, coal
-  carts or challenge statues; `sim/mines.nim:7-9` states the MVP cut.
-- **Quests and progression.** No quests, mail (`mailReceived` is not in the
-  save), Community Center bundles, Joja, TV, achievements or special orders.
-- **GameMenu pages.** The shell has the vanilla ten tabs
-  (`ui/game_menu.nim:8`) but only inventory and exit render; the rest show
-  "Not implemented yet" (`render/menu_view.nim:306`).
-- **Cooking.** `save_xml.nim:409` deliberately does not read
-  `<cookingRecipes>`, and there is no stove/fridge UI.
-- **Animals and buildings in play.** No Carpenter menu, no building purchase,
-  placement or demolition, and no coop/barn interaction despite the pure
-  animal rules.
-- **Remaining farming/tool content.** Greenhouse, trees, grass, bushes,
-  seasonal forage, and the scythe, pan, milk pail, shears, slingshot and
-  weapons.
-- **Fishing depth.** Bait, tackle, treasure, crab pots and professions.
-- **NPC depth.** Heart events, `$q`/`$r` dialogue responses with portraits,
-  marriage, children and spouse routines.
-- **Festival depth.** Only the Winter Star MVP; other festivals still have
-  calendar gates only, and there are no festival minigames or festival shops.
-- **Weather visuals.** Rain/snow/lightning particles are not drawn (the HUD
-  shows the weather icon).
-- **Positioned audio and ambience layers.** The distance maths and helper
-  exist, but no cue is played positionally and there are no layered day/night
-  ambience tracks.
-- **Multiplayer, Steam integration and mods.**
-- **Full object, furniture and building behaviour outside the MVP set.**
+- **Out of scope by design:** online multiplayer/co-op, netcode, Steam
+  integration, mods, chat/emotes, and non-English localized asset variants /
+  language switching.
+- **World leftovers:** the Quarry is not registered; Stadium and
+  Forest_RaccoonHouse/Stump are debug views because vanilla reaches them via
+  events/overrides; Submarine ride, MermaidHouse show/pearl and full
+  NightMarket interactions are not complete; `ClubSeller` rare item, nightly
+  consumption of player-sold shop stock, and full `ActionsOnPurchase` verb
+  coverage remain partial.
+- **Simulation depth:** several dynamic world objects (mined stones, forage,
+  slime balls, some interior objects) are runtime-only and not written back to
+  the save; some profession perks are partial (Tracker UI, Acrobat special
+  cooldown, Trapper crab-pot recipe); Volcano monster movement AI/projectiles/
+  Spikers, sentry dwarf/limited-nut spawns, one quality-2 item id and
+  SlimeHutch `specialNumber` remain documented gaps; some buff
+  `ActionsOnApply` verbs are reported unsupported.
+- **Events/story:** real atlas-driven `TemporaryAnimatedSprite` animation
+  sheets are not staged (the overlay handles text/emote/temporary state and
+  shake offset, not full viewport shake); some rare end behaviors/credits/
+  complex scripted sequences and `$action` registry entries are partial;
+  `$r` uses a next-page fallback when no speaker lines exist.
+- **Dialogue/NPC edges:** portraits are text-only inside festivals because the
+  festival NPC atlas owns slot 13; `_Beach`/`_Winter` portrait variants,
+  full Profile gift log, `%band/%book/%favorite` profile fields, Dwarvish
+  beyond the Dwarf speaker and complete EngagementDialogue branches are not
+  implemented. Seven sheet-less actors are not spawned; unsupported home
+  conditions fail closed; `rain2` remains caller-driven; blessing-latch state
+  is session/day-scoped.
+- **Progression edges:** mastery claim pedestal animations/candles and a full
+  Collections perfection tracker UI are missing; `characters.json` lacks
+  `PerfectionScore/CanSocialize/CanBeRomanced` so the friendship-share
+  denominator uses vanilla defaults; `chestConsumedMineLevels[100]` is not
+  typed; graphic buff icons wait for a per-frame slot manager; ClubSeller and
+  some model variants (quality 2 of item 851, `specialNumber`) are absent.
+- **Saves/audio/visuals:** compressed save writing is an opt-in stored-block
+  API and is not used by `saveNow` (default saves stay plain XML); `lightLevel`
+  is only a pure seam, not read from map runtime; weather effects of lightning
+  on the farm (rods/trees/crops) are not applied and rain stop is not a
+  backend loop; thunder flash alpha uses a deterministic stream; physical PS3
+  hardware has not been tested (validation is on RPCS3).
+- **Positioned/layered audio:** distance maths and positional duplicates exist,
+  but the backend has no per-voice gain and only one music ring/track; several
+  location/season tracks and layered ambience remain unsupported.
+- **Visual parity/polish:** a number of sprites, particles and menu/menu-tooltip
+  details remain simplified relative to vanilla; this port is not yet a
+  complete 1:1 reproduction.
 
 ## Requirements
 
-- Linux host with PSL1GHT. The build searches `../sources/ps3dev` and
-  `../../sources/ps3dev` for the GCC 13 PPC64 toolchain and lists both when
-  neither exists; set `$PS3DEV` to use another compatible install.
-- Nim and Nimble.
+- Linux build host; PSL1GHT toolchain for the PS3 build. The build searches
+  `../sources/ps3dev` and `../../sources/ps3dev` for the GCC 13 PPC64
+  toolchain and lists both when neither exists; set `$PS3DEV` to use another
+  compatible install.
+- Nim 2.2+ and Nimble.
 - The `bones_rhi` checkout next to this repository, by default
   `../bones_rhi` (or `../../sources/bones_rhi`; override with
   `BONES_RHI_ROOT`). Its RSX backend is compiled directly into the game build.
 - The `bones_audio` checkout, by default `../bones_audio` (or
-  `../../sources/bones_audio`; override with `BONES_AUDIO_ROOT`). Its PS3
-  backend is compiled into the game build the same way.
-- The `miniaudio-ps3` checkout and an upstream miniaudio 0.11.25 checkout,
-  by default `../ps3libs/miniaudio-ps3` and whichever of
-  `../sources/miniaudio` / `../../sources/miniaudio` exists.
+  `../../sources/bones_audio`; override with `BONES_AUDIO_ROOT`), and the
+  miniaudio checkouts (`MINIAUDIO_PS3_ROOT`, `MINIAUDIO_DIR`; see `AGENTS.md`).
+- A C compiler and Vulkan loader/device (`maxImageDimension2D >= 4096`) for
+  the desktop Vulkan hosts; SDL3 development files for `buildlinuxsdl`, or
+  X11 development files for `buildlinuxvk` (`docs/LINUX.md`).
 - .NET SDK 8 or newer to run `tools/assetdump`; `ffmpeg` to extract and
   encode the optional audio effects and music.
 - A legally owned Stardew Valley 1.6.15.24356 installation.
@@ -145,7 +210,7 @@ Extract the runtime data from your own game installation:
 ```sh
 dotnet run --project tools/assetdump -- \
   --game-dir "/path/to/Stardew Valley" \
-  --out /tmp/sdv-assets
+  --out build/sdv-assets
 ```
 
 Optionally extract the local sound effects and music (requires `ffmpeg`):
@@ -159,7 +224,7 @@ Build the PS3 binary and stage the generated assets locally:
 
 ```sh
 SDV_AUDIO_DIR="$PWD/build/audio" \
-  tools/build_ps3.sh --stage /tmp/sdv-assets
+  tools/build_ps3.sh --stage build/sdv-assets
 ```
 
 The result is `build/ps3/run/sdv.fake.self` plus `build/ps3/run/assets`.
@@ -192,28 +257,37 @@ The package also bundles `USRDIR/save_default.xml`, taken from the versioned
 without a seed, because a package with no save cannot boot on a fresh console,
 and taking the seed from `build/ps3/run/save.xml` once shipped a test session.
 On first launch `sdv_init` **adopts it in memory** when the console has no
-`save.xml` (it is not written next to the EBOOT: that directory can be read-only
-on hardware). The first in-game save creates `USRDIR/save.xml`, and the seed is
-never touched again, so a fresh install boots instead of exiting and a package
-update never overwrites the player's save.
+save (it is not written next to the EBOOT: that directory can be read-only
+on hardware). The first in-game save writes `saves/slotN/save.xml` (and legacy
+`save.xml` is migrated into the first free slot), keeping `save.xml_old` as a
+backup; the package seed is never overwritten, so a fresh install boots instead
+of exiting and a package update never overwrites the player's save.
 
 Host tests and the host tools:
 
 ```sh
 nimble test          # -> build/tests/all, never writes tests/
 nimble testfast      # same suite with --opt:speed, checks stay on
-nimble checkhost     # nim check host + suite (Nimble 0.26.2 shadows `check`)
+nimble checkhost     # nim --check on ps3_main + tests/all (Nimble 0.26.2 shadows `check`)
+nimble buildlinux    # headless null RHI/audio host -> build/linux/sdv_linux
+nimble buildlinuxvk  # Vulkan/X11 host with sound -> build/linux/sdv_linuxvk
+nimble buildlinuxsdl # Vulkan/SDL3 host with gamepad -> build/linux/sdv_linuxsdl
+nimble uicap         # capture UI screens/PPM contact sheet under build/ui-capture
 nimble preview       # -> build/farm_preview
 nimble cli           # -> build/farm_cli
 nimble cleanhost     # host artefacts only; assets/audio/pkg-art are kept
-./build/farm_preview /path/to/save.xml /tmp/sdv-assets /tmp/town.ppm \
+./build/farm_preview build/save.xml build/sdv-assets build/town.ppm \
   3840 3520 --town
 ```
+
+`tools/verify_migration.sh` runs every host gate in one pass (host suite,
+Linux builds, Vulkan offscreen frame, `bones_rhi`/`bones_audio` suites and
+extra suites). See `docs/LINUX.md` for desktop run modes and keys.
 
 PS3 build/package wrappers forward arguments as-is:
 
 ```sh
-nimble ps3 -- --debug --stage /tmp/sdv-assets   # -> build/ps3/run/sdv.fake.self
+nimble ps3 -- --debug --stage build/sdv-assets   # -> build/ps3/run/sdv.fake.self
 nimble pkg                                      # -> build/ps3/pkg/*.pkg
 nimble art                                      # needs atracdenc for SND0.AT3
 ```
@@ -227,25 +301,35 @@ The application expects this layout under its `/app_home` directory:
 
 ```text
 sdv.fake.self
-save.xml
+save.xml                 # legacy single save (migrated to a slot on use)
+save_default.xml         # packaged seed, adopted in memory if no save exists
+startup_preferences      # optional persisted UI/audio/auto-run settings
+saves/
+  active.txt
+  slot1/{save.xml, save.xml_old, info.txt}
+  slot2/...
 assets/
   audio/      # optional, local-only WAVs
     music/    # optional, local-only MP3s
   data/
   maps/
   textures/
+  fonts/
 ```
 
 Documents describing the current state of the port: `docs/LINUX.md` covers the
 desktop build (tasks, run modes, keys, save contract, troubleshooting),
-`docs/RHI_MIGRATION.md` maps the old `ps3_rsx2d`/`audio_bridge` semantics onto
-`bones_rhi`/`bones_audio`, and `docs/ACCEPTANCE.md` is the definition of done
-("equal to the original and runs on a PS3") with the device budget ledger. The
-expansion specs live in `.opencode/plan/EXPANSION_*.md`, with the gap audit in
-`.opencode/plan/GAP_ANALYSIS.md`.
+`docs/ACCEPTANCE.md` is the definition of done ("equal to the original and
+runs on a PS3") with the device budget ledger, and the renderer/audio migration
+notes live in `docs/RHI_MIGRATION.md` and `docs/AUDIO.md`. Further references:
+`docs/TOWN.md` (maps/warps/texture slots), `docs/CINEMA.md`,
+`docs/MINIGAMES.md`, `docs/UI_FIDELITY.md`, `docs/HARDWARE.md`. The audit in
+`.opencode/plan/AUDIT/SUMMARY.md` lists remaining gaps.
 
 `save.xml` is a normal Stardew Valley save file. Back it up before testing;
-the port writes it when the in-game save action is used and on shutdown.
+the port writes saves through the slot layout when the in-game save action is
+used and on shutdown. A `debug_start.txt` file at the runtime root selects a
+location/debug screen and bypasses the title when non-empty.
 
 A ready-made RPCS3 keyboard profile lives in `tools/rpcs3/Keyboard.yml`. Copy it
 to `~/.config/rpcs3/input_configs/global/Keyboard.yml` and select it as the
@@ -276,41 +360,57 @@ toggles 30/60 Hz presentation.
 crafts it when the ingredients are available, L1/R1 page through the list, and
 Circle closes it.
 
-The R2 debug cycle is `Farm -> FarmHouse -> Bus Stop -> Town -> SeedShop ->
-FarmCave -> Forest -> Backwoods -> Mountain -> Farm` (Mine returns to Farm).
-It is only for testing map loading (`src/stardew_ps3/host/locations.nim:281-306`);
-normal play uses the map warps.
-
-The Town/Bus Stop conversion and collision details are in `docs/TOWN.md`.
-The audio backend, extraction tool, and cue mapping are in `docs/AUDIO.md`.
+The R2 debug cycle walks the registered debug locations in registry order
+(normal play uses map warps). Debug-only key bindings (Square save, Triangle
+advance-day+save, R2 cycle) exist only in `-DSDV_DEBUG` builds; release builds
+map them to vanilla actions and Start opens the GameMenu. The Town/Bus Stop
+conversion and collision details are in `docs/TOWN.md`; audio is in
+`docs/AUDIO.md`.
 
 ## Save compatibility
 
 The parser keeps the complete XML DOM. When no typed field is changed, the
-original bytes are returned. When the port changes the farm, inventory,
-money, crops, shipping bin, or time, it serializes the retained tree and
-edits only the matching nodes.
-
-The port does not attempt to emulate the PC save menu or every PC subsystem.
-A save written in Town still records the farmer position, but the PC game
-resumes at `lastSleepLocation`/`lastSleepPoint`, as it does for any PC save.
+original bytes are returned. When the port changes mapped state (farm,
+inventory, money, crops, shipping bin, quests, mail, friendships, skills,
+professions, mastery, containers, animals, grandpa score, etc.), it serializes
+the retained tree and edits only the matching nodes. Unknown nodes and
+attributes stay verbatim. Compressed 1.6 saves are detected and inflated by a
+pure-Nim zlib reader; the default writer emits plain XML (an opt-in stored
+zlib writer is available in `save_zlib.nim`), and `save.xml_old` preserves the
+previous file. A legacy single `save.xml` is migrated into `saves/slotN/` on
+first use. The port does not emulate every PC subsystem or the PC save menu.
 
 ## Tests
 
-`nimble test` runs the host-side regression suite, including:
+`nimble test` runs the host-side regression suite; current count and device
+measurements are recorded in `docs/ACCEPTANCE.md` (2145 checks at the wave-13
+milestone). It covers:
 
-- fixed-step timing at 30 and 60 presentation Hz;
-- calendar rollover, deterministic RNG, and clock behavior;
-- save XML byte-preservation and typed mutations;
-- vanilla collision, per-layer tile properties, and warp source matching;
-- crop, tool, shipping bin, sleep, and day-update behavior.
+- fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
+  deterministic RNG, weather/lightning and clock behavior;
+- save XML byte-preservation, typed mutations, compressed saves, round-trip
+  fixtures and slot migration;
+- collision, per-layer tile properties, warps, map actions and location
+  registry invariants;
+- crops, tools, panning, resources, animals, farming day-update, machines,
+  buffs, mastery, cooking, crafting, shops, containers, recipes and books;
+- NPC schedules/homes/gifting/friendship, dialogue commands/tokens, events VM
+  and real event fixtures, quests, Community Center/Joja, grandpa score and
+  perfection;
+- minigames, cinema, casino/bathhouse, island puzzles, volcano/mine loot,
+  audio cues, UI layout/budgets, golden command lists and staged asset checks.
+
+`nimble checkhost` checks both entry points, `nimble uicap` captures the UI,
+and `tools/verify_migration.sh` runs every host gate including the Vulkan
+offscreen frame and the `bones_rhi`/`bones_audio` suites. Run these on a clean
+checkout of the commit being validated.
 
 ## License and assets
 
 The source is licensed under GPL-3.0-or-later; see `LICENSE`.
 
-Stardew Valley and its assets are property of ConcernedApe. This project
-does not grant any right to redistribute the game or its extracted assets.
+Stardew Valley and its assets are property of ConcernedApe. This project does
+not grant any right to redistribute the game or its extracted assets.
 Users must supply their own installation. Do not publish generated `.rgba`
 textures, map JSON, WAV sound effects extracted from the game, or personal
 saves.
