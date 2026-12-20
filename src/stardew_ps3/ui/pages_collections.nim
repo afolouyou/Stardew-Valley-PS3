@@ -22,6 +22,10 @@ type
     nav*: PageNav
     tab*: CollectionTab
     missingOnly*: bool
+    ## Square opens the read-only perfection tracker over the collection tabs
+    ## (Qi's walnut-room tracker and Grandpa's candles on one page). It keeps
+    ## the tab state untouched so Square returns exactly where the player was.
+    showPerfection*: bool
 
 proc entriesFor*(state: CollectionsPageState,
                  data: MenuData): seq[CollectionEntry] =
@@ -52,6 +56,13 @@ proc handleCollections*(state: var CollectionsPageState, input: GameMenuInput,
                         data: MenuData): bool =
   ## Left/right switch the collection tab (the shoulder-button behaviour in
   ## vanilla), up/down move inside the list and Cross filters missing entries.
+  ## Square (secondary) toggles the perfection tracker; while it is open the
+  ## list keys are ignored so the tabs cannot change underneath it.
+  if input.secondary:
+    state.showPerfection = not state.showPerfection
+    return true
+  if state.showPerfection:
+    return false
   if input.left or input.right:
     let delta = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
     let count = collectionTabCount()

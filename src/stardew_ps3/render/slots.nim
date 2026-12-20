@@ -69,6 +69,11 @@ const
                         ## 12 with CloudsSlot on purpose: the overlay pool
                         ## (RHI_CONTRACT §8.3 R2) has one owner per slot at a
                         ## time, released on close (R5).
+  BuffIconsSlot* = 12  ## TileSheets/BuffsIcons for the active-buff HUD. Borrows
+                        ## the same overlay slot only while every other owner
+                        ## is idle (menu, shop, festival, title, rain, cinema);
+                        ## render/buff_view.planBuffIconSlot decides and the
+                        ## HUD falls back to text otherwise.
   FestivalNpcSlot* = 13 ## NPC atlas while a festival map is active. The
                         ## festival map needs eight map sheets at slots 1..8,
                         ## so the usual NpcSlot (7) and ObjectsSlot (8) are

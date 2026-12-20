@@ -85,6 +85,13 @@ type
     powers*: seq[PowerEntry]
     collections*: CollectionsData
     mapExits*: seq[string]
+    ## Perfection tracker (Collections page, Square toggles it). Filled by the
+    ## host from sim/perfection and sim/grandpa; pure pages never compute it.
+    perfectionPercent*: float
+    perfectionRows*: seq[CollectionEntry]
+    grandpaScore*: int
+    grandpaCandles*: int
+    grandpaMaxScore*: int
 
   PageNav* = object
     ## Cursor plus the first visible row of a scrolling list.
