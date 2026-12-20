@@ -52,6 +52,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                forage, forge, geode, grandpa, island, items, mines, mine_loot,
                machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
+               night_market,
                npc_facade, perfection, pets, placement, professions,
                progression, quests, rng, shop, skills, skull_cavern,
                slime_hutch, sound, tailoring, trigger_actions, volcano,
@@ -276,6 +277,10 @@ type
     ## the port does not type yet, so it restarts at 0.
     orePanPoint*: Option[tuple[x, y: int]]
     timesPanned*: int
+    ## Night Market attractions (Submarine curtain/timer, Mermaid show and
+    ## clam puzzle, free gift). Runtime only: vanilla keeps these on the
+    ## location instances, not in the save.
+    nightMarket*: NightMarketState
     ## Simon crystal cave state (IslandWestCave1.cs:101-124, :276-420). The
     ## pure rules are sim/island; this holds the round between tiles.
     crystalPuzzle*: CrystalPuzzle
@@ -2440,6 +2445,144 @@ proc tryGrandpaShrine*(s: Session, tx, ty: int): bool =
     return true
   false
 
+proc tileOnSheet(map: GameMap, layer: string, x, y: int,
+                 sheetId: string): TileRef =
+  ## The tile at (x,y) on `layer`, but only when it comes from the named
+  ## tilesheet. Vanilla's getTileIndexAt(tile, layer, sheet) matches on sheet
+  ## id, so a bare tile index is not enough.
+  let tile = map.tileAt(layer, x, y)
+  if not tile.present or tile.sheet < 0 or tile.sheet >= map.tileSheets.len:
+    return TileRef()
+  if map.tileSheets[tile.sheet].id != sheetId:
+    return TileRef()
+  tile
+
+proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
+  ## Tile-index interactions of the Night Market content that are not Action
+  ## properties: the Submarine's controls (Submarine.cs:88-108), the mermaid's
+  ## five clams (MermaidHouse.cs:95-115) and the Beach Night Market stalls
+  ## (BeachNightMarket.cs:55-108).
+  let farmer = s.world.state.farmer
+  case gLocation
+  of locationSubmarine:
+    let tile = tileOnSheet(s.world.map, "Buildings", x, y, "submarine tiles")
+    if not tile.present or tile.index != 217:
+      return false
+    if s.nightMarket.submarine.doneUntilReset:
+      s.showActionNotice("There is nothing left to see here today.")
+    elif s.nightMarket.submarine.submerged:
+      if ascendSubmarine(s.nightMarket.submarine):
+        s.playSfx(sfxSelect)
+        s.showActionNotice("The submarine begins to ascend.")
+      else:
+        s.showActionNotice("The submarine is still underwater.")
+    else:
+      var money = farmer.money
+      case boardSubmarine(s.nightMarket.submarine, money)
+      of sbBoarded:
+        s.world.state.farmer.money = money
+        s.playSfx(sfxCoin)
+        s.showActionNotice("The submarine dives... (" & $SubmarineTicketPrice &
+                           "g)")
+      of sbNoMoney:
+        s.showActionNotice("You need " & $SubmarineTicketPrice &
+                           "g for a ticket.")
+      of sbDone:
+        s.showActionNotice("There is nothing left to see here today.")
+      of sbAlreadySubmerged:
+        s.showActionNotice("The submarine is still underwater.")
+    return true
+  of locationMermaidHouse:
+    let tile = tileOnSheet(s.world.map, "Buildings", x, y, "mermaid_tiles")
+    if not tile.present or tile.index < 56 or tile.index > 60:
+      return false
+    let which = tile.index - 56
+    if not s.nightMarket.mermaid.canPlayClams():
+      s.showActionNotice("The mermaid is still preparing her show.")
+      return true
+    if s.nightMarket.mermaid.playClam(which,
+        alreadyHasPearl = MermaidPearlMail in farmer.mail.received):
+      discard s.addItemToInventory(initItemStack("Object", MermaidPearlItemId,
+                                                 1))
+      s.world.state.farmer.mail.received.add MermaidPearlMail
+      s.playSfx(sfxCoin)
+      s.showActionNotice("The mermaid gave you a pearl!")
+    else:
+      s.playSfx(sfxSelect)
+    return true
+  of locationBeachNightMarket:
+    let tile = tileOnSheet(s.world.map, "Buildings", x, y, "night market")
+    if not tile.present:
+      return false
+    let day = max(1, nightMarketDayOf(s.passiveFestivals,
+                                     s.world.state.date))
+    case tile.index
+    of 595:
+      s.openShopMenu("Festival_NightMarket_DecorationBoat")
+      s.playSfx(sfxSelect)
+      return true
+    of 69, 877:
+      if not nightMarketShopOpen(gClock.timeOfDay):
+        s.showActionNotice("The gift giver is closed until 5 pm.")
+      elif not s.nightMarket.freeGiftTaken:
+        if s.addItemToInventory(initItemStack("Object",
+                                              NightMarketGiftItemId, 1)):
+          s.nightMarket.freeGiftTaken = true
+          s.playSfx(sfxCoin)
+          s.showActionNotice("You received a free gift.")
+      else:
+        s.showActionNotice("You already received a gift today.")
+      return true
+    of 653:
+      if s.nightMarket.submarine.submerged:
+        s.showActionNotice("The submarine is in use.")
+        return true
+      return false
+    of 399:
+      s.openShopMenu("Traveler")
+      s.playSfx(sfxSelect)
+      return true
+    of 70:
+      s.openShopMenu(magicBoatShopId(day))
+      s.playSfx(sfxSelect)
+      return true
+    of 68:
+      if not nightMarketShopOpen(gClock.timeOfDay):
+        s.showActionNotice("The painter is closed until 5 pm.")
+      else:
+        let mailKey = paintingMailKey(s.world.state.date.year, day)
+        if mailKey in farmer.mail.received:
+          s.showActionNotice("The painter has already sold this year's painting.")
+        else:
+          var money = farmer.money
+          if buyPainting(money):
+            s.world.state.farmer.money = money
+            discard s.addItemToInventory(initItemStack("Furniture",
+              paintingFurnitureItemId(s.world.state.date.year, day), 1))
+            s.world.state.farmer.mail.received.add mailKey
+            s.playSfx(sfxCoin)
+            s.showActionNotice("You bought a painting.")
+          else:
+            s.showActionNotice("You need " & $NightMarketPaintingPrice &
+                               "g for a painting.")
+      return true
+    of 1285:
+      var money = farmer.money
+      if buyWarperWarp(money):
+        s.world.state.farmer.money = money
+        discard s.addItemToInventory(initItemStack("Object",
+                                                  NightMarketWarperItemId, 1))
+        s.playSfx(sfxCoin)
+        s.showActionNotice("The warper hands you a totem.")
+      else:
+        s.showActionNotice("You need " & $NightMarketWarperPrice & "g.")
+      return true
+    else:
+      discard
+  else:
+    discard
+  false
+
 proc tryMapActionAt*(s: Session,
                      target: tuple[x, y: int]): bool =
   ## GameLocation.checkAction resolves Buildings.Action on one tile. Layer-tile
@@ -2557,6 +2700,11 @@ proc tryMapActionAt*(s: Session,
     return true
   case action.kind
   of mapActionNone:
+    # Submarine controls, mermaid clams and Night Market stalls are keyed by
+    # tile index, not by an Action property (Submarine.cs:88, MermaidHouse.cs:95,
+    # BeachNightMarket.cs:55).
+    if s.tryNightMarketTileAction(target.x, target.y):
+      return true
     if gLocation == locationBusStop:
       # BusStop.checkAction (BusStop.cs:69-104): Buildings tile 1057 is the
       # bus door. Vanilla asks to buy a 500g ticket and animates the ride; the
@@ -7192,6 +7340,22 @@ proc tickTitleSubmenu(s: Session, up, down, left, right, use, menu,
   false
 
 
+proc stepNightMarket(s: Session, dtMs: int) =
+  ## Per-visit timers for the Night Market attractions. Vanilla resets them in
+  ## resetLocalState when the location changes, so the location name is the
+  ## reset key (Submarine.cs:172-184, MermaidHouse.cs:59-93).
+  let key = locationName(gLocation)
+  if s.nightMarket.locationKey != key:
+    s.nightMarket = initNightMarketState()
+    s.nightMarket.locationKey = key
+  case gLocation
+  of locationSubmarine:
+    stepSubmarine(s.nightMarket.submarine, dtMs)
+  of locationMermaidHouse:
+    stepMermaid(s.nightMarket.mermaid, dtMs)
+  else:
+    discard
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -7249,6 +7413,11 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
           (s.world.state.daysPlayed * 137 + s.familyWanderTicks) and 0x7fffffff))
         discard pets.wander(pet, rng, passable, 1, maxX, 1, maxY)
         s.world.state.farmer.pet = some(pet)
+
+  # Night Market attraction timers run on the fixed step while the world is
+  # live (UpdateWhenCurrentLocation only advances when time passes).
+  if not s.titleActive and not s.eventActive and not s.question.open:
+    s.stepNightMarket(int(FixedStepSeconds * 1000.0))
 
   if s.titleActive:
     # Title screen owns the pad. The entrance runs on the fixed step (16 ms,
@@ -8059,7 +8228,10 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
                                               else: ""),
                        festivalStart = (if fest.isSome: fest.get.startTime else: 0),
                        festivalEnd = (if fest.isSome: fest.get.endTime else: 0),
-                       timeOfDay = gClock.timeOfDay)
+                       timeOfDay = gClock.timeOfDay,
+                       nightMarketActive = mapReplacementFor(
+                         s.passiveFestivals, s.world.state.date,
+                         locationName(locationBeach)).isSome)
 
 # --- the frame -----------------------------------------------------------------
 
