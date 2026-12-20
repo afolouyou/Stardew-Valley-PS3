@@ -32,10 +32,13 @@ type
       ## $v runner. Returns true when the event VM took over the screen; the
       ## dialogue then closes like Game1.PlayEvent + exitCurrentDialogue
       ## (Dialogue.cs:939-960). No hook = record the request and stop.
-    portraitAsset*: proc(internalName: string): string
-      ## Returns the Portraits sheet stem ("Portraits_Abigail") when the asset
-      ## exists, else "". The session owns the asset root and texture slot, so
-      ## the check stays there; tests without a hook keep the text-only box.
+    portraitAsset*: proc(candidates: seq[string]): string
+      ## Returns the first Portraits sheet stem that exists on disk (already
+      ## prefixed "Portraits_"), else "". Candidates come from
+      ## sim/dialogue.portraitCandidates: `_Beach` before the plain sheet for
+      ## island attire, an explicit event suffix alone otherwise. The session
+      ## owns the asset root and texture slot; tests without a hook keep the
+      ## text-only box.
 
   DialogueEnv* = object
     ## Live world plus the loaded dialogue/festival tables.
@@ -121,6 +124,14 @@ var
   ## The session resolves it against the staged assets and uploads the sheet;
   ## the wrapping width reserves the portrait column only when this is set.
   gDialoguePortraitAsset* = ""
+  ## Speaker context for the portrait/emotion rules captured at talk time:
+  ## island attire (resort) selects the `_Beach` sheet and, together with a
+  ## divorced friendship, turns $u into neutral (Dialogue.cs:916-922).
+  gDialogueIslandAttire* = false
+  gDialogueSpeakerDivorced* = false
+  ## Event `changePortrait` suffix (e.g. "Winter"), "" when none. The event VM
+  ## is a separate lane; the resolver already honours it (Event.cs:2666-2689).
+  gDialoguePortraitOverride* = ""
   ## Speaker speaks Dwarvish and the player lacks the translation guide:
   ## convert each page like Dialogue.prepareCurrentDialogueForDisplay
   ## (Dialogue.cs:1049-1053).
@@ -154,6 +165,11 @@ proc notify(message: string) =
   if not dialogueHooks.notice.isNil:
     dialogueHooks.notice(message)
 
+proc speakerEmotion(emotion: string): string =
+  ## Apply prepareDialogueForDisplay's divorced/island-attire rule
+  ## (Dialogue.cs:916-922) to one parsed emotion code.
+  portraitEmotion(emotion, gDialogueIslandAttire, gDialogueSpeakerDivorced)
+
 proc openDialogueLine*(line: string): bool =
   ## Populate the modal from a decorated display line. [LocalizedText ...]
   ## tokens resolve first (TokenParser.cs:126-156, the same resolver the shop
@@ -173,7 +189,8 @@ proc openDialogueLine*(line: string): bool =
   gDialoguePageEmotions = @[]
   gDialoguePages = @[]
   for page in splitPages(resolveLocalizedText(line, dialogueEnv.strings)):
-    let emotion = takeEmotion(page)
+    let parsed = takeEmotion(page)
+    let emotion = (text: parsed.text, emotion: speakerEmotion(parsed.emotion))
     let shown = if gDialogueDwarvish: convertToDwarvish(emotion.text)
                 else: emotion.text
     for chunk in paginatePages(@[shown],
@@ -211,6 +228,9 @@ proc closeDialogue*() =
   gDialogueEmotion = ""
   gDialoguePortraitIndex = 0
   gDialoguePortraitAsset = ""
+  gDialogueIslandAttire = false
+  gDialogueSpeakerDivorced = false
+  gDialoguePortraitOverride = ""
   gDialogueDwarvish = false
   gDialogueContinued = false
   gDialogueDontFaceFarmer = false
@@ -230,7 +250,8 @@ proc loadDialoguePages(pageTexts: seq[string]) =
   var decorated: seq[string] = @[]
   var emotions: seq[string] = @[]
   for page in pageTexts:
-    let emotion = takeEmotion(page)
+    let parsed = takeEmotion(page)
+    let emotion = (text: parsed.text, emotion: speakerEmotion(parsed.emotion))
     var text = resolveLocalizedText(decorateLine(emotion.text, gDialogueCtx),
                                    dialogueEnv.strings)
     if gDialogueDwarvish:
@@ -437,9 +458,24 @@ proc chooseDialogueResponse*(): bool =
 proc armPortrait(internalName: string) =
   ## Resolve the Portraits sheet for this speaker through the session hook.
   ## Empty when the asset is not staged, which keeps the text-only layout.
+  let candidates = portraitCandidates(internalName, gDialogueIslandAttire,
+                                      gDialoguePortraitOverride)
   gDialoguePortraitAsset =
-    if dialogueHooks.portraitAsset.isNil: ""
-    else: dialogueHooks.portraitAsset(internalName)
+    if dialogueHooks.portraitAsset.isNil or candidates.len == 0: ""
+    else: dialogueHooks.portraitAsset(candidates)
+
+proc armSpeakerContext(world: FarmWorld, internalName: string) =
+  ## Capture the portrait-affecting speaker state for this conversation.
+  ## Island attire is the resort map: vanilla flips shouldWearIslandAttire in
+  ## the resort's change_beach end-of-route behaviour (NPC.cs:3375-3385,
+  ## IslandSouth.cs:794-819), and the port has no schedule-driven attire yet,
+  ## so the resort is the faithful place where beach portraits apply.
+  ## Divorce comes from the friendship status (Friendship.IsDivorced). The
+  ## event-driven `_Winter` override stays empty until the event VM feeds it.
+  gDialogueIslandAttire = gLocation == locationIslandResort
+  gDialogueSpeakerDivorced =
+    world.state.friendships.getOrDefault(internalName).status == friendDivorced
+  gDialoguePortraitOverride = ""
 
 proc armDwarvish(world: FarmWorld, internalName: string) =
   ## NPC.SpeaksDwarvish + Farmer.canUnderstandDwarves (NPC.cs:4887-4895,
@@ -472,6 +508,7 @@ proc giveGiftToNpc*(index: int): bool =
   let internalName = npcInternalName(dialogueEnv.npcHandle, index)
   if internalName.len == 0:
     return false
+  armSpeakerContext(world, internalName)
   armPortrait(internalName)
   armDwarvish(world, internalName)
   let datable = npcDatable(dialogueEnv.npcHandle, index)
@@ -574,6 +611,7 @@ proc talkToNpc*(index: int) =
   if displayName.len == 0:
     displayName = internalName
   let datable = npcDatable(dialogueEnv.npcHandle, index)
+  armSpeakerContext(world, internalName)
   armPortrait(internalName)
   armDwarvish(world, internalName)
   # Spouse checkAction (NPC.cs:2560-2645): the one-time 3125-point stardrop,
@@ -687,6 +725,12 @@ proc talkToNpc*(index: int) =
              dialogueEnv.world.state.farmer.children[1].name else: ""),
     petName: (if dialogueEnv.world.state.farmer.pet.isSome:
                 dialogueEnv.world.state.farmer.pet.get.name else: ""),
+    # %favorite is Farmer.favoriteThing (Dialogue.cs:1143); %band/%book are
+    # SaveGame root strings (Dialogue.cs:1149-1152). Typed fields from the save,
+    # never re-derived.
+    favoriteThing: world.state.farmer.favoriteThing,
+    samBandName: world.state.samBandName,
+    elliottBookName: world.state.elliottBookName,
     uniqueIDForThisGame: dialogueEnv.uniqueId,
     # %adj/%noun/%place/%name draw from Game1.random in vanilla; this shared
     # stream stands in for it across every page of the conversation.

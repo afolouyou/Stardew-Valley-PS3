@@ -28,6 +28,21 @@ type
     xp*: int
     tracked*: bool
 
+  GiftLogItem* = object
+    ## One item in a ProfileMenu gift-log category. `taste` is the English
+    ## taste name ("Loved", "Liked", ...), empty when the item is only listed
+    ## by its item category.
+    itemId*: string
+    name*: string
+    taste*: string
+
+  GiftLogCategory* = object
+    ## One ProfileMenu category tab (ProfileMenu.cs:133-145). `key` is the
+    ## vanilla string key, `items` only holds tastes the player has revealed.
+    key*: string
+    name*: string
+    items*: seq[GiftLogItem]
+
   SocialEntry* = object
     ## One <friendshipData> row (Friendship.cs:9-30).
     name*: string
@@ -39,6 +54,7 @@ type
     talkedToToday*: bool
     birthday*: string       ## "Fall 13"; "" when Data/Characters has no row
     lastGift*: string       ## "<Season> <day>, Year <n>"; "" when never gifted
+    giftLog*: seq[GiftLogCategory] ## ProfileMenu gift log (revealed tastes)
 
   AnimalEntry* = object
     ## One FarmAnimal from a building's <indoors> (FarmAnimal.cs:77-156).

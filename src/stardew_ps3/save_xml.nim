@@ -1284,6 +1284,40 @@ proc loadFriendships(save: SaveDocument) =
     )
     save.friendshipNodes[npcName] = friendship
 
+proc loadGiftedItems(save: SaveDocument) =
+  ## <giftedItems> (Farmer.cs:766, :2263) is a
+  ## SerializableDictionary<string, SerializableDictionary<string,int>>:
+  ##   <giftedItems><item><key><string>Haley</string></key>
+  ##     <value><dictionary><item><key><string>18</string></key>
+  ##       <value><int>8</int></value></item>...</dictionary></value></item>
+  ##   </giftedItems>
+  ## The counts feed the ProfileMenu gift log through
+  ## hasGiftTasteBeenRevealed (Farmer.cs:3176-3200).
+  let node = childNamed(save.playerNode, "giftedItems")
+  if node.isNil:
+    return
+  for item in node:
+    if item.kind != xnElement or item.tag != "item":
+      continue
+    let keyNode = childNamed(item, "key")
+    let valueNode = childNamed(item, "value")
+    if keyNode.isNil or valueNode.isNil:
+      continue
+    let npcName = nodeText(childNamed(keyNode, "string")).strip
+    if npcName.len == 0:
+      continue
+    var entries = initTable[string, int]()
+    let dict = childNamed(valueNode, "dictionary")
+    if not dict.isNil:
+      for entry in dict:
+        if entry.kind != xnElement or entry.tag != "item":
+          continue
+        let itemKey = nodeText(childNamed(childNamed(entry, "key"), "string")).strip
+        let count = parseIntOr(childNamed(childNamed(entry, "value"), "int"), 0)
+        if itemKey.len > 0:
+          entries[itemKey] = count
+    save.state.farmer.giftedItems[npcName] = entries
+
 proc loadStats(save: SaveDocument) =
   ## <stats> preserves Game1.stats. DaysPlayed and StepsTaken live in the
   ## Values dictionary (<item><key><string>daysPlayed</string></key>
@@ -1551,10 +1585,17 @@ proc loadSaveXml*(xml: string): SaveDocument =
   # open legacy/unversioned test saves. zlib-framed input was already decoded
   # at the top of this proc (save_zlib), so the DOM here is always plain XML.
   result.gameVersion = nodeText(childNamed(result.root, "gameVersion"))
-
+  # SaveGame root strings (SaveGame.cs:62-64, :370-378): vanilla always writes
+  # them, but an absent node stays "" rather than being invented.
   result.state = initGameSave()
+  result.state.samBandName = nodeText(childNamed(result.root, "samBandName"))
+  result.state.elliottBookName =
+    nodeText(childNamed(result.root, "elliottBookName"))
   result.state.farmer.name = nodeText(childNamed(result.playerNode, "name"))
   result.state.farmer.farmName = nodeText(childNamed(result.playerNode, "farmName"))
+  # Farmer.favoriteThing (Farmer.cs:804-806), read by dialogue's %favorite.
+  result.state.farmer.favoriteThing =
+    nodeText(childNamed(result.playerNode, "favoriteThing"))
   result.state.farmer.money = parseIntOrZero(nodeText(childNamed(result.playerNode, "money")))
   # Farmer.clubCoins (Farmer.cs:619) is a plain public int, serialized as
   # <clubCoins>; the casino wallet the minigames spend.
@@ -1893,6 +1934,7 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.loadCommunityCenter()
   result.loadMuseum()
   result.loadFriendships()
+  result.loadGiftedItems()
   result.loadFamily()
   result.loadCraftingRecipes()
   result.loadCookingRecipes()
@@ -2305,6 +2347,63 @@ proc newPetNode(pet: PetState): XmlNode =
     newItemText("FacingDirection", $pet.facing),
     pos
   ], {XsiTypeAttr: "Pet"}.toXmlAttributes)
+
+proc syncGiftedItems(save: SaveDocument) =
+  ## Write the typed Farmer.giftedItems back into <giftedItems>. Existing NPC
+  ## and item entries are edited in place so unknown fields survive; entries the
+  ## port recorded for the first time are appended with vanilla's
+  ## SerializableDictionary shape. Only runs when the typed table changed, so an
+  ## untouched save never reaches this proc.
+  var node = childNamed(save.playerNode, "giftedItems")
+  if node.isNil:
+    # Gifting is a port-owned change: create the dictionary the first time the
+    # port records a gift on a save that had none.
+    node = newElement("giftedItems")
+    save.playerNode.add node
+  proc keyString(parent: XmlNode): XmlNode =
+    let key = childNamed(parent, "key")
+    if key.isNil: nil else: childNamed(key, "string")
+  for npcName, entries in save.state.farmer.giftedItems:
+    var outer: XmlNode
+    for item in node:
+      if item.kind != xnElement or item.tag != "item":
+        continue
+      let key = keyString(item)
+      if not key.isNil and nodeText(key).strip == npcName:
+        outer = item
+        break
+    if outer.isNil:
+      outer = newElement("item")
+      let key = newElement("key")
+      key.add newItemText("string", npcName)
+      outer.add key
+      let value = newElement("value")
+      value.add newElement("dictionary")
+      outer.add value
+      node.add outer
+    var dict = childNamed(childNamed(outer, "value"), "dictionary")
+    if dict.isNil:
+      continue
+    for itemId, count in entries:
+      var inner: XmlNode
+      for entry in dict:
+        if entry.kind != xnElement or entry.tag != "item":
+          continue
+        let key = keyString(entry)
+        if not key.isNil and nodeText(key).strip == itemId:
+          inner = entry
+          break
+      if inner.isNil:
+        inner = newElement("item")
+        let key = newElement("key")
+        key.add newItemText("string", itemId)
+        inner.add key
+        let value = newElement("value")
+        value.add newItemText("int", $count)
+        inner.add value
+        dict.add inner
+      else:
+        discard setChildText(childNamed(inner, "value"), "int", $count)
 
 proc syncFamily(save: SaveDocument) =
   ## Write back <spouse>, the crib style and the typed Child/Pet fields.
@@ -4334,6 +4433,17 @@ proc syncState(save: SaveDocument) =
     save.syncShippingBin()
   if save.state.friendships != save.initialState.friendships:
     save.syncFriendships()
+  if save.state.farmer.giftedItems != save.initialState.farmer.giftedItems:
+    save.syncGiftedItems()
+  if save.state.farmer.favoriteThing !=
+       save.initialState.farmer.favoriteThing:
+    discard setChildText(save.playerNode, "favoriteThing",
+                         save.state.farmer.favoriteThing)
+  if save.state.samBandName != save.initialState.samBandName:
+    discard setChildText(save.root, "samBandName", save.state.samBandName)
+  if save.state.elliottBookName != save.initialState.elliottBookName:
+    discard setChildText(save.root, "elliottBookName",
+                         save.state.elliottBookName)
   if save.state.farmer.spouse != save.initialState.farmer.spouse or
      save.state.farmer.children != save.initialState.farmer.children or
      save.state.farmer.pet != save.initialState.farmer.pet or

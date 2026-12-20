@@ -423,6 +423,33 @@ proc portraitCell*(index, texW, texH: int): tuple[x, y: int] =
     return
   result = (x: (index mod columns) * 64, y: (index div columns) * 64)
 
+proc portraitCandidates*(internalName: string; islandAttire = false;
+                         overrideSuffix = ""): seq[string] =
+  ## Portraits sheet stems to try for one speaker, best match first.
+  ## NPC.ChooseAppearance loads "Portraits/" + getTextureName()
+  ## (NPC.cs:1013-1040): when wearing island attire it first tries the
+  ## `_Beach` sheet and falls back to the plain one. A `_Winter` (or any other)
+  ## suffix is not seasonal: it comes from the event command
+  ## `changePortrait <actor> <suffix>`, which sets portraitOverridden and loads
+  ## that exact sheet (Event.cs:2666-2689), so an explicit override wins and
+  ## has no fallback in vanilla. The caller passes the suffix only when the
+  ## event VM actually requested it.
+  if internalName.len == 0:
+    return @[]
+  if overrideSuffix.len > 0:
+    return @[internalName & "_" & overrideSuffix]
+  if islandAttire:
+    return @[internalName & "_Beach", internalName]
+  @[internalName]
+
+proc portraitEmotion*(emotion: string; islandAttire, divorced: bool): string =
+  ## Dialogue.prepareDialogueForDisplay (Dialogue.cs:916-922): a divorced NPC
+  ## seen in island attire replaces the upset portrait ($u) with neutral.
+  if islandAttire and divorced and emotion == "$u":
+    "$neutral"
+  else:
+    emotion
+
 proc convertToDwarvish*(str: string): string =
   ## Dialogue.convertToDwarvish, English branch (Dialogue.cs:1662-1795). The
   ## Chinese branch (:1667-1695) is not ported: the port ships English only.

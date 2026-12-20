@@ -10,9 +10,34 @@ import ./pages_common
 type
   SocialPageState* = object
     nav*: PageNav
+    ## ProfileMenu stand-in: Cross on a villager opens the gift log, Circle or
+    ## Cross again closes it, Up/Down walks the category tabs
+    ## (ProfileMenu.cs:133-145).
+    profileOpen*: bool
+    profileCategory*: int
 
 proc handleSocial*(state: var SocialPageState, input: GameMenuInput,
                    data: MenuData): bool =
+  if state.profileOpen:
+    if input.back or input.confirm:
+      state.profileOpen = false
+      state.profileCategory = 0
+      return true
+    if input.up or input.down:
+      let categories =
+        if state.nav.cursor >= 0 and state.nav.cursor < data.social.len:
+          data.social[state.nav.cursor].giftLog.len
+        else:
+          0
+      if categories > 0:
+        state.profileCategory = (state.profileCategory +
+          (if input.down: 1 else: -1) + categories) mod categories
+        return true
+    return false
+  if input.confirm and data.social.len > 0:
+    state.profileOpen = true
+    state.profileCategory = 0
+    return true
   if input.up or input.down:
     let before = state.nav.cursor
     state.nav.moveCursor(data.social.len, (if input.down: 1 else: -1),

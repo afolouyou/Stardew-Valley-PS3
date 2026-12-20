@@ -1436,27 +1436,32 @@ proc bindShopPortrait*(s: Session) =
 
 proc releaseDialoguePortrait*(s: Session) =
   ## Drops the dialogue portrait sheet when the box closes (RHI_CONTRACT §8.3
-  ## R5). Guarded against a shop that took slot 13 meanwhile.
-  if s.dialoguePortraitSlot >= 0 and not s.shop.open and
-     s.world.festival.phase == fpInactive:
-    # Never clear a slot another owner claimed meanwhile (a festival map's
-    # NPC atlas also lives on slot 13, RHI_CONTRACT §8.3 R2).
-    rhiClearTextureSlot(s.dialoguePortraitSlot)
-    gView.bank[s.dialoguePortraitSlot] = default(Texture)
+  ## R5). Slot 13 may have been taken by a shop or the festival NPC atlas
+  ## meanwhile, so only the portrait's own slot is cleared, and 13 only when
+  ## no other owner holds it.
+  if s.dialoguePortraitSlot >= 0:
+    let slot = s.dialoguePortraitSlot
+    let ownedByOther = slot == ShopPortraitSlot and
+      (s.shop.open or s.world.festival.phase != fpInactive)
+    if not ownedByOther:
+      rhiClearTextureSlot(slot)
+      gView.bank[slot] = default(Texture)
   s.dialoguePortraitSlot = -1
   s.dialoguePortraitAsset = ""
 
 proc bindDialoguePortrait*(s: Session) =
-  ## Uploads the speaker's Portraits sheet for the open dialogue box. Slot 13
-  ## is the shared portrait overlay (render/slots.nim ShopPortraitSlot); the
-  ## festival NPC atlas owns it while a festival map is active, and that
-  ## dialogue runs through the event VM, so the box stays text-only there
-  ## rather than stealing a live slot.
+  ## Uploads the speaker's Portraits sheet for the open dialogue box. The
+  ## shared portrait overlay is slot 13 (render/slots.nim ShopPortraitSlot),
+  ## but a festival map keeps its NPC atlas there (FestivalNpcSlot), so during
+  ## a festival the portrait moves to the free DialogueFestivalPortraitSlot
+  ## (14) and leaves the atlas alive. A shop keeps 13 for its merchant
+  ## portrait; the dialogue then stays text-only rather than stealing it.
   if gDialogueNpcIndex < 0 or gDialoguePortraitAsset.len == 0 or
-     s.shop.open or s.world.festival.phase != fpInactive:
+     s.shop.open:
     s.releaseDialoguePortrait()
     return
-  let slot = ShopPortraitSlot
+  let slot = dialoguePortraitSlot(s.world.festival.phase != fpInactive,
+                                  s.shop.open)
   if s.dialoguePortraitSlot == slot and
      s.dialoguePortraitAsset == gDialoguePortraitAsset and
      gView.bank[slot].width > 0:
@@ -4415,7 +4420,22 @@ proc runDialogueAction(s: Session, action: string): bool =
       except ValueError: discard
       return true
   else:
-    discard
+    # Everything else is the same TriggerActionManager registry the event
+    # engine and shop ActionsOnPurchase already use (sim/trigger_actions,
+    # TriggerActionManager.cs:20-380). Dialogue's $action calls
+    # TriggerActionManager.TryRunAction (Dialogue.cs:625-655), so sharing one
+    # registry keeps the two paths from drifting.
+    let results = runTriggerActions(s.world.state, s.content, @[action])
+    for entry in results:
+      for item in entry.pendingItems:
+        let leftover = s.world.state.farmer.inventory.add(item)
+        if leftover > 0:
+          s.setStatus("No room for " & item.name)
+      if entry.outcome == toOk:
+        return true
+      s.setStatus("Dialogue action unavailable: " & action &
+                  (if entry.message.len > 0: " (" & entry.message & ")" else: ""))
+      return false
   s.setStatus("Dialogue action unavailable: " & action)
   false
 
@@ -9161,9 +9181,15 @@ proc initSession*(s: Session): bool =
       s.playDialogueEvent(eventId, checkPreconditions, checkSeen)
     # Portraits are only promised when the sheet is actually staged: the
     # wrapping width reserves the portrait column from this answer alone.
-    dialogueHooks.portraitAsset = proc(internalName: string): string =
-      let stem = "Portraits_" & internalName
-      if fileExists(s.assetRoot & "/textures/" & stem & ".rgba"): stem else: ""
+    dialogueHooks.portraitAsset = proc(candidates: seq[string]): string =
+      ## First staged sheet wins: sim/dialogue.portraitCandidates puts
+      ## `_Beach` before the plain portrait for island attire and an explicit
+      ## event suffix alone otherwise (NPC.cs:1013-1040, Event.cs:2666-2689).
+      for candidate in candidates:
+        let stem = "Portraits_" & candidate
+        if fileExists(s.assetRoot & "/textures/" & stem & ".rgba"):
+          return stem
+      ""
     # Wave 2 NPC collision hook. movement.isTilePassable consults this
     # predicate before letting the player step onto a tile; it reads the
     # module-global s.npcHandle at call time rather than capturing a snapshot,
