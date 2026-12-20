@@ -3799,6 +3799,56 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         s.world.state.farmer.facing = 2
       of "newday":
         s.eventEndNewDay = true
+      of "begingame":
+        ## Event.cs:4700-4710: gameMode 3, exit to FarmHouse 9 9, NewDay.
+        ## The port reuses the overnight path (performSleep) for the day
+        ## transition; the FarmHouse 9 9 tile is where performSleep lands.
+        s.eventEndNewDay = true
+      of "wedding":
+        ## Event.cs:4630-4668: exit to the home porch on the Farm. The spouse
+        ## warp/schedule reset is not modelled (no marriage NPC controller).
+        s.eventTempMapActive = false
+        useLocation(s.world, locationFarm,
+                    marriage.WeddingExitTileX * PixelsPerTile,
+                    marriage.WeddingExitTileY * PixelsPerTile)
+        s.world.state.farmer.positionX =
+          float32(marriage.WeddingExitTileX * PixelsPerTile)
+        s.world.state.farmer.positionY =
+          float32(marriage.WeddingExitTileY * PixelsPerTile)
+        s.world.state.farmer.facing = 2
+      of "islanddepart":
+        ## Event.cs:4712-4740: Beach -> Town (54,109); Town -> BusStop
+        ## (43,23); otherwise BoatTunnel (6,9), which the port has no map for.
+        s.eventTempMapActive = false
+        if gLocation == locationBeach:
+          useLocation(s.world, locationTown, 54 * PixelsPerTile,
+                      109 * PixelsPerTile)
+          s.world.state.farmer.positionX = float32(54 * PixelsPerTile)
+          s.world.state.farmer.positionY = float32(109 * PixelsPerTile)
+        elif gLocation == locationTown:
+          useLocation(s.world, locationBusStop, 43 * PixelsPerTile,
+                      23 * PixelsPerTile)
+          s.world.state.farmer.positionX = float32(43 * PixelsPerTile)
+          s.world.state.farmer.positionY = float32(23 * PixelsPerTile)
+        else:
+          s.setStatus("islandDepart: BoatTunnel not available")
+      of "maru1":
+        ## Event.cs:4622-4628: warp out after the fade.
+        if not s.eventIsFestival:
+          s.eventTempMapActive = false
+          useLocation(s.world, locationFarm,
+                      marriage.WeddingExitTileX * PixelsPerTile,
+                      marriage.WeddingExitTileY * PixelsPerTile)
+      of "leo":
+        ## Event.cs:4496-4504: queue the move mail (the multiplayer request
+        ## has no team to fire at in single player).
+        if "leoMoved" notin s.world.state.farmer.mail.received:
+          s.world.state.farmer.mail.received.add "leoMoved"
+      of "credits":
+        ## Event.cs:4712-4718: credits switch gameMode to 10 and play the
+        ## wedding track. The port has no credits screen yet; record it so the
+        ## event still ends cleanly instead of hanging.
+        s.setStatus("Credits")
       else:
         discard
       if s.eventIsFestival:
@@ -8549,11 +8599,41 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                         MovieScreenCellW * MovieScreenScale,
                         MovieScreenCellH * MovieScreenScale,
                         src.x, src.y, src.w, src.h)
+  let sceneShake =
+    if s.eventActive: s.eventVm.sceneShakeOffset()
+    else: (x: 0, y: 0)
   for quad in gView.quads:
     if count >= int(maxCommands):
       break
-    emitSceneQuad(commands, count, quad)
+    var shaken = quad
+    shaken.dstX += sceneShake.x
+    shaken.dstY += sceneShake.y
+    emitSceneQuad(commands, count, shaken)
     inc count
+  if s.eventActive and s.eventVm.tempSprites.len > 0:
+    ## TemporaryAnimatedSprite records from the event VM. Only sheets the
+    ## current bank actually holds are drawn; the default row sheet
+    ## (TileSheets/animations) is not staged yet, so row sprites wait for it.
+    var tempTextures: seq[event_overlay.TempSpriteTexture] = @[]
+    if gView.bank[CursorsSlot].width > 0:
+      tempTextures.add event_overlay.TempSpriteTexture(
+        name: "LooseSprites/Cursors", slot: CursorsSlot,
+        width: gView.bank[CursorsSlot].width,
+        height: gView.bank[CursorsSlot].height)
+    if gView.bank[ObjectsSlot].width > 0:
+      tempTextures.add event_overlay.TempSpriteTexture(
+        name: "Maps/springobjects", slot: ObjectsSlot,
+        width: gView.bank[ObjectsSlot].width,
+        height: gView.bank[ObjectsSlot].height)
+    let spriteQuads = event_overlay.tempSpriteQuads(
+      event_overlay.EventOverlayView(tempSprites: s.eventVm.tempSprites,
+        tempTextures: tempTextures, tempCellWidth: 64, tempCellHeight: 64),
+      gView.cameraX, gView.cameraY)
+    for quad in spriteQuads:
+      if count >= int(maxCommands):
+        break
+      emitSceneQuad(commands, count, quad)
+      inc count
   # Placed crab pots are Objects in the world layer, above the map and below
   # the climate wash (CrabPot.draw, CrabPot.cs:459-466).
   block crabPotPass:
