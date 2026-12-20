@@ -171,6 +171,13 @@ proc handlePassOut*() =
   # here even though the day advance produced one.
   statusHook("You passed out...")
 
+## Day key of the last "rain2 vs rain" draw. Game1.random.NextBool() is
+## consumed once per rainy day here; the vanilla call happens inside
+## NPC.TryLoadSchedule (NPC.cs:5838-5845), which can run more than once per NPC.
+## Reproducing that exact draw count needs the full update order, so the port
+## draws one per rainy day from the same shared stream (world.rng).
+var lastNpcRain2Day = ""
+
 proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
                      uniqueId: uint64) =
   ## Push the world state NPC.TryLoadSchedule and NPC.ReadNpcHomeData read
@@ -187,6 +194,27 @@ proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
                    isGreenRainDay(date.day, date.season, date.year, uniqueId),
                    location)
   npcSetMailReceived(handle, state.farmer.mail.received)
+  # Passive festival schedule keys (NPC.cs:5775-5797): active today means the
+  # window matches and the condition passes. Same fail-closed condition policy
+  # as isPassiveActiveToday (only an empty condition is modelled); the day
+  # number is Utility.GetDayOfPassiveFestival (Utility.cs:5571-5579).
+  var passiveIds: seq[string] = @[]
+  var passiveDays: seq[int] = @[]
+  for id, info in clockEnv.passiveFestivals:
+    if info.season != date.season or date.day < info.startDay or
+       date.day > info.endDay or info.condition.len > 0:
+      continue
+    passiveIds.add id
+    passiveDays.add date.day - info.startDay + 1
+  npcSetPassiveFestivals(handle, passiveIds, passiveDays)
+  # rain2 vs rain: one draw on the first sync of each rainy day.
+  let dayKey = $date.year & "/" & $ord(date.season) & "/" & $date.day
+  if state.isRaining:
+    if dayKey != lastNpcRain2Day:
+      lastNpcRain2Day = dayKey
+      npcSetRain2Preference(handle, world.rng.nextBool())
+  else:
+    npcSetRain2Preference(handle, false)
   var names: seq[string] = @[]
   var hearts: seq[int] = @[]
   var married: seq[string] = @[]
