@@ -39,7 +39,8 @@ import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
                   menu_view, minigame_view, museum_view, pages_menu,
                   quest_view, scene, shipping_view, shop_view, slots,
                   texture, title_view, uv, volcano_view]
-import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
+import ../sim/[animals, animal_shop, buffs, calendar, carpenter, cinema,
+               climate_visual,
                collision,
                husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
@@ -49,8 +50,8 @@ import ../sim/[animals, buffs, calendar, carpenter, cinema, climate_visual,
                forage, forge, geode, island, items, mines, mine_loot, machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
                npc_facade, pets, placement, professions, progression,
-               quests, rng, shop, skills, skull_cavern, sound, tailoring,
-               volcano, weather, world]
+               quests, rng, shop, skills, skull_cavern, slime_hutch, sound,
+               tailoring, volcano, weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../sim/minigames/cranegame
 import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
@@ -241,6 +242,9 @@ type
     ## rename/move/sell page. At most one is open; the tick checks in that order.
     carpentry*: CarpenterUiState
     animalShop*: AnimalShopState
+    ## Marnie's Supplies/Purchase/[Adopt]/Leave response list
+    ## (GameLocation.cs:11059-11065). Sits in front of animalShop.
+    animalShopMenu*: AnimalShopMenuState
     animalQuery*: AnimalQueryState
     ## Data/FarmAnimals loaded from the asset dump (lazy: an install without the
     ## file keeps both animal menus closed).
@@ -2053,6 +2057,38 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
   else:
     return false
 
+proc trySlimeHutchAction*(s: Session, tileX, tileY: int): bool =
+  ## Slime Hutch interior interactions (SlimeHutch.cs:151-158,
+  ## Object.cs:4273-4316). The hutch is not an AnimalHouse, so it has its own
+  ## path: a watering can fills the trough column (16, 6..9), and a slime ball
+  ## on the tile breaks into Slime/Petrified Slime.
+  if gLocation != locationSlimeHutch:
+    return false
+  if s.animalBuilding < 0 or s.animalBuilding >= s.world.state.buildings.len:
+    return false
+  var building = addr s.world.state.buildings[s.animalBuilding]
+  let held = s.world.selectedItem
+  if held.isSome and held.get.itemType == "WateringCan":
+    var hutch = hutchFromBuilding(building[])
+    if hutch.waterWithCan(tileX, tileY):
+      hutch.writeBack(building[])
+      s.setMessage("Filled the water trough")
+      s.playSfx(sfxWater)
+      return true
+  if collectSlimeBall(building[].slimeBalls, tileX, tileY):
+    let harvest = harvestSlimeBall(s.world.state.daysPlayed,
+      int64(s.world.state.uniqueIdForThisGame), tileX, tileY)
+    if harvest.slimeCount > 0:
+      discard s.world.state.farmer.inventory.add(
+        initItemStack("Object", "766", harvest.slimeCount))
+    for _ in 0 ..< harvest.petrifiedSlimeCount:
+      discard s.world.state.farmer.inventory.add(
+        initItemStack("Object", "557", 1))
+    s.setMessage("Collected slime")
+    s.playSfx(sfxSlimeDead)
+    return true
+  false
+
 proc tryIslandInteraction*(s: Session, tx, ty: int): bool =
   ## Ginger Island tiles resolved by location code rather than the generic
   ## Action parser.
@@ -2166,6 +2202,7 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
 # map-action dispatch above it needs these two entry points.
 proc loadForgeData(s: Session)
 proc openAnimalShopMenu*(s: Session)
+proc openAnimalShopCounter*(s: Session)
 proc openForgeStation*(s: Session, kind: ForgeStationKind)
 proc refreshSpecialOrderBoard(s: Session)
 # Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
@@ -2233,6 +2270,9 @@ proc tryMapActionAt*(s: Session,
   # front of the farmer (AnimalHouse.checkAction / FarmAnimal.pet).
   if s.tryHusbandryAction(target.x, target.y):
     return true
+  # Slime Hutch: trough watering and slime-ball collection.
+  if s.trySlimeHutchAction(target.x, target.y):
+    return true
   # FarmHouse kitchen: the stove (Kitchen action) opens cooking and the fridge
   # tile opens the same page on its storage side (FarmHouse.cs:694-704,
   # GameLocation.cs:9001-9004). Checked before the generic Action parser,
@@ -2250,13 +2290,9 @@ proc tryMapActionAt*(s: Session,
                                                 target.y, "Action")
   let action = parseMapAction(value)
   # AnimalShop counter (GameLocation.cs:9890-9893 -> animalShop(tileLocation),
-  # :11040): the port has the AnimalPage UI but no response-dialogue dispatcher
-  # for Supplies/Purchase/Leave, so the tile opens the animal purchase page
-  # directly. Unreachable on MarnieBarn today (no counter tile); kept so the
-  # vanilla AnimalShop map works when it is registered.
+  # :11040): the response list opens first (Supplies/Purchase/[Adopt]/Leave).
   if action.name == "AnimalShop":
-    s.openAnimalShopMenu()
-    s.playSfx(sfxSelect)
+    s.openAnimalShopCounter()
     return true
   # Movie theater tiles. The Town-Theater exterior (Buildings layer) has the
   # entrance/box office/posters; the MovieTheater interior has the doors, the
@@ -3916,7 +3952,8 @@ proc startLocalEvent(s: Session): bool =
   ## 15651-15665). Runs only while the world is idle.
   if s.eventActive or s.world.festival.phase != fpInactive:
     return false
-  if s.gameMenu.open or s.shop.open or s.carpentry.open or s.animalShop.open or
+  if s.gameMenu.open or s.shop.open or s.carpentry.open or
+     s.animalShopMenu.open or s.animalShop.open or
      s.animalQuery.open or s.forge.open or s.craftOpen or s.cookPage.open or
      s.world.fishing.phase notin {fpIdle, fpDone}:
     return false
@@ -5553,6 +5590,19 @@ proc animalBuildingTargets(s: Session, house: string,
                       $capacity
     result.valid.add valid
 
+proc canAdoptPetFromMarnie*(s: Session): bool =
+  ## GameLocation.cs:11063: year 2+ with no pet, or either Marnie adoption
+  ## mail flag. The pet itself lives in <characters> (Farmer.pet).
+  canAdoptPet(s.world.state.date.year,
+              alreadyHasPet = s.world.state.farmer.pet.isSome,
+              marnieMail = "MarniePetAdoption" in s.world.state.farmer.mail.received or
+                           "MarniePetRejectedAdoption" in s.world.state.farmer.mail.received)
+
+proc openAnimalShopCounter*(s: Session) =
+  ## The AnimalShop counter's response list (GameLocation.cs:11059-11065).
+  s.animalShopMenu.openAnimalShopMenu(s.canAdoptPetFromMarnie)
+  s.playSfx(sfxSelect)
+
 proc openAnimalShopMenu*(s: Session) =
   s.loadFarmAnimals()
   var entries: seq[AnimalShopEntry]
@@ -5685,6 +5735,16 @@ proc tickCarpenterMenus*(s: Session, up, down, left, right, use,
     of cueClose: s.playSfx(sfxCancel)
     of cueChanged, cueNone: discard
     return true
+  if s.animalShopMenu.open:
+    let event = s.animalShopMenu.handleAnimalShopMenuInput(
+      up, down, use, cancel)
+    case event
+    of asmeSupplies: s.openShopMenu("AnimalShop")
+    of asmePurchase: s.openAnimalShopMenu()
+    of asmeAdopt: s.openShopMenu("PetAdoption")
+    of asmeClose: s.playSfx(sfxCancel)
+    of asmeChanged, asmeNone: discard
+    return true
   if s.animalShop.open:
     let before = s.animalShop.phase
     let event = s.animalShop.handleAnimalShopInput(input)
@@ -5758,6 +5818,17 @@ proc drawCarpenterOverlay*(s: Session, commands: ptr RhiCmd,
           tilesWide: data.sizeX, tilesHigh: data.sizeY,
           valid: placement.ok, ticks: s.carpentry.placeTicks),
         s.screenWidth, s.screenHeight)
+    result = drawCarpenterPanel(commands, result, maxCommands, view)
+  elif s.animalShopMenu.open:
+    var view = CarpenterPanelView(
+      screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+      title: "Marnie's Animal Shop",
+      moneyText: $s.world.state.farmer.money & "g",
+      cursor: s.animalShopMenu.cursor,
+      message: s.animalShopMenu.message, menuTiles: carpenterMenuTiles(),
+      footer: "X confirm  O leave")
+    for choice in s.animalShopMenu.choices:
+      view.rows.add CarpenterRowView(label: choice.choiceLabel, enabled: true)
     result = drawCarpenterPanel(commands, result, maxCommands, view)
   elif s.animalShop.open:
     var view = CarpenterPanelView(
@@ -6645,7 +6716,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
-  if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
+  if s.carpentry.open or s.animalShopMenu.open or s.animalShop.open or
+     s.animalQuery.open:
     # The carpenter/animal overlay owns the pad while it is open.
     discard s.tickCarpenterMenus(upPressed, downPressed, leftPressed,
                                  rightPressed, use, openCraft or menu)
@@ -7093,14 +7165,15 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
         s.openShopMenu(talkShopId)
         return
       # Marnie's animal shop has no counter tile on the port's MarnieBarn
-      # map, so the customer side (farmer directly below, facing up) opens
-      # the AnimalPage instead of dialogue. Other sides still talk normally.
+      # map, so the customer side (farmer directly below, facing up) is the
+      # counter: it opens the Supplies/Purchase/[Adopt]/Leave response list
+      # (GameLocation.cs:11040-11065), exactly like the AnimalShop tile.
       if npcTalkOpensAnimalPage(speakerName, s.world.map.name):
         let standing = tileForStanding(int(s.world.state.farmer.positionX),
                                        int(s.world.state.farmer.positionY))
         if standing.x == dialogueTarget.x and
            standing.y == dialogueTarget.y + 1:
-          s.openAnimalShopMenu()
+          s.openAnimalShopCounter()
           return
       # A gift for the villager in front owns the use button before the
       # conversation (NPC.tryToReceiveActiveObject, NPC.cs:2781-2786).
@@ -7711,8 +7784,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       bar: s.world.fishing.bar)
     count = int(drawFishingBar(commands, cint(count), maxCommands, liveView))
   s.syncMenuChrome(s.shop.open or s.gameMenu.open or s.carpentry.open or
-                   s.animalShop.open or s.animalQuery.open or s.forge.open or
-                   s.grab.open)
+                   s.animalShopMenu.open or s.animalShop.open or
+                   s.animalQuery.open or s.forge.open or s.grab.open)
   s.syncMapAtlas(s.gameMenu.open and s.gameMenu.tab == gmMap)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
@@ -7760,7 +7833,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         title: s.letterView.title,
         lines: letter_ui.currentPage(s.letterView),
         page: s.letterView.page, pageCount: s.letterView.pageCount)))
-  if s.carpentry.open or s.animalShop.open or s.animalQuery.open:
+  if s.carpentry.open or s.animalShopMenu.open or s.animalShop.open or
+     s.animalQuery.open:
     count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
   if s.forge.open:
     count = int(s.drawForgeOverlay(commands, cint(count), maxCommands))
@@ -8133,6 +8207,38 @@ proc initSession*(s: Session): bool =
                                     professions =
                                       world.state.farmer.professions)
       world.state.piecesOfHay = siloHay)
+    # SlimeHutch.DayUpdate (SlimeHutch.cs:65-128): water drain, sprinkler
+    # refill, slime balls, mating and next day's allowance. The interior map
+    # supplies getRandomTile bounds/passability; Game1.random is world.rng.
+    s.world.registerDayStartHandler(proc(world: FarmWorld) =
+      var anyHutch = false
+      for building in world.state.buildings:
+        if building.indoorsName == "SlimeHutch" or
+           building.buildingType.contains("Slime Hutch"):
+          anyHutch = true
+          break
+      if not anyHutch:
+        return
+      ensureLocationMap(locationSlimeHutch)
+      let interior = gMaps[locationSlimeHutch]
+      var rng = world.rng
+      for building in world.state.buildings.mitems:
+        if building.indoorsName != "SlimeHutch" and
+           not building.buildingType.contains("Slime Hutch"):
+          continue
+        var hutch = hutchFromBuilding(building)
+        let pass = hutch.dayUpdate(rng, interior.width, interior.height,
+          proc(x, y: int): bool =
+            interior.isTileOnMap(x, y) and interior.isTilePassable(x, y) and
+              y < 12,
+          capacity = (if building.maxOccupants > 0: building.maxOccupants
+                      else: 0))
+        hutch.writeBack(building)
+        for ball in hutch.slimeBalls:
+          building.slimeBalls.add SlimeBall(x: ball.x, y: ball.y)
+        hutch.slimeBalls.setLen(0)
+        discard pass
+      world.rng = rng)
     # Object.DayUpdate machine pass (Object.cs:1757-1771): DayUpdate-triggered
     # rules (Solar Panel, Statue Of Endless Fortune/Perfection, Bee House,
     # Mushroom Log, Coffee Maker) produce on a new day, consuming the shared

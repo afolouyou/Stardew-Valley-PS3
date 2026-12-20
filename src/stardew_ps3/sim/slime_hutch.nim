@@ -14,7 +14,7 @@
 ## slime from the two parents and is documented as the port's model, not a
 ## transcribed vanilla rule. Every other draw order follows SlimeHutch.cs.
 
-import ./rng
+import ./[model, rng]
 
 type
   SlimeState* = object
@@ -158,3 +158,60 @@ proc dayUpdate*(hutch: var SlimeHutchState, rng: var CompatRandom,
   # SlimeHutch.cs:125: next day's allowance.
   hutch.slimeMatingsLeft = hutch.slimes.len div 5 + 1
   result.matingsLeft = hutch.slimeMatingsLeft
+  # GreenSlime.dayUpdate (GreenSlime.cs:779-782), run by base.DayUpdate:
+  # a baby's remaining growth time halves every day.
+  for slime in hutch.slimes.mitems:
+    if slime.ageUntilFullGrown > 0:
+      slime.ageUntilFullGrown = slime.ageUntilFullGrown div 2
+
+# --- typed save bridge -----------------------------------------------------
+
+proc hutchFromBuilding*(building: BuildingState): SlimeHutchState =
+  ## The typed Building fields are the persisted SlimeHutch interior
+  ## (SlimeHutch.cs:14-18); this rebuilds the pure day-pass state from them.
+  result.waterSpots = building.slimeWaterSpots
+  result.slimeMatingsLeft = building.slimeMatingsLeft
+  for i, slime in building.slimes:
+    result.slimes.add SlimeState(
+      id: (if slime.id > 0: slime.id else: i + 1),
+      color: slime.color, cute: slime.cute,
+      ageUntilFullGrown: slime.ageUntilFullGrown,
+      tileX: slime.tileX, tileY: slime.tileY)
+
+proc writeBack*(hutch: SlimeHutchState, building: var BuildingState) =
+  ## Copies the day pass back into the typed building view. The save layer
+  ## then rewrites only the XML fields it owns.
+  building.slimeWaterSpots = hutch.waterSpots
+  building.slimeMatingsLeft = hutch.slimeMatingsLeft
+  building.slimes.setLen(0)
+  for slime in hutch.slimes:
+    building.slimes.add SlimeSaveState(
+      id: slime.id, name: "Green Slime", color: slime.color,
+      cute: slime.cute, ageUntilFullGrown: slime.ageUntilFullGrown,
+      tileX: slime.tileX, tileY: slime.tileY)
+
+type
+  SlimeBallHarvest* = object
+    ## What breaking one (BC)56 gives.
+    slimeCount*: int
+    petrifiedSlimeCount*: int
+
+proc harvestSlimeBall*(daysPlayed: int, uniqueGameId: int64,
+                       tileX, tileY: int): SlimeBallHarvest =
+  ## Object.CheckForActionOnSlimeBall (Object.cs:4273-4316): a fresh
+  ## Utility.CreateRandom(daysPlayed, uniqueIDForThisGame, x*77, y*777, 2)
+  ## stream gives 10..20 Slime (766) and a Petrified Slime (557) for every
+  ## successive 33% roll. Facing only scales debris speed, not the items.
+  var rng = createRandom(float(daysPlayed), float(uniqueGameId),
+                         float(tileX) * 77.0, float(tileY) * 777.0, 2.0)
+  result.slimeCount = int(rng.nextInt(10, 21))
+  while rng.nextDouble() < 0.33:
+    inc result.petrifiedSlimeCount
+
+proc collectSlimeBall*(balls: var seq[SlimeBall], tileX, tileY: int): bool =
+  ## Remove the ball on a tile. Returns true when one was there.
+  for i, ball in balls:
+    if ball.x == tileX and ball.y == tileY:
+      balls.delete(i)
+      return true
+  false
