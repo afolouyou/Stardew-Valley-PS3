@@ -190,6 +190,11 @@ var
   ## them on the next frame.
   gVolcanoBrokenObjects*: HashSet[VolcanoPoint]
   gVolcanoOpenedChests*: HashSet[VolcanoPoint]
+  ## Live Volcano monsters and their projectiles (runtime copy of the generated
+  ## spawns). Host state, never serialized.
+  gVolcanoMonsters*: seq[VolcanoMonsterState]
+  gVolcanoMonsterRng*: CompatRandom
+  gVolcanoProjectiles*: seq[MonsterProjectile]
   ## Caldera.visited (Caldera.cs:39-46): set on entering, consumed by
   ## DayUpdate to queue volcanoShortcutUnlocked for tomorrow.
   gCalderaVisited* = false
@@ -340,6 +345,25 @@ proc enterVolcanoLevel*(world: FarmWorld, level: int) =
   gVolcanoLayout = layout
   gVolcanoBrokenObjects = initHashSet[VolcanoPoint]()
   gVolcanoOpenedChests = initHashSet[VolcanoPoint]()
+  # Runtime monsters start from the generated spawn list (the same stats path
+  # the mine uses: Data/Monsters + the "reached bottom" buff).
+  gVolcanoMonsters.setLen(0)
+  gVolcanoProjectiles.setLen(0)
+  gVolcanoMonsterRng = createDaySaveRandom(uint32(world.state.daysPlayed),
+                                          world.state.uniqueIdForThisGame,
+                                          float64(level))
+  for spawn in gVolcanoFloor.entities.monsters:
+    let dataName = volcanoMonsterDataName(spawn.kind)
+    if not world.content.monsters.hasKey(dataName):
+      continue
+    var data = world.content.monsters[dataName]
+    data.applyMineBottomBonus(gVolcanoMonsterRng,
+                              world.state.timesReachedMineBottom)
+    var monster = initVolcanoMonster(spawn.kind, data, spawn.x, spawn.y,
+                                     gVolcanoMonsterRng)
+    if spawn.kind == vmSpiker and spawn.direction != 0:
+      monster.spikerDirection = spawn.direction
+    gVolcanoMonsters.add monster
   hostLog("volcano: enter level " & $level & " (layout " & $layoutIndex &
           ", " & $gVolcanoFloor.entities.objects.len & " objects, " &
           $gVolcanoFloor.entities.monsters.len & " monsters, " &
@@ -506,6 +530,8 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   gVolcanoLevel = -1
   gVolcanoFloor = default(VolcanoFloor)
   gVolcanoMap = default(GameMap)
+  gVolcanoMonsters.setLen(0)
+  gVolcanoProjectiles.setLen(0)
   # BathHousePool.cleanupBeforePlayerExit (:41-52): leaving the pool stops
   # swimming, and moving outside the bath house takes the swimsuit off.
   world.swimming = false
@@ -1373,6 +1399,178 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
     gMineMonsters[index] = monster
     inc index
   true
+
+proc addVolcanoMonsterDrops(world: FarmWorld, death: VolcanoMonsterDeath) =
+  ## Volcano death loot goes through the same inventory path as the mine's
+  ## debris (GameLocation.monsterDrop).
+  for entry in death.drops:
+    case entry.kind
+    of mlkMoney:
+      world.state.farmer.money += int64(max(1, entry.count))
+    of mlkObject:
+      var id = entry.itemId
+      if id.startsWith("("):
+        let close = id.find(')')
+        if close > 0:
+          id = id[close + 1 .. ^1]
+      var item = initItemStack("Object", id, max(1, entry.count))
+      let data = world.content.objectById(id)
+      if data.isSome:
+        item.applyObjectData(data.get)
+      discard world.state.farmer.inventory.add(item)
+    of mlkWeapon:
+      discard world.state.farmer.inventory.add(
+        initItemStack("MeleeWeapon", entry.itemId, max(1, entry.count)))
+
+proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
+  ## Per-tick Volcano monster AI, projectiles, contact and bomb damage. Mirrors
+  ## updateMineMonsters; rules live in sim/volcano.
+  if not gVolcanoActive:
+    return
+  tickInvulnerability(gPlayerInvulnerabilityMs, dtMs)
+  let farmerX = int(world.state.farmer.positionX)
+  let farmerY = int(world.state.farmer.positionY)
+  var index = 0
+  while index < gVolcanoMonsters.len:
+    var monster = gVolcanoMonsters[index]
+    let tick = updateVolcanoMonsterAI(
+      monster, dtMs, farmerX, farmerY, gVolcanoLayout, gVolcanoMonsterRng,
+      gVolcanoProjectiles)
+    if tick.exploded and monster.hotHeadBombHits(farmerX, farmerY):
+      # HotHead.DropBomb (HotHead.cs:69-113): the bomb's owner is the last
+      # attacker, so the farmer takes the explosion damage.
+      let hit = farmerTakeDamage(
+        world.rng, world.state.farmer.health, monster.damageToFarmer,
+        defense = world.state.farmer.effectiveDefense(),
+        invulnerabilityMs = gPlayerInvulnerabilityMs,
+        bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                           "Book_Defense") != 0: 1 else: 0)
+      if hit.died:
+        applyMineDeath(world)
+    if monster.dead or monster.health <= 0:
+      gVolcanoMonsters.delete(index)
+      continue
+    let box = monster.volcanoMonsterBox
+    let overlapsFarmer = box.x < farmerX + 48 and box.x + box.w > farmerX and
+      box.y < farmerY + 32 and box.y + box.h > farmerY
+    if overlapsFarmer and monster.damageToFarmer > 0 and
+       gPlayerInvulnerabilityMs <= 0:
+      let raw = contactDamage(world.rng, monster.damageToFarmer)
+      let hit = farmerTakeDamage(
+        world.rng, world.state.farmer.health, raw,
+        defense = world.state.farmer.effectiveDefense(),
+        invulnerabilityMs = gPlayerInvulnerabilityMs,
+        bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                           "Book_Defense") != 0: 1 else: 0)
+      if hit.died:
+        gVolcanoMonsters.delete(index)
+        applyMineDeath(world)
+        continue
+    gVolcanoMonsters[index] = monster
+    inc index
+  updateProjectiles(gVolcanoProjectiles, dtMs)
+  var projectileIndex = 0
+  while projectileIndex < gVolcanoProjectiles.len:
+    let projectile = gVolcanoProjectiles[projectileIndex]
+    if gPlayerInvulnerabilityMs <= 0 and
+       projectileHitsFarmer(projectile, farmerX, farmerY):
+      let hit = farmerTakeDamage(
+        world.rng, world.state.farmer.health, max(1, projectile.damage),
+        defense = world.state.farmer.effectiveDefense(),
+        invulnerabilityMs = gPlayerInvulnerabilityMs,
+        bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                           "Book_Defense") != 0: 1 else: 0)
+      if hit.died:
+        applyMineDeath(world)
+      gVolcanoProjectiles.delete(projectileIndex)
+      continue
+    inc projectileIndex
+
+proc attackVolcanoMonsters*(world: FarmWorld, targetX, targetY: int): bool =
+  ## Melee hit on the Volcano monsters in front of the farmer. Same weapon
+  ## area as attackMineMonsters (MeleeWeapon.cs:694-800).
+  if not gVolcanoActive:
+    return false
+  let weaponOpt = weaponFromSlot(world, world.selectedSlot)
+  if weaponOpt.isNone:
+    return false
+  let weapon = weaponOpt.get
+  var areaX = targetX * 64
+  var areaY = targetY * 64
+  var areaW = 64
+  var areaH = 64
+  if weapon.kind == wtDagger:
+    areaW = 74
+    areaH = 48
+    areaX -= 5
+    areaY += 8
+  let farmerX = int(world.state.farmer.positionX)
+  let farmerY = int(world.state.farmer.positionY)
+  let facing = world.state.farmer.facing
+  var index = 0
+  while index < gVolcanoMonsters.len:
+    var monster = gVolcanoMonsters[index]
+    let box = monster.volcanoMonsterBox
+    let overlaps = box.x < areaX + areaW and box.x + box.w > areaX and
+      box.y < areaY + areaH and box.y + box.h > areaY
+    # Spiker is immune to every hit source (Spiker.cs:92-95) and a submerged
+    # Lava Lurk ignores damage (LavaLurk.cs:250-256).
+    if overlaps and not monster.dead and monster.invincibleMs <= 0 and
+       monster.kind != vmSpiker and not monster.submerged:
+      let center = monster.volcanoMonsterCenter
+      let farmer = world.state.farmer
+      let effects = farmer.farmerEffects()
+      let hit = resolveWeaponHit(
+        world.rng, weapon, monster.health,
+        monster.resilience, monster.missChance,
+        center.x, center.y, farmerX, farmerY, facing,
+        attack = farmer.effectiveAttack(),
+        luckLevel = farmer.effectiveLuckLevel(),
+        attackMultiplier = effects.attackMultiplier,
+        critChanceMultiplier = effects.criticalChanceMultiplier,
+        critPowerMultiplier = effects.criticalPowerMultiplier,
+        knockbackMultiplier = effects.knockbackMultiplier,
+        weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier,
+        professions = farmer.professions)
+      monster.positionX += hit.knockbackX
+      monster.positionY += hit.knockbackY
+      monster.invincibleMs = invulnerabilityMs(weapon.kind)
+      if monster.kind == vmHotHead and monster.hotHeadFuseMs < 0 and
+         monster.health < 25:
+        monster.hotHeadFuseMs = 2400
+        monster.angry = true
+        monster.speed = 5
+      if monster.health <= 0 and not monster.dead:
+        monster.dead = true
+        let death = volcanoMonsterDeath(
+          monster, world.rng,
+          slimeHutchBuilt = "slimeHutchBuilt" in
+                            world.state.farmer.mail.received)
+        gainCombatXp(world, death.xp)
+        addVolcanoMonsterDrops(world, death)
+        applyRingSlay(world)
+    gVolcanoMonsters[index] = monster
+    inc index
+  true
+
+proc spawnVolcanoSentry*(world: FarmWorld, x, y: int) =
+  ## BreakableContainer.cs:578/:651 adds a DwarvishSentry at the barrel tile.
+  var monster: VolcanoMonsterState
+  if world.content.monsters.hasKey("Dwarvish Sentry"):
+    var data = world.content.monsters["Dwarvish Sentry"]
+    data.applyMineBottomBonus(gVolcanoMonsterRng,
+                              world.state.timesReachedMineBottom)
+    monster = initVolcanoMonster(vmDwarvishSentry, data, x, y,
+                                 gVolcanoMonsterRng)
+  else:
+    monster = VolcanoMonsterState(kind: vmDwarvishSentry,
+                                  dataName: "Dwarvish Sentry",
+                                  positionX: float32(x * 64),
+                                  positionY: float32(y * 64),
+                                  sentryPauseMs: 10000, health: 1,
+                                  maxHealth: 1)
+  gVolcanoMonsters.add monster
+
 
 proc handleMineAction*(world: FarmWorld, x, y: int): bool =
   ## Resolves the Buildings tile in front of the farmer through the pure mine
