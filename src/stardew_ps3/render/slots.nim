@@ -21,6 +21,7 @@
 ##   10    CraftablesSlot             scene, farm textures only
 ##   11    FontSlot                   font pipeline (Fonts_UiFont)
 ##   12    CloudsSlot                 title screen only
+##         ChairTilesSlot             seat overlay while a farmer sits
 ##   13    TitleSlot                  title screen only (TitleButtons)
 ##   14    IntroSlot                  splash (TitleButtons crop); festival
 ##         DialogueFestivalPortraitSlot  dialogue portrait while box is open
@@ -80,6 +81,13 @@ const
                         ## 12 with CloudsSlot on purpose: the overlay pool
                         ## (RHI_CONTRACT §8.3 R2) has one owner per slot at a
                         ## time, released on close (R5).
+  ChairTilesSlot* = 12 ## TileSheets/ChairTiles for the occupied-seat overlay
+                        ## (MapSeat.Draw, MapSeat.cs:271-309). Borrows the same
+                        ## overlay slot only while a farmer is seated and every
+                        ## other owner is idle; render/seat_view.planSeatOverlaySlot
+                        ## decides, and the binding is released on stand-up. The
+                        ## overlay is part of the world depth sort, so it is
+                        ## bound before the scene is built, not after.
   BuffIconsSlot* = 12  ## TileSheets/BuffsIcons for the active-buff HUD. Borrows
                         ## the same overlay slot only while every other owner
                         ## is idle (menu, shop, festival, title, rain, cinema);
