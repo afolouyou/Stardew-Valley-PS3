@@ -48,7 +48,8 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   type, pet, difficulty, seed) with an on-screen keyboard; clean vanilla New
   Game state; GrandpaStory -> Intro chain; paginated LoadGameMenu with version
   check and two-step deletion; zlib-compressed 1.6 save reading (pure-Nim
-  inflate) plus a pure-Nim writer with stored and fixed-Huffman deflate
+  inflate), 1.4/1.6 save migrators for older documents, plus a pure-Nim
+  writer with stored and fixed-Huffman deflate
   (`toXml(compress=true)`, ~26x smaller on the test save; `saveNow` still
   writes plain XML by default); `save.xml_old` backup. The parsed save tree
   is released between saves (`releaseDom`/`ensureDom`) and the map cache is
@@ -71,7 +72,9 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   (crows, autumn mushroom tree, ore by farm type, Beach Farm forage, grass
   growth, animal door/night mood/deluxe divisor), weather/season/daylight
   simulation (including early-day guarantees, green rain, special charm luck
-  and `@addDailyLuck`), and the eight festival dates.
+  and `@addDailyLuck`), fish ponds (occupants, requests, produce, pond
+  fishing and typed persistence), fish splash points/frenzy, map seats
+  (sitting with per-seat occupancy/collision) and the eight festival dates.
 - **Mining, combat and dungeons.** Generated Mines floors (stones, ores,
   ladders/shafts, elevators), mine monsters, combat/slingshot/projectiles,
   rings/trinkets/enchantments/forge, geodes, books; mine-node loot with
@@ -104,7 +107,9 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   emotes/text-above-head, real scene shake and `TemporaryAnimatedSprite`
   row/static sprites from the staged `TileSheets_animations` sheet (slot
   planner 14/13/12, released at event end).
-- **Quests, economy and progression.** Quest log, mail/letters, Community
+- **Quests, economy and progression.** Billboard/calendar and the daily
+  help-wanted board in Town (birthdays, festivals, weddings, quest roll),
+  Quest log, mail/letters, Community
   Center bundles/rewards/restore variants, Joja route, special orders, TV,
   Collections/achievements, shipping, cooking and crafting, 1.6 held-item shop
   flow, buyback, ShopWallet currencies/trades (Qi coins, Qi gems, festival
@@ -412,7 +417,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2404 checks at the wave-15
+measurements are recorded in `docs/ACCEPTANCE.md` (2528 checks at the wave-16
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
