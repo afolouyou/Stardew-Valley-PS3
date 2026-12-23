@@ -71,11 +71,11 @@ the asset pipeline), so this audit documents them instead of half-fixing them.
   scene's extra objects when the ArchaeologyHouse loads, so each donation is
   drawn at its museum tile with its Objects icon. Collision/interaction on
   those tiles is still the map's own.
-- **B4. Pond in-world netting/sign art (L).** The query menu keeps the
-  netting style (`ui/pond_query.nim:25,91`) and draws its netting button icon
-  (`render/pond_query_view.nim:196-210`); the pond's world appearance
-  (`grep -rni netting src/stardew_ps3/render` finds only the menu) is not
-  drawn. Needs the FishPond draw art.
+- **B4. Pond in-world netting/sign art (L). - CLOSED wave 18.** The Fish Pond
+  building sheet is packed into the farm atlas (`tools/assetdump`
+  WriteFarmBuildingAtlas, 224x480) and `render/scene.nim` draws the 80x80
+  body plus the netting strip for styles 0..2 (`FishPond.cs:986-1064`). The
+  sign/decoration cells above the pond are still not drawn.
 - **B5. Cinema screening is a port state machine (L).** `sim/cinema.nim:373-409`
   models the auditorium session and scene advance; vanilla runs
   `MovieTheaterScreeningEvent` as a full event VM. The behaviour is covered
