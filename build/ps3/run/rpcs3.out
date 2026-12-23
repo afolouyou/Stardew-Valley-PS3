@@ -1,8 +1,0 @@
-No AppImage path found, checking for executable
-Found exec path: /opt/rpcs3/usr/bin/rpcs3
-[TSC calibration] Available clock sources: 'tsc hpet acpi_pm '
-[TSC calibration] Kernel reports the TSC is reliable.
-Debugger: 0
-Failed to set RLIMIT_MEMLOCK size to 2 GiB. Try to update your system configuration.
-/usr/bin/xdg-mime: line 885: qtpaths: command not found
-qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 8.1.1 GPL version 3 or later
