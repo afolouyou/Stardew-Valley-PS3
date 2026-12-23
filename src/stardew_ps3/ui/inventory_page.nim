@@ -41,15 +41,27 @@ const
   ##   backdrop: (x + 192 - 64 - 8, y + borderWidth + spaceToClearTopBorder
   ##              + 256 - 8), drawn 1:1.
   ##   farmer:   (x + 192 - 8 - 32, y + borderWidth + spaceToClearTopBorder
-  ##              + 320 - 32 - 8), FarmerRenderer.draw(..., scale: 2) and
-  ##              FarmerRenderer.cs:824 does `4f * scale`, i.e. 8x.
+  ##              + 320 - 32 - 8), FarmerRenderer.draw(..., facing 2, scale 1)
+  ##              and FarmerRenderer.cs:824 does `4f * scale`, i.e. 4x.
   PortraitBackdropOffsetX* = 192 - 64 - 8
   PortraitBackdropOffsetY* = 40 + 96 + 256 - 8
   PortraitBackdropWidth* = 128
   PortraitBackdropHeight* = 192
-  FarmerPortraitScale* = 8
+  ## InventoryPage.cs:872 passes facingDirection 2 and scale 1f to the
+  ## FarmerRenderer overload; FarmerRenderer.cs:824 then draws at `4f * scale`
+  ## = 4x. A 16x32 source is therefore 64x128, which fits inside the
+  ## 128x192 backdrop (unlike the 8x reading of the facing-direction argument).
+  FarmerPortraitScale* = 4
   FarmerPortraitOffsetX* = 192 - 8 - 32
   FarmerPortraitOffsetY* = 40 + 96 + 320 - 32 - 8
+  ## Shirt layer: position + (16 * scale, 56) with an 8x8 source at 4x
+  ## (FarmerRenderer.cs:684-690; scale is 1 here).
+  FarmerShirtOffsetX* = 16
+  FarmerShirtOffsetY* = 56
+  ## Fallback text when an equipped item's own texture sheet is not bound.
+  ## Vanilla always draws the item sprite (InventoryPage.cs:771-865); the port
+  ## keeps at most two characters, and only on the focused cell.
+  EquipmentFallbackChars* = 2
   ## InventoryPage.cs:96: the can sits right of the 880 px shell.
   TrashOffsetXBase* = 576 + 32
   TrashOffsetY* = 40 + 96 + 192 + 64
@@ -234,6 +246,18 @@ proc equipmentSlotLabel*(slot: EquipmentSlot): string =
   of slotLeftRing: "Ring L"
   of slotRightRing: "Ring R"
   of slotTrinket: "Trinket"
+
+proc equipmentSlotShortLabel*(slot: EquipmentSlot): string =
+  ## At most EquipmentFallbackChars characters for the in-cell fallback. The
+  ## full names above do not fit a 64 px cell at SmallFont size.
+  case slot
+  of slotHat: "Ha"
+  of slotShirt: "Sh"
+  of slotPants: "Pa"
+  of slotBoots: "Bo"
+  of slotLeftRing: "RL"
+  of slotRightRing: "RR"
+  of slotTrinket: "Tr"
 
 proc standardTileSource*(cell, texWidth, texHeight: int): layout.Rect =
   ## Game1.getSourceRectForStandardTileSheet: 16x16 cells in reading order.
