@@ -21,3 +21,27 @@ build/ps3/pkg-stage/
 nimble.develop
 nimble.paths
 nimbledeps
+
+
+# Host build artefacts
+build/linux/
+build/tests/
+build/nimcache*/
+build/farm_cli
+build/farm_preview
+build/roundtrip
+build/soak
+build/ui-capture/
+build/ps3/nimcache/
+build/ps3/nimcache_x/
+build/ps3/obj/
+build/ps3/obj_x/
+build/ps3/audio-obj/
+build/ps3/shots/
+build/ps3/test/
+build/ps3/run/*.out
+build/ps3/run/*.self
+build/ps3/run/*.elf
+build/ps3/run/save.xml
+build/ps3/run/save.xml.tmp
+build/ps3/run/saves/
