@@ -266,6 +266,19 @@ proc parseItemNode(save: SaveDocument, node: XmlNode,
   item.itemId = nodeText(childNamed(node, "itemId"))
   if item.itemId.len == 0:
     item.itemId = nodeText(childNamed(node, "parentSheetIndex"))
+  # Sheet index used by menus/HUD icons. Tools and weapons serialize their
+  # MenuSpriteIndex (Tool.cs:1081-1085, ToolDataDefinition.cs:43); objects
+  # serialize parentSheetIndex. Read-only: syncItemNode never rewrites these
+  # fields, so untouched nodes keep their bytes. Absent means -1 ("no icon"),
+  # not 0: the old default made every loaded item claim springobjects cell 0
+  # (the colored-square bug in the hotbar/inventory).
+  item.spriteIndex = -1
+  for fieldName in ["indexOfMenuItemView", "IndexOfMenuItemView",
+                    "parentSheetIndex"]:
+    let spriteNode = childNamed(node, fieldName)
+    if spriteNode != nil:
+      item.spriteIndex = parseIntOr(spriteNode, -1)
+      break
   item.stack = parseIntOr(childNamed(node, "stack"), 1)
   item.quality = parseIntOr(childNamed(node, "quality"), 0)
   # Object.Category is persisted and drives shipping categories. Read-only:

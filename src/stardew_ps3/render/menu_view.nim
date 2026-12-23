@@ -132,17 +132,11 @@ proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   index = textCmds(commands, index, maxCommands, kind,
                    cint(x), cint(y), text, cint(size), argb)
 
-proc menuItemSource(item: ItemStack): Option[IconRect] =
-  ## Object rows index Maps/springobjects by their local item id, which equals
-  ## parentSheetIndex for every crop/ore/forage row. Loaded inventory items do
-  ## not carry <parentSheetIndex> yet (save_xml.parseItemNode leaves spriteIndex
-  ## at its 0 default), so spriteIndex must not drive this lookup. Tools,
-  ## weapons and clothing have no cell on that sheet and draw a flat square
-  ## instead of borrowing an unrelated springobjects icon.
-  if item.itemType == "Object":
-    objectSourceRect(item.itemId)
-  else:
-    none(IconRect)
+proc menuItemSource(item: ItemStack, sheetWidth, sheetHeight: int): Option[IconRect] =
+  ## Single icon resolver (sim/items.resolveItemIcon) mapped into the packed
+  ## item atlas (render/scene.itemIconSourceRect). Covers Objects, tools and
+  ## weapons; types with no staged sheet still fall back to a flat square.
+  itemIconSourceRect(resolveItemIcon(item), sheetWidth, sheetHeight)
 
 proc equipmentSlotLabel(slot: EquipmentSlot): string =
   case slot
@@ -266,7 +260,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
         continue
       let item = inv.slots[i].get
       if objectsBound:
-        let src = menuItemSource(item)
+        let src = menuItemSource(item, view.objects.width,
+                                 view.objects.height)
         if src.isSome:
           let s = src.get
           emitMenuSprite(commands, result, maxCommands, view.objects,
@@ -280,7 +275,8 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                   uiScreenWidth(cell.x) + 36, uiScreenHeight(cell.y) + 42,
                   $item.stack, 1, 0xFFFFFFFF'u32)
     if view.held.isSome:
-      let src = menuItemSource(view.held.get)
+      let src = menuItemSource(view.held.get, view.objects.width,
+                               view.objects.height)
       if src.isSome:
         let s = src.get
         let cell = layout.inventoryCellRect(origin, selected)
