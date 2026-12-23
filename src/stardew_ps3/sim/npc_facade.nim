@@ -329,23 +329,34 @@ proc npcSetPassiveFestivals*(handle: NpcHandle, ids: openArray[string],
   for i in 0 ..< min(ids.len, days.len):
     runtime.dayContext.passiveFestivals.add (id: ids[i], day: days[i])
 
-proc npcSetMailReceived*(handle: NpcHandle, flags: openArray[string]) =
-  ## Replace the runtime's mail set with the save's mailReceived
-  ## (Game1.MasterPlayer.mailReceived).
+proc npcSetMailReceived*(handle: NpcHandle, flags: openArray[string],
+                         mailbox: openArray[string] = [],
+                         forTomorrow: openArray[string] = []) =
+  ## Replace the runtime's three mail containers: mailReceived, mailbox and
+  ## mailForTomorrow (Farmer.cs:253-259, used by PLAYER_HAS_MAIL's mail type).
   let runtime = resolve(handle)
   if runtime.isNil:
     return
   runtime.dayContext.mailReceived = initHashSet[string]()
   for flag in flags:
     runtime.dayContext.mailReceived.incl flag
+  runtime.homeMailbox = initHashSet[string]()
+  for flag in mailbox:
+    runtime.homeMailbox.incl flag
+  runtime.homeMailTomorrow = initHashSet[string]()
+  for flag in forTomorrow:
+    runtime.homeMailTomorrow.incl flag
 
 proc npcSetFriendships*(handle: NpcHandle, names: openArray[string],
                         hearts: openArray[int],
-                        marriedNames: openArray[string]) =
+                        marriedNames: openArray[string],
+                        relationshipTypes: openArray[string] = []) =
   ## Replace the per-NPC heart levels and the married set from the save's
   ## friendshipData (hearts = points / 250, Farmer.cs:2785-2788) and
-  ## Farmer.spouse (NPC.isMarried). Length mismatch is truncated to the
-  ## shorter list.
+  ## Farmer.spouse (NPC.isMarried). relationshipTypes[i] is the single
+  ## lowercase relationship type of names[i] (friendly/dating/engaged/married/
+  ## roommate/divorced) for PLAYER_NPC_RELATIONSHIP. Length mismatches are
+  ## truncated to the shorter list.
   let runtime = resolve(handle)
   if runtime.isNil:
     return
@@ -355,6 +366,34 @@ proc npcSetFriendships*(handle: NpcHandle, names: openArray[string],
   runtime.marriedNpcs.clear()
   for name in marriedNames:
     runtime.marriedNpcs.incl name
+  runtime.friendshipRelationships.clear()
+  for i in 0 ..< min(names.len, relationshipTypes.len):
+    if relationshipTypes[i].len == 0:
+      continue
+    var kinds = initHashSet[string]()
+    kinds.incl relationshipTypes[i]
+    runtime.friendshipRelationships[names[i]] = kinds
+
+proc npcSetFestivalKeys*(handle: NpcHandle, keys: openArray[string]) =
+  ## Replace the festival calendar ("spring13" ids) used by IS_FESTIVAL_DAY's
+  ## day offset (GameStateQuery.cs:352-375).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.festivalKeys = initHashSet[string]()
+  for key in keys:
+    runtime.festivalKeys.incl key
+
+proc npcSetHomeClock*(handle: NpcHandle, daysPlayed, timeOfDay: int,
+                      greenRainTomorrow: bool) =
+  ## Clock-derived Home-condition inputs: DAYS_PLAYED, TIME and the
+  ## green-rain query (which looks at tomorrow, GameStateQuery.cs:366-372).
+  let runtime = resolve(handle)
+  if runtime.isNil:
+    return
+  runtime.daysPlayed = daysPlayed
+  runtime.timeOfDay = timeOfDay
+  runtime.greenRainTomorrow = greenRainTomorrow
 
 proc npcCommunityCenterLocation*(handle: NpcHandle): string =
   let runtime = resolve(handle)
