@@ -51,7 +51,10 @@ const
   ConcessionsSlot* = 3 ## LooseSprites/Concessions in the theater lobby.
   MoviesSlot* = 4     ## LooseSprites/Movies: posters (lobby) and screen frames
                        ## (auditorium), MovieTheater.cs:672-690.
-  ObjectsSlot* = 8     ## Maps/springobjects item icons.
+  ObjectsSlot* = 8     ## Maps/itemIcons: springobjects, tools, weapons and the
+                       ## appended tree/grass/bush sheets (docs/TERRAIN_ART.md).
+                       ## Terrain art shares this slot because no world slot is
+                       ## free on the Farm and 12..14 are the overlay pool.
   CursorsSlot* = 9     ## LooseSprites/Cursors: HUD, menus and the 1.6 strip.
   CraftablesSlot* = 10 ## TileSheets/craftables.
 
