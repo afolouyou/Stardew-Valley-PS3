@@ -152,6 +152,42 @@ proc chooseProduce(rng: var CompatRandom, ids: seq[string]): string =
   ## pass only the lists that apply.
   if ids.len == 0: "" else: rng.choose(ids)
 
+proc addFloorDrop*(coop: var CoopState, itemId: string, quality,
+                   tileX, tileY: int): (int, int) =
+  ## Utility.spawnObjectAround (FarmAnimal.cs:1088) walks outward from the
+  ## animal tile to a placeable tile. Without the map here, at least keep the
+  ## vanilla tile-keyed invariant: never drop on a tile that already holds a
+  ## floor item. The animal's own tile wins when it is free; otherwise the
+  ## nearest free tile in a Chebyshev ring (radius 1..2) is used. Returns the
+  ## tile the drop landed on.
+  result = (tileX, tileY)
+  var occupied = false
+  for existing in coop.floor:
+    if existing.tileX == tileX and existing.tileY == tileY:
+      occupied = true
+      break
+  if occupied:
+    block search:
+      for radius in 1 .. 2:
+        for dy in -radius .. radius:
+          for dx in -radius .. radius:
+            if max(abs(dx), abs(dy)) != radius:
+              continue
+            let nx = tileX + dx
+            let ny = tileY + dy
+            if nx < 0 or ny < 0:
+              continue
+            var taken = false
+            for existing in coop.floor:
+              if existing.tileX == nx and existing.tileY == ny:
+                taken = true
+                break
+            if not taken:
+              result = (nx, ny)
+              break search
+  coop.floor.add FloorItem(itemId: itemId, quality: quality,
+                           tileX: result[0], tileY: result[1])
+
 proc dayUpdate*(animal: var AnimalState, data: AnimalData,
                 coop: var CoopState, rng: var CompatRandom,
                 festivalDay = false,
@@ -271,9 +307,8 @@ proc dayUpdate*(animal: var AnimalState, data: AnimalData,
     animal.currentProduce = produced
     produced = ""
   if produced.len > 0:
-    # Utility.spawnObjectAround is deferred: the drop sits on the animal tile.
-    coop.floor.add FloorItem(itemId: produced, quality: animal.produceQuality,
-                             tileX: animal.tileX, tileY: animal.tileY)
+    discard coop.addFloorDrop(produced, animal.produceQuality,
+                              animal.tileX, animal.tileY)
   result.laidProduce = produced.len > 0 or
                        (data.harvestType != htDropOvernight and canProduce)
   result.producedItemId = produced
