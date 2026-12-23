@@ -61,6 +61,12 @@ type
     bobberStyle*: int        ## 0..38, Farmer.bobberStyle (FishingRod.cs:730-738)
     bar*: BobberBar
     pulseMs*: int            ## animation clock for the out-of-zone pulse
+    ## Fish splash point (GameLocation.cs:1507-1517, :4099-4130). Screen-space
+    ## top-left of the splash tile and the animation clock.
+    splashActive*: bool
+    splashX*, splashY*: int
+    splashFrenzy*: bool
+    splashMs*: int
 
 proc barPanelOrigin*(state: FishingViewState): tuple[x, y: int] =
   ## BobberBar.Reposition (BobberBar.cs:247-287) in 720p reference pixels.
@@ -171,6 +177,58 @@ proc drawBobber*(commands: ptr RhiCmd, count, maxCommands: cint,
     result = fill(commands, result, maxCommands,
                          bobX - 4, bobY - 4, 8, 8,
                          0xFFF0F0F0'u32)
+
+proc drawFishSplash*(commands: ptr RhiCmd, count, maxCommands: cint,
+                     state: FishingViewState): cint =
+  ## Fish splash point animation (GameLocation.updateFishSplashAnimation,
+  ## GameLocation.cs:1507-1517, and the per-tick particle rolls at
+  ## :4099-4130). The port draws a procedural expanding ripple instead of the
+  ## Cursors TemporaryAnimatedSprite 51 frames, whose frame table is not in the
+  ## staged data. A frenzy draws a second, wider ring and a brighter tint.
+  ## World coordinates are already screen pixels, so nothing goes through
+  ## ui_scale.
+  result = count
+  if not state.splashActive:
+    return
+  let cx = state.splashX + 32
+  let cy = state.splashY + 32
+  let period = if state.splashFrenzy: 160 else: 240
+  let phase = (max(0, state.splashMs) div period) mod 4
+  let radius = 8 + phase * 6
+  let alpha = uint32(max(0.15, 0.8 - float64(phase) * 0.18) * 255.0)
+  let tint =
+    if state.splashFrenzy: (alpha shl 24) or 0x00FFFF'u32
+    else: (alpha shl 24) or 0x66DDFF'u32
+  let thickness = if state.splashFrenzy: 3 else: 2
+  # Four sides of a square ripple.
+  result = fill(commands, result, maxCommands, cx - radius, cy - radius,
+                radius * 2, thickness, tint)
+  result = fill(commands, result, maxCommands, cx - radius, cy + radius,
+                radius * 2, thickness, tint)
+  result = fill(commands, result, maxCommands, cx - radius, cy - radius,
+                thickness, radius * 2, tint)
+  result = fill(commands, result, maxCommands, cx + radius, cy - radius,
+                thickness, radius * 2, tint)
+  # Centre glint.
+  result = fill(commands, result, maxCommands, cx - 2, cy - 2, 4, 4,
+                0xFFFFFFFF'u32)
+  if state.splashFrenzy:
+    # Second, wider ring plus four spray pixels (the frenzy doubles the
+    # splash particle roll, GameLocation.cs:4107-4116).
+    let wide = radius + 10
+    result = fill(commands, result, maxCommands, cx - wide, cy - wide,
+                  wide * 2, 2, tint)
+    result = fill(commands, result, maxCommands, cx - wide, cy + wide,
+                  wide * 2, 2, tint)
+    result = fill(commands, result, maxCommands, cx - wide, cy - wide,
+                  2, wide * 2, tint)
+    result = fill(commands, result, maxCommands, cx + wide, cy - wide,
+                  2, wide * 2, tint)
+    for i in 0 ..< 4:
+      let sx = cx + (if i mod 2 == 0: -wide - 4 else: wide + 2)
+      let sy = cy + (if i < 2: -wide - 4 else: wide + 2)
+      result = fill(commands, result, maxCommands, sx, sy, 3, 3,
+                    0xFFFFFFFF'u32)
 
 proc drawFishingBar*(commands: ptr RhiCmd, count, maxCommands: cint,
                      state: FishingViewState): cint =

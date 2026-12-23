@@ -191,6 +191,17 @@ type
     finished*: bool
     won*: bool
 
+  FishSplashState* = object
+    ## GameLocation.fishSplashPoint / fishSplashPointTime / fishFrenzyFish
+    ## (GameLocation.cs:302-307). Runtime only, never saved. The port keeps an
+    ## explicit `active` flag instead of vanilla's Point.Zero sentinel, so tile
+    ## (0,0) stays a valid splash point.
+    active*: bool
+    x*, y*: int            ## tile coordinates of the splash
+    timeOfDay*: int        ## fishSplashPointTime (HHMM)
+    frenzyFish*: string    ## qualified item id, "" when this is no frenzy
+    day*: int              ## Game1.Date.TotalDays it belongs to
+
   FishingState* = object
     phase*: FishingPhase
     rng*: CompatRandom
@@ -224,6 +235,11 @@ type
     ## Milliseconds spent in fpDone before returning to idle (200 ms recast,
     ## FishingRod.cs:1744, :2304-2353).
     doneMs*: float64
+    ## Per-location fish splash points, keyed by the Data/Locations name of the
+    ## location. GameLocation keeps fishSplashPoint per location
+    ## (GameLocation.cs:302-307) and only the current location ticks, so the
+    ## port keeps every visited location's entry and updates the current one.
+    splashPoints*: Table[string, FishSplashState]
 
   MinigameContext* = object
     ## Host-supplied state BobberBar/startMinigameEndFunction read besides the
@@ -585,6 +601,36 @@ proc levelForFishingXp*(xp: int): int =
       result = level + 1
 
 # --- bite timing -----------------------------------------------------------
+
+proc minutesBetweenTimes*(startTime, endTime: int): int =
+  ## Utility.CalculateMinutesBetweenTimes (Utility.cs:2606-2633) with
+  ## ConvertTimeToMinutes (`time / 100 * 60 + time % 100`).
+  let startMinutes = startTime div 100 * 60 + startTime mod 100
+  let endMinutes = endTime div 100 * 60 + endTime mod 100
+  endMinutes - startMinutes
+
+proc splashDivisorAt*(splash: FishSplashState, bobberTileX, bobberTileY: int): int =
+  ## FishingRod.cs:425-438 in tile terms. The bobber rectangle is
+  ## `(bobber.X - 32, bobber.Y - 32, 64, 64)` around the bobber's pixel centre,
+  ## i.e. exactly its 64x64 tile; the splash rectangle is the splash tile,
+  ## inflated by 32 px on every side during a frenzy. Intersecting them means
+  ## the same tile normally, and any tile within one step (Chebyshev) in a
+  ## frenzy. Vanilla then divides the bite time by 2 (frenzy) or 4.
+  ## Returns 0 when there is no splash or the bobber is outside it.
+  if not splash.active:
+    return 0
+  let reach = if splash.frenzyFish.len > 0: 1 else: 0
+  if abs(bobberTileX - splash.x) <= reach and abs(bobberTileY - splash.y) <= reach:
+    if splash.frenzyFish.len > 0: 2 else: 4
+  else:
+    0
+
+proc withinFrenzyReach*(bobberTileX, bobberTileY, splashX, splashY: int): bool =
+  ## `Vector2.Distance(bobberTile, Utility.PointToVector2(fishSplashPoint)) <= 2f`
+  ## in GameLocation.getFish (GameLocation.cs:13892): Euclidean, not Chebyshev.
+  let dx = float64(bobberTileX - splashX)
+  let dy = float64(bobberTileY - splashY)
+  dx * dx + dy * dy <= 4.0
 
 proc calculateTimeUntilFishingBite*(rng: var CompatRandom,
                                     params: BiteParams): float64 =

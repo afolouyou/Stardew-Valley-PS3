@@ -50,6 +50,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                credits, cutscenes,
                enchantments, event_commands, fatigue,
                event_script, farmer_stats, festival, festival_days, food,
+               fishing_flow,
                forage, forge, geode, grandpa, island, items, lighting, mines,
                mine_loot, machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
@@ -9282,6 +9283,21 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         bobberStyle: 0)   # Farmer.bobberStyle is not in the save model yet
       count = int(drawBobber(commands, cint(count), maxCommands, bobberView))
 
+  # Fish splash point ripple (GameLocation.updateFishSplashAnimation,
+  # GameLocation.cs:1507-1517). Drawn whether or not a line is in the water.
+  block fishSplashPass:
+    let splash = s.world.fishing.splashPoints.getOrDefault(
+      s.fishingLocationName())
+    if splash.active:
+      let splashView = FishingViewState(
+        splashActive: true,
+        splashX: splash.x * 64 - gView.cameraX,
+        splashY: splash.y * 64 - gView.cameraY,
+        splashFrenzy: splash.frenzyFish.len > 0,
+        splashMs: s.tickCount * 16)
+      count = int(drawFishSplash(commands, cint(count), maxCommands,
+                                 splashView))
+
   # The toolbar is HUD, not world: vanilla draws it in DrawHUD after the
   # lighting wash (Game1.cs:14217-14233 then the HUD), so the night shade
   # must not darken it. buildFarmScene skipped it above (showHud = false) and
@@ -9952,17 +9968,33 @@ proc initSession*(s: Session): bool =
         world.map.width, world.map.height,
         proc(tileX, tileY: int): bool = isTilePassable(world.map, tileX, tileY),
         rng, chance = 0.25))
-    # GameLocation.performOrePanTenMinuteUpdate (GameLocation.cs:13766-13793):
-    # outdoor locations roll a pan point on open water next to land once the
+    # GameLocation.performTenMinuteUpdate (GameLocation.cs:13661-13728):
+    # the fish-splash block runs first on a per-tick Random
+    # (Utility.CreateDaySaveRandom(timeOfDay, map width)), then the ore-pan
+    # update reuses the SAME stream. GameLocation.performOrePanTenMinuteUpdate
+    # (:13766-13793) rolls a pan point on open water next to land once the
     # Fish Tank bundle is done, and an existing point fades with 10% chance.
-    # Vanilla shares this Random with the fish-splash update; that update is
-    # not ported (fishing scope), so the stream starts at the pan draws here.
     s.world.registerTenMinuteHandler(proc(world: FarmWorld) =
       if locationDef(gLocation).interior:
         return
       var mapRng = createDaySaveRandom(uint32(world.state.daysPlayed),
         world.state.uniqueIdForThisGame, float(gClock.timeOfDay),
         float(world.map.width))
+      # Fish splash point / fish frenzy (:13686-13728).
+      let splashLocation = s.fishingLocationName()
+      let splashResult = world.updateFishSplashPoint(mapRng,
+        FishSplashContext(
+          location: splashLocation,
+          outdoors: true,
+          isFarm: splashLocation == "Farm",
+          farmType: ord(s.customize.farmType),
+          festivalDay: festivalOn(s.festivals, world.state.date).isSome,
+          fishCaughtCount: world.state.farmer.fishCaught.len,
+          fishingLevel: world.state.farmer.fishingLevel,
+          season: world.state.date.season,
+          raining: world.state.isRaining))
+      if splashResult.spawned:
+        s.playSfx(sfxWater)
       let hasFishTank = world.state.farmer.mail.hasOrWillReceiveMail(
         "ccFishTank")
       let isOpenWater = proc(x, y: int): bool =
