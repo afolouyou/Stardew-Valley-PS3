@@ -31,6 +31,9 @@ type
     ## current film (MovieTheater.cs:685-688). width 0 = not bound, skip.
     moviesSlot*, moviesTexW*, moviesTexH*: int
     poster*: Option[tuple[x, y, w, h: int]]
+    ## Per-row item icon (concession rows) from the Objects atlas.
+    rowIcons*: seq[Option[tuple[x, y, w, h: int]]]
+    objectsSlot*, objectsTexW*, objectsTexH*: int
 
 proc wrapLines(text: string, maxWidth, size: int): seq[string] =
   ## Greedy word wrap, measured with the same layout the draw uses. The movie
@@ -140,9 +143,35 @@ proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
       if index == view.selected: 0xFFFFE0A0'u32
       else: 0xFFFFFFFF'u32
     let prefix = if index == view.selected: "> " else: "  "
+    var textX = 26
+    var textW = innerW - int(uiPx(2))
+    if index < view.rowIcons.len and view.rowIcons[index].isSome and
+       view.objectsTexW > 0 and view.objectsTexH > 0:
+      # 16x16 item cell at 2x in front of the row text.
+      let icon = view.rowIcons[index].get
+      let mapped = spriteUv(icon.x, icon.y, icon.w, icon.h, view.objectsTexW,
+                            view.objectsTexH, RhiUvScale)
+      if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+        let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+        var command = table[int(result)]
+        command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha,
+                                   view.objectsSlot)
+        command.x = int32(px + uiPx(24))
+        command.y = int32(y)
+        command.w = int32(uiPx(32))
+        command.h = int32(uiPx(32))
+        command.u0 = mapped.u0
+        command.v0 = mapped.v0
+        command.u1 = mapped.u1
+        command.v1 = mapped.v1
+        command.color = 0xFFFFFFFF'u32
+        table[int(result)] = command
+        inc result
+        textX = 62
+        textW = innerW - int(uiPx(38))
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(uiPx(26)), y,
-                      fit(prefix & row, innerW - int(uiPx(2)), rowSize),
+                      px + cint(uiPx(textX)), y,
+                      fit(prefix & row, textW, rowSize),
                       cint(rowSize), color)
     y += cint(uiPx(44))
   if view.notice.len > 0:

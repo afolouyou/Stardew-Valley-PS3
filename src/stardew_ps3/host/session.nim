@@ -6428,6 +6428,22 @@ proc cinemaView(s: Session): cinema_view.CinemaView =
   result.subtitle = seasonName(s.world.state.date.season) & " " &
     $s.world.state.date.day & " - " & s.cinemaMovieTitle(s.cinemaTodayMovieId())
   result.rows = s.cinemaRows()
+  # Concession rows carry the item icon in front of the label; the Objects
+  # atlas is resident in the world.
+  result.objectsSlot = ObjectsSlot
+  result.objectsTexW = gView.bank[ObjectsSlot].width
+  result.objectsTexH = gView.bank[ObjectsSlot].height
+  if s.cinemaMenu.page == cipConcessions and not s.craneActive:
+    for id in s.cinemaConcessionIds:
+      if s.cinemaData.concessionData(id).isNone:
+        continue
+      let src = scene.objectSourceRect(id)
+      result.rowIcons.add(if src.isSome:
+        some((x: src.get.x, y: src.get.y, w: src.get.w, h: src.get.h))
+        else: none(tuple[x, y, w, h: int]))
+  else:
+    for _ in result.rows:
+      result.rowIcons.add none(tuple[x, y, w, h: int])
   # Poster art: LooseSprites/Movies is bound in the theater lobby, and
   # MovieTheater.GetSourceRectForPoster is the 13x19 cell of the current film
   # (sim/cinema.posterSourceRect, MovieTheater.cs:685-688).
@@ -6456,6 +6472,8 @@ proc cinemaView(s: Session): cinema_view.CinemaView =
   let last = min(result.rows.len, first + CinemaVisibleRows)
   if first < last:
     result.rows = result.rows[first ..< last]
+    if result.rowIcons.len > first:
+      result.rowIcons = result.rowIcons[first ..< min(result.rowIcons.len, last)]
 
 proc cinemaTick(s: Session, up, down, left, right, use, prevSlot,
                 nextSlot, back: bool): bool =
