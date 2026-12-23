@@ -1,0 +1,207 @@
+## Inventory page geometry and focus rules (InventoryPage.cs, InventoryMenu.cs).
+##
+## Pure: rectangles in the vanilla 720p UI space, the equipment icon
+## positions and the pad focus graph. The renderer (render/inventory_view)
+## maps these numbers to the screen and emits commands; the host input
+## handler (ui/game_menu) walks the focus graph.
+##
+## Anchors, all relative to the InventoryPage's top-left (xPositionOnScreen /
+## yPositionOnScreen, which is the GameMenu shell origin):
+## - grid:       x + 16 + 40, y + 96 + 40                  (InventoryPage.cs:70)
+## - rings:      x + 48, y + 40 + 96 + 4 + 256 - 12 + 64 * row
+##                                                          (InventoryPage.cs:73-93)
+## - hat/shirt/pants: x + 48 + 208, same rows                (InventoryPage.cs:111-132)
+## - trinket:    x + 48 + 280, first row                     (InventoryPage.cs:135-151)
+## - portrait:   x + 192 - 8 - 64 + 32, y + ... + 256 - 8 + 64
+##                                                          (InventoryPage.cs:95)
+## - trash can:  x + width / 3 + 576 + 32, y + ... + 192 + 64
+##                                                          (InventoryPage.cs:96)
+## - close (X):  x + width - 36, y - 8, 48x48                (IClickableMenu.cs:127)
+## - info text:  x + 32 + 512 + 32, y + 40 + 96              (InventoryPage.cs:864-872)
+
+import std/options
+import ./layout
+import ../sim/equipment
+
+const
+  ## InventoryPage equipment/menu components (InventoryPage.cs:71-153).
+  EquipCell* = 64
+  EquipLeftColumnX* = 48
+  EquipRightColumnX* = 48 + 208
+  EquipTrinketX* = 48 + 280
+  EquipFirstRowY* = 40 + 96 + 4 + 256 - 12
+  EquipRowPitch* = 64
+  PortraitOffsetX* = 192 - 8 - 64 + 32
+  PortraitOffsetY* = 40 + 96 + 256 - 8 + 64
+  PortraitWidth* = 64
+  PortraitHeight* = 96
+  ## InventoryPage.cs:96: the can sits right of the 880 px shell.
+  TrashOffsetXBase* = 576 + 32
+  TrashOffsetY* = 40 + 96 + 192 + 64
+  TrashWidth* = 72
+  TrashHeight* = 104
+  ## IClickableMenu.cs:127 upperRightCloseButton.
+  CloseWidth* = 48
+  CloseOffsetXFromRight* = 36
+  CloseOffsetY* = -8
+  ## InventoryPage.cs:768 horizontal partition between grid and info area.
+  PartitionOffsetY* = 40 + 96 + 192
+  ## Info column origin (InventoryPage.cs:864-872).
+  InfoOffsetX* = 32 + 512 + 32
+  InfoOffsetY* = 40 + 96
+  NameCenterOffsetX* = 192 - 8
+  NameOffsetY* = 40 + 96 + 448 + 8
+  FarmOffsetY* = 256 + 4
+  FundsOffsetY* = 320 + 4
+  EarningsOffsetY* = 384
+  DateOffsetY* = 448
+
+  ## Pad focus indices. -1 is the item grid, 0 .. high(EquipmentMenuSlots)
+  ## are the equipment icons, then the trash can and the close button.
+  InventoryGridFocus* = -1
+  InventoryTrashFocus* = EquipmentMenuSlots.len
+  InventoryCloseFocus* = EquipmentMenuSlots.len + 1
+
+type
+  InventoryFocusKind* = enum
+    ifkGrid, ifkEquipment, ifkTrash, ifkClose
+
+proc focusKind*(focus: int): InventoryFocusKind =
+  if focus < 0: ifkGrid
+  elif focus < EquipmentMenuSlots.len: ifkEquipment
+  elif focus == InventoryTrashFocus: ifkTrash
+  else: ifkClose
+
+proc focusSlot*(focus: int): Option[EquipmentSlot] =
+  ## Equipment slot under a focus index, none for grid/trash/close.
+  if focus >= 0 and focus < EquipmentMenuSlots.len:
+    some(EquipmentMenuSlots[focus])
+  else:
+    none(EquipmentSlot)
+
+proc equipmentPosition*(index: int): tuple[x, y: int] =
+  ## Top-left of one equipment icon in UI units, in EquipmentMenuSlots order
+  ## (rings/boots left column, hat/shirt/pants right column, trinket).
+  case index
+  of 0: (EquipLeftColumnX, EquipFirstRowY)
+  of 1: (EquipLeftColumnX, EquipFirstRowY + EquipRowPitch)
+  of 2: (EquipLeftColumnX, EquipFirstRowY + 2 * EquipRowPitch)
+  of 3: (EquipRightColumnX, EquipFirstRowY)
+  of 4: (EquipRightColumnX, EquipFirstRowY + EquipRowPitch)
+  of 5: (EquipRightColumnX, EquipFirstRowY + 2 * EquipRowPitch)
+  of 6: (EquipTrinketX, EquipFirstRowY)
+  else: (EquipLeftColumnX, EquipFirstRowY)
+
+proc trashPosition*(pageWidth: int): tuple[x, y: int] =
+  (pageWidth div 3 + TrashOffsetXBase, TrashOffsetY)
+
+proc closePosition*(pageWidth: int): tuple[x, y: int] =
+  (pageWidth - CloseOffsetXFromRight, CloseOffsetY)
+
+const
+  ## Vanilla neighbour table for the seven equipment icons plus trash and
+  ## close, transcribed from the leftNeighborID/rightNeighborID/up/down fields
+  ## in InventoryPage.cs:71-153. -1 means "back to the item grid" (the port
+  ## treats the grid as the parent of every equipment component).
+  FocusUp*: array[EquipmentMenuSlots.len + 2, int] = [
+    0, 0, 1, 3, 3, 4, 7, InventoryCloseFocus, InventoryTrashFocus]
+  FocusDown*: array[EquipmentMenuSlots.len + 2, int] = [
+    1, 2, 2, 4, 5, 5, 6, 7, 7]
+  FocusLeft*: array[EquipmentMenuSlots.len + 2, int] = [
+    -1, -1, -1, 0, 1, 2, 3, 6, 7]
+  FocusRight*: array[EquipmentMenuSlots.len + 2, int] = [
+    3, 4, 5, 6, 6, 6, 7, 7, 8]
+
+proc moveFocus*(focus, dCol, dRow: int): int =
+  ## One pad step from an equipment/trash/close focus. Returns -1 when the
+  ## move goes back to the item grid; otherwise the new focus index. A move
+  ## with no neighbour keeps the current focus (vanilla clamps, it never
+  ## wraps).
+  result = focus
+  if focus < 0 or focus > InventoryCloseFocus:
+    return
+  if dRow > 0:
+    result = FocusDown[focus]
+  elif dRow < 0:
+    result = FocusUp[focus]
+  elif dCol > 0:
+    result = FocusRight[focus]
+  elif dCol < 0:
+    result = FocusLeft[focus]
+
+proc firstEquipFocus*(): int =
+  ## Down off the grid's last row lands on the left ring, vanilla's topmost
+  ## left-column component (InventoryPage.cs:73).
+  0
+
+proc columnLabel*(index: int): string =
+  ## InventoryMenu.cs:543-548: the hotbar keys 1..9, 0, - and = drawn over the
+  ## first row of a player inventory.
+  case index
+  of 9: "0"
+  of 10: "-"
+  of 11: "="
+  else: $(index + 1)
+
+proc formatWithCommas*(value: int64): string =
+  ## Utility.getNumberWithCommas: group the decimal digits in threes.
+  let negative = value < 0
+  let digits = $abs(value)
+  var grouped = ""
+  var count = 0
+  for i in countdown(digits.high, 0):
+    if count > 0 and count mod 3 == 0:
+      grouped.add ','
+    grouped.add digits[i]
+    inc count
+  for i in countdown(grouped.high, 0):
+    result.add grouped[i]
+  if negative:
+    result.insert("-", 0)
+
+proc inventoryInfoLines*(name, farmName, dateText: string, money,
+                         totalEarnings: int64): seq[string] =
+  ## The five lines InventoryPage.draw puts under the portrait
+  ## (InventoryPage.cs:864-872). Kept pure so the strings are pinned by tests.
+  @["Farm: " & farmName,
+    "Current Funds: " & formatWithCommas(money) & "g",
+    "Total Earnings: " & formatWithCommas(totalEarnings) & "g",
+    dateText,
+    name]
+
+proc equipmentPlaceholderCell*(slot: EquipmentSlot): int =
+  ## MenuTiles source cells for an empty equipment icon
+  ## (InventoryPage.cs:784-865, `getSourceRectForStandardTileSheet(...)`):
+  ## rings 41, boots 40, hat 42, shirt 69, pants 68, trinket 70.
+  case slot
+  of slotLeftRing, slotRightRing: 41
+  of slotBoots: 40
+  of slotHat: 42
+  of slotShirt: 69
+  of slotPants: 68
+  of slotTrinket: 70
+
+proc equipmentFilledCell*(): int = 10
+  ## Cell 10 is the generic item-slot background drawn under a filled icon.
+
+proc equipmentSlotLabel*(slot: EquipmentSlot): string =
+  ## Short label used when the equipped item's own icon sheet is not bound.
+  case slot
+  of slotHat: "Hat"
+  of slotShirt: "Shirt"
+  of slotPants: "Pants"
+  of slotBoots: "Boots"
+  of slotLeftRing: "Ring L"
+  of slotRightRing: "Ring R"
+  of slotTrinket: "Trinket"
+
+proc standardTileSource*(cell, texWidth, texHeight: int): layout.Rect =
+  ## Game1.getSourceRectForStandardTileSheet: 16x16 cells in reading order.
+  ## Clamped to the atlas so a short sheet yields an empty rect instead of an
+  ## out-of-bounds UV.
+  let perRow = max(1, texWidth div 16)
+  let x = (cell mod perRow) * 16
+  let y = (cell div perRow) * 16
+  if x + 16 > texWidth or y + 16 > texHeight:
+    return layout.Rect()
+  layout.Rect(x: x, y: y, w: 16, h: 16)

@@ -723,9 +723,15 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
+      farmer: menu_view.MenuIconTex(slot: gView.playerSlot,
+        width: gView.bank[gView.playerSlot].width,
+        height: gView.bank[gView.playerSlot].height),
+      hasPants: gView.hasPants, hasShirt: gView.hasShirt,
+      hasHair: gView.hasHair,
       playerName: s.world.state.farmer.name,
       farmName: s.world.state.farmer.farmName,
       money: s.world.state.farmer.money,
+      totalEarnings: s.menuData.totalEarnings,
       dateText: seasonName(s.world.state.date.season) & " " &
                 $s.world.state.date.day & ", Year " & $s.world.state.date.year))
 
