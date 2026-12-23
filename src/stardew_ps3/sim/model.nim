@@ -130,6 +130,9 @@ type
     lastSeenMovieWeek*: int
     theaterBuildDate*: int
     shirtIndex*, pantsIndex*, hairIndex*: int
+    ## Farmer.accessory (NetInt, Farmer.cs): index into
+    ## Characters/Farmer/accessories, -1 for none.
+    accessoryIndex*: int
     shirtColor*, pantsColor*, hairColor*: uint32
     female*: bool
     stepsTaken*: int64       ## Game1.stats.StepsTaken role: cumulative walk
@@ -559,6 +562,7 @@ proc initGameSave*(): GameSave =
   result.farmer.shirtIndex = -1
   result.farmer.pantsIndex = 0
   result.farmer.hairIndex = 0
+  result.farmer.accessoryIndex = -1
   result.farmer.shirtColor = 0xFFFFFF'u32
   result.farmer.pantsColor = 0x2E55B7'u32
   result.farmer.hairColor = 0x592717'u32

@@ -28,7 +28,7 @@ import stardew_ps3/sim/[items, model]
 suite "wave18 hat layer":
   test "the appearance atlas reserves a hat band":
     check appearance.AtlasWidth == 128
-    check appearance.AtlasHeight == 288
+    check appearance.AtlasHeight == 320
     check appearance.HatY == 256
     check appearance.HatY + appearance.HatCell <= appearance.AtlasHeight
 
@@ -47,3 +47,28 @@ suite "wave18 hat layer":
     let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
                                           save.farmer)
     check not composed.hasHat
+
+suite "wave18 accessory layer":
+  test "the accessory band fits the atlas":
+    check appearance.AccessoryY == 288
+    check appearance.AccessoryY + appearance.AccessoryCell <=
+      appearance.AtlasHeight
+
+  test "the save's accessory index is typed":
+    var save = initGameSave()
+    save.farmer.accessoryIndex = 3
+    check save.farmer.accessoryIndex == 3
+
+  test "an accessory composes a cell from the real sheet":
+    var save = initGameSave()
+    save.farmer.accessoryIndex = 0
+    let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
+                                          save.farmer)
+    check composed.hasBase
+    check composed.hasAccessory
+
+  test "no accessory means no accessory layer":
+    let save = initGameSave()   # accessoryIndex defaults to -1
+    let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
+                                          save.farmer)
+    check not composed.hasAccessory

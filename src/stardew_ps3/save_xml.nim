@@ -2130,6 +2130,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
     parseIntOr(childNamed(result.playerNode, "pants"), 0))
   result.state.farmer.hairIndex = parseIntOr(
     childNamed(result.playerNode, "hair"), 0)
+  result.state.farmer.accessoryIndex = parseIntOr(
+    childNamed(result.playerNode, "accessory"), -1)
   result.state.farmer.pantsColor = parseColor(
     childNamed(result.playerNode, "pantsColor"), 0x2E55B7'u32)
   result.state.farmer.hairColor = parseColor(

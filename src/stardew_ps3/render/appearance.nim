@@ -18,7 +18,7 @@ const
   ## base/pants/hair/shirt stack, and the hat cells (20x20) live at x 64/84/104
   ## in the new bottom band.
   AtlasWidth* = 128
-  AtlasHeight* = 288
+  AtlasHeight* = 320
 
   ## Atlas columns: one 16px cell per facing.
   BaseUpX* = 0
@@ -41,6 +41,15 @@ const
   HatUpX* = 64
   HatSideX* = 84
   HatDownX* = 104
+  ## Accessory band (glasses, beards...). 16x16 cells from
+  ## Characters/Farmer/accessories; the sheet has one row for the up view and
+  ## one for the front/side views, so only the up cell skips the +16 row
+  ## offset (FarmerRenderer.cs:630, :703, :733, :779).
+  AccessoryY* = 288
+  AccessoryCell* = 16
+  AccessoryUpX* = 64
+  AccessorySideX* = 80
+  AccessoryDownX* = 96
 
   ## Source sheet row per facing (FarmerSprite.SourceRect).
   DownRow = 0
@@ -58,6 +67,7 @@ type
     hasShirt*: bool
     hasHair*: bool
     hasHat*: bool
+    hasAccessory*: bool
 
 proc blankTexture(width, height: int): Texture =
   result.width = width
@@ -176,6 +186,29 @@ proc composeFarmerAppearance*(textureDirectory: string,
         copied = true
     result.hasHat = copied
   hats.rgba = @[]
+
+  # Accessory (FarmerRenderer.cs:630): 16x16 cell, +16 row for anything but
+  # the up view.
+  let accessoryIndex = farmer.accessoryIndex
+  var accessories =
+    loadTexture(textureDirectory & "Characters_Farmer_accessories.rgba")
+  if accessoryIndex >= 0 and accessories.width >= AccessoryCell and
+     accessories.height >= AccessoryCell:
+    let cellX = (AccessoryCell * accessoryIndex) mod accessories.width
+    let blockY = ((AccessoryCell * accessoryIndex) div accessories.width) *
+                 AccessoryCell * 2
+    var copied = false
+    for entry in [(AccessoryUpX, 0), (AccessorySideX, 16), (AccessoryDownX, 16)]:
+      let destX = entry[0]
+      let offsetY = entry[1]
+      if cellX + AccessoryCell <= accessories.width and
+         blockY + offsetY + AccessoryCell <= accessories.height:
+        result.texture.blit(destX, AccessoryY, AccessoryCell, AccessoryCell,
+                            accessories, cellX, blockY + offsetY,
+                            0xFFFFFF'u32)
+        copied = true
+    result.hasAccessory = copied
+  accessories.rgba = @[]
 
   let hair = loadTexture(textureDirectory & "Characters_Farmer_hairstyles.rgba")
   if farmer.hairIndex >= 0 and hair.width > 0:

@@ -121,6 +121,7 @@ type
     hasShirt*: bool
     hasHair*: bool
     hasHat*: bool
+    hasAccessory*: bool
     ## Farmer.bathingClothes (Farmer.cs:717): the bath house swimsuit, which
     ## replaces the shirt, pants and hat (FarmerRenderer.cs:663-785, :5471).
     bathingClothes*: bool
@@ -199,6 +200,7 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
     result.hasShirt = appearance.hasShirt
     result.hasHair = appearance.hasHair
     result.hasHat = appearance.hasHat
+    result.hasAccessory = appearance.hasAccessory
   elif not result.bank.bindTexture(PlayerSlot,
       textureDirectory & "Characters_Farmer_farmer_base.rgba"):
     result.error = "missing farmer_base.rgba"
@@ -1023,6 +1025,18 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                        playerY - 12 + featureY * 4, 80, 80,
                        hatX, appearance.HatY, appearance.HatCell,
                        appearance.HatCell, flipX = direction == 3)
+      # Accessory (FarmerRenderer.cs:630, :703, :733, :779): 16x16 cell at 4x
+      # at (0, 4 + featureY * 4), one row lower for the front/side views.
+      if view.hasAccessory and not view.bathingClothes:
+        let accX =
+          case direction
+          of 0: appearance.AccessoryUpX
+          of 2: appearance.AccessoryDownX
+          else: appearance.AccessorySideX
+        view.addSprite(view.playerSlot, playerX,
+                       playerY + 4 + featureY * 4, 64, 64,
+                       accX, appearance.AccessoryY, appearance.AccessoryCell,
+                       appearance.AccessoryCell, flipX = direction == 3)
       if view.hasHair and layers.hair:
         let genderOffset =
           if state.farmer.female and state.farmer.hairIndex < 16: 4
