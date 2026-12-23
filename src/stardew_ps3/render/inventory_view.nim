@@ -177,17 +177,22 @@ proc drawEquipment(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                    uiSpan(cellX, cellX + EquipCell),
                    uiSpan(cellY, cellY + EquipCell), s.x, s.y, s.w, s.h)
       else:
-        # No icon sheet for this item type: keep a short name, fitted to the
-        # cell so it can never spill over the neighbouring equipment slot.
-        let raw = if item.name.len > 0: item.name
-                  else: equipmentSlotLabel(slot)
-        let maxWidth = uiSpan(cellX + 2, cellX + EquipCell - 2)
-        let label = fitText(raw, maxWidth,
-          proc(s: string): int =
-            textWidth(fontSmall, s, vanillaScale(fontSmall, 1)))
-        emitLabel(commands, index, maxCommands, cellX + 2,
-                  cellY + (EquipCell - lineHeight(fontSmall, 1)) div 2,
-                  label, 1, PanelText)
+        # No icon sheet for this item type. Vanilla always has the item's own
+        # sprite (InventoryPage.cs:771-865); keep only a two-character hint,
+        # and only on the focused cell, so it cannot overflow or cover a
+        # neighbour.
+        if focused:
+          let raw = equipmentSlotShortLabel(slot)
+          let maxWidth = uiSpan(cellX + 2, cellX + EquipCell - 2)
+          let label = fitText(raw, maxWidth,
+            proc(s: string): int =
+              textWidth(fontSmall, s, vanillaScale(fontSmall, 1)))
+          let labelWidth = uiScreenWidth(
+            textWidth(fontSmall, label, vanillaScale(fontSmall, 1)))
+          emitLabel(commands, index, maxCommands,
+                    cellX + (EquipCell - labelWidth) div 2,
+                    cellY + (EquipCell - lineHeight(fontSmall, 1)) div 2,
+                    label, 1, PanelText)
     else:
       if view.menuTiles.width > 0:
         emitCell(commands, index, maxCommands, view.menuTiles,
@@ -208,11 +213,10 @@ proc drawEquipment(view: InventoryView, commands: ptr RhiCmd, index: var cint,
 
 proc drawPortrait(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                   maxCommands: cint, ux, uy: int) =
-  ## Vanilla draws the daybg backdrop 128x192 and the farmer at 8x on top of
+  ## Vanilla draws the daybg backdrop 128x192 and the farmer at 4x on top of
   ## it (InventoryPage.cs:867-881, FarmerRenderer.cs:824). The port has no
   ## backdrop slot, so only the farmer is emitted, at the exact vanilla
-  ## position and scale; the sprite's transparent margin keeps the visible
-  ## body inside the 128x192 portrait frame.
+  ## position and scale; the sprite stays inside the 128x192 portrait frame.
   let px = ux + FarmerPortraitOffsetX
   let py = uy + FarmerPortraitOffsetY
   if view.farmer.width <= 0:
@@ -232,10 +236,10 @@ proc drawPortrait(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                int(dx), int(dy), w, h, appearance.BaseDownX,
                appearance.PantsY + 32, 16, 32)
   if view.hasShirt:
-    # Shirt at position + (16 * scale, 56) with an 8x8 source at 8x
-    # (FarmerRenderer.cs:684-690, scale 2).
+    # Shirt at position + (16 * scale, 56) with an 8x8 source at 4x
+    # (FarmerRenderer.cs:684-690, scale 1).
     emitSprite(commands, index, maxCommands, view.farmer,
-               uiPx(px + 32), uiPx(py + 56),
+               uiPx(px + FarmerShirtOffsetX), uiPx(py + FarmerShirtOffsetY),
                uiSpan(0, 8 * Scale), uiSpan(0, 8 * Scale),
                0, appearance.ShirtY, 8, 8)
   if view.hasHair:
