@@ -240,6 +240,10 @@ type
     ## (GameLocation.cs:302-307) and only the current location ticks, so the
     ## port keeps every visited location's entry and updates the current one.
     splashPoints*: Table[string, FishSplashState]
+    ## Index into FarmWorld.state.buildings of the Fish Pond the bobber landed
+    ## on, -1 when it is ordinary water. A pond bite is always 1000 ms and
+    ## returns the pond's fish (FishingRod.cs:806-810).
+    pondIndex*: int
 
   MinigameContext* = object
     ## Host-supplied state BobberBar/startMinigameEndFunction read besides the
@@ -966,7 +970,7 @@ proc updateBobberBar*(bar: var BobberBar, rng: var CompatRandom,
 proc initFishingState*(rng: CompatRandom): FishingState =
   result = FishingState(phase: fpIdle, rng: rng, powerDir: 1.0,
                         biteTime: -1.0, nibbleTime: -1, firstCast: true,
-                        fishTable: defaultFishTable())
+                        fishTable: defaultFishTable(), pondIndex: -1)
 
 proc startCharging*(state: var FishingState) =
   ## Cross while idle starts the timing cast (FishingRod.cs:383, :2024).
