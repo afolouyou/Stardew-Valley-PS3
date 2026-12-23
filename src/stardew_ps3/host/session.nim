@@ -554,8 +554,38 @@ proc drawShop*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint
                shopPageView(s.shop, s.world, gView.bank, s.shopModifier,
                             s.screenWidth, s.screenHeight))
 
-const
-  CraftVisibleRows = craft_view.CraftVisibleRows
+proc craftProductIcon(itemId: string, big: bool,
+                      spriteIndex: int): craft_view.CraftIconView =
+  ## Resolve a recipe product to an atlas cell. Big craftables live on
+  ## TileSheets/craftables (Objects derive their cell from
+  ## Object.getSourceRectForBigCraftable, Object.cs:1087-1090), which the
+  ## scene binds only on the Farm; elsewhere the icon falls back to the
+  ## springobjects cell of the same id (or a flat square when there is none).
+  if big:
+    let sheet = gView.bank[CraftablesSlot]
+    if sheet.width >= BigCraftableCellWidth and sheet.height > 0:
+      let (srcX, srcY) = machineSourceRect(
+        MachineFrame(spriteIndex: spriteIndex), sheet.width)
+      return craft_view.CraftIconView(
+        slot: CraftablesSlot, srcX: srcX, srcY: srcY,
+        srcW: BigCraftableCellWidth, srcH: BigCraftableCellHeight,
+        texW: sheet.width, texH: sheet.height, alpha: 255)
+  let objects = gView.bank[ObjectsSlot]
+  if objects.width > 0:
+    let src = objectSourceRect(unqualifyId(itemId))
+    if src.isSome:
+      let s = src.get
+      return craft_view.CraftIconView(
+        slot: ObjectsSlot, srcX: s.x, srcY: s.y, srcW: s.w, srcH: s.h,
+        texW: objects.width, texH: objects.height, alpha: 255)
+  craft_view.CraftIconView()
+
+proc craftIngredientIcon(itemId: string): craft_view.CraftIconView =
+  ## Category tokens (-4 fish, ...) have no single atlas cell; only concrete
+  ## object ids resolve, matching ingredientLabel's fallback.
+  if itemId.len == 0 or itemId[0] == '-':
+    return craft_view.CraftIconView()
+  craftProductIcon(itemId, big = false, spriteIndex = 0)
 
 proc drawCraftMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Host adapter: resolve the live crafting state into flat view values and
@@ -571,12 +601,23 @@ proc drawCraftMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint):
     footer: flowHintText(flowCrafting))
   for i, name in s.craftRecipes:
     var label = name
-    if s.content.craftingRecipes.hasKey(name) and
-       s.content.craftingRecipes[name].outputs.len > 0:
-      let produced = s.content.craftingRecipes[name].outputs[0].count
-      if produced > 1:
-        label.add "  x" & $produced
-    view.rows.add craft_view.CraftRowView(label: label, ready: s.craftReady[i])
+    var produced = 1
+    var icon = craft_view.CraftIconView()
+    if s.content.craftingRecipes.hasKey(name):
+      let recipe = s.content.craftingRecipes[name]
+      if recipe.outputs.len > 0:
+        produced = recipe.outputs[0].count
+        if produced > 1:
+          label.add "  x" & $produced
+        var spriteIndex = 0
+        if recipe.isBigCraftable and
+           s.content.bigCraftables.hasKey(unqualifyId(recipe.outputs[0].itemId)):
+          spriteIndex = s.content.bigCraftables[
+            unqualifyId(recipe.outputs[0].itemId)].spriteIndex
+        icon = craftProductIcon(recipe.outputs[0].itemId,
+                                recipe.isBigCraftable, spriteIndex)
+    view.rows.add craft_view.CraftRowView(label: label, ready: s.craftReady[i],
+                                         icon: icon, produced: produced)
   if s.craftCursor >= 0 and s.craftCursor < s.craftRecipes.len:
     let name = s.craftRecipes[s.craftCursor]
     if s.content.craftingRecipes.hasKey(name):
@@ -586,7 +627,8 @@ proc drawCraftMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint):
           label: ingredientLabel(ing.itemId, s.content),
           owned: countMatching(s.world.state.farmer.inventory, ing.itemId,
                                s.content),
-          count: ing.count)
+          count: ing.count,
+          icon: craftIngredientIcon(ing.itemId))
   craft_view.drawCraftMenu(commands, count, maxCommands, view)
 
 proc drawCookingMenu*(s: Session, commands: ptr RhiCmd,
@@ -1890,12 +1932,14 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
             s.setStatus("No room for " & leftover.get.name)
 
 proc clampCraftCursor*(s: Session) =
-  ## Same window arithmetic as the shop list; the pure helper works on any
-  ## (entriesLen, cursor, scroll, visibleRows) tuple.
-  let clamped = shop_helpers.clampShopCursor(
-    s.craftRecipes.len, s.craftCursor, s.craftScroll, CraftVisibleRows)
-  s.craftCursor = clamped.cursor
-  s.craftScroll = clamped.scroll
+  ## Page grid (CraftingPage.cs:16-20): 40 cells per page, so the window top
+  ## is always the page start and the cursor stays inside that page.
+  if s.craftRecipes.len == 0:
+    s.craftCursor = 0
+    s.craftScroll = 0
+    return
+  s.craftCursor = max(0, min(s.craftCursor, s.craftRecipes.len - 1))
+  s.craftScroll = craft_view.craftPageStart(s.craftCursor)
 
 proc rebuildCraftList*(s: Session) =
   ## CraftingPage.GetRecipesToDisplay (CraftingPage.cs:110-123): walk
@@ -1961,23 +2005,35 @@ proc craftSelected*(s: Session) =
     s.setStatus("Recipe unavailable")
   s.rebuildCraftList()
 
-proc tickCraftInput*(s: Session, up, down, use, prevSlot, nextSlot: bool) =
-  ## D-pad moves the highlighted recipe, L1/R1 page by a window, Cross crafts.
-  ## The clock keeps running underneath, matching an open vanilla CraftingPage.
+proc tickCraftInput*(s: Session, up, down, use, prevSlot, nextSlot: bool,
+                     left = false, right = false) =
+  ## Grid navigation (CraftingPage.cs:16-20, 10x4 cells per page): the D-pad
+  ## moves one cell, so left/right change the index by one and up/down by a
+  ## row (10). L1/R1 flip a whole page (40). Cross crafts the highlighted
+  ## recipe. The clock keeps running underneath, matching an open vanilla
+  ## CraftingPage.
   if up:
-    dec s.craftCursor
+    s.craftCursor -= craft_view.CraftColumns
     s.clampCraftCursor()
     s.playSfx(sfxSelect)
   elif down:
+    s.craftCursor += craft_view.CraftColumns
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  if left:
+    dec s.craftCursor
+    s.clampCraftCursor()
+    s.playSfx(sfxSelect)
+  elif right:
     inc s.craftCursor
     s.clampCraftCursor()
     s.playSfx(sfxSelect)
   if prevSlot:
-    s.craftCursor -= CraftVisibleRows
+    s.craftCursor -= craft_view.CraftPageRecipes
     s.clampCraftCursor()
     s.playSfx(sfxSelect)
   elif nextSlot:
-    s.craftCursor += CraftVisibleRows
+    s.craftCursor += craft_view.CraftPageRecipes
     s.clampCraftCursor()
     s.playSfx(sfxSelect)
   if use:
@@ -9153,7 +9209,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     if advanceDay or openCraft:
       s.closeCraftMenu()
       return
-    s.tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot)
+    s.tickCraftInput(upPressed, downPressed, use, prevSlot, nextSlot,
+                     leftPressed, rightPressed)
     advanceClockAndTickNpcs()
     return
 
