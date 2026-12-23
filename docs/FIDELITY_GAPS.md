@@ -144,7 +144,8 @@ Verified present in this checkout (old audit entry -> current port):
   (`MovieTheater.cs:685-688`) with the header text reserved out of its column;
   and the museum donation page now draws the real 22x13 donation grid
   (`LibraryMuseum.cs:552-555`) with the saved pieces at their tiles, the next
-  free spot highlighted and the held item on it.
+  free spot highlighted and the held item on it; the shipping summary draws
+  item icons and the letter viewer its Cursors page buttons.
 - **L4. Machine `outputCount` deterministic overload** still constructs a
   throwaway `initCompatRandom(0)` (`sim/machines.nim:925-929`). No behaviour
   bug, only a discarded RNG object.
