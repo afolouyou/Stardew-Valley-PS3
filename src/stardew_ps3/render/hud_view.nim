@@ -149,17 +149,19 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
   emitCursorSprite(commands, result, maxCommands, state.cursorsSlot, texW, texH,
                    clockX, clockY, ClockFaceSrc, 0xFFFFFF'u32, 255)
 
-  # Date text, centred on the face anchors (DayTimeMoneyBox.cs:389-390).
-  let clockSize = vanillaScale(fontSmall, 2)
+  # Date text, centred on the face anchors (DayTimeMoneyBox.cs:337-390).
+  # Vanilla measures and draws it with Game1.dialogueFont at scale 1 (only
+  # Korean uses smallFont), which is fontSprite here.
+  let clockSize = vanillaScale(fontSprite, 2)
   let dateText = formatDate(state.day)
-  let dateW = textWidthUi(fontSmall, dateText, clockSize)
-  let dateH = textHeightUi(fontSmall, dateText, clockSize)
+  let dateW = textWidthUi(fontSprite, dateText, clockSize)
+  let dateH = textHeightUi(fontSprite, dateText, clockSize)
   let dateX = clockUiX + int(DateAnchorX) - dateW div 2
   let dateY = clockUiY + int(DateAnchorY) - dateH div 2
-  result = textCmds(commands, result, maxCommands, fontSmall,
+  result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(dateX + ClockShadowDx), cint(dateY + ClockShadowDy),
                     dateText, cint(clockSize), TextShadowDarkerColor)
-  result = textCmds(commands, result, maxCommands, fontSmall,
+  result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(dateX), cint(dateY), dateText, cint(clockSize),
                     TextColor)
 
@@ -185,19 +187,20 @@ proc emitClockHud(commands: ptr RhiCmd, maxCommands: cint,
                      weatherIconSrc(icon), 0xFFFFFF'u32, 255)
 
   # Time text (DayTimeMoneyBox.cs:494-497); dimmed when time is paused.
+  # dialogueFont again, same scale as the date.
   let timeText = formatClock(state.timeOfDay)
-  let timeW = textWidthUi(fontSmall, timeText, clockSize)
-  let timeH = textHeightUi(fontSmall, timeText, clockSize)
+  let timeW = textWidthUi(fontSprite, timeText, clockSize)
+  let timeH = textHeightUi(fontSprite, timeText, clockSize)
   let timeX = clockUiX + int(TimeAnchorX) - timeW div 2
   let timeY = clockUiY + int(TimeAnchorY) - timeH div 2
   let timeColor =
     if state.timeOfDay >= 2400: TimeLateColor
     elif state.timePassing: TextColor
     else: dimmedTextColor(TextColor)
-  result = textCmds(commands, result, maxCommands, fontSmall,
+  result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(timeX + ClockShadowDx), cint(timeY + ClockShadowDy),
                     timeText, cint(clockSize), TextShadowDarkerColor)
-  result = textCmds(commands, result, maxCommands, fontSmall,
+  result = textCmds(commands, result, maxCommands, fontSprite,
                     cint(timeX), cint(timeY), timeText, cint(clockSize),
                     timeColor)
 
@@ -380,10 +383,12 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     table[int(result)] = cache.commands[i]
     inc result
 
-  if state.inMine and state.maxHealth > 0:
+  if (state.inMine or state.health < state.maxHealth) and state.maxHealth > 0:
     # Vanilla's health bar sits at the right edge above the hotbar and is shown
-    # in MineShaft (Game1.cs:14534-14556). The MVP draws the same geometry with
-    # flat fills instead of Cursors sub-sprites.
+    # in MineShaft, Woods, SlimeHutch, VolcanoDungeon or whenever the player is
+    # hurt (Game1.cs:14534-14556). Only MineShaft and the hurt case can be
+    # expressed from this snapshot. The MVP draws the same geometry with flat
+    # fills instead of Cursors sub-sprites.
     # Lay the gauge out in 720p UI space and map each edge once: mixing the
     # real screen size into the fill was fine, but the numeric readout goes
     # through textCmds, which maps its origin again (invisible at 1080p).
