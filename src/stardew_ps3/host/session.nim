@@ -6209,9 +6209,6 @@ proc museumView(s: Session): museum_view.MuseumView =
       result.freeSpot = some(spot)
     if s.world.selectedItem.isSome:
       result.heldItemId = s.world.selectedItem.get.itemId
-    result.objects = museum_view.MuseumTex(slot: ObjectsSlot,
-      width: gView.bank[ObjectsSlot].width,
-      height: gView.bank[ObjectsSlot].height)
     result.subtitle = "Donations: " & $s.world.state.museum.pieces.len &
       " / " & $s.museumTotalArtifacts()
     result.rows = s.museumDonatedRows()
@@ -6221,6 +6218,10 @@ proc museumView(s: Session): museum_view.MuseumView =
     result.subtitle = "Collectable rewards: " & $s.museumPending().len
     for def in s.museumPending():
       result.rows.add s.museumRewardLabel(def)
+      let src = scene.objectSourceRect(def.rewardItemId)
+      result.rewardIcons.add(if src.isSome:
+        some((x: src.get.x, y: src.get.y, w: src.get.w, h: src.get.h))
+        else: none(tuple[x, y, w, h: int]))
     result.footer = "Cross: collect   L1/R1: page   Circle: leave"
   of mpCollection:
     let rows = s.museumCollectionRows()
@@ -6232,10 +6233,17 @@ proc museumView(s: Session): museum_view.MuseumView =
     result.subtitle = "Artifacts and minerals: " & $count & " / " & $rows.len
     result.rows = rows
     result.footer = "L1/R1: page   Circle: leave"
+  # Every page can draw item icons (the donation grid and the reward rows).
+  result.objects = museum_view.MuseumTex(slot: ObjectsSlot,
+    width: gView.bank[ObjectsSlot].width,
+    height: gView.bank[ObjectsSlot].height)
   let first = max(0, min(s.museumMenu.scroll, max(0, result.rows.len - 1)))
   let last = min(result.rows.len, first + MuseumVisibleRows)
   if first < last:
     result.rows = result.rows[first ..< last]
+    if result.rewardIcons.len > first:
+      result.rewardIcons =
+        result.rewardIcons[first ..< min(result.rewardIcons.len, last)]
 
 # --- mastery menu ---------------------------------------------------------
 

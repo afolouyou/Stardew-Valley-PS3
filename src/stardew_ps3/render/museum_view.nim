@@ -32,6 +32,8 @@ type
     ## Drawn with the museum pieces already donated and a highlight on the
     ## next free spot.
     gridPieces*: seq[tuple[x, y: int, itemId: string]]
+    ## Per-row reward icon on the rewards page (Data/MuseumRewards items).
+    rewardIcons*: seq[Option[tuple[x, y, w, h: int]]]
     freeSpot*: Option[tuple[x, y: int]]
     heldItemId*: string
     objects*: MuseumTex
@@ -143,9 +145,33 @@ proc drawMuseumMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
       if index == view.selected: 0xFFFFE0A0'u32
       else: 0xFFFFFFFF'u32
     let prefix = if index == view.selected: "> " else: "  "
+    var textX = 26
+    if view.page == mpRewards and index < view.rewardIcons.len and
+       view.rewardIcons[index].isSome and view.objects.width > 0:
+      # 16x16 reward item cell at 2x in front of the row.
+      let icon = view.rewardIcons[index].get
+      let mapped = spriteUv(icon.x, icon.y, icon.w, icon.h, view.objects.width,
+                            view.objects.height, RhiUvScale)
+      if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+        let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+        var command = table[int(result)]
+        command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha,
+                                   view.objects.slot)
+        command.x = int32(px + uiPx(26))
+        command.y = int32(y)
+        command.w = int32(uiPx(32))
+        command.h = int32(uiPx(32))
+        command.u0 = mapped.u0
+        command.v0 = mapped.v0
+        command.u1 = mapped.u1
+        command.v1 = mapped.v1
+        command.color = 0xFFFFFFFF'u32
+        table[int(result)] = command
+        inc result
+        textX = 66
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(uiPx(26)), y, prefix & row, cint(rowSize),
-                      color)
+                      px + cint(uiPx(textX)), y, prefix & row,
+                      cint(rowSize), color)
     y += cint(uiPx(44))
   if view.notice.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,

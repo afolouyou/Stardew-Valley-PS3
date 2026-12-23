@@ -93,3 +93,19 @@ suite "wave18 museum donation grid":
         # 22 * 28 = 616 wide grid centred in the 820 panel.
         check int(c.x) >= (ScreenW - 820) div 2
         check int(c.x) + int(c.w) <= (ScreenW + 820) div 2
+
+  test "the rewards page draws each reward's item icon":
+    var view = baseView()
+    view.page = mpRewards
+    view.objects = MuseumTex(slot: ObjectsSlot, width: 384, height: 3664)
+    view.rows = @["Miner's Crest", "Ancient Seed"]
+    view.rewardIcons = @[some((x: 16, y: 16, w: 16, h: 16)),
+                         none(tuple[x, y, w, h: int])]
+    let cmds = record(view)
+    var icons = 0
+    for c in cmds:
+      if rhiKind(c.kind) == RhiKindTexturedQuadAlpha and
+         rhiCmdSlot(c.kind) == ObjectsSlot:
+        inc icons
+        check c.w == int32(32)
+    check icons == 1
