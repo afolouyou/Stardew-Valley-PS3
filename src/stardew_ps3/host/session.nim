@@ -7523,6 +7523,17 @@ proc openMineChest(s: Session, x, y: int): bool =
   if index < 0 or gMineFloor.containers[index].kind != mcChest:
     return false
   let loot = gMineFloor.openChestAt(x, y, int(s.world.state.daysPlayed))
+  # Treasure-room specials (MineShaft.getTreasureRoomItem, :2213-2215): the
+  # level-100 chest holds a Stardrop and is consumed once.
+  let special = specialChestLoot(gMineState.mineLevel,
+                                 gMineState.chestConsumedLevels)
+  if special.consume:
+    gMineState.chestConsumedLevels[100] = true
+    s.world.state.chestConsumedMineLevels[100] = true
+    discard s.addItemToInventory(initItemStack("Object", special.itemId, 1))
+    s.setStatus("You found a Stardrop!")
+    s.playSfx(sfxBigSelect)
+    return true
   s.addMineLoot(loot)
   s.setStatus("Opened the chest")
   s.playSfx(sfxPickup)

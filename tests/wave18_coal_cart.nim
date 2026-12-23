@@ -33,3 +33,18 @@ suite "wave18 mine coal cart":
     var state = initMineState()
     check state.openCoalCart(3).opened
     check not state.openCoalCart(3).opened
+
+suite "wave18 mine treasure-room specials":
+  test "the level-100 chest holds a Stardrop once":
+    var consumed = initTable[int, bool]()
+    let first = specialChestLoot(100, consumed)
+    check first.consume
+    check first.itemId == "434"
+    consumed[100] = true
+    let again = specialChestLoot(100, consumed)
+    check not again.consume
+    check again.itemId.len == 0
+
+  test "ordinary floors have no special chest loot":
+    let none = specialChestLoot(90, initTable[int, bool]())
+    check not none.consume

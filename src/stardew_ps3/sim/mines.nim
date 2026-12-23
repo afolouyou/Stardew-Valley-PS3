@@ -639,6 +639,17 @@ proc hasId(ids: openArray[int], id: int): bool =
       return true
   false
 
+proc specialChestLoot*(level: int,
+                       consumed: Table[int, bool]): tuple[itemId: string,
+                                                          consume: bool] =
+  ## Treasure-room specials the port can express. MineShaft.getTreasureRoomItem
+  ## (:2213-2215) puts an Object("434") - a Stardrop - in the level-100 chest,
+  ## and the chest is consumed once via Farmer.chestConsumedMineLevels
+  ## (MineShaft.chestConsumed, :814-817; Utility.cs:6080 reads it back).
+  if level == 100 and not consumed.getOrDefault(100):
+    return (itemId: "434", consume: true)
+  ("", false)
+
 proc oreIdForLevel*(mineLevel: int, rng: var CompatRandom): string =
   ## MineShaft.getOreIdForLevel (:3690-3750) for the regular mine and the
   ## Skull Cavern. The Desert Festival CalicoEgg branch is left out (no
