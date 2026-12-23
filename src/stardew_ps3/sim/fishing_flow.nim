@@ -138,6 +138,159 @@ proc biteParams(world: FarmWorld, firstCast: bool): BiteParams =
              bait: attachments.baitId, tackleBonus: tackleBonus,
              isFirstCast: firstCast)
 
+proc splashAt*(world: FarmWorld): FishSplashState =
+  ## The current location's fish splash point (GameLocation.fishSplashPoint,
+  ## GameLocation.cs:302-307). Runtime only.
+  world.fishing.splashPoints.getOrDefault(world.fishingLocation)
+
+proc splashDivisorAt*(world: FarmWorld, bobberX, bobberY: int): int =
+  ## FishingRod.cs:425-438: the splash multiplier for a bobber landing on the
+  ## splash tile (4), or next to it during a frenzy (2); 0 without a splash.
+  splashDivisorAt(world.splashAt, bobberX, bobberY)
+
+proc totalDays*(date: GameDate): int =
+  ## WorldDate.GetDaysPlayed (WorldDate.cs:262-265), zero-based.
+  ((date.year - 1) * 4 + ord(date.season)) * 28 + (date.day - 1)
+
+proc fishSpawnContext*(world: FarmWorld, bobberX, bobberY,
+                       waterDepth: int): FishSpawnContext =
+  ## Everything GetFishFromLocationData reads from the world for one bobber
+  ## tile (GameLocation.cs:13963-14060). Shared by the nibble hook and the
+  ## fish-frenzy splash so both select with the same rules.
+  var caught: Table[string, int]
+  for entry in world.state.farmer.fishCaught:
+    caught[entry.itemId] = entry.count
+  FishSpawnContext(
+    season: world.state.date.season,
+    timeOfDay: world.timeOfDay,
+    dayOfMonth: world.state.date.day,
+    fishingLevel: world.state.farmer.fishingLevel,
+    raining: world.state.isRaining,
+    bobberX: bobberX, bobberY: bobberY,
+    playerX: int(world.state.farmer.positionX) div 64,
+    playerY: int(world.state.farmer.positionY) div 64,
+    waterDepth: waterDepth,
+    luckLevel: world.state.farmer.luckLevel,
+    dailyLuck: effectiveDailyLuck(world.state),
+    uniqueIdForGame: world.state.uniqueIdForThisGame,
+    fishCaughtCounts: caught,
+    tutorialCatch: world.state.farmer.fishCaught.len == 0)
+
+proc chooseSplashFish(world: FarmWorld, rng: var CompatRandom, waterDepth,
+                      tileX, tileY: int): Option[FishEntry] =
+  ## The fish-frenzy spawn's getFish call (GameLocation.cs:13709-13714). The
+  ## port uses its own fish selection with the shared ten-minute RNG; vanilla
+  ## passes `random.Next(500)` as millisecondsAfterNibble and lets
+  ## GetFishFromLocationData draw from Game1.random. Same rules, different
+  ## stream position, which is documented rather than hidden.
+  let ctx = world.fishSpawnContext(tileX, tileY, waterDepth)
+  if world.fishing.locationFish.len > 0:
+    chooseFishFromSpawns(world.fishing.fishTable, world.fishing.locationFish,
+                         rng, ctx)
+  else:
+    chooseFish(world.fishing.fishTable, rng, world.fishingLocation,
+               ctx.season, ctx.timeOfDay, ctx.fishingLevel,
+               raining = ctx.raining)
+
+proc frenzyFishEntry*(table: FishTable, qualifiedId: string): Option[FishEntry] =
+  ## The hooked entry for a frenzy fish. Data/Fish should know the id; a table
+  ## without it still yields a usable entry so the catch keeps the item id.
+  let bare = bareItemId(qualifiedId)
+  if table.hasKey(bare):
+    some(table[bare])
+  elif bare.len > 0:
+    some(FishEntry(itemId: bare, name: bare))
+  else:
+    none(FishEntry)
+
+type
+  FishSplashContext* = object
+    ## Host facts the fish-splash ten-minute update reads besides the map.
+    location*: string      ## Data/Locations name of the current map
+    outdoors*: bool
+    isFarm*: bool
+    farmType*: int         ## Game1.whichFarm (Riverland = 1)
+    festivalDay*: bool
+    fishCaughtCount*: int
+    fishingLevel*: int
+    season*: Season
+    raining*: bool
+
+  FishSplashResult* = object
+    ## What changed, for the host's sound and the tests.
+    spawned*: bool
+    cleared*: bool
+    frenzyFish*: string
+
+proc isOpenWater(map: GameMap, x, y: int): bool =
+  ## GameLocation.isOpenWater (GameLocation.cs:13251-13263), map half: water,
+  ## no bridge tile on Buildings. The objects half is checked by the caller.
+  if not map.isWaterTile(x, y):
+    return false
+  not map.hasTilePropertyAnywhere("Buildings", x, y, "Bridge")
+
+proc updateFishSplashPoint*(world: FarmWorld, rng: var CompatRandom,
+                            ctx: FishSplashContext): FishSplashResult =
+  ## GameLocation.performTenMinuteUpdate's fish-splash block
+  ## (GameLocation.cs:13686-13728), driven by the same ten-minute Random as the
+  ## ore-pan update (Utility.CreateDaySaveRandom(timeOfDay, map width)).
+  ##
+  ## `ctx` supplies the location identity and the few host facts the port does
+  ## not keep on FarmWorld. The frenzy-fish selection is the documented MVP
+  ## above; everything else (draw order, thresholds, probabilities, timer) is
+  ## vanilla's.
+  result = FishSplashResult()
+  if not ctx.outdoors or ctx.location.len == 0:
+    return
+  var splash = world.fishing.splashPoints.getOrDefault(ctx.location)
+  let today = totalDays(world.state.date)
+  if splash.day != today:
+    # GameLocation.DayUpdate clears the splash at 5242-5244.
+    splash = FishSplashState(day: today)
+  let minutes = minutesBetweenTimes(splash.timeOfDay, world.timeOfDay)
+  let frenzy = splash.frenzyFish.len > 0
+  if not splash.active and rng.nextBool() and
+     (not ctx.isFarm or ctx.farmType == 1):
+    for _ in 0 ..< 2:
+      let x = int(rng.nextInt(0, int32(world.map.width)))
+      let y = int(rng.nextInt(0, int32(world.map.height)))
+      if not isOpenWater(world.map, x, y) or
+         world.map.hasTilePropertyAnywhere("Back", x, y, "NoFishing"):
+        continue
+      var occupied = false
+      for machine in world.state.machines:
+        if machine.tileX == x and machine.tileY == y:
+          occupied = true
+          break
+      if occupied:
+        continue
+      let depth = distanceToLand(world.map, x, y)
+      if depth <= 1 or depth >= 5:
+        continue
+      if rng.nextDouble() < (if ctx.location == "Beach": 0.008 else: 0.01) and
+         today > 3 and
+         ctx.location in ["Town", "Mountain", "Forest", "Beach"] and
+         world.timeOfDay < 2300 and
+         (ctx.fishCaughtCount > 2 or today > 14) and
+         not ctx.festivalDay:
+        let fish = chooseSplashFish(world, rng, depth, x, y)
+        if fish.isSome and not fish.get.isTrap:
+          splash.frenzyFish = "(O)" & fish.get.itemId
+          result.frenzyFish = splash.frenzyFish
+      splash.timeOfDay = world.timeOfDay
+      splash.x = x
+      splash.y = y
+      splash.active = true
+      splash.day = today
+      result.spawned = true
+      break
+  elif splash.active and
+       rng.nextDouble() < 0.1 + float64(minutes) / 1800.0 and
+       minutes > (if frenzy: 120 else: 60):
+    splash = FishSplashState(day: today)
+    result.cleared = true
+  world.fishing.splashPoints[ctx.location] = splash
+
 proc catchExperience*(difficulty, behavior: int, perfect = false,
                        treasure = false, boss = false): int =
   ## XP of one catch, verbatim from doPullFishFromWater
@@ -398,8 +551,12 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
         f.bobberX = target.x
         f.bobberY = target.y
         f.clearWaterDistance = target.depth
-        f.biteTime = calculateTimeUntilFishingBite(
-          f.rng, world.biteParams(f.firstCast))
+        var params = world.biteParams(f.firstCast)
+        # FishingRod.cs:425-438: a bobber landing on the splash divides the
+        # bite time by 4, or by 2 during a fish frenzy. Only this first roll is
+        # affected; the nibble re-roll at :2122 does not apply the splash.
+        params.splashDivisor = splashDivisorAt(world, f.bobberX, f.bobberY)
+        f.biteTime = calculateTimeUntilFishingBite(f.rng, params)
         f.biteAccum = 0
         f.phase = fpWaiting             # cast anim folded into the landing
         result = ActionResult(kind: actionCast, tileX: target.x,
@@ -411,32 +568,21 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
                             tileY: f.bobberY, message: "A bite!")
   of fpNibble:
     if input.use:                          # Cross inside the 800 ms window
-      let hooked =
-        if f.locationFish.len > 0:
-          var caught: Table[string, int]
-          for entry in world.state.farmer.fishCaught:
-            caught[entry.itemId] = entry.count
-          let ctx = FishSpawnContext(
-            season: world.state.date.season,
-            timeOfDay: world.timeOfDay,
-            dayOfMonth: world.state.date.day,
-            fishingLevel: world.state.farmer.fishingLevel,
-            raining: world.state.isRaining,
-            bobberX: f.bobberX, bobberY: f.bobberY,
-            playerX: int(world.state.farmer.positionX) div 64,
-            playerY: int(world.state.farmer.positionY) div 64,
-            waterDepth: f.clearWaterDistance,
-            luckLevel: world.state.farmer.luckLevel,
-            dailyLuck: effectiveDailyLuck(world.state),
-            uniqueIdForGame: world.state.uniqueIdForThisGame,
-            fishCaughtCounts: caught,
-            tutorialCatch: world.state.farmer.fishCaught.len == 0)
-          chooseFishFromSpawns(f.fishTable, f.locationFish, f.rng, ctx)
-        else:
-          chooseFish(f.fishTable, f.rng, world.fishingLocation,
-                     world.state.date.season, world.timeOfDay,
-                     world.state.farmer.fishingLevel,
-                     raining = world.state.isRaining)
+      let splash = world.splashAt
+      var hooked: Option[FishEntry]
+      if splash.active and splash.frenzyFish.len > 0 and
+         withinFrenzyReach(f.bobberX, f.bobberY, splash.x, splash.y):
+        # GameLocation.getFish returns the frenzy fish before the location
+        # spawn table (GameLocation.cs:13892-13895), so no spawn draws happen.
+        hooked = frenzyFishEntry(f.fishTable, splash.frenzyFish)
+      elif f.locationFish.len > 0:
+        hooked = chooseFishFromSpawns(f.fishTable, f.locationFish, f.rng,
+          world.fishSpawnContext(f.bobberX, f.bobberY, f.clearWaterDistance))
+      else:
+        hooked = chooseFish(f.fishTable, f.rng, world.fishingLocation,
+                            world.state.date.season, world.timeOfDay,
+                            world.state.farmer.fishingLevel,
+                            raining = world.state.isRaining)
       if hooked.isSome:
         f.hookedFish = hooked.get
         let attachments = world.rodAttachments()
