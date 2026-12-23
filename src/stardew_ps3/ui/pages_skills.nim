@@ -10,17 +10,88 @@
 ## separate readout instead of a skill row.
 
 import ../sim/skills
-import ./pages_common
+import ./[layout, pages_common]
 
 type
   SkillsPageState* = object
     nav*: PageNav
+
+  SkillsLayout* = object
+    ## 720p UI-space boxes for the Skills page. The renderer draws each box at
+    ## its origin and the host suite asserts they never overlap, so a font or
+    ## spacing change cannot silently reintroduce the device-1080p overlaps
+    ## (header over the first row, XP text over its bar, footer under the
+    ## panel border).
+    header*: layout.Rect
+    rows*: seq[layout.Rect]
+    bars*: seq[layout.Rect]
+    xpLabels*: seq[layout.Rect]
+    luck*: layout.Rect
+    total*: layout.Rect
+    footer*: layout.Rect
 
 const
   ## Vanilla draws the grid in this column order inside the j loop
   ## (SkillsPage.cs:161-190): Farming, Mining, Foraging, Fishing, Combat.
   SkillColumns* = [skFarming, skMining, skForaging, skFishing, skCombat]
   SkillRowCount* = SkillColumns.len
+
+  ## Skills page vertical rhythm, in 720p UI space. SkillsPage.cs:152-230 draws
+  ## the five skill rows at a 68 px pitch (num4 = 68) and the bottom readouts
+  ## with smallFont; the port keeps the same order but reserves explicit line
+  ## boxes so the header, rows, Luck/Total and footer each own their band.
+  SkillsHeaderTop* = 8
+  SkillsHeaderHeight* = 28       # one SmallFont line
+  SkillsHeaderGap* = 8
+  SkillsRowPitch* = 58
+  SkillsRowHeight* = 54
+  SkillsBigLine* = 42           # one SpriteFont1 line at scale 1
+  SkillsTextLine* = 28          # one SmallFont line
+  SkillsLuckGap* = 8
+  SkillsTotalGap* = 4
+  SkillsFooterBottom* = 8
+  SkillsFooterHeight* = 28
+  ## Row internals: icon, label, ten pips then the XP band.
+  SkillsIconX* = 6
+  SkillsNameX* = 36
+  SkillsPipWidth* = 10
+  SkillsPipGap* = 3
+  SkillsBarWidth* = 210
+  SkillsBarHeight* = 8
+  SkillsBarX* = SkillsNameX + 10 * (SkillsPipWidth + SkillsPipGap) + 12
+  SkillsBarY* = 44
+  SkillsXpTextGap* = 12
+  SkillsXpTextWidth* = 160
+  SkillsXpTextY* = 24
+
+proc skillsLayout*(content: layout.Rect, rowCount: int): SkillsLayout =
+  ## Lays the page out inside the GameMenu content rect. Every band is stacked
+  ## from the top (header, rows, Luck, Total) except the footer, which is
+  ## pinned inside the content bottom so the panel border never clips it.
+  result.header = layout.Rect(x: content.x, y: content.y + SkillsHeaderTop,
+                              w: content.w, h: SkillsHeaderHeight)
+  let firstRowY = content.y + SkillsHeaderTop + SkillsHeaderHeight +
+                  SkillsHeaderGap
+  for i in 0 ..< rowCount:
+    let rowY = firstRowY + i * SkillsRowPitch
+    result.rows.add layout.Rect(x: content.x, y: rowY, w: content.w,
+                                h: SkillsRowHeight)
+    let barX = content.x + SkillsBarX
+    result.bars.add layout.Rect(x: barX, y: rowY + SkillsBarY,
+                                w: SkillsBarWidth, h: SkillsBarHeight)
+    result.xpLabels.add layout.Rect(
+      x: barX + SkillsBarWidth + SkillsXpTextGap, y: rowY + SkillsXpTextY,
+      w: SkillsXpTextWidth, h: SkillsTextLine)
+  let afterRows = firstRowY + rowCount * SkillsRowPitch
+  result.luck = layout.Rect(x: content.x, y: afterRows + SkillsLuckGap,
+                            w: content.w, h: SkillsBigLine)
+  result.total = layout.Rect(x: content.x,
+                             y: result.luck.y + SkillsBigLine + SkillsTotalGap,
+                             w: content.w, h: SkillsBigLine)
+  result.footer = layout.Rect(
+    x: content.x,
+    y: content.y + content.h - SkillsFooterBottom - SkillsFooterHeight,
+    w: content.w, h: SkillsFooterHeight)
 
 proc skillColumn*(kind: SkillKind): int =
   ## Vanilla grid column for a skill (j in SkillsPage.cs:161-190), or 5 for
