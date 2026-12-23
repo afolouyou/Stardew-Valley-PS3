@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack the item icon sheets into one SDVTEX1 atlas.
+"""Pack the item icon and terrain-feature sheets into one SDVTEX1 atlas.
 
 Vanilla draws item icons from several sheets (Maps/springobjects for objects,
 TileSheets/tools for tools, TileSheets/weapons for weapons). The PS3 port has a
@@ -11,17 +11,31 @@ ObjectsSlot:
     y = 624 .. 1008  TileSheets/tools    (336x384, padded to 384)
     y =1008 .. 1152  TileSheets/weapons  (128x144, padded to 384)
 
+With --terrain the Farm's terrain-feature sheets are appended below them:
+
+    y =1152 .. 3072  TerrainFeatures/tree{1,2,3}_{spring,summer,fall,winter}
+                     (12 sheets, 160 px tall each, in that order; winter
+                     sheets are 48 px wide and copied at x=0)
+    y =3072 .. 3312  TerrainFeatures/grass   (66x240)
+    y =3312 .. 3664  TileSheets/bushes       (128x352)
+
+No world slot is free on the Farm: render/scene binds slots 0..11 (four map
+sheets at 2..5, hoeDirt at 6), and slots 12..14 are the overlay pool that
+menus, rain and buff icons rebind (RHI_CONTRACT §8.3 R2). Sharing the already
+resident ObjectsSlot atlas is therefore the only slot-safe home for tree,
+grass and bush art. render/terrain_art.nim owns the matching region constants;
+keep the two files in sync.
+
 The top region is byte-identical to the vanilla sheet, so every existing
 object/parentSheetIndex UV keeps working. render/scene.itemIconSourceRect owns
-the matching region constants (ItemAtlasToolsY / ItemAtlasWeaponsY); keep the
-two files in sync.
+the matching item constants (ItemAtlasToolsY / ItemAtlasWeaponsY).
 
 Usage:
-  tools/pack_item_icons.py --textures DIR --out DIR
+  tools/pack_item_icons.py --textures DIR --out DIR [--terrain]
 
-Reads Maps_springobjects.rgba, TileSheets_tools.rgba and TileSheets_weapons.rgba
-from --textures, writes Maps_itemIcons.rgba (+ .png for eyeballing) to --out.
-All inputs are SDVTEX1 files (7-byte magic, little-endian width/height, RGBA8).
+Reads the SDVTEX1 files from --textures and writes Maps_itemIcons.rgba
+(+ .png for eyeballing) to --out. A missing tree3_summer sheet falls back to
+tree3_spring (vanilla ships no tree3_summer.xnb).
 """
 
 import argparse
@@ -34,7 +48,18 @@ WIDTH = 384
 OBJECTS_H = 624
 TOOLS_H = 384
 WEAPONS_H = 144
-HEIGHT = OBJECTS_H + TOOLS_H + WEAPONS_H
+ITEMS_H = OBJECTS_H + TOOLS_H + WEAPONS_H
+
+# Terrain block (see render/terrain_art.nim for the matching constants).
+TREE_SHEET_H = 160
+TREE_BLOCK_H = 12 * TREE_SHEET_H
+GRASS_H = 240
+BUSH_H = 352
+TERRAIN_H = TREE_BLOCK_H + GRASS_H + BUSH_H
+HEIGHT = ITEMS_H + TERRAIN_H
+
+SEASONS = ["spring", "summer", "fall", "winter"]
+TREE_SHEETS = [f"TerrainFeatures_tree{t}_{s}.rgba" for t in (1, 2, 3) for s in SEASONS]
 
 
 def read_sdvtex(path):
@@ -95,6 +120,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--textures", default="build/ps3/run/assets/textures")
     parser.add_argument("--out", default=".")
+    parser.add_argument(
+        "--terrain",
+        action="store_true",
+        help="append tree/grass/bush sheets (Farm terrain art)",
+    )
     args = parser.parse_args()
 
     sources = [
@@ -102,21 +132,33 @@ def main():
         ("TileSheets_tools.rgba", OBJECTS_H),
         ("TileSheets_weapons.rgba", OBJECTS_H + TOOLS_H),
     ]
-    packed = bytearray(WIDTH * HEIGHT * 4)
+    if args.terrain:
+        for i, name in enumerate(TREE_SHEETS):
+            sources.append((name, ITEMS_H + i * TREE_SHEET_H))
+        sources.append(("TerrainFeatures_grass.rgba", ITEMS_H + TREE_BLOCK_H))
+        sources.append(("TileSheets_bushes.rgba", ITEMS_H + TREE_BLOCK_H + GRASS_H))
+    height = HEIGHT if args.terrain else ITEMS_H
+    packed = bytearray(WIDTH * height * 4)
     for name, base_y in sources:
         path = os.path.join(args.textures, name)
-        width, height, pixels = read_sdvtex(path)
-        if width > WIDTH or base_y + height > HEIGHT:
-            raise SystemExit(f"{name}: {width}x{height} does not fit the atlas")
-        blit(packed, WIDTH, width, height, pixels, base_y)
-        print(f"{name}: {width}x{height} at y={base_y}")
+        if not os.path.exists(path) and name == "TerrainFeatures_tree3_summer.rgba":
+            # Vanilla ships no tree3_summer.xnb; Tree falls back to its first
+            # matching texture, which is the spring sheet for this type.
+            fallback = "TerrainFeatures_tree3_spring.rgba"
+            print(f"{name}: missing, using {fallback}")
+            path = os.path.join(args.textures, fallback)
+        width, src_height, pixels = read_sdvtex(path)
+        if width > WIDTH or base_y + src_height > height:
+            raise SystemExit(f"{name}: {width}x{src_height} does not fit the atlas")
+        blit(packed, WIDTH, width, src_height, pixels, base_y)
+        print(f"{name}: {width}x{src_height} at y={base_y}")
 
     os.makedirs(args.out, exist_ok=True)
     rgba_path = os.path.join(args.out, "Maps_itemIcons.rgba")
     png_path = os.path.join(args.out, "Maps_itemIcons.png")
-    write_sdvtex(rgba_path, WIDTH, HEIGHT, bytes(packed))
-    write_png(png_path, WIDTH, HEIGHT, bytes(packed))
-    print(f"wrote {rgba_path} and {png_path} ({WIDTH}x{HEIGHT})")
+    write_sdvtex(rgba_path, WIDTH, height, bytes(packed))
+    write_png(png_path, WIDTH, height, bytes(packed))
+    print(f"wrote {rgba_path} and {png_path} ({WIDTH}x{height})")
 
 
 if __name__ == "__main__":

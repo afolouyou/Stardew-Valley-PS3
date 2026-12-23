@@ -7,6 +7,7 @@ import stardew_ps3/sim/[animals, bed, calendar, collision, combat, crafting, cro
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
+import ./wave18_trees
 import ./wave17_map_powers
 import ./wave17_dialogue_box
 import ./wave17_audio

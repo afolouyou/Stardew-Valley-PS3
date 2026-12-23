@@ -7,10 +7,10 @@
 
 import std/[algorithm, options, strutils, tables]
 import ../content/map
-import ../sim/[crops, items, model, world]
+import ../sim/[crops, items, model, terrain_features, world]
 import ../ui/[hud, machine_ui]
 import ../ui/ui_scale
-import ./[appearance, slots, texture, ui_metrics]
+import ./[appearance, slots, terrain_art, texture, ui_metrics]
 export slots
 
 type
@@ -378,41 +378,6 @@ proc drawDirt(view: var FarmView, state: GameSave) =
     if dirt.state == DirtWatered:
       view.addSprite(view.dirtSlot, x, y, 64, 64, 64, 0, 16, 16)
 
-proc drawTerrainFills(view: var FarmView, state: GameSave) =
-  ## Procedural stand-ins for trees, grass and forage: no tree/grass atlas is
-  ## staged and inventing one would mean shipping game art, so each feature is
-  ## a small number of solid quads with vanilla-shaped footprints
-  ## (Tree.cs: getBoundingBox, Grass.cs draw, Bush.cs:302-320).
-  ## Command cost: 2 per grown tree (1 per sapling), 1 per grass clump,
-  ## 1 per forage object.
-  let camX = view.cameraX
-  let camY = view.cameraY
-  template visible(x, y: int): bool =
-    x > -64 and x < view.viewportWidth and y > -64 and y < view.viewportHeight
-  for tree in state.farm.trees:
-    let x = tree.tileX * 64 - camX
-    let y = tree.tileY * 64 - camY
-    if not visible(x, y):
-      continue
-    if tree.growthStage >= 5:
-      view.addFill(x + 24, y + 16, 16, 48, 0xFF5A3A1E'u32)
-      view.addFill(x + 2, y - 40, 60, 64, 0xFF2F7A32'u32)
-    elif tree.growthStage >= 1:
-      view.addFill(x + 20, y + 32, 24, 24, 0xFF3E8E3E'u32)
-  for grass in state.farm.grasses:
-    let x = grass.tileX * 64 - camX
-    let y = grass.tileY * 64 - camY
-    if not visible(x, y):
-      continue
-    let h = 8 + min(grass.numberOfWeeds, 4) * 4
-    view.addFill(x + 12, y + 64 - h, 40, h, 0xFF4C9A2A'u32)
-  for f in state.farm.forage:
-    let x = f.tileX * 64 - camX
-    let y = f.tileY * 64 - camY
-    if not visible(x, y):
-      continue
-    view.addFill(x + 20, y + 36, 24, 24, 0xFFE0B33A'u32)
-
 type BuildingSprite = object
   sourceX, sourceY, sourceW, sourceH: int
   offsetX, offsetY: float
@@ -510,7 +475,7 @@ proc farmerStandingPixelY*(positionY: int): int =
   ## (Farmer.cs:5933-5941).
   positionY + 16
 
-proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
+proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
                         includeFurniture = true,
                         npcs: openArray[NpcDrawInfo] = [],
@@ -520,7 +485,8 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         children: openArray[ChildDrawInfo] = [],
                         pets: openArray[PetDrawInfo] = [],
                         extraObjects: openArray[MapObjectState] = [],
-                        farmerWalkFrame = 1) =
+                        farmerWalkFrame = 1,
+                        frontAt: proc(x, y: int): bool = nil) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
   ## GameLocation.cs:4149). The integer sortY used before collapsed ties that
@@ -542,6 +508,18 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
   ## ordering (NPC bounding boxes participate in the same y-sort).
   const NpcDepthBias = 0.0024
 
+  ## Terrain features sort in the same list as crops and characters, exactly
+  ## like vanilla's Main.Draw feature loop (a tree canopy uses
+  ## (boundingBox.Bottom + 2)/10000 - tile.X/1e6, so it hides the farmer who
+  ## stands behind the trunk but not the one in front).
+  type TerrainEntryKind = enum
+    tekNone
+    tekTreeBase
+    tekTreeCanopy
+    tekGrass
+    tekBush
+    tekForage
+
   type Entry = object
     depth: float64
     order: int
@@ -555,6 +533,9 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     animalIndex: int
     childIndex: int
     petIndex: int
+    terrainKind: TerrainEntryKind
+    terrainIndex: int
+    terrainSub: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -624,6 +605,44 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         buildingIndex: -1, npcIndex: -1,
                         objectIndex: state.farm.objects.len + i,
                         machineIndex: -1)
+  # Trees, grass, bushes and forage. The terrain atlas lives in the object-icon
+  # atlas (slot 8, see terrain_art.nim), so these entries cost nothing when the
+  # atlas is unstaged: addSprite skips an unbound slot.
+  if view.bank[ObjectsSlot].width > 0:
+    for i, tree in state.farm.trees:
+      # Tree.draw sorts the trunk at boundingBox.Bottom/10000 and the canopy
+      # two pixels lower in depth (Tree.cs:1648, :1692, :1701).
+      entries.add Entry(depth: treeBaseDepth(tree.tileY), order: 1,
+                        dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                        npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                        terrainKind: tekTreeBase, terrainIndex: i)
+      if tree.growthStage >= TreeMaxStage and not tree.stump:
+        entries.add Entry(depth: treeCanopyDepth(tree.tileX, tree.tileY),
+                          order: 1, dirtIndex: -1, furnitureIndex: -1,
+                          buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                          machineIndex: -1, terrainKind: tekTreeCanopy,
+                          terrainIndex: i)
+    for i, grass in state.farm.grasses:
+      let front = frontAt != nil and frontAt(grass.tileX, grass.tileY)
+      let weeds = grassWeeds(grass, state.date.season, state.daysPlayed,
+                             state.uniqueIdForThisGame, front)
+      for sub in 0 ..< weeds.len:
+        entries.add Entry(depth: weeds[sub].depth, order: 1, dirtIndex: -1,
+                          furnitureIndex: -1, buildingIndex: -1, npcIndex: -1,
+                          objectIndex: -1, machineIndex: -1,
+                          terrainKind: tekGrass, terrainIndex: i,
+                          terrainSub: sub)
+    for i, bush in state.farm.bushes:
+      entries.add Entry(depth: bushDepth(bush.tileX, bush.tileY), order: 1,
+                        dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                        npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                        terrainKind: tekBush, terrainIndex: i)
+    for i, f in state.farm.forage:
+      entries.add Entry(depth: float(f.tileY * 64 + 32) / DepthScale,
+                        order: 1, dirtIndex: -1, furnitureIndex: -1,
+                        buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                        machineIndex: -1, terrainKind: tekForage,
+                        terrainIndex: i)
   # Wave 2 NPC draw. One entry per live character whose atlas row resolves;
   # depth is the tile-center Y plus NpcDepthBias so an NPC on the same row as
   # a crop draws behind it and ahead of furniture, matching vanilla's
@@ -705,6 +724,60 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
   let camX = view.cameraX
   let camY = view.cameraY
   for entry in entries:
+    if entry.terrainKind != tekNone:
+      let slot = ObjectsSlot
+      let texW = view.bank[slot].width
+      let texH = view.bank[slot].height
+      case entry.terrainKind
+      of tekTreeBase:
+        let tree = state.farm.trees[entry.terrainIndex]
+        if tree.growthStage >= TreeMaxStage:
+          let src = treeStumpSource(tree, state.date.season, texW, texH)
+          if src.w > 0:
+            let dst = treeStumpDest(tree.tileX, tree.tileY)
+            view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                           src.x, src.y, src.w, src.h)
+        else:
+          let src = treeGrowthSource(tree, state.date.season, texH)
+          if src.w > 0:
+            let dst = treeGrowthDest(tree.tileX, tree.tileY, tree.growthStage)
+            view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                           src.x, src.y, src.w, src.h)
+      of tekTreeCanopy:
+        let tree = state.farm.trees[entry.terrainIndex]
+        let src = treeCanopySource(tree, state.date.season, texW, texH)
+        if src.w > 0:
+          let dst = treeCanopyDest(tree.tileX, tree.tileY)
+          view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                         src.x, src.y, src.w, src.h)
+      of tekGrass:
+        let grass = state.farm.grasses[entry.terrainIndex]
+        let front = frontAt != nil and frontAt(grass.tileX, grass.tileY)
+        let weeds = grassWeeds(grass, state.date.season, state.daysPlayed,
+                               state.uniqueIdForThisGame, front)
+        if entry.terrainSub >= 0 and entry.terrainSub < weeds.len:
+          let weed = weeds[entry.terrainSub]
+          view.addSprite(slot, weed.dstX - camX, weed.dstY - camY,
+                         weed.dstW, weed.dstH, weed.src.x, weed.src.y,
+                         weed.src.w, weed.src.h, flipX = weed.flip)
+      of tekBush:
+        let bush = state.farm.bushes[entry.terrainIndex]
+        let age = max(0, state.daysPlayed - bush.datePlanted)
+        let src = bushSource(bush, state.date.season, age, texW, texH)
+        if src.w > 0:
+          let dst = bushDest(bush, bush.tileX, bush.tileY)
+          view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                         src.x, src.y, src.w, src.h)
+      of tekForage:
+        let f = state.farm.forage[entry.terrainIndex]
+        let source = objectSourceRect(f.itemId)
+        if source.isSome:
+          let s = source.get
+          view.addSprite(slot, f.tileX * 64 - camX, f.tileY * 64 - camY,
+                         64, 64, s.x, s.y, s.w, s.h)
+      of tekNone:
+        discard
+      continue
     if entry.buildingIndex >= 0:
       let building = state.buildings[entry.buildingIndex]
       let lookup = farmBuildingSprite(building.buildingType)
@@ -1068,11 +1141,14 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.drawLayerGroup(world.map, "Buildings")
   if showFarmFeatures:
     view.drawDirt(world.state)
-    view.drawTerrainFills(world.state)
+  # Grass.setUpRandom nudges blades down by 7 px when the tile has a Front
+  # layer tile (Grass.cs:340, :525), so the sorter needs the live map.
+  proc frontAt(x, y: int): bool =
+    world.map.tileAt("Front", x, y).present
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
                           chests, animals, children, pets, extraObjects,
-                          farmerWalkFrame)
+                          farmerWalkFrame, frontAt)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:
