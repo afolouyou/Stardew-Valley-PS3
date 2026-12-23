@@ -12,6 +12,7 @@ import ./wave17_dialogue_box
 import ./wave17_audio
 import ./wave16_machmods
 import ./wave17_social
+import ./wave17_skills
 import ./wave16_movement
 import ./wave16_fishpond
 import ./wave15_audit

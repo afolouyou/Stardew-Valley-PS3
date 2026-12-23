@@ -27,6 +27,9 @@ type
     level*: int
     xp*: int
     tracked*: bool
+    ## Vanilla grid column (SkillsPage.cs:152-197): 0 Farming, 1 Mining,
+    ## 2 Foraging, 3 Fishing, 4 Combat, 5 Luck.
+    kind*: int
 
   GiftLogItem* = object
     ## One item in a ProfileMenu gift-log category. `taste` is the English
@@ -95,7 +98,15 @@ type
     money*: int64
     skills*: seq[SkillInfo]
     professions*: seq[string]
+    ## Raw profession ids (Farmer.professions), sorted. The Skills page maps
+    ## id div 6 back to its skill column (LevelUpMenu.cs:425-436).
+    professionIds*: seq[int]
+    ## Game1.dailyLuck, already adjusted by the Special Charm
+    ## (effectiveDailyLuck, Game1.cs daily luck). Shown as a percentage.
     luck*: float64
+    ## LuckLevel from professions/rings/buffs (Farmer.cs:1615). Luck is not
+    ## one of the five XP skills, so the page shows it separately.
+    luckLevel*: int
     social*: seq[SocialEntry]
     animals*: seq[AnimalEntry]
     powers*: seq[PowerEntry]

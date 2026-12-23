@@ -68,6 +68,17 @@ proc xpForNextLevel*(xp: int): int =
   if level >= MaxSkillLevel: 0
   else: SkillLevelXp[level] - xp
 
+proc levelProgress*(xp: int): tuple[intoLevel, span: int] =
+  ## XP earned inside the current level and the width of that level's band,
+  ## both measured against Farmer.getBaseExperienceForLevel's cumulative
+  ## table (Farmer.cs:3121-3137). At level 10 the band is (0, 0): the caller
+  ## shows MAX instead of a bar. Level 0 starts at 0 XP.
+  let level = levelForXp(xp)
+  if level >= MaxSkillLevel:
+    return (0, 0)
+  let base = if level == 0: 0 else: SkillLevelXp[level - 1]
+  (xp - base, SkillLevelXp[level] - base)
+
 proc xpOf*(farmer: FarmerState, kind: SkillKind): int =
   case kind
   of skFarming: farmer.farmingXp

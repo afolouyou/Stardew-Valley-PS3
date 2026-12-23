@@ -6,7 +6,7 @@
 ## renderer.
 
 import std/[algorithm, options, sets, strutils, tables]
-import ../sim/[achievements, animals, calendar, cooking, fishing, gifting, items, model]
+import ../sim/[achievements, animals, calendar, cooking, fishing, gifting, items, model, professions]
 import ../content/[data, cooking_data, map, warps]
 import ./pages_common
 
@@ -59,17 +59,17 @@ proc buildSkills(save: GameSave): seq[SkillInfo] =
   ## (luck has no XP, only professions/rings/buffs, Farmer.cs:1615).
   result = @[
     SkillInfo(name: "Farming", level: save.farmer.farmingLevel,
-              xp: save.farmer.farmingXp, tracked: true),
+              xp: save.farmer.farmingXp, tracked: true, kind: 0),
     SkillInfo(name: "Fishing", level: save.farmer.fishingLevel,
-              xp: save.farmer.fishingExperience, tracked: true),
+              xp: save.farmer.fishingExperience, tracked: true, kind: 3),
     SkillInfo(name: "Foraging", level: save.farmer.foragingLevel,
-              xp: save.farmer.foragingXp, tracked: true),
+              xp: save.farmer.foragingXp, tracked: true, kind: 2),
     SkillInfo(name: "Mining", level: save.farmer.miningLevel,
-              xp: save.farmer.miningXp, tracked: true),
+              xp: save.farmer.miningXp, tracked: true, kind: 1),
     SkillInfo(name: "Combat", level: save.farmer.combatLevel,
-              xp: save.farmer.combatXp, tracked: true),
+              xp: save.farmer.combatXp, tracked: true, kind: 4),
     SkillInfo(name: "Luck", level: save.farmer.luckLevel,
-              xp: -1, tracked: true)]
+              xp: -1, tracked: true, kind: 5)]
 
 type
   GiftLogCategoryDef = tuple[key, name: string, categories: seq[int]]
@@ -303,6 +303,11 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.locationName = map.name
   result.skills = buildSkills(save)
   result.luck = effectiveDailyLuck(save)
+  result.luckLevel = save.farmer.luckLevel
+  result.professions = professionNames(save.farmer)
+  for id in save.farmer.professions:
+    result.professionIds.add id
+  result.professionIds.sort()
   result.social = buildSocial(save, content, birthdayFor)
   result.animals = buildAnimals(save)
   result.powers = buildPowers(save)
