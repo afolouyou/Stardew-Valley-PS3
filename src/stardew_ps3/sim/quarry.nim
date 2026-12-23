@@ -13,6 +13,7 @@
 
 import ./rng
 import ./crops
+import ./terrain_features
 import std/strutils
 
 const
@@ -149,9 +150,20 @@ proc quarryDisplayItemId*(spawn: QuarrySpawn): string =
     return "770"
   spawn.itemId
 
+proc quarryTrees*(state: QuarryState): seq[TreeState] =
+  ## The stage-1 trees quarryDayUpdate placed, for the scene layer. Mountain
+  ## places ordinary Trees (Mountain.cs:238-321), so they draw with the same
+  ## terrain atlas as the Farm.
+  for spawn in state.spawns:
+    if spawn.kind != qsTree:
+      continue
+    result.add TreeState(tileX: spawn.x, tileY: spawn.y,
+                         growthStage: max(1, spawn.growthStage),
+                         treeType: $max(1, spawn.treeType), health: 10)
+
 proc quarryObjectStates*(state: QuarryState): seq[MapObjectState] =
-  ## Objects for the scene layer. Trees have no bound tree texture yet, so
-  ## they stay simulated (blocking + choppable) but are not drawn.
+  ## Objects for the scene layer. Trees are drawn separately by
+  ## quarryTrees (the terrain atlas binds them now).
   for spawn in state.spawns:
     if spawn.kind != qsObject:
       continue

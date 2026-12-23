@@ -10073,6 +10073,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          extraObjects = (if gLocation == locationMountain:
                                            s.world.quarry.quarryObjectStates()
                                          else: @[]),
+                         extraTrees = (if gLocation == locationMountain:
+                           s.world.quarry.quarryTrees()
+                         else: @[]),
                          seats = seatList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = false)

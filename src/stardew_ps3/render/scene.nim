@@ -494,6 +494,7 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                         children: openArray[ChildDrawInfo] = [],
                         pets: openArray[PetDrawInfo] = [],
                         extraObjects: openArray[MapObjectState] = [],
+                        extraTrees: openArray[TreeState] = [],
                         seats: openArray[SeatOverlay] = [],
                         farmerWalkFrame = 1,
                         frontAt: proc(x, y: int): bool = nil) =
@@ -633,6 +634,19 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                           buildingIndex: -1, npcIndex: -1, objectIndex: -1,
                           machineIndex: -1, terrainKind: tekTreeCanopy,
                           terrainIndex: i)
+    # Trees outside the Farm (the Mountain quarry), indexed after the farm list.
+    for i, tree in extraTrees:
+      let index = state.farm.trees.len + i
+      entries.add Entry(depth: treeBaseDepth(tree.tileY), order: 1,
+                        dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                        npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                        terrainKind: tekTreeBase, terrainIndex: index)
+      if tree.growthStage >= TreeMaxStage and not tree.stump:
+        entries.add Entry(depth: treeCanopyDepth(tree.tileX, tree.tileY),
+                          order: 1, dirtIndex: -1, furnitureIndex: -1,
+                          buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                          machineIndex: -1, terrainKind: tekTreeCanopy,
+                          terrainIndex: index)
     for i, grass in state.farm.grasses:
       let front = frontAt != nil and frontAt(grass.tileX, grass.tileY)
       let weeds = grassWeeds(grass, state.date.season, state.daysPlayed,
@@ -752,7 +766,10 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
       let texH = view.bank[slot].height
       case entry.terrainKind
       of tekTreeBase:
-        let tree = state.farm.trees[entry.terrainIndex]
+        let tree =
+          if entry.terrainIndex < state.farm.trees.len:
+            state.farm.trees[entry.terrainIndex]
+          else: extraTrees[entry.terrainIndex - state.farm.trees.len]
         if tree.growthStage >= TreeMaxStage:
           let src = treeStumpSource(tree, state.date.season, texW, texH)
           if src.w > 0:
@@ -766,7 +783,10 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
             view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
                            src.x, src.y, src.w, src.h)
       of tekTreeCanopy:
-        let tree = state.farm.trees[entry.terrainIndex]
+        let tree =
+          if entry.terrainIndex < state.farm.trees.len:
+            state.farm.trees[entry.terrainIndex]
+          else: extraTrees[entry.terrainIndex - state.farm.trees.len]
         let src = treeCanopySource(tree, state.date.season, texW, texH)
         if src.w > 0:
           let dst = treeCanopyDest(tree.tileX, tree.tileY)
@@ -1157,6 +1177,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      children: openArray[ChildDrawInfo] = [],
                      pets: openArray[PetDrawInfo] = [],
                      extraObjects: openArray[MapObjectState] = [],
+                     extraTrees: openArray[TreeState] = [],
                      seats: openArray[SeatOverlay] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
@@ -1182,7 +1203,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
                           chests, animals, children, pets, extraObjects,
-                          seats, farmerWalkFrame, frontAt)
+                          extraTrees, seats, farmerWalkFrame, frontAt)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:
