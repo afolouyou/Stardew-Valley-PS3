@@ -95,6 +95,10 @@ type
     ## action (Forest.cs:878-900).
     mapActionMinecart
     mapActionFixRaccoonStump
+    ## Wave 16. Town's bulletin board (GameLocation.cs:9810-9811):
+    ##   "Billboard 1" -> the calendar page,
+    ##   "Billboard 3" -> the daily "Help Wanted" quest page.
+    mapActionBillboard
 
   MapAction* = object
     kind*: MapActionKind
@@ -345,6 +349,12 @@ proc parseMapAction*(value: string): MapAction =
   of "FixRaccoonStump":
     # Forest.cs:878-900; the seed count and world state are host decisions.
     result.kind = mapActionFixRaccoonStump
+  of "Billboard":
+    # GameLocation.cs:9810-9811: new Billboard(ArgUtility.Get(action, 1) ==
+    # "3"). The argument selects the daily-quest page; the bare "Billboard 1"
+    # is the calendar. Keep the raw argument so the host can decide.
+    result.kind = mapActionBillboard
+    result.targetName = if parts.len > 1: parts[1] else: "1"
   else:
     result.kind = mapActionUnsupported
 
