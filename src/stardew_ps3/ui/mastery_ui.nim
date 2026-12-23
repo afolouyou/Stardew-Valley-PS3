@@ -71,6 +71,16 @@ const
   MasteryThemeDelayMs* = 2000
   MasteryToastDelayMs* = 4000
 
+  ## Verified source rectangles (game pixels) for the claim art.
+  ## addCandle (MasteryTrackerMenu.cs:338-356) draws an 8x8 cell of
+  ## LooseSprites/Cursors; the hat and the plaques come from
+  ## LooseSprites/Cursors_1_6 (:318, :356-406), and the reward-row mastery
+  ## icon plus the claim button are also Cursors_1_6 (:52-181).
+  MasteryCandleSrc* = (x: 536, y: 1945, w: 8, h: 8)
+  MasteryHatSrc* = (x: 483, y: 0, w: 29, h: 27)
+  MasteryRewardIconSrc* = (x: 103, y: 90, w: 17, h: 16)
+  MasteryClaimButtonSrc* = (x: 0, y: 123, w: 42, h: 21)
+
 type
   MasteryCandle* = object
     x*, y*: int
@@ -78,7 +88,20 @@ type
   MasteryPlaque* = object
     skill*: MasterySkill
     x*, y*, w*, h*: int
+    srcX*, srcY*: int
     delayMs*: int
+  MasterySpriteKind* = enum
+    mskCandle   ## LooseSprites/Cursors cell (CursorsSlot)
+    mskHat      ## LooseSprites/Cursors_1_6
+    mskPlaque   ## LooseSprites/Cursors_1_6
+  MasterySprite* = object
+    ## One sprite of the claim shrine in vanilla 4x game-pixel coordinates.
+    ## The renderer scales them into the panel; keeping the raw coordinates
+    ## here lets the host suite pin them against the decompilation.
+    kind*: MasterySpriteKind
+    skill*: MasterySkill
+    srcX*, srcY*, srcW*, srcH*: int
+    x*, y*: int
   MasteryPresentation* = object
     ## What the claim animation shows at one moment.
     visibleCandles*: int
@@ -97,12 +120,24 @@ proc masteryPlaque*(skill: MasterySkill): MasteryPlaque =
   ## addSkillFlairPlaque's switch (MasteryTrackerMenu.cs:356-406). Sizes and
   ## origins are the decompiled 4x game-pixel values.
   result = MasteryPlaque(skill: skill, delayMs: 0)
+  # MasteryTrackerMenu.cs:356-406: the source rectangle's origin and size are
+  # the decompiled values; x/y are the destination in 4x game pixels.
   case skill
-  of msCombat: result.x = 53; result.y = 75; result.w = 9; result.h = 21
-  of msForaging: result.x = 82; result.y = 61; result.w = 10; result.h = 21
-  of msFarming: result.x = 113; result.y = 61; result.w = 15; result.h = 21
-  of msFishing: result.x = 143; result.y = 63; result.w = 16; result.h = 21
-  of msMining: result.x = 175; result.y = 75; result.w = 16; result.h = 21
+  of msCombat:
+    result.x = 53; result.y = 75; result.w = 9; result.h = 21
+    result.srcX = 0; result.srcY = 59
+  of msForaging:
+    result.x = 82; result.y = 61; result.w = 10; result.h = 21
+    result.srcX = 10; result.srcY = 59
+  of msFarming:
+    result.x = 113; result.y = 61; result.w = 15; result.h = 21
+    result.srcX = 21; result.srcY = 59
+  of msFishing:
+    result.x = 143; result.y = 63; result.w = 16; result.h = 21
+    result.srcX = 37; result.srcY = 59
+  of msMining:
+    result.x = 175; result.y = 75; result.w = 16; result.h = 21
+    result.srcX = 54; result.srcY = 59
 
 proc allMasteryPlaquesClaimed*(claimed: set[MasterySkill]): bool =
   ## hasCompletedAllMasteryPlaques (MasteryTrackerMenu.cs:408-416).
@@ -131,6 +166,31 @@ proc masteryPresentation*(claimed: set[MasterySkill],
   result.playTheme = elapsedMs >= MasteryThemeDelayMs
   result.showToast = elapsedMs >= MasteryToastDelayMs
 
+proc masteryShrineSprites*(claimed: set[MasterySkill],
+                           elapsedMs: int): seq[MasterySprite] =
+  ## Every sprite the claim shrine shows at `elapsedMs` (-1 = finished
+  ## shrine). Plaques are permanent once a track is claimed
+  ## (addSkillFlairPlaque); candles and the hat follow masteryPresentation's
+  ## delays. Coordinates stay in vanilla 4x game pixels.
+  for skill in MasterySkill:
+    if skill in claimed:
+      let plaque = masteryPlaque(skill)
+      result.add MasterySprite(kind: mskPlaque, skill: skill,
+        srcX: plaque.srcX, srcY: plaque.srcY, srcW: plaque.w, srcH: plaque.h,
+        x: plaque.x, y: plaque.y)
+  let presentation = masteryPresentation(claimed, elapsedMs)
+  if not presentation.completed:
+    return
+  for i in 0 ..< presentation.visibleCandles:
+    result.add MasterySprite(kind: mskCandle,
+      srcX: MasteryCandleSrc.x, srcY: MasteryCandleSrc.y,
+      srcW: MasteryCandleSrc.w, srcH: MasteryCandleSrc.h,
+      x: MasteryCandlePoints[i][0], y: MasteryCandlePoints[i][1])
+  if presentation.showHat:
+    result.add MasterySprite(kind: mskHat,
+      srcX: MasteryHatSrc.x, srcY: MasteryHatSrc.y,
+      srcW: MasteryHatSrc.w, srcH: MasteryHatSrc.h,
+      x: MasteryHatPoint[0], y: MasteryHatPoint[1])
 
 proc masterySkillName*(skill: MasterySkill): string =
   ## The names SkillsPage and the reward strings use.

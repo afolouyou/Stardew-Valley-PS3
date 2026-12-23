@@ -53,8 +53,12 @@ type
 
 proc planBuffIconSlot*(menuOpen, shopOpen, festival, titleScreen,
                        rainPass, cinemaOpen: bool,
-                       slot = 12): BuffIconSlotPlan =
-  ## One owner per slot. `reason` is for logs/tests, never drawn.
+                       slot = 12, eventOpen = false,
+                       dialogueOpen = false): BuffIconSlotPlan =
+  ## One owner per slot. `reason` is for logs/tests, never drawn. `eventOpen`
+  ## covers the event overlay's TemporaryAnimatedSprite sheet (it may take 12
+  ## when nothing else does, render/slots.eventSpriteSlot) and `dialogueOpen`
+  ## the speaker portrait pool; both must win over a HUD decoration.
   result.slot = slot
   if menuOpen:
     result.reason = "menu"
@@ -68,6 +72,10 @@ proc planBuffIconSlot*(menuOpen, shopOpen, festival, titleScreen,
     result.reason = "rain"
   elif cinemaOpen:
     result.reason = "cinema"
+  elif eventOpen:
+    result.reason = "event"
+  elif dialogueOpen:
+    result.reason = "dialogue"
   else:
     result.useIcons = true
     result.reason = "free"

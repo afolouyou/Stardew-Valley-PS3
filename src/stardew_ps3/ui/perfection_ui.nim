@@ -21,6 +21,33 @@ const
   GrandpaCandleCount* = 4
   PerfectionBarSegments* = 20
 
+  ## Row geometry shared by the renderer and the input handler. The page body
+  ## is 470 UI units tall at 720p (GameMenu 880x680 minus the page margins in
+  ## render/pages_menu.contentRect).
+  PerfectionRowPitch* = 34
+  PerfectionRowsTop* = 56
+  PerfectionFooterReserve* = 170
+  PerfectionBodyHeight* = 470
+
+proc perfectionLayout*(rowCount, bodyHeight: int):
+    tuple[perColumn, columns: int] =
+  ## Column-major split of the requirement rows. Every column keeps the same
+  ## capacity, so the cursor maths in the input handler and the draw pass agree.
+  let perColumn = max(1, (bodyHeight - PerfectionFooterReserve) div
+                         PerfectionRowPitch)
+  let columns = max(1, (max(rowCount, 1) + perColumn - 1) div perColumn)
+  (perColumn: perColumn, columns: columns)
+
+proc perfectionCell*(index, perColumn: int): tuple[column, row: int] =
+  ## Column-major cell of one row index (the order the renderer draws).
+  if perColumn <= 0:
+    return (0, 0)
+  (column: index div perColumn, row: index mod perColumn)
+
+proc clampPerfectionCursor*(cursor, rowCount: int): int =
+  if rowCount <= 0: 0
+  else: max(0, min(cursor, rowCount - 1))
+
 proc percentText*(value: float): string =
   ## 0..1 -> "NN%" with one decimal only when it is not a whole number, so a
   ## perfect save reads "100%" and a fresh one "0%".

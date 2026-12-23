@@ -433,9 +433,9 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
   let small = vanillaScale(fontSmall, 1)
   if pages.collections.showPerfection:
     index = drawPerfectionPanel(commands, index, maxCommands, r.x, r.y, r.w,
-                                r.h, data)
+                                r.h, data, pages.collections.perfectionCursor)
     pageFooter(commands, index, maxCommands, menu,
-               "Square: back to the collection tabs.  Read-only tracker.")
+               "Up/Down row, Left/Right column.  Square: back to the tabs.")
     return
   # Tab strip: the active collection is highlighted; Left/Right cycles it and
   # each tab carries its own got/total counter (CollectionsPage.cs tabs).
