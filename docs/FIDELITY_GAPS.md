@@ -76,11 +76,18 @@ the asset pipeline), so this audit documents them instead of half-fixing them.
   WriteFarmBuildingAtlas, 224x480) and `render/scene.nim` draws the 80x80
   body plus the netting strip for styles 0..2 (`FishPond.cs:986-1064`). The
   sign/decoration cells above the pond are still not drawn.
-- **B5. Cinema screening is a port state machine (L).** `sim/cinema.nim:373-409`
-  models the auditorium session and scene advance; vanilla runs
-  `MovieTheaterScreeningEvent` as a full event VM. The behaviour is covered
-  for the current scenes, but event-driven branches (patron reactions,
-  concessions during the film) are not the same VM.
+- **B5. Cinema screening is a port state machine (L). - RECLASSIFIED C
+  (functional equivalent).** `sim/cinema.nim:373-409` models the auditorium
+  session and scene advance, and the same vanilla rules are ported and tested:
+  movie/concession friendship (`MovieTheaterScreeningEvent.cs:754-851`,
+  `planScreening` + `movieFriendship`/`concessionFriendship`), reaction
+  matching (`MovieTheater.cs:1236-1288`), concession taste
+  (`:328-413`), and the screen frame source rects (`:675-681`); the event VM
+  also supports the commands the vanilla script uses (`Event.cs` advancedMove/
+  waitForAllStationary/proceedPosition/requestMovieEnd/tossConcession are
+  parsed and exposed as effects). What differs is the presentation the event
+  choreographs (patrons walking in, seated NPCs, tossed concessions, reaction
+  bubbles), which belongs to the L3 visual bucket, not to a missing rule.
 
 ## C - platform/external limits
 
