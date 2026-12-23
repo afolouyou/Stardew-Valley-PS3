@@ -33,6 +33,20 @@ type
     tintColors*: seq[string]
     customFields*: Table[string, string]
 
+  FruitDropData* = object
+    ## One Data/FruitTrees Fruit entry: the season gate (null = any) and the
+    ## item query resolved to its plain item id by assetdump.
+    season*: int          ## -1 when the JSON Season is null
+    itemId*: string
+
+  FruitTreeData* = object
+    ## One Data/FruitTrees row (StardewValley.GameData.FruitTrees.FruitTreeData),
+    ## the fields FruitTree.dayUpdate/TryAddFruit read.
+    treeId*: string
+    seasons*: set[Season]
+    fruits*: seq[FruitDropData]
+    spriteRow*: int       ## TextureSpriteRow, the fruitTrees sheet row / 5.
+
   ObjectData* = object
     itemId*: string
     name*: string
@@ -150,6 +164,9 @@ type
     ## Data/Minecarts networks keyed by id ("Default"). Empty when the dump
     ## predates the table; every minecart then reports an unknown network.
     minecarts*: Table[string, MinecartNetwork]
+    ## Data/FruitTrees rows keyed by treeId ("628"...). Empty when the dump
+    ## predates the table; a fruit tree then grows but bears no fruit.
+    fruitTrees*: Table[string, FruitTreeData]
     ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
@@ -714,6 +731,34 @@ proc ensureShops*(content: var ContentData, dataDirectory: string) =
   content.shops = loadShops(dataDirectory & "/shops.json")
   content.shopsLoaded = true
 
+proc loadFruitTrees*(path: string): Table[string, FruitTreeData] =
+  ## Parse fruit_trees.json (Data/FruitTrees). Seasons is an array of Season
+  ## ints; each Fruit entry carries a nullable Season and an ItemId query that
+  ## assetdump already reduced to "(O)id".
+  result = initTable[string, FruitTreeData]()
+  if not fileExists(path):
+    return
+  let root = parseFile(path)
+  if root.kind != JObject:
+    return
+  for treeId, node in root:
+    var row = FruitTreeData(treeId: treeId)
+    for value in intArray(node, "Seasons"):
+      if value in 0 .. 3:
+        row.seasons.incl Season(value)
+    row.spriteRow = jsonInt(node, "TextureSpriteRow", 0)
+    if node.hasKey("Fruit") and node["Fruit"].kind == JArray:
+      for fruit in node["Fruit"]:
+        var drop = FruitDropData(season: -1)
+        if fruit.hasKey("Season") and fruit["Season"].kind == JInt:
+          drop.season = fruit["Season"].getInt
+        drop.itemId = jsonString(fruit, "ItemId")
+        if drop.itemId.startsWith("(O)"):
+          drop.itemId = drop.itemId[3 .. ^1]
+        if drop.itemId.len > 0:
+          row.fruits.add drop
+    result[treeId] = row
+
 proc loadContent*(dataDirectory: string, lazyShops = false): ContentData =
   result.crops = loadCrops(dataDirectory & "/crops.json")
   result.objects = loadObjects(dataDirectory & "/objects.json")
@@ -735,6 +780,7 @@ proc loadContent*(dataDirectory: string, lazyShops = false): ContentData =
   result.weapons = loadWeaponTable(dataDirectory & "/weapons.json")
   result.buffs = loadBuffs(dataDirectory & "/buffs.json")
   result.minecarts = loadMinecarts(dataDirectory & "/minecarts.json")
+  result.fruitTrees = loadFruitTrees(dataDirectory & "/fruit_trees.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):

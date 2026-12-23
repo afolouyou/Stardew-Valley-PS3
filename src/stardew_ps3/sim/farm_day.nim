@@ -24,7 +24,7 @@ type
     radius*: int
 
   TerrainKind* = enum
-    tkNone, tkDirt, tkTree, tkGrass, tkBush
+    tkNone, tkDirt, tkTree, tkGrass, tkBush, tkFruitTree
 
   TerrainPick* = object
     kind*: TerrainKind
@@ -32,9 +32,10 @@ type
 
 proc terrainCount*(farm: FarmState): int =
   ## Number of entries in vanilla's terrainFeatures dictionary. The port keeps
-  ## them in four sequences; dictionary order is not recoverable, so the order
+  ## them in five sequences; dictionary order is not recoverable, so the order
   ## below is the port's stable stand-in for TryGetRandom.
-  farm.terrain.len + farm.trees.len + farm.grasses.len + farm.bushes.len
+  farm.terrain.len + farm.trees.len + farm.grasses.len + farm.bushes.len +
+    farm.fruitTrees.len
 
 proc terrainPick*(farm: FarmState, index: int): TerrainPick =
   var i = index
@@ -49,6 +50,9 @@ proc terrainPick*(farm: FarmState, index: int): TerrainPick =
   i -= farm.grasses.len
   if i < farm.bushes.len:
     return TerrainPick(kind: tkBush, index: i)
+  i -= farm.bushes.len
+  if i < farm.fruitTrees.len:
+    return TerrainPick(kind: tkFruitTree, index: i)
   TerrainPick(kind: tkNone, index: -1)
 
 proc spawnFallMushroomTree*(farm: var FarmState, rng: var CompatRandom,

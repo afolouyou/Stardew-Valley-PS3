@@ -63,6 +63,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                slime_hutch, sound, tailoring, tools, trigger_actions, volcano,
                weather, world]
 import ../sim/[achievements, special_orders, tv]
+import ../sim/farm_day
 import ../sim/minigames/cranegame
 import ../ui/[billboard_ui, carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
@@ -10348,7 +10349,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       # (Farm.cs:1605-1619). The Farm rod/crop branch always runs.
       if sky == skyStorm and gClock.timeOfDay < 2400:
         var targets = LightningFarmTargets(
-          terrainCount: s.world.state.farm.terrain.len)
+          terrainCount: s.world.state.farm.terrainCount)
         for machine in s.world.state.machines:
           if machine.kind == machineLightningRod:
             targets.rodTiles.add (machine.tileX, machine.tileY)
@@ -10376,23 +10377,34 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
               machine.shakeTimer = 1000
               break
         # HoeDirt.performToolAction(null, 50, tile) kills the crop
-        # (HoeDirt.cs:768-778; Crop.Kill Crop.cs:824-828). Fruit trees are
-        # still absent from the port's world model (only HoeDirt terrain is
-        # typed today), so the fruit-tree branch of the strike cannot fire;
-        # the countdown rule lives in climate_visual.fruitTreeLightningDayUpdate
-        # ready for when FruitTree lands.
+        # (HoeDirt.cs:768-778; Crop.Kill Crop.cs:824-828). A struck FruitTree
+        # gets the 4-day countdown instead (Utility.cs:3463-3474,
+        # FruitTree.cs:537-543); the day pass in crops.updateDay runs it down.
         let terrainIndex = s.climate.struckTerrainIndex
         var killedCropTile = (-1, -1)
-        if terrainIndex >= 0 and
-           terrainIndex < s.world.state.farm.terrain.len:
-          var dirt = s.world.state.farm.terrain[terrainIndex]
-          if dirt.crop.isSome and not dirt.crop.get.dead:
-            var crop = dirt.crop.get
-            crop.dead = true
-            crop.raisedSeeds = false
-            dirt.crop = some(crop)
-            s.world.state.farm.terrain[terrainIndex] = dirt
-            killedCropTile = (dirt.tileX, dirt.tileY)
+        var struckFruitTreeTile = (-1, -1)
+        if terrainIndex >= 0:
+          let pick = s.world.state.farm.terrainPick(terrainIndex)
+          case pick.kind
+          of tkDirt:
+            if pick.index >= 0 and pick.index < s.world.state.farm.terrain.len:
+              var dirt = s.world.state.farm.terrain[pick.index]
+              if dirt.crop.isSome and not dirt.crop.get.dead:
+                var crop = dirt.crop.get
+                crop.dead = true
+                crop.raisedSeeds = false
+                dirt.crop = some(crop)
+                s.world.state.farm.terrain[pick.index] = dirt
+                killedCropTile = (dirt.tileX, dirt.tileY)
+          of tkFruitTree:
+            if pick.index >= 0 and
+               pick.index < s.world.state.farm.fruitTrees.len:
+              var tree = s.world.state.farm.fruitTrees[pick.index]
+              tree.struckByLightningCountdown = FruitTreeLightningCountdown
+              s.world.state.farm.fruitTrees[pick.index] = tree
+              struckFruitTreeTile = (tree.tileX, tree.tileY)
+          else:
+            discard
         # The bolt sprite only exists on the Farm (Farm.cs:1621). A charged rod
         # wins over the terrain pick because the roll returns right after it.
         if gLocation == locationFarm:
@@ -10403,6 +10415,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
           elif killedCropTile[0] >= 0:
             let p = lightningBoltPosition(ltCrop, killedCropTile[0],
                                           killedCropTile[1])
+            spawnLightningBolt(s.climate, p.x, p.y)
+          elif struckFruitTreeTile[0] >= 0:
+            let p = lightningBoltPosition(ltFruitTree, struckFruitTreeTile[0],
+                                          struckFruitTreeTile[1])
             spawnLightningBolt(s.climate, p.x, p.y)
     case climateSoundEvent(previousSky, sky, outdoors)
     of csRainStart:

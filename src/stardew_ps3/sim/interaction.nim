@@ -8,6 +8,7 @@
 
 import std/[options, sets, strutils, tables]
 import ../content/map
+import ../content/data
 import ./[bed, calendar, children, collision, crab_pot, crops, daily_rng,
           farm_day, forage, gifting, items, marriage, model, placement,
           progression, resources, rng, terrain_features, types]
@@ -187,6 +188,43 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
   # the iterator) and add them afterwards.
   var spreadTrees: seq[tuple[x, y: int, treeType: string]]
   let updateMap = world.dayUpdateMap
+  let fruitContent = world.content.fruitTrees
+  proc fruitInSeason(tree: FruitTreeState): bool =
+    ## FruitTree.IsInSeasonHere (FruitTree.cs:667-686): a Greenhouse-like
+    ## location ignores seasons, otherwise Data/FruitTrees Seasons must match.
+    if world.state.farm.seedsIgnoreSeasons:
+      return true
+    if not fruitContent.hasKey(tree.treeId):
+      return false
+    world.state.date.season in fruitContent[tree.treeId].seasons
+  proc fruitGrowthBlocked(tree: FruitTreeState): bool =
+    ## FruitTree.IsGrowthBlocked (FruitTree.cs:464-499): any surrounding tile
+    ## with an object or a terrain feature other than HoeDirt/Grass blocks it.
+    for dx in -1 .. 1:
+      for dy in -1 .. 1:
+        if dx == 0 and dy == 0:
+          continue
+        let x = tree.tileX + dx
+        let y = tree.tileY + dy
+        if world.state.farm.objectIndexAt(x, y) >= 0:
+          return true
+        if world.state.farm.dirtIndexAt(x, y) >= 0 or
+           world.state.farm.grassIndexAt(x, y) >= 0:
+          continue
+        if world.state.farm.terrainFeatureAt(x, y):
+          return true
+    false
+  proc fruitItem(tree: FruitTreeState): string =
+    ## The first Data/FruitTrees Fruit row whose season gate matches.
+    if not fruitContent.hasKey(tree.treeId):
+      return ""
+    let season = ord(world.state.date.season)
+    for drop in fruitContent[tree.treeId].fruits:
+      if drop.season < 0 or drop.season == season:
+        return drop.itemId
+    ""
+  proc onSpread(x, y: int, treeType: string) =
+    spreadTrees.add (x, y, treeType)
   world.state.farm.updateDay(world.rng, world.state.date.season,
                              dayOfMonth = world.state.date.day,
                              daysPlayed = world.state.daysPlayed,
@@ -201,8 +239,10 @@ proc advanceToNextDay*(world: FarmWorld, minutesUntilMorning = 0) =
                                                              "Water") and
                                not world.state.farm.terrainFeatureAt(x, y) and
                                world.state.farm.objectIndexAt(x, y) < 0,
-                             onTreeSpread = proc(x, y: int, treeType: string) =
-                               spreadTrees.add (x, y, treeType))
+                             onTreeSpread = onSpread,
+                             fruitTreeInSeason = fruitInSeason,
+                             fruitTreeGrowthBlocked = fruitGrowthBlocked,
+                             fruitTreeItem = fruitItem)
   for spread in spreadTrees:
     world.state.farm.trees.add TreeState(tileX: spread.x, tileY: spread.y,
                                          treeType: spread.treeType,

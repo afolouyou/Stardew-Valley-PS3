@@ -265,6 +265,19 @@ proc useHarvest*(world: FarmWorld, tx, ty: int): ActionResult =
   let found = world.collectForage(tx, ty)
   if found.kind != actionBlocked:
     return found
+  # FruitTree.performUseAction -> shake (FruitTree.cs:222-231): ripe fruit
+  # drops as debris; a struck tree drops rot instead (:400-415).
+  let fruitTreeIndex = world.state.farm.fruitTreeIndexAt(tx, ty)
+  if fruitTreeIndex >= 0:
+    var tree = world.state.farm.fruitTrees[fruitTreeIndex]
+    let drops = tree.fruitTreeShake()
+    world.state.farm.fruitTrees[fruitTreeIndex] = tree
+    if drops.len > 0:
+      if not world.collectDrops(terrainDrops(drops), result):
+        return
+      result.kind = actionHarvested
+      result.message = "Shook the fruit tree"
+      return
   # Bush.shake (Bush.cs:403-460): berries/tea from a ready bush in bloom.
   let bushIndex = world.state.farm.bushIndexAt(tx, ty)
   if bushIndex >= 0:
@@ -378,6 +391,24 @@ proc useAxe*(world: FarmWorld, tx, ty: int): ActionResult =
   # Terrain features first: vanilla performToolAction walks the terrain
   # feature dictionary before the object dictionary (GameLocation.cs tool
   # action order).
+  let fruitTreeIndex = world.state.farm.fruitTreeIndexAt(tx, ty)
+  if fruitTreeIndex >= 0:
+    var tree = world.state.farm.fruitTrees[fruitTreeIndex]
+    let chop = tree.fruitTreeChop(0, world.state.date.season)
+    if not chop.acted:
+      result.message = "Nothing to chop"
+      return
+    spendStamina(world.state.farmer.stamina,
+                 axeStaminaCost(world.state.farmer.foragingLevel))
+    if chop.destroyed:
+      world.state.farm.fruitTrees.delete(fruitTreeIndex)
+    else:
+      world.state.farm.fruitTrees[fruitTreeIndex] = tree
+    if not world.collectDrops(terrainDrops(chop.drops), result):
+      return
+    result.kind = actionChopped
+    result.message = if chop.becameStump: "Fruit tree felled" else: "Chopped"
+    return
   let treeIndex = world.state.farm.treeIndexAt(tx, ty)
   if treeIndex >= 0:
     var tree = world.state.farm.trees[treeIndex]
