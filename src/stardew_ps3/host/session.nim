@@ -31,7 +31,7 @@ import ../content/[actions, achievements_data, animal_data, building_data,
                    warps, world_data, world_map_data]
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
-import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
+import ../render/[billboard_view, buff_view, carpenter_view, cinema_view, climate_view,
                   craft_view, cooking_view, credits_view, customize_view,
                   cutscene_view,
                   dialogue_view, event_overlay, fishing_view, font, forge_view,
@@ -61,7 +61,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../sim/minigames/cranegame
-import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
+import ../ui/[billboard_ui, carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
               machine_adapter, machine_ui, mastery_ui, menu_data, museum_ui,
               new_game_ui, pages_map, pages_options, perfection_ui,
@@ -166,6 +166,9 @@ type
     mailLog*: seq[string]
     ## Open mailbox letter viewer (ui/letter_view). Runtime only.
     letterView*: letter_ui.LetterViewState
+    ## Town bulletin board: the calendar page or the "Help Wanted" page
+    ## (ui/billboard_ui). Runtime only.
+    billboard*: BillboardState
     presentationHz*: int
     screenWidth*: int
     screenHeight*: int
@@ -2918,6 +2921,455 @@ proc breakQuarryAt(s: Session, x, y: int): bool =
   s.showActionNotice(if spawn.kind == qsTree: "Chopped" else: "Mined")
   true
 
+# --- Wave 16: Town bulletin board (Billboard.cs) --------------------------
+#
+# The board is two vanilla menus behind one tile action
+# (GameLocation.cs:9810-9811): "Billboard 1" is the month calendar
+# (Billboard.cs:156-337) and "Billboard 3" the "Help Wanted" page
+# (Billboard.cs:440-500). The pure state machine lives in ui/billboard_ui and
+# the painter in render/billboard_view; this block only resolves real data
+# (birthdays, festival dates, weddings, the quest of the day) and routes the
+# pad.
+
+const
+  DailyQuestIdPrefix = "DailyQuest-"
+
+proc bbTemplate(tpl: string, args: openArray[string]): string =
+  ## Substitutes {0}, {1}, ... the way DescriptionElement does.
+  result = tpl
+  for index, arg in args:
+    result = result.replace("{" & $index & "}", arg)
+
+proc bbString(s: Session, key, fallback: string): string =
+  ## Strings\<asset>:<key> through the merged string table; the English
+  ## fallback keeps the board readable on an install without the dump.
+  localizedString(s.content.strings, key).get(fallback)
+
+proc bbItemName(s: Session, itemId: string): string =
+  var key = itemId
+  if key.startsWith("(O)"):
+    key = key[3 .. ^1]
+  let data = s.content.objects.getOrDefault(key)
+  if data.name.len > 0: data.name else: itemId
+
+proc bbItemPrice(s: Session, itemId: string): int =
+  var key = itemId
+  if key.startsWith("(O)"):
+    key = key[3 .. ^1]
+  s.content.objects.getOrDefault(key).price
+
+proc fillBillboardCalendar(s: Session) =
+  ## Collects the events Billboard.GetEventsForDay resolves:
+  ## birthdays (:262-265), festivals (:213-217), fishing derbies (:231-241),
+  ## bookseller days (:243-247) and weddings (:280-327).
+  let date = s.world.state.date
+  let seasonKey = seasonName(date.season)
+  let characters = loadCharactersFile(s.assetRoot & "/data/characters.json")
+  # Birthdays: every villager whose Birthday_Season is this month. The
+  # CalendarBehavior hidden checks (:186-193) are not in the character dump,
+  # so every dumped character is treated as Visible (the default).
+  for character in characters:
+    if character.birthdaySeason.toLowerAscii == seasonKey:
+      s.billboard.addEvent(character.birthdayDay,
+                           birthdayEvent(displayNameFor(character)))
+  # Festivals: Data/Festivals/FestivalDates keyed "<season><day>".
+  for festival in s.festivals:
+    if not festival.id.startsWith(seasonKey):
+      continue
+    var day = 0
+    try:
+      day = parseInt(festival.id[seasonKey.len .. ^1])
+    except ValueError:
+      continue
+    if day >= 1 and day <= CalendarDays:
+      s.billboard.addEvent(day, festivalEvent(
+        if festival.displayName.len > 0: festival.displayName
+        else: festival.id))
+  # Fishing derbies: summer 20-21 and winter 12-13 (:231-241).
+  if date.season == Summer:
+    let label = s.bbString("Strings\\1_6_Strings:TroutDerby", "Trout Derby")
+    for day in [20, 21]:
+      s.billboard.addEvent(day, fishingDerbyEvent(label))
+  elif date.season == Winter:
+    let label = s.bbString("Strings\\1_6_Strings:SquidFest", "SquidFest")
+    for day in [12, 13]:
+      s.billboard.addEvent(day, fishingDerbyEvent(label))
+  # Bookseller days: Utility.getDaysOfBooksellerThisSeason (:243-247).
+  for day in booksellerDaysThisSeason(date, s.world.state.uniqueIdForThisGame):
+    s.billboard.addEvent(day, booksellerEvent(
+      s.bbString("Strings\\1_6_Strings:Bookseller", "Bookseller")))
+  # Weddings: a friendship <WeddingDate> on this day. A past date is pushed
+  # to tomorrow (:320-324) and only shown when it still falls this season.
+  let today = totalDays(date)
+  for npcName, friendship in s.world.state.friendships:
+    if friendship.weddingDate.isNone:
+      continue
+    var wedding = friendship.weddingDate.get
+    var weddingTotal = totalDays(wedding)
+    if weddingTotal < today:
+      wedding = date
+      advanceDay(wedding)
+      weddingTotal = today + 1
+    if weddingTotal < today or wedding.season != date.season:
+      continue
+    var partner = s.world.state.farmer.spouse
+    if partner.len == 0:
+      partner = npcName
+    for character in characters:
+      if character.name == partner:
+        partner = displayNameFor(character)
+        break
+    s.billboard.addEvent(wedding.day,
+                         weddingEvent(s.world.state.farmer.name, partner))
+
+proc dailyQuestAccepted(s: Session): bool =
+  let id = DailyQuestIdPrefix & $s.world.state.daysPlayed
+  for quest in s.world.state.farmer.questLog:
+    if quest.id == id and quest.accepted and not quest.completed:
+      return true
+  false
+
+proc hasSocializeQuest(s: Session): bool =
+  ## Utility.getQuestOfTheDay checks the journal for an existing
+  ## SocializeQuest before posting another (Utility.cs:3222-3240).
+  for quest in s.world.state.farmer.questLog:
+    if quest.questType == questTypeId(qoSocial) or
+       quest.xsiType == "SocializeQuest":
+      return true
+  false
+
+proc generateResourceCollection(s: Session,
+                                rng: var CompatRandom): DailyQuest =
+  ## ResourceCollectionQuest.loadQuestInfo (ResourceCollectionQuest.cs:63-171).
+  result.kind = dqkResourceCollection
+  result.title = s.bbString(
+    "Strings\\StringsFromCSFiles:ResourceCollectionQuest.cs.13640", "Gathering")
+  let kindIndex = int(rng.nextInt(6)) * 2
+  for _ in 0 ..< int(rng.nextInt(1, 100)):
+    discard rng.nextInt()
+  let mining = s.world.state.farmer.miningLevel
+  let foraging = s.world.state.farmer.foragingLevel
+  var target = "Clint"
+  case kindIndex
+  of 0:
+    result.itemId = "(O)378"
+    result.required = 20 + mining * 2 + int(rng.nextInt(-2, 4)) * 2
+    result.reward = result.required * 10
+    result.required -= result.required mod 5
+  of 2:
+    result.itemId = "(O)380"
+    result.required = 15 + mining + int(rng.nextInt(-1, 3)) * 2
+    result.reward = result.required * 15
+    result.required = int(float(result.required) * 0.75)
+    result.required -= result.required mod 5
+  of 4:
+    result.itemId = "(O)382"
+    result.required = 10 + mining + int(rng.nextInt(-1, 3)) * 2
+    result.reward = result.required * 25
+    result.required = int(float(result.required) * 0.75)
+    result.required -= result.required mod 5
+  of 6:
+    result.itemId = if s.world.state.deepestMineLevel > 40: "(O)384" else: "(O)378"
+    result.required = 8 + mining div 2 + int(rng.nextInt(-1, 1)) * 2
+    result.reward = result.required * 30
+    result.required = int(float(result.required) * 0.75)
+    result.required -= result.required mod 2
+  of 8:
+    target = "Robin"
+    result.itemId = "(O)388"
+    result.required = 25 + foraging + int(rng.nextInt(-3, 3)) * 2
+    result.required -= result.required mod 5
+    result.reward = result.required * 8
+  else:
+    target = "Robin"
+    result.itemId = "(O)390"
+    result.required = 25 + mining + int(rng.nextInt(-3, 3)) * 2
+    result.required -= result.required mod 5
+    result.reward = result.required * 8
+  result.targetNpc = target
+  let item = s.bbItemName(result.itemId)
+  if result.itemId in ["(O)388", "(O)390"]:
+    result.description = bbTemplate(s.bbString(
+      "Strings\\StringsFromCSFiles:ResourceCollectionQuest.cs.13674",
+      "Hello! It's Robin. Could someone bring me {0} pieces of {1}? Thanks!"),
+      [$result.required, item])
+  else:
+    let suffix = s.bbString(
+      "Strings\\StringsFromCSFiles:ResourceCollectionQuest.cs." &
+        ["13649", "13650", "13651", "13652"][int(rng.nextInt(4))], "")
+    result.description = bbTemplate(s.bbString(
+      "Strings\\StringsFromCSFiles:ResourceCollectionQuest.cs.13647",
+      "I am looking for someone to bring me {0} {1}s{2}    -Clint"),
+      [$result.required, item, suffix])
+  result.objective = bbTemplate(s.bbString(
+    "Strings\\StringsFromCSFiles:ResourceCollectionQuest.cs.13691",
+    "{0}/{1} {2} collected"), ["0", $result.required, item])
+
+proc generateSlayMonster(s: Session, rng: var CompatRandom): DailyQuest =
+  ## SlayMonsterQuest.loadQuestInfo (SlayMonsterQuest.cs:63-232).
+  result.kind = dqkSlayMonster
+  result.title = s.bbString(
+    "Strings\\StringsFromCSFiles:SlayMonsterQuest.cs.13696", "Slay Monsters")
+  for _ in 0 ..< int(rng.nextInt(1, 100)):
+    discard rng.nextInt()
+  let deepest = s.world.state.deepestMineLevel
+  var monsters: seq[string]
+  if deepest < 39:
+    monsters.add "Green Slime"
+    if deepest > 10: monsters.add "Rock Crab"
+    if deepest > 30: monsters.add "Duggy"
+  elif deepest < 79:
+    monsters.add "Frost Jelly"
+    if deepest > 70: monsters.add "Skeleton"
+    monsters.add "Dust Spirit"
+  else:
+    monsters.add "Sludge"
+    monsters.add "Ghost"
+    monsters.add "Lava Crab"
+    monsters.add "Squid Kid"
+  let monster = rng.choose(monsters)
+  result.monsterName = monster
+  result.targetNpc = "Lewis"
+  case monster
+  of "Green Slime":
+    result.required = int(rng.nextInt(4, 11)); result.required -= result.required mod 2
+    result.reward = result.required * 60
+  of "Rock Crab":
+    result.required = int(rng.nextInt(2, 6)); result.reward = result.required * 75
+  of "Duggy":
+    result.required = int(rng.nextInt(2, 4)); result.reward = result.required * 150
+  of "Frost Jelly":
+    result.required = int(rng.nextInt(4, 11)); result.required -= result.required mod 2
+    result.reward = result.required * 85
+  of "Ghost":
+    result.required = int(rng.nextInt(2, 4)); result.reward = result.required * 250
+  of "Sludge":
+    result.required = int(rng.nextInt(4, 11)); result.required -= result.required mod 2
+    result.reward = result.required * 125
+  of "Lava Crab":
+    result.required = int(rng.nextInt(2, 6)); result.reward = result.required * 180
+  of "Squid Kid":
+    result.required = int(rng.nextInt(1, 3)); result.reward = result.required * 350
+  of "Skeleton":
+    result.required = int(rng.nextInt(6, 12)); result.reward = result.required * 100
+  of "Dust Spirit":
+    result.required = int(rng.nextInt(10, 21)); result.reward = result.required * 60
+  else:
+    result.required = int(rng.nextInt(3, 7)); result.reward = result.required * 120
+  if monster in ["Rock Crab", "Lava Crab"]:
+    result.targetNpc = "Demetrius"
+  elif monster notin ["Green Slime", "Frost Jelly", "Sludge"]:
+    result.targetNpc = "Wizard"
+  result.description = "Slay " & $result.required & " " & monster &
+    " for " & result.targetNpc & "."
+  result.objective = bbTemplate(s.bbString(
+    "Strings\\StringsFromCSFiles:SlayMonsterQuest.cs.13770",
+    "{0}/{1} {2} defeated"), ["0", $result.required, monster])
+
+proc generateFishing(s: Session, rng: var CompatRandom): DailyQuest =
+  ## FishingQuest.loadQuestInfo (FishingQuest.cs:78-146).
+  result.kind = dqkFishing
+  result.title = s.bbString(
+    "Strings\\StringsFromCSFiles:FishingQuest.cs.13227", "Fishing")
+  let season = s.world.state.date.season
+  var itemId: string
+  if rng.nextBool():
+    # Trout-taco style request, delivered to Demetrius.
+    let items = case season
+      of Spring: @["(O)129", "(O)131", "(O)136", "(O)137", "(O)142", "(O)143", "(O)145", "(O)147"]
+      of Summer: @["(O)130", "(O)136", "(O)138", "(O)142", "(O)144", "(O)145", "(O)146", "(O)149", "(O)150"]
+      of Fall: @["(O)129", "(O)131", "(O)136", "(O)137", "(O)139", "(O)142", "(O)143", "(O)150"]
+      of Winter: @["(O)130", "(O)131", "(O)136", "(O)141", "(O)144", "(O)146", "(O)147", "(O)150", "(O)151"]
+    itemId = rng.choose(items)
+    result.targetNpc = "Demetrius"
+  else:
+    let items = case season
+      of Spring: @["(O)129", "(O)131", "(O)136", "(O)137", "(O)142", "(O)143", "(O)145", "(O)147", "(O)702"]
+      of Summer: @["(O)128", "(O)130", "(O)136", "(O)138", "(O)142", "(O)144", "(O)145", "(O)146", "(O)149", "(O)150", "(O)702"]
+      of Fall: @["(O)129", "(O)131", "(O)136", "(O)137", "(O)139", "(O)142", "(O)143", "(O)150", "(O)699", "(O)702", "(O)705"]
+      of Winter: @["(O)130", "(O)131", "(O)136", "(O)141", "(O)143", "(O)144", "(O)146", "(O)147", "(O)151", "(O)699", "(O)702", "(O)705"]
+    itemId = rng.choose(items)
+    result.targetNpc = "Willy"
+  result.itemId = itemId
+  let price = max(1, s.bbItemPrice(itemId))
+  # Math.Ceiling(90 / price) + FishingLevel / 5.
+  result.required = (90 + price - 1) div price +
+    s.world.state.farmer.fishingLevel div 5
+  result.reward = result.required * price
+  let item = s.bbItemName(itemId)
+  result.description = "Catch " & $result.required & " " & item &
+    " for " & result.targetNpc & "."
+  result.objective = bbTemplate(s.bbString(
+    "Strings\\StringsFromCSFiles:FishingQuest.cs.13244",
+    "{0}/{1} {2} caught"), ["0", $result.required, item])
+
+proc generateItemDelivery(s: Session, rng: var CompatRandom): DailyQuest =
+  ## ItemDeliveryQuest.loadQuestInfo (ItemDeliveryQuest.cs:108-...). The
+  ## target draw is the same random.Next(validTargetList.Count); the item uses
+  ## Utility.getRandomItemFromSeason's own seed with the base+season list
+  ## (recipe-derived additions and mine/mail gates are not modelled).
+  result.kind = dqkItemDelivery
+  result.title = s.bbString(
+    "Strings\\StringsFromCSFiles:ItemDeliveryQuest.cs.13285", "Delivery")
+  let characters = loadCharactersFile(s.assetRoot & "/data/characters.json")
+  var targets: seq[string]
+  var labels: seq[string]
+  for character in characters:
+    if character.age == "child":
+      continue
+    if character.name == s.world.state.farmer.spouse:
+      continue
+    if not s.world.state.friendships.hasKey(character.name):
+      continue
+    targets.add character.name
+    labels.add displayNameFor(character)
+  if targets.len == 0:
+    return DailyQuest(kind: dqkNone)
+  let targetIndex = int(rng.nextInt(int32(targets.len)))
+  result.targetNpc = targets[targetIndex]
+  result.targetLabel = labels[targetIndex]
+  var itemRng = createRandom(float64(s.world.state.uniqueIdForThisGame),
+                             float64(s.world.state.daysPlayed), 1000.0)
+  var items = @["68", "66", "78", "80", "86", "152", "167", "153", "420"]
+  items.add case s.world.state.date.season
+    of Spring: @["16", "18", "20", "22", "129", "131", "132", "136", "137", "142", "143", "145", "147", "148", "152", "167", "267"]
+    of Summer: @["128", "130", "132", "136", "138", "142", "144", "145", "146", "149", "150", "155", "396", "398", "402", "267"]
+    of Fall: @["404", "406", "408", "410", "129", "131", "132", "136", "137", "139", "140", "142", "143", "148", "150", "154", "155", "269"]
+    of Winter: @["412", "414", "416", "418", "130", "131", "132", "136", "140", "141", "144", "146", "147", "150", "151", "154", "269"]
+  result.itemId = "(O)" & itemRng.choose(items)
+  result.required = 1
+  let price = s.bbItemPrice(result.itemId)
+  result.reward = if price > 0: price * 3 else: 50
+  let item = s.bbItemName(result.itemId)
+  result.description = "Looking for a " & item & ". Could a local farmer " &
+    "deliver one to me?\n  - " & result.targetLabel & "\n\n- " &
+    $result.reward & "g on delivery."
+  result.objective = "Bring 1 " & item & " to " & result.targetLabel & "."
+
+proc generateSocialize(s: Session): DailyQuest =
+  ## SocializeQuest.loadQuestInfo (SocializeQuest.cs:36-63).
+  result.kind = dqkSocialize
+  result.title = s.bbString(
+    "Strings\\StringsFromCSFiles:SocializeQuest.cs.13785", "Saying 'Hello'")
+  let characters = loadCharactersFile(s.assetRoot & "/data/characters.json")
+  var total = 0
+  for character in characters:
+    # HomeRegion == "Town" (or IntroductionsQuest) is the vanilla gate; the
+    # dump keeps HomeRegion in homeLocation.
+    if character.homeLocation.toLowerAscii == "town":
+      inc total
+  result.required = total
+  result.description = "Say hello to everyone in town today."
+  result.objective = bbTemplate(s.bbString(
+    "Strings\\StringsFromCSFiles:SocializeQuest.cs.13802",
+    "{0}/{1} people greeted"), ["0", $total])
+
+proc generateDailyQuest*(s: Session): DailyQuest =
+  ## Utility.getQuestOfTheDay (Utility.cs:3195-3246) for the type roll, then
+  ## the per-type initialization of the matching Quest subclass. The roll is
+  ## exact; the generated content uses the same RNG stream and real content
+  ## data, with the description text rebuilt from the vanilla strings.
+  let date = s.world.state.date
+  let daysPlayed = s.world.state.daysPlayed
+  # RefreshQuestOfTheDay posts nothing on a festival day or the day before
+  # (Game1.cs:2119-2121).
+  var tomorrow = date
+  advanceDay(tomorrow)
+  if festivalOn(s.festivals, date).isSome or
+     festivalOn(s.festivals, tomorrow).isSome:
+    return DailyQuest(kind: dqkNone)
+  let kind = dailyQuestKind(daysPlayed, s.world.state.uniqueIdForThisGame,
+                            s.world.state.deepestMineLevel, date.day,
+                            s.hasSocializeQuest())
+  var rng = createRandom(float64(s.world.state.uniqueIdForThisGame),
+                         float64(daysPlayed))
+  case kind
+  of dqkNone:
+    DailyQuest(kind: dqkNone)
+  of dqkResourceCollection:
+    s.generateResourceCollection(rng)
+  of dqkSlayMonster:
+    s.generateSlayMonster(rng)
+  of dqkFishing:
+    s.generateFishing(rng)
+  of dqkSocialize:
+    s.generateSocialize()
+  of dqkItemDelivery:
+    s.generateItemDelivery(rng)
+
+proc openBillboard*(s: Session, argument: string) =
+  ## "Billboard 3" is the daily-quest board; every other argument is the
+  ## calendar (GameLocation.cs:9810-9811).
+  let date = s.world.state.date
+  if argument == "3":
+    let accepted = s.dailyQuestAccepted()
+    s.billboard.openDailyQuest(s.generateDailyQuest(), accepted)
+  else:
+    s.billboard.openCalendar(date.season, date.year, date.day)
+    s.fillBillboardCalendar()
+  # Billboard's constructor plays "bigSelect" (Billboard.cs:197).
+  s.playSfx(sfxBigSelect)
+
+proc acceptDailyQuest(s: Session) =
+  ## Billboard.receiveLeftClick's accept branch (Billboard.cs:363-374): mark
+  ## the quest daily, accepted, cancellable, two days left and add it to the
+  ## journal. The synthetic Data/Quests row lets sim/quests track progress.
+  let quest = s.billboard.daily
+  if quest.kind == dqkNone or s.billboard.dailyAccepted:
+    return
+  let id = DailyQuestIdPrefix & $s.world.state.daysPlayed
+  var definition = QuestDefinition(
+    id: id, title: quest.title, description: quest.description,
+    objective: quest.objective, moneyReward: quest.reward,
+    canBeCancelled: true)
+  var conditions = ""
+  case quest.kind
+  of dqkItemDelivery:
+    definition.questType = "ItemDelivery"
+    conditions = quest.targetNpc & " " & quest.itemId & " " & $quest.required
+  of dqkSlayMonster:
+    definition.questType = "Monster"
+    # parseObjective splits on whitespace and turns '_' back into a space, so
+    # a multi-word monster name must be stored underscored.
+    conditions = quest.monsterName.replace(' ', '_') & " " & $quest.required
+  of dqkFishing:
+    definition.questType = "Fishing"
+    conditions = quest.itemId & " " & $quest.required
+  of dqkResourceCollection:
+    definition.questType = "ItemHarvest"
+    conditions = quest.itemId & " " & $quest.required
+  of dqkSocialize:
+    definition.questType = "Social"
+  of dqkNone:
+    return
+  definition.raw = @[definition.questType, quest.title, quest.description,
+                     quest.objective, conditions, "", $quest.reward, "", "true"]
+  s.questEngine.definitions[id] = definition
+  if s.questEngine.accept(s.world.state.farmer.questLog, id):
+    let index = findQuest(s.world.state.farmer.questLog, id)
+    if index >= 0:
+      s.world.state.farmer.questLog[index].dailyQuest = true
+      s.world.state.farmer.questLog[index].daysLeft = 2
+    s.billboard.dailyAccepted = true
+    s.setStatus("Quest accepted: " & quest.title)
+  s.playSfx(sfxSelect)
+
+proc billboardView(s: Session): billboard_view.BillboardView =
+  result.screenWidth = s.screenWidth
+  result.screenHeight = s.screenHeight
+  result.mode = s.billboard.mode
+  result.seasonLabel = seasonTitle(s.billboard.season)
+  result.year = s.billboard.year
+  result.dayOfMonth = s.billboard.dayOfMonth
+  result.days = s.billboard.days
+  result.cursor = s.billboard.cursor
+  result.daily = s.billboard.daily
+  result.dailyAccepted = s.billboard.dailyAccepted
+  if s.billboard.mode == bmCalendar:
+    let text = hoverText(s.billboard, s.billboard.cursor + 1)
+    if text.len > 0:
+      result.detail = text.splitLines()
+
 proc tryMapActionAt*(s: Session,
                      target: tuple[x, y: int]): bool =
   ## GameLocation.checkAction resolves Buildings.Action on one tile. Layer-tile
@@ -3631,6 +4083,11 @@ proc tryMapActionAt*(s: Session,
       action.excludeDestination)
   of mapActionFixRaccoonStump:
     return s.fixRaccoonStumpAction()
+  of mapActionBillboard:
+    # GameLocation.cs:9810-9811: "Billboard 3" is the daily board, anything
+    # else the calendar.
+    s.openBillboard(action.targetName)
+    return true
   of mapActionUnsupported:
     s.showActionNotice("Unavailable: " & action.name)
     return true
@@ -8390,6 +8847,20 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  # Town bulletin board (Billboard.cs): the calendar page or the daily
+  # "Help Wanted" page. Owns the pad while open like the letter viewer.
+  if s.billboard.open:
+    let action = billboard_ui.handle(s.billboard, BillboardInput(
+      up: upPressed, down: downPressed, left: leftPressed, right: rightPressed,
+      confirm: use, back: menu or openCraft))
+    case action
+    of bbaClose: s.playSfx(sfxBigSelect)
+    of bbaChanged: s.playSfx(sfxSelect)
+    of bbaAccept: s.acceptDailyQuest()
+    of bbaNone: discard
+    advanceClockAndTickNpcs()
+    return
+
   # Community Center area restore (CommunityCenter.cs:889-1032). It freezes
   # controls for its duration and, at the end, swaps to the map variant the
   # restored state selects.
@@ -9486,6 +9957,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         title: s.letterView.title,
         lines: letter_ui.currentPage(s.letterView),
         page: s.letterView.page, pageCount: s.letterView.pageCount)))
+  if s.billboard.open:
+    # Town bulletin board, above the world like the other panels.
+    count = int(billboard_view.drawBillboard(commands, cint(count),
+      maxCommands, s.billboardView()))
   if s.carpentry.open or s.animalShopMenu.open or s.animalShop.open or
      s.animalQuery.open:
     count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
