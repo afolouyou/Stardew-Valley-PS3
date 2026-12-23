@@ -86,10 +86,19 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
   let minDamage = int(float32(weapon.minDamage) * (1.0'f32 + attackMultiplier))
   let maxDamage = int(float32(weapon.maxDamage) * (1.0'f32 + attackMultiplier))
   var damage = int(rng.nextInt(int32(minDamage), int32(maxDamage + 1)))
+  # MeleeWeapon.DoDamage (:1367-1377): daggers add 0.005 and then scale the
+  # whole crit chance by 1.12 before buffs are folded in. GameLocation.
+  # damageMonster (:4702-4720) then applies the Scout perk and derives the
+  # LuckLevel bonus from the already-modified chance, not the raw weapon one.
+  var weaponCrit = weapon.critChance
+  if weapon.kind == wtDagger:
+    weaponCrit += 0.005
+    weaponCrit *= 1.12
+  let modifiedCritChance =
+    weaponCrit * float64(1.0'f32 + critChanceMultiplier) *
+      professions.critChanceMultiplier()
   let effectiveCritChance =
-    weapon.critChance * float64(1.0'f32 + critChanceMultiplier) *
-      professions.critChanceMultiplier() +
-    float64(luckLevel) * (weapon.critChance / 40.0)
+    modifiedCritChance + float64(luckLevel) * (modifiedCritChance / 40.0)
   result.critical = rng.nextDouble() < effectiveCritChance
   if result.critical:
     damage = int(float64(damage) * weapon.critMultiplier *
