@@ -1,9 +1,15 @@
 # Roadmap operacional
 
-Este é o plano ativo do projeto. O ciclo de trabalho é semanal: uma semana
-termina com um resultado verificável, não apenas com módulos parcialmente
-implementados. O histórico de implementação por Waves está preservado em
-[`WAVE_TRACKING.md`](WAVE_TRACKING.md).
+> **Nota (dez/2026):** este roadmap descreve o plano das primeiras semanas
+> (estado de 2026-12-02) e está desatualizado como "plano ativo". O estado
+> atual do port está em [`../README.md`](../README.md), as medições de aceite
+> em [`ACCEPTANCE.md`](ACCEPTANCE.md) e os gaps de fidelidade restantes em
+> [`FIDELITY_GAPS.md`](FIDELITY_GAPS.md). O histórico por waves continua em
+> [`WAVE_TRACKING.md`](WAVE_TRACKING.md).
+
+Este foi o plano ativo do projeto no início. O ciclo de trabalho era semanal:
+uma semana termina com um resultado verificável, não apenas com módulos
+parcialmente implementados.
 
 ## Regras de planejamento
 
