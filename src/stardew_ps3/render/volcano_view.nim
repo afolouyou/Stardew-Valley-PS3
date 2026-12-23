@@ -24,8 +24,8 @@
 
 import std/[options, os, sets, strutils, tables]
 import bones_rhi
-import ../content/[map, volcano_data]
-import ../sim/[model, rng, volcano]
+import ../content/[map, monster_data, volcano_data]
+import ../sim/[model, monster, monster_sprite, projectiles_player, rng, volcano]
 import ./[scene, slots, texture]
 
 const VolcanoCell* = 64
@@ -437,13 +437,70 @@ proc volcanoMonsterTint(kind: VolcanoMonsterKind): uint32 =
   of vmSpiker: 0xC0A0A0C0'u32
   of vmDwarvishSentry: 0xC0C0C0E0'u32
 
+proc volcanoMonsterFrameHeight*(kind: VolcanoMonsterKind): int =
+  ## Per-class AnimatedSprite.SpriteHeight from the decompilation:
+  ##   LavaLurk.cs:75-76 16, MetalHead.cs:28 16 (Hot Head),
+  ##   Spiker.cs:29-30 16, DwarvishSentry.cs:24 16,
+  ##   GreenSlime.cs:302 24 (Tiger Slime), RockCrab.cs:78 24.
+  ## Bat and Duggy keep the AnimatedSprite 24 px default.
+  case kind
+  of vmLavaLurk, vmHotHead, vmSpiker, vmDwarvishSentry: 16
+  else: 24
+
+proc volcanoMonsterFrameRow*(m: VolcanoMonsterState): int =
+  ## Art row for the current state, clamped to the trimmed sheet by
+  ## monsterFrameRect. Rows are art data, not gameplay:
+  ##   Lava Lurk's 64x32 sheet has the underwater row first and the emerged
+  ##   row second; Hot Head.draw (:115-117) adds 80 px (5 rows of 16) while
+  ##   angry; Spiker's 32x32 sheet shows its moving pose on row 1.
+  case m.kind
+  of vmLavaLurk:
+    if m.submerged or m.lurkState == vlsDiving: 0 else: 1
+  of vmHotHead:
+    if m.angry: 5 else: 0
+  of vmSpiker:
+    if m.spikerMoving: 1 else: 0
+  else:
+    0
+
+proc drawVolcanoMonster(view: var FarmView, m: VolcanoMonsterState,
+                        atlas: MonsterAtlas, animMs: int) =
+  ## One monster body from the packed Monsters atlas (slot 7). Falls back to
+  ## the tinted marker when the sheet is absent, so a host without the atlas
+  ## still shows the monster.
+  if not m.dead and m.invincibleMs > 0 and
+     not flashVisible(m.invincibleMs, animMs):
+    return
+  let key = "Characters/Monsters/" & monsterSpriteKey(m.dataName)
+  if atlas.sprites.len > 0 and atlas.sprites.hasKey(key):
+    let sprite = atlas.sprites[key]
+    let frameH = volcanoMonsterFrameHeight(m.kind)
+    let columns = max(1, sprite.w div MonsterFrameWidth)
+    let column = monsterFrameColumn(animMs) mod columns
+    let frame = monsterFrameRect(sprite.x, sprite.y, sprite.h, frameH,
+                                 column, volcanoMonsterFrameRow(m))
+    let drawH = frameH * 4
+    view.addSprite(MonsterSlot,
+                   int(m.positionX) - 8 - view.cameraX,
+                   int(m.positionY) + 32 - drawH - view.cameraY,
+                   MonsterFrameWidth * 4, drawH,
+                   frame.x, frame.y, frame.w, frame.h)
+  else:
+    view.addBlend(int(m.positionX) - view.cameraX,
+                  int(m.positionY) - view.cameraY,
+                  48, 64, volcanoMonsterTint(m.kind))
+
 proc buildVolcanoScene*(view: var FarmView, map: GameMap, floor: VolcanoFloor,
                         farmer: FarmerState,
                         viewportWidth = 1280, viewportHeight = 720,
-                        monsters: seq[VolcanoMonsterState] = @[]) =
+                        monsters: seq[VolcanoMonsterState] = @[],
+                        monsterAtlas: MonsterAtlas = MonsterAtlas(),
+                        projectiles: seq[MonsterProjectile] = @[],
+                        playerProjectiles: seq[PlayerProjectile] = @[]) =
   ## Draws the same layer order as VolcanoDungeon: Back, Buildings, Front,
-  ## AlwaysFront, with the entities as simple markers until their atlases are
-  ## packed. Reuses the map-slot path of scene.
+  ## AlwaysFront. Monsters come from the packed Monsters atlas when it is
+  ## supplied (tinted markers otherwise); objects and chests stay markers
+  ## until their sheets are packed. Reuses the map-slot path of scene.
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
@@ -476,13 +533,31 @@ proc buildVolcanoScene*(view: var FarmView, map: GameMap, floor: VolcanoFloor,
     for monster in monsters:
       if monster.dead:
         continue
-      view.addBlend(int(monster.positionX) - view.cameraX,
-                    int(monster.positionY) - view.cameraY,
-                    48, 64, volcanoMonsterTint(monster.kind))
+      view.drawVolcanoMonster(monster, monsterAtlas, monster.animMs)
   else:
     for monster in floor.entities.monsters:
-      view.addBlend(monster.x * 64 - view.cameraX, monster.y * 64 - view.cameraY,
-                    48, 64, volcanoMonsterTint(monster.kind))
+      let state = VolcanoMonsterState(kind: monster.kind,
+                                      dataName: volcanoMonsterDataName(
+                                        monster.kind),
+                                      positionX: float32(monster.x * 64),
+                                      positionY: float32(monster.y * 64),
+                                      health: 1, maxHealth: 1)
+      view.drawVolcanoMonster(state, monsterAtlas, 0)
+
+  # Monster projectiles: same 8x8 tinted placeholder as the mine until
+  # TileSheets/Projectiles is staged. Debuff shots violet, plain shots amber.
+  for projectile in projectiles:
+    let tint =
+      if projectile.kind == mpkDebuff: 0xD0C060D0'u32
+      else: 0xD0F0C040'u32
+    view.addBlend(int(projectile.x) - view.cameraX,
+                  int(projectile.y) - view.cameraY, 8, 8, tint)
+
+  # Player slingshot shots: stone grey placeholder, matching the mine.
+  for projectile in playerProjectiles:
+    view.addBlend(int(projectile.x) - view.cameraX,
+                  int(projectile.y) - view.cameraY,
+                  PlayerProjectileSize, PlayerProjectileSize, 0xD0C8C0A0'u32)
 
   view.addBlend(int(farmer.positionX) - view.cameraX,
                 int(farmer.positionY) - view.cameraY,

@@ -14,6 +14,7 @@ import ./wave14_weather_light
 import ./wave13_weather_fx
 import ./wave14_world_persist
 import ./wave14_volcano
+import ./wave15_volcano
 import ./wave13_grandpa
 import ./wave12_buffs_mastery
 import ./wave13_casino_bath

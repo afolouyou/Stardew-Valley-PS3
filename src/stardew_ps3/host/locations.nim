@@ -195,6 +195,9 @@ var
   gVolcanoMonsters*: seq[VolcanoMonsterState]
   gVolcanoMonsterRng*: CompatRandom
   gVolcanoProjectiles*: seq[MonsterProjectile]
+  ## Player-owned projectiles on a Volcano floor (slingshot shots). Same pure
+  ## data type as the mine's list.
+  gVolcanoPlayerProjectiles*: seq[PlayerProjectile]
   ## Caldera.visited (Caldera.cs:39-46): set on entering, consumed by
   ## DayUpdate to queue volcanoShortcutUnlocked for tomorrow.
   gCalderaVisited* = false
@@ -349,6 +352,7 @@ proc enterVolcanoLevel*(world: FarmWorld, level: int) =
   # the mine uses: Data/Monsters + the "reached bottom" buff).
   gVolcanoMonsters.setLen(0)
   gVolcanoProjectiles.setLen(0)
+  gVolcanoPlayerProjectiles.setLen(0)
   gVolcanoMonsterRng = createDaySaveRandom(uint32(world.state.daysPlayed),
                                           world.state.uniqueIdForThisGame,
                                           float64(level))
@@ -361,8 +365,13 @@ proc enterVolcanoLevel*(world: FarmWorld, level: int) =
                               world.state.timesReachedMineBottom)
     var monster = initVolcanoMonster(spawn.kind, data, spawn.x, spawn.y,
                                      gVolcanoMonsterRng)
-    if spawn.kind == vmSpiker and spawn.direction != 0:
-      monster.spikerDirection = spawn.direction
+    if spawn.kind == vmSpiker:
+      # VolcanoDungeon.cs:1504-1513: direction from the Back-layer tile at the
+      # spawn point (default 1). The map is already built above.
+      let back = map.tileAt("Back", spawn.x, spawn.y)
+      monster.spikerDirection =
+        if back.present: spikerDirectionFromBackTile(back.index)
+        else: spawn.direction
     gVolcanoMonsters.add monster
   hostLog("volcano: enter level " & $level & " (layout " & $layoutIndex &
           ", " & $gVolcanoFloor.entities.objects.len & " objects, " &
@@ -532,6 +541,7 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   gVolcanoMap = default(GameMap)
   gVolcanoMonsters.setLen(0)
   gVolcanoProjectiles.setLen(0)
+  gVolcanoPlayerProjectiles.setLen(0)
   # BathHousePool.cleanupBeforePlayerExit (:41-52): leaving the pool stops
   # swimming, and moving outside the bath house takes the swimsuit off.
   world.swimming = false
@@ -1422,6 +1432,56 @@ proc addVolcanoMonsterDrops(world: FarmWorld, death: VolcanoMonsterDeath) =
       discard world.state.farmer.inventory.add(
         initItemStack("MeleeWeapon", entry.itemId, max(1, entry.count)))
 
+proc updateVolcanoPlayerProjectiles(world: FarmWorld, dtMs: int) =
+  ## Advance slingshot shots on a Volcano floor and resolve them against the
+  ## Volcano monsters. Same damageMonster core as the mine
+  ## (BasicProjectile.cs:184-247); Volcano monsters have no death animation, so
+  ## a kill grants XP/drops immediately and removes the monster.
+  ## Limitation: only slingshot shots reach this list today. Trinket shots
+  ## (Magic Quiver / Ice Orb) are still spawned against the mine's monster list
+  ## by tickTrinketEffects, so they do not fire inside the Volcano.
+  updatePlayerProjectiles(gVolcanoPlayerProjectiles, dtMs)
+  var pIndex = 0
+  while pIndex < gVolcanoPlayerProjectiles.len:
+    var projectile = gVolcanoPlayerProjectiles[pIndex]
+    if not projectile.alive:
+      gVolcanoPlayerProjectiles.delete(pIndex)
+      continue
+    var mIndex = 0
+    while mIndex < gVolcanoMonsters.len and projectile.alive:
+      var monster = gVolcanoMonsters[mIndex]
+      if not monster.dead and monster.health > 0:
+        let box = monster.volcanoMonsterBox
+        if projectile.playerProjectileHitsBox(box.x, box.y, box.w, box.h):
+          if monster.kind == vmSpiker:
+            # Spiker.cs:92-95: even a projectile hit returns -1.
+            discard
+          elif monster.kind == vmLavaLurk and monster.submerged:
+            discard  # LavaLurk.cs:250-256
+          else:
+            let reduced = max(1, projectile.damage - monster.resilience)
+            monster.health -= reduced
+            if monster.health <= 0:
+              monster.dead = true
+              let death = volcanoMonsterDeath(
+                monster, world.rng,
+                slimeHutchBuilt = "slimeHutchBuilt" in
+                                  world.state.farmer.mail.received)
+              gainCombatXp(world, death.xp)
+              addVolcanoMonsterDrops(world, death)
+              applyRingSlay(world)
+              gVolcanoMonsters.delete(mIndex)
+              projectile.pierceHit()
+              continue          # the next monster shifted into mIndex
+            gVolcanoMonsters[mIndex] = monster
+          projectile.pierceHit()
+      inc mIndex
+    if projectile.alive:
+      gVolcanoPlayerProjectiles[pIndex] = projectile
+      inc pIndex
+    else:
+      gVolcanoPlayerProjectiles.delete(pIndex)
+
 proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
   ## Per-tick Volcano monster AI, projectiles, contact and bomb damage. Mirrors
   ## updateMineMonsters; rules live in sim/volcano.
@@ -1436,17 +1496,44 @@ proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
     let tick = updateVolcanoMonsterAI(
       monster, dtMs, farmerX, farmerY, gVolcanoLayout, gVolcanoMonsterRng,
       gVolcanoProjectiles)
-    if tick.exploded and monster.hotHeadBombHits(farmerX, farmerY):
-      # HotHead.DropBomb (HotHead.cs:69-113): the bomb's owner is the last
-      # attacker, so the farmer takes the explosion damage.
-      let hit = farmerTakeDamage(
-        world.rng, world.state.farmer.health, monster.damageToFarmer,
-        defense = world.state.farmer.effectiveDefense(),
-        invulnerabilityMs = gPlayerInvulnerabilityMs,
-        bookDefense = if world.state.farmer.playerStats.getOrDefault(
-                           "Book_Defense") != 0: 1 else: 0)
-      if hit.died:
-        applyMineDeath(world)
+    if tick.exploded:
+      if monster.hotHeadBombHits(farmerX, farmerY):
+        # HotHead.DropBomb (HotHead.cs:69-113): the bomb's owner is the last
+        # attacker, so the farmer takes the explosion damage.
+        let hit = farmerTakeDamage(
+          world.rng, world.state.farmer.health, monster.damageToFarmer,
+          defense = world.state.farmer.effectiveDefense(),
+          invulnerabilityMs = gPlayerInvulnerabilityMs,
+          bookDefense = if world.state.farmer.playerStats.getOrDefault(
+                             "Book_Defense") != 0: 1 else: 0)
+        if hit.died:
+          applyMineDeath(world)
+      # The same blast damages monsters inside bombRadius 2 (the
+      # TemporaryAnimatedSprite end behaviour calls GameLocation.explode ->
+      # damageMonster). Spiker's takeDamage returns -1 and a submerged Lava
+      # Lurk ignores it, both through takeVolcanoMonsterDamage. Remove the
+      # exploder first so indices stay valid, then walk backwards.
+      let bomb = monster
+      gVolcanoMonsters.delete(index)
+      var bombIndex = gVolcanoMonsters.len - 1
+      while bombIndex >= 0:
+        var other = gVolcanoMonsters[bombIndex]
+        if other.invincibleMs <= 0 and bomb.hotHeadBombHitsMonster(other):
+          discard takeVolcanoMonsterDamage(other, bomb.damageToFarmer, true,
+                                           0.0, world.rng)
+          if other.dead:
+            let death = volcanoMonsterDeath(
+              other, world.rng,
+              slimeHutchBuilt = "slimeHutchBuilt" in
+                                world.state.farmer.mail.received)
+            gainCombatXp(world, death.xp)
+            addVolcanoMonsterDrops(world, death)
+            applyRingSlay(world)
+            gVolcanoMonsters.delete(bombIndex)
+          else:
+            gVolcanoMonsters[bombIndex] = other
+        dec bombIndex
+      continue
     if monster.dead or monster.health <= 0:
       gVolcanoMonsters.delete(index)
       continue
@@ -1485,12 +1572,27 @@ proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
       gVolcanoProjectiles.delete(projectileIndex)
       continue
     inc projectileIndex
+  updateVolcanoPlayerProjectiles(world, dtMs)
 
 proc attackVolcanoMonsters*(world: FarmWorld, targetX, targetY: int): bool =
   ## Melee hit on the Volcano monsters in front of the farmer. Same weapon
   ## area as attackMineMonsters (MeleeWeapon.cs:694-800).
   if not gVolcanoActive:
     return false
+  let selected = world.selectedItem
+  if selected.isSome and selected.get.isSlingshot():
+    # Slingshot.cs:120-167: a selected slingshot fires instead of swinging.
+    let effects = world.state.farmer.farmerEffects()
+    let shot = fireSlingshot(
+      world.state.farmer.inventory, selected.get,
+      int(world.state.farmer.positionX), int(world.state.farmer.positionY),
+      targetX, targetY, world.rng, effects.attackMultiplier,
+      effects.weaponSpeedMultiplier)
+    if shot.isSome:
+      gVolcanoPlayerProjectiles.add shot.get
+    else:
+      notifyStatus("Out of slingshot ammo")
+    return true
   let weaponOpt = weaponFromSlot(world, world.selectedSlot)
   if weaponOpt.isNone:
     return false

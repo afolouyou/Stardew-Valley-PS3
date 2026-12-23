@@ -65,6 +65,21 @@ proc monsterFrameRow*(state: MonsterAnimState): int =
   of masAttack: 1
   else: 0
 
+proc monsterFrameRect*(spriteX, spriteY, spriteH, frameH, column, row: int):
+    tuple[x, y, w, h: int] =
+  ## Source rect inside a packed atlas for one frame, given the sheet origin,
+  ## its trimmed height, the per-class frame height and the wanted
+  ## column/row. Both are clamped so a trimmed sheet can never sample outside
+  ## its rectangle. Shared by the mine (MonsterKind) and the volcano
+  ## (VolcanoMonsterKind), whose frame heights differ per class.
+  let rows = max(1, spriteH div max(1, frameH))
+  let clampedRow = min(max(0, row), rows - 1)
+  let clampedColumn = max(0, column) mod 4
+  (x: spriteX + clampedColumn * MonsterFrameWidth,
+   y: spriteY + clampedRow * frameH,
+   w: MonsterFrameWidth,
+   h: frameH)
+
 proc monsterFrame*(spriteX, spriteY, spriteH: int, kind: MonsterKind,
                    state: MonsterAnimState, animMs: int):
     tuple[x, y, w, h: int] =
@@ -72,16 +87,8 @@ proc monsterFrame*(spriteX, spriteY, spriteH: int, kind: MonsterKind,
   ## the monster's rect origin from monster_atlas.json and `spriteH` its
   ## trimmed height. The row is clamped to the remaining rows so trimmed
   ## sheets stay inside their rect.
-  let frameH = monsterFrameHeight(kind)
-  let rows = max(1, spriteH div frameH)
-  var row = monsterFrameRow(state)
-  if row >= rows:
-    row = rows - 1
-  let column = monsterFrameColumn(animMs)
-  (x: spriteX + column * MonsterFrameWidth,
-   y: spriteY + row * frameH,
-   w: MonsterFrameWidth,
-   h: frameH)
+  monsterFrameRect(spriteX, spriteY, spriteH, monsterFrameHeight(kind),
+                   monsterFrameColumn(animMs), monsterFrameRow(state))
 
 proc flashVisible*(invincibleMs, animMs: int): bool =
   ## Monster invincibility blinks the sprite. 80 ms on / 80 ms off during the
