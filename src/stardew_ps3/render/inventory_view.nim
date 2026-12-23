@@ -109,9 +109,6 @@ proc itemIconSource(item: ItemStack): Option[IconRect] =
   else:
     none(IconRect)
 
-proc shortName(name: string, limit = 8): string =
-  if name.len <= limit: name else: name[0 ..< limit]
-
 proc drawGrid(view: InventoryView, commands: ptr RhiCmd, index: var cint,
               maxCommands: cint, origin: layout.Rect) =
   for i in 0 ..< layout.InventoryColumns * layout.InventoryRows:
@@ -180,9 +177,17 @@ proc drawEquipment(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                    uiSpan(cellX, cellX + EquipCell),
                    uiSpan(cellY, cellY + EquipCell), s.x, s.y, s.w, s.h)
       else:
-        emitLabel(commands, index, maxCommands, cellX + 2, cellY + 24,
-                  shortName(if item.name.len > 0: item.name
-                            else: equipmentSlotLabel(slot)), 1, PanelText)
+        # No icon sheet for this item type: keep a short name, fitted to the
+        # cell so it can never spill over the neighbouring equipment slot.
+        let raw = if item.name.len > 0: item.name
+                  else: equipmentSlotLabel(slot)
+        let maxWidth = uiSpan(cellX + 2, cellX + EquipCell - 2)
+        let label = fitText(raw, maxWidth,
+          proc(s: string): int =
+            textWidth(fontSmall, s, vanillaScale(fontSmall, 1)))
+        emitLabel(commands, index, maxCommands, cellX + 2,
+                  cellY + (EquipCell - lineHeight(fontSmall, 1)) div 2,
+                  label, 1, PanelText)
     else:
       if view.menuTiles.width > 0:
         emitCell(commands, index, maxCommands, view.menuTiles,
@@ -203,21 +208,23 @@ proc drawEquipment(view: InventoryView, commands: ptr RhiCmd, index: var cint,
 
 proc drawPortrait(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                   maxCommands: cint, ux, uy: int) =
-  let px = ux + PortraitOffsetX
-  let py = uy + PortraitOffsetY
+  ## Vanilla draws the daybg backdrop 128x192 and the farmer at 8x on top of
+  ## it (InventoryPage.cs:867-881, FarmerRenderer.cs:824). The port has no
+  ## backdrop slot, so only the farmer is emitted, at the exact vanilla
+  ## position and scale; the sprite's transparent margin keeps the visible
+  ## body inside the 128x192 portrait frame.
+  let px = ux + FarmerPortraitOffsetX
+  let py = uy + FarmerPortraitOffsetY
   if view.farmer.width <= 0:
-    emitLabel(commands, index, maxCommands, px + 8, py + 40, "Farmer", 1,
-              DimText)
+    emitLabel(commands, index, maxCommands, px + 8,
+              py + (PortraitBackdropHeight - lineHeight(fontSmall, 1)) div 2,
+              "Farmer", 1, DimText)
     return
-  ## Same layer order and source cells as render/scene's world farmer, at 2x
-  ## instead of 4x (the portrait is half the world sprite size).
-  const Scale = 2
-  let destW = 16 * Scale
-  let destH = 32 * Scale
-  let dx = uiPx(px + (PortraitWidth - 16) div 2)
-  let dy = uiPx(py + (PortraitHeight - 32) div 2)
-  let w = uiSpan(0, destW)
-  let h = uiSpan(0, destH)
+  const Scale = FarmerPortraitScale
+  let dx = uiPx(px)
+  let dy = uiPx(py)
+  let w = uiSpan(0, 16 * Scale)
+  let h = uiSpan(0, 32 * Scale)
   emitSprite(commands, index, maxCommands, view.farmer,
              int(dx), int(dy), w, h, appearance.BaseDownX, 32, 16, 32)
   if view.hasPants:
@@ -225,13 +232,15 @@ proc drawPortrait(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                int(dx), int(dy), w, h, appearance.BaseDownX,
                appearance.PantsY + 32, 16, 32)
   if view.hasShirt:
+    # Shirt at position + (16 * scale, 56) with an 8x8 source at 8x
+    # (FarmerRenderer.cs:684-690, scale 2).
     emitSprite(commands, index, maxCommands, view.farmer,
-               int(dx) + 4 * Scale, int(dy) + 15 * Scale,
+               uiPx(px + 32), uiPx(py + 56),
                uiSpan(0, 8 * Scale), uiSpan(0, 8 * Scale),
                0, appearance.ShirtY, 8, 8)
   if view.hasHair:
     emitSprite(commands, index, maxCommands, view.farmer,
-               int(dx), int(dy) + Scale, w, h,
+               int(dx), int(dy) + uiPx(4), w, h,
                appearance.BaseDownX, appearance.HairY, 16, 32)
 
 proc drawInfo(view: InventoryView, commands: ptr RhiCmd, index: var cint,
