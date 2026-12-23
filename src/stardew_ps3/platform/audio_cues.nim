@@ -67,4 +67,6 @@ const AudioCueDefs*: array[Sfx, AudioCueDef] = [
   sfxDirtyHit: AudioCueDef(gain: 0.60, files: @["dirtyHit_0.wav", "dirtyHit_1.wav"]),
   sfxCowboyHit: AudioCueDef(gain: 0.55, files: @["cowboy_monsterhit.wav"]),
   sfxCowboyDie: AudioCueDef(gain: 0.55, files: @["Cowboy_monsterDie_0.wav", "Cowboy_monsterDie_1.wav"]),
+  sfxMilking: AudioCueDef(gain: 0.80, files: @["Milking.wav"]),
+  sfxScissors: AudioCueDef(gain: 0.80, files: @["scissors.wav"]),
 ]

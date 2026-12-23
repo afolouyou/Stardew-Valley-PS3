@@ -88,12 +88,13 @@ ambience reuse `spring_night_ambient`, and winter night is `none`
 falls back to `winter_day_ambient`. The extractor warns instead of silently
 substituting.
 
-The expanded set adds 27 SFX cues on top of the 28 already in use: 55 named
-cues plus `sfxNone`. The eight positional half-gain duplicates are registered
-after the enum (ids 56..63), which fills the `BA_MAX_CUES` 64-cue budget
-exactly; `platform/audio.nim` has a static assert so a new cue cannot silently
-overlap a duplicate. Adding another cue needs a positional-duplicate cut or a
-larger `bones_audio` budget.
+The expanded set adds 27 SFX cues on top of the 28 already in use, and wave 17
+adds the two animal-tool cues: 57 named cues plus `sfxNone`. Six positional
+half-gain duplicates are registered after the enum (ids 58..63), so every id
+the backend allows (0..63, `BA_MAX_CUES`) is accounted for while id 0 stays
+unregistered; `platform/audio.nim` has a static assert so a new cue cannot
+silently overlap a duplicate. Adding another cue needs a positional-duplicate
+cut or a larger `bones_audio` budget.
 
 ### Sound effects
 
@@ -133,6 +134,8 @@ larger `bones_audio` budget.
 | Rock golem hit/death | `rockGolemHit`, `rockGolemDie` | 50-51 |
 | Club hit / dirty hit | `clubhit`, `dirtyHit` | 52-53 |
 | Cowboy monster hit/death | `cowboy_monsterhit`, `Cowboy_monsterDie` | 54-55 |
+| Milk pail | `Milking` (MilkPail.cs:46) | 56 |
+| Shears | `scissors` (Shears.cs:51) | 57 |
 
 The farmer's step cue is terrain-aware (FarmerSprite.cs:905-925): the
 Buildings layer's `Type` property wins over Back, mines and caves count as
@@ -225,6 +228,35 @@ and island ambience (`ocean`, `woodsTheme`, `tropical_island_day_ambient`) are
 extracted by the extra cue set but also unused for the same reason: the sim
 has no location-specific ambience table. Filling that table is a future
 `LocationContexts` dump extension, not an audio-backend change.
+
+## Cue parity with vanilla
+
+The 1.6.15 `Content/XACT/Sound Bank.xsb` holds **433** cue names. Matching them
+against every `playSound`/`GetCue`/music call in the reference decompilation
+gives **284** distinct names the game actually references (281 exist in the
+bank; `drumkit`, `none` and `silence` are aliases). The port registers **57**
+named cues, so 50 of the referenced names are covered and **234 are not**.
+The remaining **152** bank cues are never referenced by 1.6.15 code and are
+not applicable. This table is the summary; the full generated inventory is
+kept with the wave-17 lane output.
+
+| Group | Ported | Not ported (examples) | Notes |
+| --- | --- | --- | --- |
+| Footsteps / terrain | `grassyStep`, `woodyStep`, `stoneStep`, `sandyStep`, `thudStep`, `snowyStep`, `waterSlosh` | `slosh`, `quickSlosh` | terrain-aware cue already mirrors FarmerSprite.cs:905-925 |
+| Tools / farming | `hoeHit`, `wateringCan`, `seeds`, `harvest`, `axchop`, `hammer`, `Milking`, `scissors` | `axe`, `cut`, `weed_cut`, `woodWhack`, `woodyHit`, `stoneCrack`, `boulderCrack`, `boulderBreak`, `stumpCrack`, `treecrack`, `treethud`, `leafrustle`, `potterySmash`, `toolCharge`, `crafting`, `furnace` | consumers live in session/sim outside this lane |
+| Combat | weapon swipes, `hitEnemy`, `monsterdead`, the six monster family pairs, `clubhit`, `dirtyHit`, cowboy pair | `crit`, `parry`, `clubSmash`, `death`, `debuffHit`, `debuffSpell`, `fireball`, `healSound`, `fairy_heal`, `magic_arrow`, `warrior`, `yoba`, `wand`, `tinyWhip`, `throw`, `throwDownITem` | monster families without their own cue use `hitEnemy`/`monsterdead` in vanilla too |
+| Animals | `Milking`, `scissors`, `Duck`, cowboy monster pair | `pig`, `camel`, `horse_flute`, `cluck`, `cow`, `goat`, `sheep`, `rooster`, `cat`, `dog_bark`, `parrot`, `parrot_flap`, `parrot_squawk` | |
+| Fishing | `fishSlap` | `cast`, `fastReel`, `slowReel`, `FishHit`, `fishEscape`, `fishingRodBend`, `pullItemFromWater`, `dropItemInWater`, `bubbles`, `breathin`, `breathout` | no fishing cue is wired yet |
+| Menus / UI / rewards | `smallSelect`, `bigDeSelect`, `cancel`, `toolSwap` | `bigSelect`, `select`, `shiny4`, `shwip`, `dwop`, `dwoop`, `button1`, `button_press`, `button_tap`, `purchase`, `purchaseClick`, `purchaseRepeat`, `sell`, `money`, `moneyDial`, `achievement`, `questcomplete`, `objectiveComplete`, `newArtifact`, `newRecipe`, `newRecord`, `reward`, `discoverMineral`, `trashcan`, `trashcanlid`, `openBox`, `openChest`, `dialogueCharacter`, `dialogueCharacterClose`, `book_read`, `jingle1`, `jingleBell` | menu UI is owned by the UI lane |
+| Monster voices / ambience | (family hit/death only) | `batFlap`, `batScreech`, `ghost`, `dustMeep`, `flybuzzing`, `shadowpeep`, `squid_bubble`, `squid_hit`, `squid_move`, `slime`, `croak`, `grunt` | loops need a loop handle the ABI lacks |
+| World one-shots | `doorOpen`, `doorClose`, `busDoorOpen`, `Ship`, `coin`, `pickUpItem`, `thunder`, `thunder_small`, `SpringBirds`, `crickets`, `rainsound` | `crow`, `seagulls`, `dog_bark`, `distantTrain`, `trainLoop`, `trainWhistle`, `cavedrip`, `wind`, `rain`, `cricketsAmbient`, `nightTime`, `heavyEngine`, `roadnoise`, `busDriveOff`, `minecartLoop`, `waterfall`, `waterfall_big`, `steam`, `glug`, `gulp` | |
+| Music / ambience streams | Town theme, seasonal day/night, rain, mine area ambience | 53 MP3s staged; the director does not select beach `ocean`, `woodsTheme`, island, festival themes or the mine song playlists | one music channel; see Music coverage review |
+
+A "not ported" row means the cue exists in vanilla but has no registered Sfx
+here, usually because its consumer is outside this lane or the ABI cannot loop
+it. To extend the table, extract the cue and add it to the `Sfx` enum plus
+`tools/gen_audio_cues.py`; the `platform/audio.nim` static assert then forces a
+positional-duplicate cut if the 64-cue budget is exceeded.
 
 ## Staging and building
 
@@ -322,9 +354,10 @@ no stereo pan in vanilla, only this volume factor.
 `bones_audio`'s ABI has no per-voice gain (`bindings/audio.h` only exposes
 `ba_play(int cue)`). The fallback registers a half-gain duplicate of the
 positional cues (`grassyStep`, `stoneStep`, `woodyStep`, `sandyStep`,
-`thudStep`, `coin`, `pickUpItem`, `hoeHit`) right after the `Sfx` enum (cue
-ids 56..63 today), so distance
-selects the full cue, the half-gain cue, or silence. A continuous gain needs
+`thudStep`, `hoeHit`) right after the `Sfx` enum (cue ids 58..63 today), so
+distance selects the full cue, the half-gain cue, or silence. `coin` and
+`pickUpItem` lost their duplicate in wave 17: nothing plays them through
+`audioPlayCueAt`, and the two ids were needed for the animal-tool cues. A continuous gain needs
 `ba_play_at(cue, gain)` (or pan) in the external `bones_audio` checkout; the
 port cannot add it without changing that repository. `platform/audio.nim`
 is the single place that would forward it.
@@ -382,9 +415,12 @@ is the single place that would forward it.
   tracks (only seasonal day/night ambience, Town and rain). Beach, Desert,
   Ginger Island and festivals therefore reuse the generic outdoor/season table;
   the mine already gets its area ambience from `MineShaft.getMineArea`.
-- No Sfx exists for the shears or milk pail sounds, and the checked-in audio
-  manifest has no entries for them; adding them needs the cue extracted from
-  the user's sound bank first (`tools/extract_audio.py --cues ...`).
+- The shears and milk-pail cues are wired (`sfxScissors`, `sfxMilking`, played
+  from the husbandry harvest in `host/session.nim` and from event scripts), but
+  their WAVs (`scissors.wav`, `Milking.wav`) were extracted in wave 17 to the
+  lane output, not into `build/ps3/run/assets/audio`; they must be staged
+  before the device run. Re-extract with
+  `tools/extract_audio.py --cues Milking,scissors`.
 - The port has one music track: ambience and a song cannot play together, so
   the mine ambience replaces the song rather than layering under it. There is
   also no per-voice gain (see Positional audio); continuous attenuation would

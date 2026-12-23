@@ -85,6 +85,10 @@ SFX_CUES = {
     "sfxDirtyHit": ("dirtyHit", 0.60),
     "sfxCowboyHit": ("cowboy_monsterhit", 0.55),
     "sfxCowboyDie": ("Cowboy_monsterDie", 0.55),
+    # Wave 17: animal-tool feedback. Vanilla plays these from beginUsing
+    # (MilkPail.cs:46, Shears.cs:51) before the coin on success.
+    "sfxMilking": ("Milking", 0.80),
+    "sfxScissors": ("scissors", 0.80),
 }
 
 

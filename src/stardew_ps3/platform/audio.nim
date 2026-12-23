@@ -43,13 +43,17 @@ else:
   const
     AttenuatedBase = ord(high(Sfx)) + 1
       ## First free cue id for the half-gain duplicates. It follows the Sfx
-      ## enum so a new cue can never silently overlap a duplicate id. With the
-      ## wave8 set the enum ends at 55 and the eight duplicates fill 56..63,
-      ## the last ids bones_audio allows (BA_MAX_CUES = 64).
+      ## enum so a new cue can never silently overlap a duplicate id. After
+      ## the wave-17 animal-tool cues the enum ends at 57 and the six
+      ## duplicates fill 58..63, the last ids bones_audio allows
+      ## (BA_MAX_CUES = 64).
     PositionalCues = [sfxGrassStep, sfxStoneStep, sfxWoodStep, sfxSandyStep,
-                      sfxThudStep, sfxCoin, sfxPickup, sfxHoe]
+                      sfxThudStep, sfxHoe]
       ## Cues the game plays positionally. Only these get a duplicate, which
-      ## keeps the extra predecoded PCM buffers small.
+      ## keeps the extra predecoded PCM buffers small. sfxCoin/sfxPickup lost
+      ## their duplicate in wave 17: nothing plays them through
+      ## audioPlayCueAt (only footsteps and the hoe do), and the two ids were
+      ## needed for sfxMilking/sfxScissors inside the 64-cue budget.
 
   static:
     doAssert AttenuatedBase + PositionalCues.len <= 64,
