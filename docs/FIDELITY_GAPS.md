@@ -130,6 +130,17 @@ Verified present in this checkout (old audit entry -> current port):
   Summit/credits presentation is not drawn.
 - **L3. Visual parity edges.** Several sprite/particle/menu details are still
   simplified relative to vanilla (README "Visual parity/polish"; `render/*`).
+  Known open pieces after wave 18, verified in the code:
+  the Social strip still draws the whole 64x64 portrait cell while the mug-shot
+  rect is now parsed (`content/npc.MugShot*`; the strip cell would need to grow
+  to 64x96), the farmer render lacks the hat/eyes/accessory layers
+  (`render/appearance.nim` composes base/pants/shirt/hair only), the museum
+  pieces are only shown in the panel grid (not on the ArchaeologyHouse map),
+  the pond query has no netting/sign art, and the cinema screening is not the
+  full screening event VM. Items that need rotated quads (clock hand, Tracker
+  Cursors arrow, off-screen pan-point arrow) are a `bones_rhi` limit
+  (documented in `docs/AUDIO.md`/`slots.nim` siblings) and use stair-step or
+  text stand-ins.
   Closed since this audit: the bespoke MaruComet/GreenTea artwork (wave 15
   STORY-FINAL); the generic cursor tooltip: wave 18 added the shared
   `render/tooltip.nim` (wrap + viewport clamp from `IClickableMenu.cs:996-1414`)
