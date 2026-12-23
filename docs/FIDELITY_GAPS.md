@@ -136,8 +136,10 @@ Verified present in this checkout (old audit entry -> current port):
   and the Inventory page now shows item tooltips through it; the dialogue box
   side/inset: wave 18 moved the portrait to the right edge with the text at
   x + 8 on the left (`DialogueBox.cs:686-706,908,928`), where the port had the
-  portrait on the left and a 28 px inset; and the PondQueryMenu presentation
-  (`PondQueryMenu.cs` geometry, fish grid, buttons and confirmation).
+  portrait on the left and a 28 px inset; the PondQueryMenu presentation
+  (`PondQueryMenu.cs` geometry, fish grid, buttons and confirmation); and the
+  dialogue page arrow plus friendship jewel from Cursors
+  (`DialogueBox.cs:151,569-583,707-710`).
 - **L4. Machine `outputCount` deterministic overload** still constructs a
   throwaway `initCompatRandom(0)` (`sim/machines.nim:925-929`). No behaviour
   bug, only a discarded RNG object.
