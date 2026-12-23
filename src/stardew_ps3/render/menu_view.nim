@@ -46,6 +46,8 @@ type
                                    ## while the Map tab is open
     socialPortrait*: pages_menu.MapAtlas ## Portraits strip (slot 14) while
                                          ## the Social tab is open
+    animalAtlas*: pages_menu.AnimalAtlas ## Animals atlas on the same overlay
+                                   ## slot while the Animals tab is open
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
     playerName*, farmName*: string
     money*: int64
@@ -370,4 +372,5 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                                     height: view.cursors.height),
                            SkillIconAtlas(slot: view.cursors.slot,
                                           width: view.cursors.width,
-                                          height: view.cursors.height))
+                                          height: view.cursors.height),
+                           view.animalAtlas)

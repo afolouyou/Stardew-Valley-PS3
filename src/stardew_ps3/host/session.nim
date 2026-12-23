@@ -23,7 +23,8 @@ import ./services as host_services
 import ./options_store
 import ../save_store
 import ../save_xml
-import ../content/[actions, achievements_data, animal_data, building_data,
+import ../content/[actions, achievements_data, animal_atlas, animal_data,
+                   building_data,
                    cc_data, cinema_data, cooking_data, data, dialogue_data,
                    events_data, festival_data,
                    fish_data, forge_data, island_data, map, monster_data,
@@ -287,6 +288,11 @@ type
     animalBuilding*: int
     ## Whether the Animals atlas was bound into the interior's free slot.
     animalAtlasBound*: bool
+    ## Animals-page atlas (portraits): parsed animal_atlas.json plus the
+    ## overlay-slot binding, kept apart from the interior atlas above.
+    animalPageAtlasData*: AnimalAtlasData
+    animalPageAtlasDataLoaded*: bool
+    animalPageAtlasBound*: bool
     ## Ore pan point for the current location and the TimesPanned stat used by
     ## Pan.getPanItems' RNG seed (Pan.cs:110). Runtime only: vanilla does not
     ## serialize orePanPoint, and TimesPanned lives in the player stats DOM
@@ -708,6 +714,12 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       socialPortrait: pages_menu.MapAtlas(slot: SocialPortraitSlot,
         width: gView.bank[SocialPortraitSlot].width,
         height: gView.bank[SocialPortraitSlot].height),
+      animalAtlas: (if s.gameMenu.tab == gmAnimals:
+        pages_menu.AnimalAtlas(slot: MapAtlasSlot,
+          width: gView.bank[MapAtlasSlot].width,
+          height: gView.bank[MapAtlasSlot].height,
+          sprites: s.animalPageAtlasData.sprites)
+        else: pages_menu.AnimalAtlas()),
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
@@ -1170,6 +1182,38 @@ proc syncMapAtlas*(s: Session, wanted: bool) =
     gView.bank[MapAtlasSlot] = default(Texture)
     s.mapAtlasBound = false
     s.mapAtlasKey = ""
+
+proc syncAnimalPageAtlas*(s: Session, wanted: bool) =
+  ## Animals_atlas on the GameMenu overlay slot, only while the Animals tab is
+  ## open. Slot 13 is shared with the Map tab (syncMapAtlas); the two tabs are
+  ## mutually exclusive, so this yields to a map bound in the same frame and
+  ## never clears it.
+  if s.world.isNil:
+    return
+  if wanted:
+    if not s.animalPageAtlasDataLoaded:
+      s.animalPageAtlasDataLoaded = true
+      s.animalPageAtlasData =
+        loadAnimalAtlas(s.assetRoot & "/data/animal_atlas.json")
+    if s.animalPageAtlasBound:
+      return
+    if s.mapAtlasBound:
+      rhiClearTextureSlot(MapAtlasSlot)
+      gView.bank[MapAtlasSlot] = default(Texture)
+      s.mapAtlasBound = false
+      s.mapAtlasKey = ""
+    gView.bank[MapAtlasSlot] = default(Texture)
+    rhiClearTextureSlot(MapAtlasSlot)
+    gView.bank[MapAtlasSlot] =
+      loadTexture(s.assetRoot & "/textures/Animals_atlas.rgba")
+    if gView.bank[MapAtlasSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, MapAtlasSlot)
+      s.animalPageAtlasBound = true
+  elif s.animalPageAtlasBound:
+    s.animalPageAtlasBound = false
+    if not s.mapAtlasBound:
+      rhiClearTextureSlot(MapAtlasSlot)
+      gView.bank[MapAtlasSlot] = default(Texture)
 
 
 proc syncSocialPortraits*(s: Session, wanted: bool) =
@@ -10290,6 +10334,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                    s.animalQuery.open or s.forge.open or s.grab.open)
   s.syncMapAtlas(s.gameMenu.open and s.gameMenu.tab == gmMap)
   s.syncSocialPortraits(s.gameMenu.open and s.gameMenu.tab == gmSocial)
+  s.syncAnimalPageAtlas(s.gameMenu.open and s.gameMenu.tab == gmAnimals)
   s.syncMasteryAtlas(s.masteryMenu.open)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
@@ -11242,6 +11287,7 @@ proc resetTransientState(s: Session) =
   s.mapAtlasKey = ""
   s.socialPortraitBound = false
   s.socialPortraitKey = ""
+  s.animalPageAtlasBound = false
   s.rainAtlasBound = false
   s.menuChromeBound = false
   s.pendingAchievementNotices = @[]

@@ -64,9 +64,19 @@ type
     name*: string
     species*: string
     building*: string
+    ## Position of the owning building in <buildings>. Two coops share the
+    ## type string "Coop", so grouping must use this index, not `building`.
+    buildingIndex*: int
+    id*: int
     friendship*: int
     happiness*: int
     age*: int
+    daysOwned*: int
+    wasPet*, wasAutoPet*: bool
+    ## FarmAnimal.moodMessage (FarmAnimal.cs:152, :1148-1185): 1 happy,
+    ## 2 fine, 3 sad, 4 hungry, 5 disturbed, 6 left outside.
+    mood*: int
+    produce*: string       ## currentProduce item id, "" when none
     produceReady*: bool
 
   PowerEntry* = object
