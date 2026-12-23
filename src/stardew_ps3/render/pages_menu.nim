@@ -87,10 +87,6 @@ proc row(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                         if focused: FocusBlend else: RowBlend))
   index = result
 
-proc emitSprite[T](commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                atlas: T, dstX, dstY, dstW, dstH: int,
-                srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
-  ## One textured quad from the world-map sheet. Same encoding as
 proc emitAtlasQuad(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                    slot, atlasWidth, atlasHeight: int,
                    dstX, dstY, dstW, dstH: int,
@@ -127,6 +123,15 @@ proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   emitAtlasQuad(commands, index, maxCommands, atlas.slot,
                 atlas.width, atlas.height, dstX, dstY, dstW, dstH,
                 srcX, srcY, srcW, srcH, alpha)
+
+proc emitSprite[T](commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                   atlas: T, dstX, dstY, dstW, dstH: int,
+                   srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## One textured quad from any atlas type that carries slot/width/height
+  ## (SkillIconAtlas today). Same encoding as emitAtlasQuad.
+  emitAtlasQuad(commands, index, maxCommands, atlas.slot, atlas.width,
+                atlas.height, dstX, dstY, dstW, dstH, srcX, srcY, srcW,
+                srcH, alpha)
 
 proc emitAnimalSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                       atlas: AnimalAtlas, dstX, dstY, dstW, dstH: int,
