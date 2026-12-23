@@ -1306,16 +1306,32 @@ proc syncSocialPortraits*(s: Session, wanted: bool) =
   if s.socialPortraitBound and s.socialPortraitKey == key:
     return
   var strip = Texture(width: SocialPortraitCell,
-                      height: SocialPortraitCell * vis.count)
+                      height: SocialPortraitCellH * vis.count)
   strip.rgba = newSeq[uint8](strip.width * strip.height * 4)
+  # The mug-shot source rect per NPC comes from Data/Characters
+  # (NPC.cs:5251-5254). One roster load per strip rebuild is cheap: the key
+  # only changes when the visible page changes.
+  var mugShots = initTable[string, tuple[x, y, w, h: int]]()
+  for character in loadCharactersFile(s.assetRoot & "/data/characters.json"):
+    mugShots[character.name] =
+      (character.mugShotX, character.mugShotY, character.mugShotW,
+       character.mugShotH)
+  const Scale = 4
   for i in 0 ..< vis.count:
     let name = entries[vis.first + i].name
     let sheet = loadTexture(s.assetRoot & "/textures/Portraits_" & name & ".rgba")
-    if sheet.width < SocialPortraitCell or sheet.height < SocialPortraitCell:
+    let mug = mugShots.getOrDefault(name, (0, 0, 16, 24))
+    if sheet.width < mug.x + mug.w or sheet.height < mug.y + mug.h:
       continue
-    for row in 0 ..< SocialPortraitCell:
-      copyMem(addr strip.rgba[(i * SocialPortraitCell + row) * strip.width * 4],
-              addr sheet.rgba[row * sheet.width * 4], SocialPortraitCell * 4)
+    for row in 0 ..< SocialPortraitCellH:
+      let srcRow = mug.y + row div Scale
+      for col in 0 ..< SocialPortraitCell:
+        let srcCol = mug.x + col div Scale
+        let srcOffset = (srcRow * sheet.width + srcCol) * 4
+        let dstOffset = ((i * SocialPortraitCellH + row) * strip.width +
+                         col) * 4
+        for k in 0 ..< 4:
+          strip.rgba[dstOffset + k] = sheet.rgba[srcOffset + k]
   rhiClearTextureSlot(SocialPortraitSlot)
   gView.bank[SocialPortraitSlot] = strip
   s.uploadTextureSlot(gView.bank, SocialPortraitSlot)

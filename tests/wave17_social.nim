@@ -68,8 +68,8 @@ suite "wave17 social pure rules":
 
   test "the portrait strip maps row i to cell i":
     check portraitSourceY(0) == 0
-    check portraitSourceY(1) == SocialPortraitCell
-    check portraitSourceY(4) == 4 * SocialPortraitCell
+    check portraitSourceY(1) == SocialPortraitCellH
+    check portraitSourceY(4) == 4 * SocialPortraitCellH
     check portraitSourceY(-3) == 0
 
   test "paging keeps five slots and scrolls the window":
@@ -101,7 +101,7 @@ suite "wave17 social render":
     let data = sampleData()
     let visible = visibleEntries(SocialPageState(), data)
     let portrait = MapAtlas(slot: SocialPortraitSlot, width: 64,
-                            height: SocialPortraitCell * max(1, visible.count))
+                            height: SocialPortraitCellH * max(1, visible.count))
     let cursors = MapAtlas(slot: CursorsSlot, width: 640, height: 640)
     let count = int(drawMenuPages(addr buffer[0], 0, cint(buffer.len),
                                  gmSocial, MenuPages(), data,

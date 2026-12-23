@@ -51,23 +51,23 @@ Each row was re-checked in this checkout; the old report entry is stale.
 These are real but each needs a non-trivial change (often in a hot file or in
 the asset pipeline), so this audit documents them instead of half-fixing them.
 
-- **B1. Social portrait cell height (L).** Vanilla draws the 16x24 mug shot at
-  4x (`SocialPage.cs:411,825-826`); the mug-shot rect is parsed
-  (`content/npc.nim:87,574-577`) but `ui/pages_social.nim:72-78` still draws the
-  whole 64x64 portrait cell, and the strip is composed 64x64 in
-  `host/session.nim:1307-1322`. Closing it means composing a 64x96 cell (a
-  hot-file change to session plus the page layout), so it stays queued.
+- **B1. Social portrait cell height (L). - CLOSED wave 18.** Vanilla draws the
+  16x24 mug shot at 4x (`SocialPage.cs:411,825-826`); the strip is now
+  composed 64x96 per row from the parsed mug-shot rect
+  (`host/session.nim` syncSocialPortraits, `content/npc.nim:87,574-577`) with
+  a 100 px row pitch, and the page/profile draw 64x96 and 128x192
+  (`ui/pages_social.nim` SocialPortraitCellH/Pitch, `render/pages_menu.nim`).
 - **B2. Farmer eye colour and accessory layers (L).** `render/appearance.nim`
   composes base/pants/shirt/hair/hat. Vanilla also palette-swaps the eye
   pixels (`FarmerRenderer.cs:357-366` `ApplyEyeColor`) and draws a separate
   accessory sheet (`:628-630,701-733`). `tools/assetdump` does not emit the
   accessory sheet and the port's `blit` has no palette-index swap, so this is
   an asset-pipeline plus renderer change.
-- **B3. Museum pieces on the ArchaeologyHouse map (L).** Donations are typed
-  in the save (`save_xml.nim:1176-1185`) and drawn in the donation grid
-  (`render/museum_view.nim:30-67`), but nothing places them on the museum map:
-  `grep -rn museumPieces src/stardew_ps3/render src/stardew_ps3/host` is empty.
-  It needs map-object placement, collision and interaction.
+- **B3. Museum pieces on the ArchaeologyHouse map (L). - CLOSED wave 18.**
+  `host/session.nim` `museumObjectStates` feeds the saved pieces into the
+  scene's extra objects when the ArchaeologyHouse loads, so each donation is
+  drawn at its museum tile with its Objects icon. Collision/interaction on
+  those tiles is still the map's own.
 - **B4. Pond in-world netting/sign art (L).** The query menu keeps the
   netting style (`ui/pond_query.nim:25,91`) and draws its netting button icon
   (`render/pond_query_view.nim:196-210`); the pond's world appearance

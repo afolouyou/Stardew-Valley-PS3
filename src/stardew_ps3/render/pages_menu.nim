@@ -333,8 +333,8 @@ proc drawSkills(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 menu: layout.Rect, pages: MenuPages, data: MenuData,
                 portraitAtlas: MapAtlas, cursors: MapAtlas) =
-  const SocialPitch = 68
-  const SocialRowH = 64
+  const SocialPitch = SocialPortraitPitch
+  const SocialRowH = SocialPortraitCellH
   let r = contentRect(menu)
   let visible = visibleEntries(pages.social, data)
   if data.social.len == 0:
@@ -345,7 +345,7 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   let rightX = r.x + r.w div 2
   let portraitReady = portraitAtlas.slot >= 0 and
                       portraitAtlas.width >= SocialPortraitCell and
-                      portraitAtlas.height >= SocialPortraitCell *
+                      portraitAtlas.height >= SocialPortraitCellH *
                                                max(1, visible.count)
   let cursorsReady = cursors.slot >= 0 and cursors.width > 0 and
                      cursors.height > 0
@@ -360,9 +360,9 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
       # 16x24 mug shot at 4x (SocialPage.cs:411).
       emitSprite(commands, index, maxCommands, portraitAtlas,
                  uiPx(r.x + 4), uiPx(y + 2),
-                 uiSpan(0, SocialPortraitCell), uiSpan(0, SocialPortraitCell),
+                 uiSpan(0, SocialPortraitCell), uiSpan(0, SocialPortraitCellH),
                  0, portraitSourceY(i),
-                 SocialPortraitCell, SocialPortraitCell)
+                 SocialPortraitCell, SocialPortraitCellH)
     let textX = r.x + (if portraitReady: SocialPortraitCell + 12 else: 12)
     label(commands, index, maxCommands, textX, y + 2, entry.name, 2,
           TextColor)
@@ -433,9 +433,9 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
       emitSprite(commands, index, maxCommands, portraitAtlas,
                  uiPx(r.x + 12), uiPx(r.y + 40),
                  uiSpan(0, SocialPortraitCell * 2),
-                 uiSpan(0, SocialPortraitCell * 2),
+                 uiSpan(0, SocialPortraitCellH * 2),
                  0, portraitSourceY(portraitRow),
-                 SocialPortraitCell, SocialPortraitCell)
+                 SocialPortraitCell, SocialPortraitCellH)
     let textX = r.x + (if profilePortrait: SocialPortraitCell * 2 + 20 else: 12)
     var y = r.y + 4
     label(commands, index, maxCommands, textX, y,

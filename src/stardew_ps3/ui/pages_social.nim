@@ -75,7 +75,13 @@ proc heartsText*(hearts: int): string =
 # The heart cells are the real Cursors sprites, so their geometry is exact.
 
 const
-  SocialPortraitCell* = 64    ## One portrait frame (Portraits/<Name>.rgba).
+  SocialPortraitCell* = 64    ## Width of one portrait frame.
+  ## Mug-shot height: NPC.getMugShotSourceRect returns a 16x24 cell
+  ## (NPC.cs:5251-5254) drawn at 4x by SocialPage.cs:411, so 64x96. The old
+  ## 64x64 cell showed the whole neutral portrait frame instead.
+  SocialPortraitCellH* = 96
+  ## Row pitch: the 96 px portrait plus a 4 px gap (vanilla uses 112).
+  SocialPortraitPitch* = 100
   SocialHeartStep* = 32       ## Vanilla heart pitch: 7 px cell at 4x + gap
                               ## (SocialPage.cs:826).
   SocialHeartW* = 7           ## Cursors source cell (SocialPage.cs:826).
@@ -124,7 +130,7 @@ proc heartCellCount*(hearts: int, romanceable = false, dating = false,
 proc portraitSourceY*(rowIndex: int): int =
   ## Top of one portrait cell inside the composed strip. The strip stacks the
   ## visible rows in draw order, so row i is exactly cell i.
-  max(0, rowIndex) * SocialPortraitCell
+  max(0, rowIndex) * SocialPortraitCellH
 
 proc relationshipAfterEight*(romanceable, dating, married: bool): bool =
   ## The vanilla "locked heart" condition, kept as its own predicate so the
