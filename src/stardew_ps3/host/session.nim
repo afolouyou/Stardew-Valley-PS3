@@ -770,7 +770,16 @@ proc drawDialogueBox*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint
       responsesShown: gDialogueResponding,
       portraitSlot: portraitSlot,
       portraitTexW: portraitW, portraitTexH: portraitH,
-      portraitIndex: gDialoguePortraitIndex))
+      portraitIndex: gDialoguePortraitIndex,
+      cursorsSlot: CursorsSlot,
+      cursorsTexW: gView.bank[CursorsSlot].width,
+      cursorsTexH: gView.bank[CursorsSlot].height,
+      # Friendship jewel: hearts of the speaker, -1 when there is no NPC.
+      friendshipHearts:
+        (if speaker.len > 0:
+           s.world.state.friendships.getOrDefault(speaker).points div 250
+         else: -1),
+      animMs: s.tickCount * 16))
 
 proc drawSleepConfirm*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): cint =
   ## Minimal bed prompt. Vanilla routes the FarmHouse bed action through a

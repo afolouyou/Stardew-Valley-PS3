@@ -76,6 +76,13 @@ type
     portraitSlot*: int        ## -1 when no portrait sheet is bound
     portraitTexW*, portraitTexH*: int
     portraitIndex*: int       ## Dialogue.getPortraitIndex cell in the sheet
+    ## LooseSprites/Cursors for the vanilla page arrow and friendship jewel
+    ## (DialogueBox.cs:151,569-583,707-710). texW/H 0 = not bound, skip.
+    cursorsSlot*, cursorsTexW*, cursorsTexH*: int
+    ## Speaker hearts (friendship points div 250); -1 hides the jewel.
+    friendshipHearts*: int
+    ## Animation clock for the blinking arrow/jewel.
+    animMs*: int
 
 proc emitPortrait(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                   slot, texW, texH, srcX, srcY, dstX, dstY, dstSize: int) =
@@ -93,6 +100,32 @@ proc emitPortrait(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   command.y = int32(dstY)
   command.w = int32(dstSize)
   command.h = int32(dstSize)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = 0xFFFFFFFF'u32
+  table[int(index)] = command
+  inc index
+
+proc emitCell(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+              slot, texW, texH, srcX, srcY, srcW, srcH, dstX, dstY,
+              dstW, dstH: int) =
+  ## One arbitrary atlas cell (the page arrow and friendship jewel are 9x9 and
+  ## 11x11 Cursors cells drawn at 4x, DialogueBox.cs:569-583, :707-710).
+  if index >= maxCommands or slot < 0 or texW <= 0 or texH <= 0 or
+     srcW <= 0 or srcH <= 0 or dstW <= 0 or dstH <= 0:
+    return
+  let mapped = spriteUv(srcX, srcY, srcW, srcH, texW, texH, RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, slot)
+  command.x = int32(dstX)
+  command.y = int32(dstY)
+  command.w = int32(dstW)
+  command.h = int32(dstH)
   command.u0 = mapped.u0
   command.v0 = mapped.v0
   command.u1 = mapped.u1
@@ -235,3 +268,27 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(px720 + DialoguePanelW - DialoguePadX - hintW),
                       cint(py720 + panelH720 - 32), hint,
                       cint(hintSize), 0xFFB0A898'u32)
+  # Vanilla page arrow (DialogueBox.cs:569-583): Cursors (232,346,9,9), six
+  # 90 ms frames at 4x, moved left of the portrait area when one is drawn.
+  if view.charsShown >= view.pageChars and not view.responsesShown and
+     view.pageCount > 1 and view.cursorsTexW > 0 and view.cursorsTexH > 0:
+    let frame = (view.animMs div 90) mod 6
+    let shift = if hasPortrait: 160 else: 0
+    emitCell(commands, result, maxCommands, view.cursorsSlot,
+             view.cursorsTexW, view.cursorsTexH, 232 + frame * 9, 346, 9, 9,
+             int(uiPx(px720 + DialoguePanelW - 40 - shift)),
+             int(uiPx(py720 + panelH720 - 40)), int(uiPx(36)), int(uiPx(36)))
+  # Friendship jewel (DialogueBox.cs:151, :707-710): an 11x11 Cursors cell at
+  # 4x at (x + width - 64, y + 256) while a portrait is shown. Ten hearts use
+  # the static cell; otherwise the cell blinks and the row follows half-hearts.
+  if hasPortrait and not view.responsesShown and view.friendshipHearts >= 0 and
+     view.cursorsTexW > 0 and view.cursorsTexH > 0:
+    var sx = 269
+    var sy = 494
+    if view.friendshipHearts < 10:
+      sx = max(140, 140 + ((view.animMs mod 1000) div 250) * 11)
+      sy = max(532, 532 + (view.friendshipHearts div 2) * 11)
+    emitCell(commands, result, maxCommands, view.cursorsSlot,
+             view.cursorsTexW, view.cursorsTexH, sx, sy, 11, 11,
+             int(uiPx(px720 + DialoguePanelW - 64)), int(uiPx(py720 + 256)),
+             int(uiPx(44)), int(uiPx(44)))
