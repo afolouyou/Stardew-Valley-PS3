@@ -129,5 +129,6 @@ proc tempSpriteQuads*(view: EventOverlayView, cameraX, cameraY: int):
       dstH: int(float32(src.h) * scale),
       srcX: src.x, srcY: src.y, srcW: src.w, srcH: src.h,
       texW: texture.width, texH: texture.height,
-      color: 0xFFFFFF'u32, alpha: uint8(alpha * 255.0'f32 + 0.5'f32),
+      color: (if sprite.tint != 0: sprite.tint else: 0xFFFFFF'u32),
+      alpha: uint8(alpha * 255.0'f32 + 0.5'f32),
       flipX: sprite.flipped)

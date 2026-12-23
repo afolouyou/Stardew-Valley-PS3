@@ -13,6 +13,7 @@ import ./wave14_shops
 import ./wave15_shops
 import ./wave14_locations
 import ./wave14_story
+import ./wave15_story
 import ./wave14_weather_light
 import ./wave13_weather_fx
 import ./wave14_world_persist

@@ -20,6 +20,7 @@ import bones_rhi
 import text
 
 import ../sim/cutscenes
+import ../sim/cutscenes/[marucomet, greentea]
 import ../ui/[cutscene_ui, ui_scale]
 import ./[font, slots, texture, uv]
 
@@ -55,6 +56,33 @@ proc cutsceneArtFiles*(kind: CutsceneKind; season: int): seq[CutsceneArtFile] =
   of ckBoatJourney:
     let seasonName = ["spring", "summer", "fall", "winter"][season mod 4]
     @[(CutsceneSlotA, "Minigames_" & seasonName & "_boatJourneyMap")]
+
+const
+  ## `cutscene marucomet` / `cutscene greenTea` are event-owned full screens
+  ## (Event.cs:1949-2010). They borrow the same overlay-pool slot as the other
+  ## full-screen scenes: 14 is free while an event owns the screen because the
+  ## splash and the festival dialogue portrait are not active then
+  ## (docs/RHI_CONTRACT.md §8.3 R2/R5).
+  CustomSceneSlot* = IntroSlot
+  MaruCometSheet* = "Minigames_MaruComet"
+  GreenTeaSheet* = "LooseSprites_temporary_sprites_1"
+
+  ## Palette from the C# draw code (MaruComet.cs:167-205,
+  ## EventScript_GreenTea.cs:62-68, :105-210).
+  MaruCometPurple* = 0xFF6E2BFF'u32  ## SpriteText.color_Purple (110,43,255)
+  GreenTeaBg = 0xFF146852'u32        ## new Color(20,104,82)
+  GreenTeaHill = 0xFF374435'u32      ## new Color(55,68,53)
+  GreenTeaLightLeaf = 0xFF0B3827'u32 ## new Color(11,56,39)
+  GreenTeaDarkLeaf = 0xFF050304'u32  ## new Color(5,3,4)
+  GreenTeaInk* = 0xFF32CD32'u32      ## SpriteText.color_Green (LimeGreen)
+
+proc customEventArtFiles*(customName: string): seq[CutsceneArtFile] =
+  ## Sheets the host binds while a `cutscene <id>` custom script runs. Empty
+  ## for ids the port does not draw.
+  case customName.toLowerAscii
+  of "marucomet": @[(CustomSceneSlot, MaruCometSheet)]
+  of "greentea": @[(CustomSceneSlot, GreenTeaSheet)]
+  else: @[]
 
 proc fill(commands: ptr RhiCmd; index, maxCommands: cint; x, y, w, h: int;
           argb: uint32): cint =
@@ -467,6 +495,195 @@ proc drawBoat(commands: ptr RhiCmd; index, maxCommands: cint;
   if s.fade > 0.0:
     result = fill(commands, result, maxCommands, 0, 0, screenW, screenH,
                   uint32(min(255, int(s.fade * 255.0))) shl 24)
+
+# --- event-owned custom scenes ---------------------------------------------
+
+proc drawMaruComet*(commands: ptr RhiCmd; index, maxCommands: cint;
+                    s: MaruCometState; bank: TextureBank;
+                    screenW, screenH: int): cint =
+  ## MaruComet.draw (MaruComet.cs:167-205). The C# class works in real
+  ## viewport pixels with zoomLevel 1, so the view derives the centre from the
+  ## actual screen instead of trusting the state's default 1920x1080 centre.
+  result = index
+  let (texW, texH) = dims(bank, CustomSceneSlot)
+  let zoom = max(1, s.zoom)
+  let centerX = screenW div 2
+  let centerY = screenH div 2
+  let originX = centerX - 71 * zoom
+  let originY = centerY + 71 * zoom
+  let ms = s.totalTimer
+  let shift = (ms div 2) mod 808
+  if texW > 0 and texH > 0:
+    # Comet tail: source (247,0,265,240) with origin (265,0), drawn twice 808
+    # apart so the diagonal always covers the telescope.
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 247, 0, 265, 240,
+                    originX + shift - 265 * zoom, originY - shift,
+                    265 * zoom, 240 * zoom)
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 247, 0, 265, 240,
+                    originX + shift + 808 - 265 * zoom,
+                    originY - shift - 808, 265 * zoom, 240 * zoom)
+    # Telescope circle, animated over three frames every 300 ms.
+    let frame = (ms mod 300) div 100
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, frame * 143, 240, 143, 143,
+                    centerX - 71 * zoom, centerY - 71 * zoom,
+                    143 * zoom, 143 * zoom)
+    # Flyby stars at three depths, Color.White * 0.4.
+    for point in s.flybys:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 0, 0, 8, 8,
+                      originX + int(point.x), originY + int(point.y),
+                      8 * zoom, 8 * zoom, alpha = 102'u8)
+    for point in s.flybysClose:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 0, 0, 8, 8,
+                      originX + int(point.x), originY + int(point.y),
+                      8 * (zoom + 1), 8 * (zoom + 1), alpha = 102'u8)
+    for point in s.flybysFar:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 0, 0, 8, 8,
+                      originX + int(point.x), originY + int(point.y),
+                      8 * max(1, zoom - 1), 8 * max(1, zoom - 1),
+                      alpha = 102'u8)
+    # Telescope mask over the flybys.
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 0, 97, 143, 143,
+                    centerX - 71 * zoom, centerY - 71 * zoom,
+                    143 * zoom, 143 * zoom)
+  # Black surround outside the telescope (four staminaRect draws).
+  let left = centerX - 71 * zoom
+  let top = centerY - 71 * zoom
+  let right = centerX + 71 * zoom
+  let bottom = centerY + 71 * zoom
+  result = fill(commands, result, maxCommands, 0, 0, max(0, left), screenH,
+                InkBlack)
+  result = fill(commands, result, maxCommands, 0, 0, screenW, max(0, top),
+                InkBlack)
+  result = fill(commands, result, maxCommands, right, 0,
+                max(0, screenW - right), screenH, InkBlack)
+  result = fill(commands, result, maxCommands, left, bottom,
+                screenW, max(0, screenH - bottom), InkBlack)
+  # Typewriter caption, horizontally centred at centerOfScreen.X with the
+  # bottom clamp from MaruComet.cs:187-194.
+  let shown = min(s.currentString.len, max(0, s.currentStringCharacter))
+  if shown > 0:
+    let caption = s.currentString[0 ..< shown]
+    let uiW = uiScreenWidth(screenW)
+    let uiH = uiScreenHeight(screenH)
+    var y = (centerY + 79 * zoom) * uiH div max(1, screenH)
+    let lineH = fontLineHeight(fontSmall)
+    if y + lineH > uiH:
+      y = uiH - lineH
+    result = centered(commands, result, maxCommands, uiW div 2, y, caption,
+                      MaruCometPurple)
+  # Closing black wash (Color.Black * fade).
+  if s.fade > 0.0:
+    result = fill(commands, result, maxCommands, 0, 0, screenW, screenH,
+                  uint32(min(255, max(0, int(s.fade * 255.0)))) shl 24)
+
+proc drawGreenTea*(commands: ptr RhiCmd; index, maxCommands: cint;
+                   s: GreenTeaState; bank: TextureBank;
+                   screenW, screenH: int): cint =
+  ## EventScript_GreenTea.draw and drawAboveAlwaysFront (:105-212). The
+  ## painting is a fixed 1920x1080 canvas centred on the viewport, exactly
+  ## like the C# topLeft calculation; the buddy's sim position is relative to
+  ## the state's own top-left, so it is rebased onto the real one.
+  result = index
+  let (texW, texH) = dims(bank, CustomSceneSlot)
+  let topX = (screenW - GreenTeaW) div 2
+  let topY = (screenH - GreenTeaH) div 2
+  template GX(v: float): int = topX + int(v)
+  template GY(v: float): int = topY + int(v)
+  # Painted wall, carpet strips, hill and tea set.
+  result = fill(commands, result, maxCommands, GX(208), GY(8),
+                GreenTeaW - 416, GreenTeaH - 16, GreenTeaBg)
+  if texW > 0 and texH > 0:
+    for i in 0 ..< 5:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 386, 472, 71, 16,
+                      GX(float(208 + i * 71 * 4)), GY(540.0), 71 * 4, 16 * 4)
+  result = fill(commands, result, maxCommands, GX(208), GY(540 + 60),
+                GreenTeaW - 416, GreenTeaH div 2 - 76, GreenTeaHill)
+  if texW > 0 and texH > 0:
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 0, 315, 72, 69,
+                    GX(276 * 4), GY(110 * 4), 72 * 4, 69 * 4)
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 145, 440, 129, 72,
+                    GX(196 * 4), GY(144 * 4), 129 * 4, 72 * 4)
+    let cupFrame = (s.phaseTimer div 200) mod 4
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 336 + cupFrame * 44, 493, 44, 19,
+                    GX(200 * 4), GY(152 * 4), 44 * 4, 19 * 4)
+    result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                    texW, texH, 278, 482, 19, 30,
+                    GX(215 * 4), GY(170 * 4), 19 * 4, 30 * 4)
+    # Buddy: setBuddyFrame (:465-473): x = frame%5*27, y = 242 + frame/5*32.
+    if s.buddy.active:
+      let frame = max(0, s.buddy.frame)
+      let bx = int(s.buddy.x - float(s.topLeftX) + float(topX))
+      let by = int(s.buddy.y - float(s.topLeftY) + float(topY))
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, frame mod 5 * 27, 242 + frame div 5 * 32,
+                      27, 32, bx, by, 27 * 4, 32 * 4)
+  # Light leaf frame bands.
+  result = fill(commands, result, maxCommands, GX(208), GY(8), 296,
+                GreenTeaH - 16, GreenTeaLightLeaf)
+  result = fill(commands, result, maxCommands, GX(float(GreenTeaW - 504)),
+                GY(8), 296, GreenTeaH - 16, GreenTeaLightLeaf)
+  result = fill(commands, result, maxCommands, GX(504), GY(900), 936, 180,
+                GreenTeaLightLeaf)
+  result = fill(commands, result, maxCommands, GX(504), GY(8), 936, 180,
+                GreenTeaLightLeaf)
+  if texW > 0 and texH > 0:
+    # A representative run of the leaf ornaments (:122-145). The C# list is
+    # longer and rotates many of them; the RHI quad has no rotation field, so
+    # the port keeps their positions and drops only the angle.
+    for leaf in [(124, 213), (154, 205), (200, 213), (244, 209), (290, 205),
+                 (325, 213), (148, 27), (142, 40), (148, 70), (138, 102),
+                 (148, 150), (135, 186)]:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 462, 470, 50, 22,
+                      GX(float(leaf[0] * 4)), GY(float(leaf[1] * 4)),
+                      50 * 4, 22 * 4, tint = GreenTeaLightLeaf)
+  # Dark leaf frame bands.
+  result = fill(commands, result, maxCommands, GX(208), GY(8), 140,
+                GreenTeaH - 16, GreenTeaDarkLeaf)
+  result = fill(commands, result, maxCommands, GX(float(GreenTeaW - 340)),
+                GY(8), 132, GreenTeaH - 16, GreenTeaDarkLeaf)
+  result = fill(commands, result, maxCommands, GX(340), GY(1020), 1240, 60,
+                GreenTeaDarkLeaf)
+  result = fill(commands, result, maxCommands, GX(340), GY(8), 1240, 60,
+                GreenTeaDarkLeaf)
+  if texW > 0 and texH > 0:
+    for leaf in [(94, 213), (124, 213), (153, 207), (200, 214), (244, 209),
+                 (290, 205), (325, 213), (350, 213)]:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 462, 470, 50, 22,
+                      GX(float(leaf[0] * 4)), GY(float((leaf[1] + 112) * 4)),
+                      50 * 4, 22 * 4, tint = GreenTeaDarkLeaf)
+    # Flower clusters and stems (:182-203), again unrotated.
+    for flower in [(111, 228), (159, 214), (226, 232), (294, 218), (358, 221)]:
+      result = sprite(commands, result, maxCommands, CustomSceneSlot,
+                      texW, texH, 79, 354, 41, 27,
+                      GX(float(flower[0] * 4)), GY(float(flower[1] * 4)),
+                      41 * 4, 27 * 4, tint = GreenTeaDarkLeaf)
+  # Typewriter caption: Event.draw draws e.spriteTextToDraw centred at
+  # viewport.Width/2, viewport.Height-192 with int_useMeForAnything2 = 6,
+  # i.e. SpriteText.color_Green (Event.cs:11428-11433).
+  if s.spriteTextToDraw.len > 0:
+    result = centered(commands, result, maxCommands,
+                      uiScreenWidth(screenW) div 2,
+                      max(0, uiScreenHeight(screenH) - 192),
+                      s.spriteTextToDraw, GreenTeaInk)
+  # Closing wash (drawAboveAlwaysFront :206-212).
+  if s.currentPhase == GreenTeaPhaseEnd:
+    let a = uint32(min(255, max(0, int((1.0 -
+      float(min(2000, max(0, s.phaseTimer))) / 2000.0) * 255.0))))
+    result = fill(commands, result, maxCommands, 0, 0, screenW, screenH,
+                  (a shl 24) or (GreenTeaDarkLeaf and 0x00FFFFFF'u32))
 
 # --- entry point ------------------------------------------------------------
 
