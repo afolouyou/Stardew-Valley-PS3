@@ -1281,9 +1281,10 @@ proc syncSocialPortraits*(s: Session, wanted: bool) =
   ## (SocialPortraitSlot) while the Social tab is open, and clears it on leave
   ## (RHI_CONTRACT §8.3 R5). One slot cannot hold five different Portraits_*
   ## sheets, so the strip stacks the 64x64 neutral cell of each visible entry
-  ## and the renderer samples row i from cell i. The mug-shot source rect lives
-  ## in Data/Characters (NPC.cs:5253), which assetdump does not emit, so the
-  ## whole cell is used rather than inventing a crop.
+  ## and the renderer samples row i from cell i. The mug-shot source rect now
+  ## comes from Data/Characters (NPC.cs:5251-5254, content/npc MugShot*), but
+  ## the 16x24 cell at 4x is 64x96 and the strip cell is 64x64, so the crop is
+  ## still a follow-up: the whole neutral cell is drawn for now.
   if s.world.isNil:
     return
   let entries = s.menuData.social

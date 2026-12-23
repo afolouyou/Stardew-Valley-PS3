@@ -4,13 +4,14 @@
 ## (LibraryMuseum.cs:552-555); the saved pieces sit at their tiles and the
 ## next free spot is highlighted with the held item on it.
 
-import std/[options, unittest]
+import std/[json, options, unittest]
 
 import bones_rhi
 import text
 
 import stardew_ps3/render/[font, museum_view, texture]
 import stardew_ps3/ui/[museum_ui, ui_scale]
+import stardew_ps3/content/npc
 
 const
   ScreenW = 1280
@@ -109,3 +110,12 @@ suite "wave18 museum donation grid":
         inc icons
         check c.w == int32(32)
     check icons == 1
+
+suite "wave18 mug shot data":
+  test "characters.json carries the mug shot cell":
+    let root = parseFile("build/ps3/run/assets/data/characters.json")
+    let chars = loadCharactersJson(root)
+    check chars.len == 48
+    for c in chars:
+      check c.mugShotW >= 1
+      check c.mugShotH >= 1

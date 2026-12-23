@@ -81,6 +81,10 @@ type
     ## legacy fixtures that only carry atlasRows, which keep the old cumulative
     ## single-column fallback. atlasRows remains the sheet height / 32.
     atlasRows*: int
+    ## NPC.getMugShotSourceRect (NPC.cs:5251-5254): the portrait sub-cell the
+    ## Social page draws, from Data/Characters. Defaults to the whole 16x24
+    ## cell at (0, age==2 ? 4 : 0).
+    mugShotX*, mugShotY*, mugShotW*, mugShotH*: int
     atlasExplicit*: bool
     atlasX*: int       ## 64px column in the 256-wide NPC atlas (0/64/128/192)
     atlasY*: int       ## absolute row in the NPC atlas
@@ -567,6 +571,10 @@ proc loadCharacterData*(node: JsonNode): CharacterData =
   # the pre-atlas single-row assumption) keeps working unchanged.
   result.festivalActorIndex = node{"festivalActorIndex"}.getInt(-1)
   result.atlasRows = max(1, node{"atlasRows"}.getInt(1))
+  result.mugShotX = node{"mugShotX"}.getInt(0)
+  result.mugShotY = node{"mugShotY"}.getInt(0)
+  result.mugShotW = max(1, node{"mugShotW"}.getInt(16))
+  result.mugShotH = max(1, node{"mugShotH"}.getInt(24))
   # Two-column atlas origins. Both must be present and non-negative; skipped
   # sheets are written as -1 by the dumper and fall back to the legacy
   # cumulative layout, as do fixtures that predate explicit offsets.
