@@ -7,7 +7,7 @@
 
 import std/[algorithm, options, strutils, tables]
 import ../content/map
-import ../sim/[crops, model, world]
+import ../sim/[crops, items, model, world]
 import ../ui/[hud, machine_ui]
 import ../ui/ui_scale
 import ./[appearance, slots, texture, ui_metrics]
@@ -224,9 +224,17 @@ proc loadFarmView*(assetDirectory: string, map: GameMap,
   # 384x624 grid of 16x16 tiles, 24 columns wide; drawHotbar indexes it by
   # parentSheetIndex. Bound on every location so Town/SeedShop menus can reuse
   # it later; failure is non-fatal and falls back to colored squares.
+  #
+  # Maps_itemIcons.rgba (tools/pack_item_icons) is the same sheet with the
+  # tools and weapons sheets appended below it, so tool/weapon stacks resolve
+  # on the same slot (no second texture slot). When it is not staged the plain
+  # springobjects sheet binds exactly as before and itemIconSourceRect rejects
+  # the regions that are not there.
   if not mapClaimsObjectsSlot:
-    discard result.bank.bindTexture(ObjectsSlot,
-        textureDirectory & "Maps_springobjects.rgba")
+    if not result.bank.bindTexture(ObjectsSlot,
+        textureDirectory & "Maps_itemIcons.rgba"):
+      discard result.bank.bindTexture(ObjectsSlot,
+          textureDirectory & "Maps_springobjects.rgba")
     notifySlot(ObjectsSlot)
 
   if indoor and not loadFarmTextures:
@@ -455,6 +463,37 @@ proc objectSourceRect*(sheetIndex: string): Option[IconRect] =
     some((col * ObjectTilePx, row * ObjectTilePx, ObjectTilePx, ObjectTilePx))
   except ValueError:
     none(IconRect)
+
+const
+  ## Packed item atlas layout, shared by Maps_itemIcons (tools/pack_item_icons)
+  ## and every icon consumer. The top region is the vanilla springobjects sheet
+  ## verbatim, so existing object indices keep their exact UVs; the tools and
+  ## weapons sheets are appended below it to avoid a second texture slot
+  ## (RHI_CONTRACT §8 has no free one in every menu/world state).
+  ItemAtlasObjectsY* = 0
+  ItemAtlasToolsY* = 624     ## ObjectsGridColumns * ObjectTilePx rows.
+  ItemAtlasWeaponsY* = 1008  ## + tools height (384).
+  ItemAtlasHeight* = 1152    ## + weapons height (144).
+
+proc itemIconSourceRect*(icon: ItemIcon,
+                         sheetWidth, sheetHeight: int): Option[IconRect] =
+  ## Maps a resolved ItemIcon to the packed atlas. Bounded against the live
+  ## sheet: an unstaged/legacy springobjects atlas (624 rows) simply yields
+  ## none for tools/weapons, and out-of-range ids never emit garbage UVs.
+  let cell = itemIconCell(icon)
+  if cell.col < 0 or cell.row < 0:
+    return none(IconRect)
+  let baseY =
+    case icon.sheet
+    of itemIconObjects: ItemAtlasObjectsY
+    of itemIconTools: ItemAtlasToolsY
+    of itemIconWeapons: ItemAtlasWeaponsY
+    of itemIconNone: return none(IconRect)
+  let x = cell.col * ItemIconCellPx
+  let y = baseY + cell.row * ItemIconCellPx
+  if x + ItemIconCellPx > sheetWidth or y + ItemIconCellPx > sheetHeight:
+    return none(IconRect)
+  some((x, y, ItemIconCellPx, ItemIconCellPx))
 
 proc farmerSpriteTop*(positionY: int): int =
   ## Screen-space top of the farmer's 64x128 base frame for a raw Position.Y.
@@ -925,7 +964,9 @@ proc drawHotbar*(view: var FarmView, state: GameSave, viewportWidth,
     let item = state.farmer.inventory.slots[i].get
     var iconDrawn = false
     if objectsBound:
-      let src = objectSourceRect(item.itemId)
+      let src = itemIconSourceRect(resolveItemIcon(item),
+                                   view.bank[ObjectsSlot].width,
+                                   view.bank[ObjectsSlot].height)
       if src.isSome:
         let s = src.get
         # Center the scaled icon inside the 64 px cell; vanilla lets oversized

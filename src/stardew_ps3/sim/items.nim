@@ -1,7 +1,7 @@
 ## Persistent item and inventory state. XML binding lives in the save layer;
 ## this module is platform-neutral and deterministic.
 
-import std/[options, strutils]
+import std/[options, strutils, tables]
 import ../content/data
 
 type
@@ -272,3 +272,138 @@ proc count*(inventory: Inventory, item: ItemStack): int =
     if slot.isSome and slot.get.qualifiedId == item.qualifiedId and
        slot.get.quality == item.quality:
       result += slot.get.stack
+
+# ---------------------------------------------------------------------------
+# Item icon resolution (single source of truth for every menu/HUD icon).
+#
+# Vanilla items draw from several sheets, each indexed by the item's own
+# ParentSheetIndex:
+#   * Object/BigCraftable -> Maps/springobjects, 24 columns of 16x16 cells
+#     (Object.GetSourceRect -> ItemRegistry data);
+#   * tools              -> TileSheets/tools, 21 columns, using
+#     MenuSpriteIndex (ToolDataDefinition.cs:43, Tool.cs:1081-1085);
+#   * MeleeWeapon        -> TileSheets/weapons, 8 columns, using SpriteIndex
+#     (WeaponDataDefinition).
+# The save already serialises those indices (<indexOfMenuItemView> /
+# <parentSheetIndex>, parsed by save_xml), so one resolver over ItemStack is
+# enough for save-loaded stacks and data-resolved ones alike. Pixel geometry
+# (where each sheet lives in the packed atlas) stays in render/scene.
+# ---------------------------------------------------------------------------
+
+type
+  ItemIconSheet* = enum
+    itemIconNone,
+    itemIconObjects,   ## Maps/springobjects.
+    itemIconTools,     ## TileSheets/tools.
+    itemIconWeapons    ## TileSheets/weapons.
+
+  ItemIcon* = object
+    ## Which sheet cell draws this stack. `index` is the sheet's own sprite
+    ## index (parentSheetIndex / menu sprite index), never an item id.
+    sheet*: ItemIconSheet
+    index*: int
+
+const
+  ItemIconObjectsColumns* = 24   ## Maps/springobjects is 384 px wide.
+  ItemIconToolsColumns* = 21     ## TileSheets/tools is 336 px wide.
+  ItemIconWeaponsColumns* = 8    ## TileSheets/weapons is 128 px wide.
+  ItemIconCellPx* = 16
+
+  ## xsi:type values that derive from vanilla Tool (Item.cs XmlInclude list).
+  ToolItemTypes* = ["Axe", "Hoe", "Pickaxe", "WateringCan", "FishingRod",
+                    "Pan", "Shears", "MilkPail", "Wand"]
+
+proc isToolItemType*(itemType: string): bool =
+  itemType in ToolItemTypes
+
+proc localObjectId*(item: ItemStack): string =
+  ## "(O)24" -> "24"; already-local ids pass through.
+  result = item.itemId
+  if result.len > 3 and result[0] == '(' and result[2] == ')':
+    result = result[3 .. ^1]
+
+proc iconIndexFromId(itemId: string): int =
+  ## The numeric half of an unqualified object id, or -1 when it is not a
+  ## sheet index ("(O)24", "24", "Axe" -> 24, 24, -1).
+  var local = itemId
+  if local.len > 3 and local[0] == '(' and local[2] == ')':
+    local = local[3 .. ^1]
+  try:
+    parseInt(local)
+  except ValueError:
+    -1
+
+proc resolveItemIcon*(item: ItemStack): ItemIcon =
+  ## One resolver for every icon consumer (hotbar, inventory, shop, shipping).
+  ## The save's serialized index wins because it is what vanilla loaded; when
+  ## it is absent the object id doubles as the springobjects index, exactly
+  ## like Object's data row. Types with no staged sheet resolve to
+  ## itemIconNone and the caller keeps its fallback.
+  if item.itemType == "Object" or item.itemType == "BigCraftable":
+    # 0 is the legacy parse default for an Object node without
+    # <parentSheetIndex> (the wave11 fixture pins that), so only a positive
+    # serialized index is authoritative; otherwise the object id doubles as
+    # the springobjects index.
+    let idIndex = iconIndexFromId(item.itemId)
+    let index =
+      if item.spriteIndex > 0: item.spriteIndex
+      elif idIndex >= 0: idIndex
+      else: item.spriteIndex
+    if index >= 0:
+      return ItemIcon(sheet: itemIconObjects, index: index)
+  elif isToolItemType(item.itemType):
+    # Tool.drawInMenu uses MenuSpriteIndex (Tool.cs:1081-1085); a data-less
+    # tool keeps spriteIndex -1 and no icon.
+    if item.spriteIndex >= 0:
+      return ItemIcon(sheet: itemIconTools, index: item.spriteIndex)
+  elif item.itemType == "MeleeWeapon":
+    if item.spriteIndex >= 0:
+      return ItemIcon(sheet: itemIconWeapons, index: item.spriteIndex)
+  ItemIcon(sheet: itemIconNone, index: -1)
+
+proc itemIconColumns*(sheet: ItemIconSheet): int =
+  case sheet
+  of itemIconObjects: ItemIconObjectsColumns
+  of itemIconTools: ItemIconToolsColumns
+  of itemIconWeapons: ItemIconWeaponsColumns
+  of itemIconNone: 0
+
+proc itemIconCell*(icon: ItemIcon): tuple[col, row: int] =
+  ## Column/row of the icon inside its sheet, (-1, -1) when unresolved.
+  if icon.sheet == itemIconNone or icon.index < 0:
+    return (-1, -1)
+  let columns = itemIconColumns(icon.sheet)
+  if columns <= 0:
+    return (-1, -1)
+  (icon.index mod columns, icon.index div columns)
+
+proc itemDisplayName*(item: ItemStack, content: ContentData): string =
+  ## The name a menu should show: Data/Objects DisplayName (then Name),
+  ## Data/Weapons Name, else the save's own <name>, else the item id. Only
+  ## consulted when the caller has ContentData; save-loaded tools already
+  ## carry their display name in <name>.
+  if item.itemType == "Object" or item.itemType == "BigCraftable":
+    let local = item.localObjectId
+    if content.objects.hasKey(local):
+      let row = content.objects[local]
+      if row.displayName.len > 0: return row.displayName
+      if row.name.len > 0: return row.name
+  elif item.itemType == "MeleeWeapon":
+    if content.weapons.hasKey(item.itemId):
+      let row = content.weapons[item.itemId]
+      if row.name.len > 0: return row.name
+  if item.name.len > 0:
+    return item.name
+  item.itemId
+
+proc itemCategory*(item: ItemStack, content: ContentData): int =
+  ## Category used by menus/shipping. Tools and weapons are -99 (Tool.cs:245,
+  ## MeleeWeapon inherits it); objects use Data/Objects when it is loaded and
+  ## the save's persisted <category> otherwise.
+  if item.itemType == "Object" or item.itemType == "BigCraftable":
+    let local = item.localObjectId
+    if content.objects.hasKey(local):
+      return content.objects[local].category
+  elif isToolItemType(item.itemType) or item.itemType == "MeleeWeapon":
+    return -99
+  item.category
