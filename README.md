@@ -138,11 +138,18 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
 - **UI and presentation.** 720p-authored UI mapped through one scale point;
   Auto is vanilla's 100% default at every video height (including 1080p) with
   explicit 100%/150% modes and a Linux `--ui-scale` override. All ten GameMenu
-  tabs render real pages; HUD clock/money/energy/health/buffs/mastery,
-  hotbar above night shading, dialogue box with portraits, inventory/equipment,
-  crafting/cooking, shops, shipping summary/sleep prompt, title/customization/
-  load menus, cinema/mastery/levelup/forge/museum/item-grab overlays, and
-  cutscene/minigame views. `nimble uicap` captures 720p/1080p references.
+  tabs render real pages; HUD clock/money/energy/health/buffs/mastery (toolbar
+  follows the farmer and can be pinned, `pin_toolbar` persisted), hotbar above
+  night shading, dialogue box with portraits (right-hand vanilla layout), the
+  graphic inventory page (equipment slots, farmer portrait, working trash,
+  close button), skills page with XP bars and profession badges, social page
+  with portrait strip/hearts/gift pips, animals page with real animal portraits,
+  crafting grid with item icons, shops, shipping summary/sleep prompt,
+  title/customization/load menus, cinema/mastery/levelup/forge/museum/
+  item-grab overlays, and cutscene/minigame views. One icon resolver serves
+  the hotbar, inventory and shop for objects, tools and weapons
+  (`Maps/itemIcons` + `TileSheets/tools`). `nimble uicap` captures 720p/1080p
+  references.
 - **Debug and test affordances.** `debug_start.txt` at the install root opens a
   location/minigame/cutscene/submenu directly (any non-empty value skips the
   splash/title); `-DSDV_DEBUG` builds add the debug bindings (Square save,
@@ -417,7 +424,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2528 checks at the wave-16
+measurements are recorded in `docs/ACCEPTANCE.md` (2613 checks at the wave-17
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
