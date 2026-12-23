@@ -644,6 +644,47 @@ proc specificTempSprites*(spriteId: string, args: seq[string];
     sprite.intervalMs = 999999
     sprite.scale = 4.0'f32
     result.add sprite
+  of "swordswipe":
+    ## Event.cs:9584-9593: TileSheets/animations (0,960,128,128), 60 ms,
+    ## 4 frames, at tile*64 + (0,-32), layerDepth 1, scale 1.
+    var swipe = baseTempSprite()
+    swipe.spriteId = spriteId
+    swipe.textureName = "TileSheets/animations"
+    swipe.x = argInt(args, 2, 0)
+    swipe.y = argInt(args, 3, 0)
+    swipe.pixelY = -32
+    swipe.sourceX = 0
+    swipe.sourceY = 960
+    swipe.sourceW = 128
+    swipe.sourceH = 128
+    swipe.intervalMs = 60
+    swipe.length = 4
+    swipe.layerDepth = 1.0'f32
+    swipe.scale = 1.0'f32
+    result.add swipe
+  of "balloonBirds":
+    ## Event.cs:9971-9990: two Cursors (388,1894,24,22) sprites, 100 ms,
+    ## 6 frames, 9999 loops, scale 4, motion (-3,0), delayed 1500 ms, at
+    ## (48,off+12) and (47,off+13) tiles.
+    let offset = argInt(args, 2, 0)
+    for pair in [(48, offset + 12), (47, offset + 13)]:
+      var bird = baseTempSprite()
+      bird.spriteId = spriteId
+      bird.textureName = "LooseSprites/Cursors"
+      bird.x = pair[0]
+      bird.y = pair[1]
+      bird.sourceX = 388
+      bird.sourceY = 1894
+      bird.sourceW = 24
+      bird.sourceH = 22
+      bird.intervalMs = 100
+      bird.length = 6
+      bird.totalLoops = 9999
+      bird.layerDepth = 1.0'f32
+      bird.scale = 4.0'f32
+      bird.motionX = -3.0'f32
+      bird.delayMs = 1500
+      result.add bird
   of "springOnion":
     ## Event.cs:7728-7738: the Cursors onion patch, id 999, which the
     ## curtainOpen/curtainClose ids below animate.
