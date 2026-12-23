@@ -7481,6 +7481,13 @@ proc tryObjectAction*(s: Session, x, y: int): bool =
   let furniture = s.furnitureIndexAt(x, y)
   if furniture >= 0:
     let held = s.world.selectedItem
+    if not (held.isSome and held.get.itemType in ["Axe", "Pickaxe"]) and
+       isTvFurniture(s.world.state.furniture[furniture].itemId):
+      # TV.checkForAction opens the channel menu (TV.cs:46-84); the port's
+      # existing Television page is that menu.
+      s.questLog.openQuestLog(qlpTv)
+      s.playSfx(sfxSelect)
+      return true
     if held.isSome and held.get.itemType in ["Axe", "Pickaxe"]:
       let f = s.world.state.furniture[furniture]
       var item = initItemStack("Furniture", f.itemId, 1)

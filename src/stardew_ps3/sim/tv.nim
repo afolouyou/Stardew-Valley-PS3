@@ -8,6 +8,17 @@
 
 import std/[options, strutils, tables]
 
+const
+  TvFurnitureIds* = ["1466", "1468", "1680", "2326", "RetroTV"]
+    ## Furniture ids that are TVs: Budget/Plasma/Floor/Tropical TV and the
+    ## Retro TV rows of Data/Furniture (TV.cs:11 subclasses Furniture). The
+    ## Broken Television (id 2 in furniture.json) is deliberately absent: it
+    ## has no channels.
+
+proc isTvFurniture*(itemId: string): bool =
+  ## Whether a furniture item id is a working television.
+  itemId in TvFurnitureIds
+
 type
   TvChannel* = enum
     ## TV.cs:14-27 channel constants, in menu order.
