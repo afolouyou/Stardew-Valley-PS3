@@ -10523,7 +10523,10 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         screenWidth: s.screenWidth, screenHeight: s.screenHeight,
         title: s.letterView.title,
         lines: letter_ui.currentPage(s.letterView),
-        page: s.letterView.page, pageCount: s.letterView.pageCount)))
+        page: s.letterView.page, pageCount: s.letterView.pageCount,
+        cursorsSlot: CursorsSlot,
+        cursorsTexW: gView.bank[CursorsSlot].width,
+        cursorsTexH: gView.bank[CursorsSlot].height)))
   if s.billboard.open:
     # Town bulletin board, above the world like the other panels.
     count = int(billboard_view.drawBillboard(commands, cint(count),
