@@ -206,9 +206,11 @@ has the long form):
   quality-2 case is typed).
 - **Saves/audio/visuals:** the real deflate-fixed zlib writer is opt-in via
   `toXml(compress=true)` and `saveNow` still writes plain XML by default;
-  `lightLevel` and farm lightning rods/crop strikes are wired, but fruit-tree
-  lightning countdowns, the bolt sprite and a true rain loop/`csRainStop` are
-  not implemented; thunder flash alpha uses a deterministic stream. Heap in
+  `lightLevel`, farm lightning rods/crop strikes and the animated bolt sprite
+  (Cursors 644,1078,37,57) are wired, but fruit-tree lightning countdowns (the
+  port does not model FruitTree terrain) and a true rain loop/`csRainStop`
+  (bones_audio ABI) are not implemented; thunder flash alpha uses a
+  deterministic stream. Heap in
   Town is ~90 MB at 1080p (85.8 MiB; TAS animation upload can peak higher
   during events, still inside 128 MiB); `docs/MEMORY_BUDGET.md` records the
   host composition, the save-tree release between saves and the six-map LRU
