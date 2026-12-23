@@ -9837,3 +9837,4 @@ import ./wave18_dye_swatch
 import ./wave18_event_sprites
 import ./wave18_craft_tab
 import ./wave18_organize
+import ./wave18_darkness

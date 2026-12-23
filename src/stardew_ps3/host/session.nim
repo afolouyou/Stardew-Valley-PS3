@@ -10056,6 +10056,12 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          s.screenWidth, s.screenHeight,
                          projectiles = gMineProjectiles,
                          playerProjectiles = gMinePlayerProjectiles)
+    # Dark levels dim everything but a square around the farmer
+    # (MineShaft.cs:718-727, isDarkArea :2601-2609).
+    if isMineLightingDark(gMineState.mineLevel,
+                          mineAreaForLevel(gMineState.mineLevel)):
+      gView.addMineDarkness(int(s.world.state.farmer.positionX),
+                            int(s.world.state.farmer.positionY))
   else:
     s.monsterAtlasBound = false
     # Farm animals inside a Coop/Barn. Slot 7 is free there (no furniture is

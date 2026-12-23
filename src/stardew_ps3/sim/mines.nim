@@ -639,6 +639,20 @@ proc hasId(ids: openArray[int], id: int): bool =
       return true
   false
 
+proc isDarkMineLevel*(mineLevel, area: int, loadedDarkArea = false): bool =
+  ## MineShaft.isDarkArea (MineShaft.cs:2601-2609): the loaded dark room or
+  ## the last nine levels of every 40-level band, except area 40 (the Desert /
+  ## Skull Cavern area).
+  if loadedDarkArea or mineLevel mod 40 > 30:
+    return area != 40
+  false
+
+proc isMineLightingDark*(mineLevel, area: int,
+                         loadedDarkArea = false): bool =
+  ## MineShaft.loadLevel's lighting gate (MineShaft.cs:718-727): dark areas
+  ## below level 120 render with dim lighting.
+  mineLevel < 120 and isDarkMineLevel(mineLevel, area, loadedDarkArea)
+
 proc specialChestLoot*(level: int,
                        consumed: Table[int, bool]): tuple[itemId: string,
                                                           consume: bool] =

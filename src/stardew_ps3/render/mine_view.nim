@@ -235,3 +235,30 @@ proc drawMineElevator*(commands: ptr RhiCmd, count, maxCommands: cint,
                     cint(px + uiPx(24)), cint(py + panelH - uiPx(34)),
                     "Up/Down choose   Cross ride   Circle close",
                     cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+
+const MineDarkTint* = 0xC0101018'u32
+  ## Dark-area lighting colour (MineShaft.cs:721-726: black ambient fog in
+  ## area 0, dim khaki elsewhere).
+
+proc addMineDarkness*(view: var FarmView, farmerWorldX, farmerWorldY: int,
+                      radius = 160) =
+  ## Dark mine levels (MineShaft.cs:718-727) dim everything but a square
+  ## around the farmer. The renderer has no light mask, so this paints four
+  ## opaque bands around the lit square instead of a radial light; torches and
+  ## glow rings would widen `radius`.
+  let cx = farmerWorldX - view.cameraX
+  let cy = farmerWorldY - view.cameraY
+  let left = max(0, cx - radius)
+  let top = max(0, cy - radius)
+  let right = min(view.viewportWidth, cx + radius)
+  let bottom = min(view.viewportHeight, cy + radius)
+  if top > 0:
+    view.addBlend(0, 0, view.viewportWidth, top, MineDarkTint)
+  if bottom < view.viewportHeight:
+    view.addBlend(0, bottom, view.viewportWidth,
+                  view.viewportHeight - bottom, MineDarkTint)
+  if left > 0:
+    view.addBlend(0, top, left, bottom - top, MineDarkTint)
+  if right < view.viewportWidth:
+    view.addBlend(right, top, view.viewportWidth - right, bottom - top,
+                  MineDarkTint)
