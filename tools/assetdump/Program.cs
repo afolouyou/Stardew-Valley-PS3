@@ -321,6 +321,10 @@ internal static class Program
                 ? data.BirthSeason.Value.ToString().ToLowerInvariant()
                 : "spring";
             int atlasRows = 1; // refined below once the sheet is loaded
+            // NPC.getMugShotSourceRect (NPC.cs:5251-5254): MugShotSourceRect
+            // is nullable; the default is a 16x24 cell at (0, age==2 ? 4 : 0).
+            Microsoft.Xna.Framework.Rectangle mugShot = data.MugShotSourceRect ??
+                new Microsoft.Xna.Framework.Rectangle(0, (int)data.Age == 2 ? 4 : 0, 16, 24);
             townCharacters.Add(new
             {
                 name = pair.Key,
@@ -366,6 +370,13 @@ internal static class Program
                 spritePath = "Characters/" + textureName,
                 portraitPath = "Portraits/" + textureName,
                 schedules = schedule ?? new Dictionary<string, string>(),
+                // NPC.getMugShotSourceRect (NPC.cs:5251-5254): the small
+                // portrait cell the Social menu draws; defaults to a 16x24
+                // cell at (0, age==2 ? 4 : 0).
+                mugShotX = mugShot.X,
+                mugShotY = mugShot.Y,
+                mugShotW = mugShot.Width,
+                mugShotH = mugShot.Height,
                 atlasRows
             });
             // Wave 14: normalize backslashes so the atlas lookup and the
@@ -1864,7 +1875,8 @@ internal static class Program
         if (!textures.TryGetValue("Buildings\\houses", out var houses) ||
             !textures.TryGetValue("Buildings\\Greenhouse", out var greenhouse) ||
             !textures.TryGetValue("Buildings\\Shipping Bin", out var shippingBin) ||
-            !textures.TryGetValue("Buildings\\Pet Bowl", out var petBowl))
+            !textures.TryGetValue("Buildings\\Pet Bowl", out var petBowl) ||
+            !textures.TryGetValue("Buildings\\Fish Pond", out var fishPond))
         {
             Console.WriteLine("farm building atlas skipped: missing source texture");
             return;
@@ -1873,15 +1885,19 @@ internal static class Program
         var atlas = new DecodedTexture
         {
             Width = 224,
-            Height = 304,
-            Rgba = new byte[224 * 304 * 4]
+            Height = 480,
+            Rgba = new byte[224 * 480 * 4]
         };
         Blit(atlas, 0, 0, 160, 144, houses, 0, 0);
         Blit(atlas, 0, 144, 112, 160, greenhouse, 0, 160);
         Blit(atlas, 160, 0, 32, 32, shippingBin, 0, 0);
         Blit(atlas, 192, 0, 32, 32, petBowl, 32, 0);
+        // Fish Pond keeps its whole 160x176 sheet: the 80x80 body, the
+        // netting strip at (80, style*48) and the shadow/waterfall cells
+        // (FishPond.draw, FishPond.cs:986-1062).
+        Blit(atlas, 0, 304, 160, 176, fishPond, 0, 0);
         WriteTexture(atlas, Path.Combine(output, "textures", "Buildings_farm_atlas"));
-        Console.WriteLine("farm building atlas: 224x304");
+        Console.WriteLine("farm building atlas: 224x480");
     }
 
     private static void Blit(DecodedTexture destination, int dx, int dy,

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("AssetDump")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+28c93b3c7f566554b7316591d08fc59e1d86db5c")]
 [assembly: System.Reflection.AssemblyProductAttribute("AssetDump")]
 [assembly: System.Reflection.AssemblyTitleAttribute("AssetDump")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -1,8 +1,12 @@
 {
   "version": 2,
-  "dgSpecHash": "8SvaaQrBwpI=",
+  "dgSpecHash": "nBeMXlLnrww=",
   "success": true,
-  "projectFilePath": "/home/folou/Container/projects/Stardew-Valley-PS3/tools/assetdump/AssetDump.csproj",
-  "expectedPackageFiles": [],
+  "projectFilePath": "/home/folou/Container/.wt/base17/tools/assetdump/AssetDump.csproj",
+  "expectedPackageFiles": [
+    "/home/folou/Container/.nuget/packages/microsoft.netcore.app.ref/8.0.32/microsoft.netcore.app.ref.8.0.32.nupkg.sha512",
+    "/home/folou/Container/.nuget/packages/microsoft.aspnetcore.app.ref/8.0.32/microsoft.aspnetcore.app.ref.8.0.32.nupkg.sha512",
+    "/home/folou/Container/.nuget/packages/microsoft.netcore.app.host.linux-x64/8.0.32/microsoft.netcore.app.host.linux-x64.8.0.32.nupkg.sha512"
+  ],
   "logs": []
 }

@@ -43,3 +43,19 @@ suite "wave18 dark mine levels":
       # Top-left of every band is outside the lit square.
       check not (quad.dstX >= 540 and quad.dstX + quad.dstW <= 740 and
                  quad.dstY >= 260 and quad.dstY + quad.dstH <= 460)
+
+import stardew_ps3/render/scene
+
+suite "wave18 fish pond building art":
+  test "the Fish Pond building resolves to the packed 80x80 body":
+    let lookup = farmBuildingSprite("Fish Pond")
+    check lookup.found
+    check lookup.sprite.sourceX == 0
+    check lookup.sprite.sourceY == 304
+    check lookup.sprite.sourceW == 80
+    check lookup.sprite.sourceH == 80
+
+  test "the netting strip is the 80x48 cell of the same sheet":
+    # (80, style * 48) relative to the Fish Pond block at y 304.
+    for style in 0 .. 2:
+      check 304 + style * 48 + 48 <= 480

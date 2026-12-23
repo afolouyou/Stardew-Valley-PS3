@@ -385,12 +385,12 @@ proc drawDirt(view: var FarmView, state: GameSave) =
     if dirt.state == DirtWatered:
       view.addSprite(view.dirtSlot, x, y, 64, 64, 64, 0, 16, 16)
 
-type BuildingSprite = object
-  sourceX, sourceY, sourceW, sourceH: int
-  offsetX, offsetY: float
-  sortOffset: float
+type BuildingSprite* = object
+  sourceX*, sourceY*, sourceW*, sourceH*: int
+  offsetX*, offsetY*: float
+  sortOffset*: float
 
-proc farmBuildingSprite(buildingType: string): tuple[found: bool,
+proc farmBuildingSprite*(buildingType: string): tuple[found: bool,
                                                      sprite: BuildingSprite] =
   ## The four vanilla buildings present on the standard farm. Source rects
   ## come from Data/Buildings and are packed, in this order, into
@@ -412,6 +412,13 @@ proc farmBuildingSprite(buildingType: string): tuple[found: bool,
     (true, BuildingSprite(sourceX: 192, sourceY: 0, sourceW: 32,
                           sourceH: 32, offsetX: 0, offsetY: 0,
                           sortOffset: 1))
+  of "Fish Pond":
+    # The 80x80 pond body packed at (0,304) (FishPond.draw,
+    # FishPond.cs:986-1009). The building is 5x5 tiles, so the 320 px sprite
+    # starts exactly on the building's top-left tile.
+    (true, BuildingSprite(sourceX: 0, sourceY: 304, sourceW: 80,
+                          sourceH: 80, offsetX: 0, offsetY: 0,
+                          sortOffset: 0))
   else:
     (false, BuildingSprite())
 
@@ -838,6 +845,14 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
       view.addSprite(view.buildingSlot, drawX - camX, drawY - camY,
                      drawW, drawH, sprite.sourceX, sprite.sourceY,
                      sprite.sourceW, sprite.sourceH)
+      # Fish pond netting overlay (FishPond.cs:1062-1064): styles 0..2 draw the
+      # 80x48 cell at (80, style * 48) 4x, 128 px above the pond's bottom.
+      if building.buildingType == "Fish Pond" and
+         building.pondNettingStyle < 3:
+        view.addSprite(view.buildingSlot, drawX - camX,
+                       drawY + drawH - 128 - camY,
+                       uiSpan(0, 320), uiSpan(0, 192),
+                       80, 304 + building.pondNettingStyle * 48, 80, 48)
       continue
     if entry.furnitureIndex >= 0:
       let furniture = state.furniture[entry.furnitureIndex]
