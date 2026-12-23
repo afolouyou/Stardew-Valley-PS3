@@ -254,7 +254,11 @@ proc buildCollections(save: GameSave, content: ContentData,
     result.crafting.add CollectionEntry(
       name: recipe,
       detail: (if known: "Learned" else: "Not learned"),
-      got: known)
+      got: known,
+      itemId: (if content.craftingRecipes.hasKey(recipe) and
+                  content.craftingRecipes[recipe].outputs.len > 0:
+                 content.craftingRecipes[recipe].outputs[0].itemId
+               else: ""))
 
   var cookingNames: seq[string]
   for name in cooking.recipes.keys:

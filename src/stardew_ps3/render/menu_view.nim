@@ -284,4 +284,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                            SkillIconAtlas(slot: view.cursors.slot,
                                           width: view.cursors.width,
                                           height: view.cursors.height),
-                           view.animalAtlas)
+                           view.animalAtlas,
+                           MapAtlas(slot: view.objects.slot,
+                                    width: view.objects.width,
+                                    height: view.objects.height))

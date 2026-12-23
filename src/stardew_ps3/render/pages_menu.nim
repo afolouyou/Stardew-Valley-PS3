@@ -23,7 +23,7 @@ import ../content/[animal_atlas, world_map_data]
 import ../ui/[game_menu, layout, pages_animals, pages_collections,
             pages_common, pages_map, pages_options, pages_powers,
             pages_skills, pages_social, ui_scale]
-import ./[font, menu_box, perfection_view, uv]
+import ./[font, menu_box, perfection_view, scene, uv]
 
 type
   MapAtlas* = object
@@ -908,7 +908,8 @@ proc drawOptions(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                rows[options.cursor].detail)
 
 proc drawCrafting(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                  menu: layout.Rect, selected: int, data: MenuData) =
+                  menu: layout.Rect, selected: int, data: MenuData,
+                  items: MapAtlas = MapAtlas()) =
   let r = contentRect(menu)
   let entries = data.learnedCrafting
   let small = vanillaScale(fontSmall, 1)
@@ -923,9 +924,34 @@ proc drawCrafting(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
     let entry = entries[entryIndex]
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
                      PageRowHeight, entryIndex == selected))
-    label(commands, index, maxCommands, r.x + 12, y + 2,
+    var labelX = r.x + 12
+    if entry.itemId.len > 0 and items.width > 0:
+      # Product icon in front of the recipe name (CraftingPage draws the
+      # crafted item next to it).
+      let src = objectSourceRect(entry.itemId)
+      if src.isSome:
+        let cell = src.get
+        let mapped = spriteUv(cell.x, cell.y, cell.w, cell.h, items.width,
+                              items.height, RhiUvScale)
+        if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+          let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+          var command = table[int(index)]
+          command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, items.slot)
+          command.x = int32(uiPx(labelX))
+          command.y = int32(uiPx(y + 4))
+          command.w = int32(uiSpan(0, 28))
+          command.h = int32(uiSpan(0, 28))
+          command.u0 = mapped.u0
+          command.v0 = mapped.v0
+          command.u1 = mapped.u1
+          command.v1 = mapped.v1
+          command.color = 0xFFFFFFFF'u32
+          table[int(index)] = command
+          inc index
+          labelX += 34
+    label(commands, index, maxCommands, labelX, y + 2,
           (if entry.got: "[x] " else: "[ ] ") &
-          fit(fontSmall, entry.name, r.w - 24, small), 1,
+          fit(fontSmall, entry.name, r.w - (labelX - r.x) - 12, small), 1,
           if entry.got: TextColor else: DimText)
     y += PageRowPitch
   if entries.len == 0:
@@ -967,7 +993,8 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
                     socialPortrait: MapAtlas = MapAtlas(),
                     cursors: MapAtlas = MapAtlas(),
                     skillIcons: SkillIconAtlas = SkillIconAtlas(),
-                    animalAtlas: AnimalAtlas = AnimalAtlas()): cint =
+                    animalAtlas: AnimalAtlas = AnimalAtlas(),
+                    items: MapAtlas = MapAtlas()): cint =
   ## Draws the content page under the tab strip. The shell (panel, tab icons,
   ## page title, backdrop) is render/menu_view's job.
   result = count
@@ -983,7 +1010,7 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmMap:
     drawMap(commands, index, maxCommands, menu, pages, data, mapAtlas)
   of gmCrafting:
-    drawCrafting(commands, index, maxCommands, menu, selected, data)
+    drawCrafting(commands, index, maxCommands, menu, selected, data, items)
   of gmAnimals:
     drawAnimals(commands, index, maxCommands, menu, pages, data, animalAtlas)
   of gmPowers:

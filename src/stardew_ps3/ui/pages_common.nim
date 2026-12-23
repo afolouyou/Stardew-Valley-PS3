@@ -90,6 +90,8 @@ type
     name*: string
     detail*: string
     got*: bool
+    ## Product id for the icon (crafting/cooking entries); "" = no icon.
+    itemId*: string
 
   CollectionTab* = enum
     ctShipped, ctFish, ctMinerals, ctArtifacts, ctCooking, ctCrafting,
