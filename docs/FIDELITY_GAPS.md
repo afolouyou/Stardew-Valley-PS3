@@ -1,4 +1,13 @@
-# Fidelity gaps (Wave 15 final audit)
+# Fidelity gaps (Wave 15 final audit, updated after Wave 16)
+
+> **Update (wave 16, `base17`):** the High items H1 (MapSeat) and H2 (FishPond)
+> and the Medium items M1-M7 were implemented in wave 16 by the lanes MAPSEAT,
+> FISHPOND, MOVEMENT, FISH-FRENZY, SAVE-MIGRATOR, ITEM-STACK,
+> MACHINE-STACK-MODS and COMBAT-BLESSING (L2 credits was drawn in wave 15's
+> STORY-FINAL and L4 was cleaned in MACHINE-STACK-MODS). The sections below are
+> kept as the historical evidence of that audit; what remains is L1 (audio
+> backend limits), L3 (visual parity edges) and whatever a new comparison
+> finds. `README.md` has the current summary.
 
 Baseline: `origin/main = 6f0827f` (after waves 4-14). The 37-report audit in
 `/home/folou/Container/.opencode/plan/AUDIT/SUMMARY.md` was taken against
