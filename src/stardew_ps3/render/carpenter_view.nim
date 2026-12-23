@@ -17,6 +17,8 @@ type
     label*: string
     detail*: string
     enabled*: bool
+    ## Optional colour preview (DyeMenu pot families), ARGB; 0 = none.
+    swatch*: uint32
 
   CarpenterPanelView* = object
     ## Shared shape of the three menus: a title, a money line, a scrolling
@@ -150,10 +152,18 @@ proc drawCarpenterPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
     if detail.len > 0:
       detailUiX = rightUi - uiScreenWidth(
         textWidth(fontSmall, detail, smallSize))
+    var labelX = ux + 28
+    if row.swatch != 0:
+      # 16x16 colour chip in front of the label (the DyeMenu pots).
+      result = cint(uiFill(commands, int(result), int(maxCommands),
+                           cint(uiPx(labelX)), cint(uiPx(rowUiY + 2)),
+                           cint(uiSpan(0, 16)), cint(uiSpan(0, 16)),
+                           row.swatch))
+      labelX += 22
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      cint(ux + 28), cint(rowUiY),
+                      cint(labelX), cint(rowUiY),
                       fitLine(fontSmall, row.label,
-                              uiSpan(ux + 28, detailUiX - 10), textSize),
+                              uiSpan(labelX, detailUiX - 10), textSize),
                       cint(textSize), tint)
     if detail.len > 0:
       result = textCmds(commands, result, maxCommands, fontSmall,

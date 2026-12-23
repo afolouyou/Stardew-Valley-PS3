@@ -110,6 +110,19 @@ proc colorFromTags*(tags: openArray[string]): Option[RgbColor] =
     else: discard
   none(RgbColor)
 
+
+proc dyePotSwatch*(index: int): uint32 =
+  ## ARGB preview of one DyeMenu pot family: the first colour of
+  ## DyePotGroups[index] (the same table the pot line names). 0 = no swatch.
+  if index < 0 or index >= DyePotGroups.len:
+    return 0
+  let color = colorFromTags(@[DyePotGroups[index][0]])
+  if color.isNone:
+    return 0
+  let c = color.get
+  0xFF000000'u32 or (uint32(c.r) shl 16) or (uint32(c.g) shl 8) or
+    uint32(c.b)
+
 proc dyeColor*(item: ItemStack): Option[RgbColor] =
   ## TailoringMenu.GetDyeColor (TailoringMenu.cs:701-716): a prismatic shard is
   ## white, a ColoredObject keeps its stored colour, everything else reads the

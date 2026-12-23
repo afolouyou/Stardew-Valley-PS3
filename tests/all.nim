@@ -9832,3 +9832,4 @@ import ./wave18_tv
 import ./wave18_fishing_location
 import ./wave18_quarry_trees
 import ./wave18_tracker
+import ./wave18_dye_swatch

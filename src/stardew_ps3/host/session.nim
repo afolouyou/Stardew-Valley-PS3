@@ -8415,6 +8415,7 @@ proc drawForgeOverlay*(s: Session, commands: ptr RhiCmd,
       let filled = s.forge.slots[i]
       view.slotLines.add "Pot " & $(i + 1) & " (" & family & "): " &
         (if filled.isSome: itemLabel(filled.get) else: "empty")
+      view.slotSwatches.add dyePotSwatch(i)
     view.actionLabel = "Dye with " & DyePotGroups[s.forge.colorIndex][0].replace(
       "color_", "") & "  (L1/R1 change)"
     view.actionEnabled = canDyePots(s.forge.slots[0 ..< 6])
