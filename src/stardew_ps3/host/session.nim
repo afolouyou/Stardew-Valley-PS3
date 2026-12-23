@@ -1282,10 +1282,11 @@ proc syncSocialPortraits*(s: Session, wanted: bool) =
   ## (SocialPortraitSlot) while the Social tab is open, and clears it on leave
   ## (RHI_CONTRACT §8.3 R5). One slot cannot hold five different Portraits_*
   ## sheets, so the strip stacks the 64x64 neutral cell of each visible entry
-  ## and the renderer samples row i from cell i. The mug-shot source rect now
-  ## comes from Data/Characters (NPC.cs:5251-5254, content/npc MugShot*), but
-  ## the 16x24 cell at 4x is 64x96 and the strip cell is 64x64, so the crop is
-  ## still a follow-up: the whole neutral cell is drawn for now.
+  ## and the renderer samples row i from cell i. The mug-shot rect comes from
+  ## Data/Characters (NPC.cs:5251-5254) and samples the CHARACTER sprite sheet
+  ## (SocialPage.cs:393-394 uses entry.Character.Sprite.Texture), i.e. the
+  ## 16x24 face cell at the NPC's atlas origin, drawn 4x into a 64x96 strip
+  ## cell.
   if s.world.isNil:
     return
   let entries = s.menuData.social
@@ -1308,25 +1309,30 @@ proc syncSocialPortraits*(s: Session, wanted: bool) =
   var strip = Texture(width: SocialPortraitCell,
                       height: SocialPortraitCellH * vis.count)
   strip.rgba = newSeq[uint8](strip.width * strip.height * 4)
-  # The mug-shot source rect per NPC comes from Data/Characters
-  # (NPC.cs:5251-5254). One roster load per strip rebuild is cheap: the key
-  # only changes when the visible page changes.
-  var mugShots = initTable[string, tuple[x, y, w, h: int]]()
-  for character in loadCharactersFile(s.assetRoot & "/data/characters.json"):
-    mugShots[character.name] =
-      (character.mugShotX, character.mugShotY, character.mugShotW,
-       character.mugShotH)
+  # One roster load per strip rebuild is cheap: the key only changes when the
+  # visible page changes.
+  let characters = loadCharactersFile(s.assetRoot & "/data/characters.json")
+  var byName = initTable[string, int]()
+  for i, character in characters:
+    byName[character.name] = i
+  let sheet = loadTexture(s.assetRoot & "/textures/Characters_NPCs_atlas.rgba")
   const Scale = 4
   for i in 0 ..< vis.count:
     let name = entries[vis.first + i].name
-    let sheet = loadTexture(s.assetRoot & "/textures/Portraits_" & name & ".rgba")
-    let mug = mugShots.getOrDefault(name, (0, 0, 16, 24))
-    if sheet.width < mug.x + mug.w or sheet.height < mug.y + mug.h:
+    if not byName.hasKey(name) or sheet.width <= 0:
+      continue
+    let index = byName[name]
+    let character = characters[index]
+    let origin = atlasOrigin(characters, index)
+    let mugX = origin.x + character.mugShotX
+    let mugY = origin.y + character.mugShotY
+    if sheet.width < mugX + character.mugShotW or
+       sheet.height < mugY + character.mugShotH:
       continue
     for row in 0 ..< SocialPortraitCellH:
-      let srcRow = mug.y + row div Scale
+      let srcRow = mugY + row div Scale
       for col in 0 ..< SocialPortraitCell:
-        let srcCol = mug.x + col div Scale
+        let srcCol = mugX + col div Scale
         let srcOffset = (srcRow * sheet.width + srcCol) * 4
         let dstOffset = ((i * SocialPortraitCellH + row) * strip.width +
                          col) * 4
