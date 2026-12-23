@@ -9821,3 +9821,4 @@ import ./wave18_pond_menu
 import ./wave18_dialogue_decor
 import ./wave18_cinema_poster
 import ./wave18_museum_grid
+import ./wave18_event_speed

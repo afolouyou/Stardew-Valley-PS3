@@ -251,6 +251,9 @@ type
     viewportFrozen*: bool
     playerControl*: bool
     playerControlSequence*: string
+    ## Event.farmerAddedSpeed (Event.cs:3880), set by `speed farmer <n>` and
+    ## read by Farmer.getMovementSpeed while an event runs (Farmer.cs:8084).
+    farmerAddedSpeed*: int
     dialogueUp*: bool
     questionUp*: bool
     simultaneous*: bool
@@ -1169,9 +1172,14 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     if args.len < 3:
       inc vm.commandIndex
       return true
-    let index = vm.findActor(args[1])
+    let speed = parseIntOr(args[2], 2)
+    # Event.Speed (Event.cs:705-724): the current farmer actor also sets
+    # farmerAddedSpeed, which getMovementSpeed reads during events.
+    if isFarmerActorId(args[1]):
+      vm.farmerAddedSpeed = speed
+    let index = vm.actorIndex(args[1])
     if index >= 0:
-      vm.actors[index].speed = parseIntOr(args[2], 2)
+      vm.actors[index].speed = speed
     inc vm.commandIndex
     return true
 

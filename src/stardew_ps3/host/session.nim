@@ -5876,16 +5876,17 @@ proc tickLocalEvent(s: Session, up, down, left, right, use, useHeld: bool): bool
   if s.eventLine.len > 0:
     return true
   if s.eventVm.playerControl:
-    # getMovementSpeed's event branch (Farmer.cs:8070-8089) reads eventUp and
-    # playerControlSequence. EventVm has no farmerAddedSpeed yet (the `speed`
-    # command is not modelled), so that input stays at its 0 default.
+    # getMovementSpeed's event branch (Farmer.cs:8070-8089) reads eventUp,
+    # playerControlSequence and farmerAddedSpeed (set by the `speed` command).
     discard s.world.step(PlayerInput(up: up, down: down, left: left,
                                      right: right, running: s.autoRun,
                                      useHeld: useHeld),
                          event = MovementContext(
                            eventActive: true, eventUp: true,
                            eventPlayerControlSequence:
-                             s.eventVm.playerControlSequence.len > 0))
+                             s.eventVm.playerControlSequence.len > 0,
+                           eventFarmerAddedSpeed:
+                             s.eventVm.farmerAddedSpeed))
   true
 
 proc progressQuests(s: Session, event: QuestEvent) =
