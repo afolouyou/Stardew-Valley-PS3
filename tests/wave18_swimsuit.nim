@@ -72,3 +72,41 @@ suite "wave18 accessory layer":
     let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
                                           save.farmer)
     check not composed.hasAccessory
+
+import stardew_ps3/render/texture as texmod
+
+suite "wave18 eye colour":
+  test "the eye key colours come from flat pixels 276/277":
+    var atlas = texmod.Texture(width: 16, height: 32,
+                               rgba: newSeq[uint8](16 * 32 * 4))
+    # Flat index 276 = (x 4, y 17); 277 = (x 5, y 17).
+    for (flat, rgb) in [(276, (10'u8, 20'u8, 30'u8)),
+                        (277, (40'u8, 50'u8, 60'u8))]:
+      let o = flat * 4
+      atlas.rgba[o] = rgb[0]
+      atlas.rgba[o + 1] = rgb[1]
+      atlas.rgba[o + 2] = rgb[2]
+      atlas.rgba[o + 3] = 255
+    check appearance.rgbAt(atlas, 276) == 0x0A141E'u32
+    check appearance.rgbAt(atlas, 277) == 0x28323C'u32
+
+  test "swapColor replaces every matching pixel and keeps alpha":
+    var atlas = texmod.Texture(width: 4, height: 1,
+                               rgba: newSeq[uint8](4 * 4))
+    for i in 0 ..< 4:
+      atlas.rgba[i * 4] = 10
+      atlas.rgba[i * 4 + 1] = 20
+      atlas.rgba[i * 4 + 2] = 30
+      atlas.rgba[i * 4 + 3] = 255
+    appearance.swapColor(atlas, 0x0A141E'u32, 0xFF0000'u32)
+    for i in 0 ..< 4:
+      check atlas.rgba[i * 4] == 255
+      check atlas.rgba[i * 4 + 1] == 0
+      check atlas.rgba[i * 4 + 2] == 0
+      check atlas.rgba[i * 4 + 3] == 255
+
+  test "changeBrightness matches the vanilla channel maths":
+    # FarmerRenderer.cs:563-569: R/G add the delta, B uses 8/7 when negative.
+    check appearance.darkenBrightness(0x7A4434'u32, -75) ==
+      (uint32(max(0, 122 - 75)) shl 16 or uint32(max(0, 68 - 75)) shl 8 or
+       uint32(max(0, 52 + (-75 * 8 div 7))))

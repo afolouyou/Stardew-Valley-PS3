@@ -69,6 +69,44 @@ type
     hasHat*: bool
     hasAccessory*: bool
 
+proc darkenBrightness*(c: uint32, brightness: int): uint32 =
+  ## FarmerRenderer.changeBrightness (FarmerRenderer.cs:563-569).
+  let r = int((c shr 16) and 0xFF)
+  let g = int((c shr 8) and 0xFF)
+  let b = int(c and 0xFF)
+  let blueDelta = if brightness > 0: brightness * 5 div 6
+                 else: brightness * 8 div 7
+  (uint32(min(255, max(0, r + brightness))) shl 16) or
+    (uint32(min(255, max(0, g + brightness))) shl 8) or
+    uint32(min(255, max(0, b + blueDelta)))
+
+proc swapColor*(dst: var Texture, src, dest: uint32) =
+  ## Replace every pixel of one RGB colour (FarmerRenderer._SwapColor with the
+  ## offset list from _GeneratePixelIndices, FarmerRenderer.cs:318-330, :373-379).
+  let fromR = int((src shr 16) and 0xFF)
+  let fromG = int((src shr 8) and 0xFF)
+  let fromB = int(src and 0xFF)
+  let toR = uint8((dest shr 16) and 0xFF)
+  let toG = uint8((dest shr 8) and 0xFF)
+  let toB = uint8(dest and 0xFF)
+  for i in 0 ..< dst.width * dst.height:
+    let o = i * 4
+    if dst.rgba[o + 3] == 0:
+      continue
+    if int(dst.rgba[o]) == fromR and int(dst.rgba[o + 1]) == fromG and
+       int(dst.rgba[o + 2]) == fromB:
+      dst.rgba[o] = toR
+      dst.rgba[o + 1] = toG
+      dst.rgba[o + 2] = toB
+
+proc rgbAt*(texture: Texture, flatIndex: int): uint32 =
+  ## The packed RGB of one flat pixel index.
+  if flatIndex < 0 or flatIndex >= texture.width * texture.height:
+    return 0
+  let o = flatIndex * 4
+  (uint32(texture.rgba[o]) shl 16) or (uint32(texture.rgba[o + 1]) shl 8) or
+    uint32(texture.rgba[o + 2])
+
 proc blankTexture(width, height: int): Texture =
   result.width = width
   result.height = height
@@ -115,6 +153,15 @@ proc composeFarmerAppearance*(textureDirectory: string,
     for frame in 0 ..< WalkFrameCount:
       result.texture.blit(facing.col, frame * 32, 16, 32, base,
                           FrameColumns[frame], facing.row, 0xFFFFFF'u32)
+  # ApplyEyeColor (FarmerRenderer.cs:361-371): the eye colours are the pixels
+  # at flat indices 276/277 of the base sheet; every matching pixel becomes the
+  # player's eye colour and a darkened variant (B += 10 when they coincide).
+  var eyeColor = farmer.eyeColor
+  var eyeShadow = darkenBrightness(eyeColor, -75)
+  if eyeColor == eyeShadow:
+    eyeColor = eyeColor + (10'u32 shl 0)
+  result.texture.swapColor(rgbAt(base, 276), eyeColor)
+  result.texture.swapColor(rgbAt(base, 277), eyeShadow)
   base.rgba = @[]
   result.hasBase = true
 

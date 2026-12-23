@@ -134,6 +134,10 @@ type
     ## Characters/Farmer/accessories, -1 for none.
     accessoryIndex*: int
     shirtColor*, pantsColor*, hairColor*: uint32
+    ## Farmer.newEyeColor (Farmer.cs:504-505, default 122,68,52). The eye
+    ## pixels of the base sheet are recoloured to this value
+    ## (FarmerRenderer.ApplyEyeColor, FarmerRenderer.cs:361-371).
+    eyeColor*: uint32
     female*: bool
     stepsTaken*: int64       ## Game1.stats.StepsTaken role: cumulative walk
                              ## counter feeding the daily weather seed

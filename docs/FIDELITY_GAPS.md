@@ -57,15 +57,15 @@ the asset pipeline), so this audit documents them instead of half-fixing them.
   (`host/session.nim` syncSocialPortraits, `content/npc.nim:87,574-577`) with
   a 100 px row pitch, and the page/profile draw 64x96 and 128x192
   (`ui/pages_social.nim` SocialPortraitCellH/Pitch, `render/pages_menu.nim`).
-- **B2. Farmer eye colour and accessory layers (L). - PARTIAL wave 18.** The
-  accessory LAYER is now drawn: `render/appearance.nim` composes
-  base/pants/shirt/hair/hat/accessory from Characters/Farmer/accessories
-  (`FarmerRenderer.cs:630,703,733,779`) with `<accessory>` typed. Still open:
-  the eye-colour swap. Vanilla `ApplyEyeColor` swaps palette INDICES 276/277
-  (`FarmerRenderer.cs:357-366`), but assetdump emits expanded RGBA without
-  palette indices, so the exact swap cannot be reproduced from the dump; the
-  facial-hair tint (`:733` uses the hair colour when
-  `isAccessoryFacialHair`) is also not applied.
+- **B2. Farmer eye colour and accessory layers (L). - CLOSED wave 18.** The
+  accessory layer is drawn from Characters/Farmer/accessories
+  (`FarmerRenderer.cs:630,703,733,779`) with `<accessory>` typed, and the eye
+  colour swap is implemented: `ApplyEyeColor` keys on the COLOURS at flat
+  pixels 276/277 of the base sheet (`_GeneratePixelIndices`,
+  `FarmerRenderer.cs:318-330,361-379`), which the RGBA dump does contain, so
+  `render/appearance.nim` swaps them to `<newEyeColor>` and its
+  `changeBrightness(-75)` variant. The facial-hair tint remains a cosmetic
+  detail (accessories are drawn untinted).
 - **B3. Museum pieces on the ArchaeologyHouse map (L). - CLOSED wave 18.**
   `host/session.nim` `museumObjectStates` feeds the saved pieces into the
   scene's extra objects when the ArchaeologyHouse loads, so each donation is

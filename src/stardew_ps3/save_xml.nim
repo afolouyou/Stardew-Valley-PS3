@@ -2136,6 +2136,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
     childNamed(result.playerNode, "pantsColor"), 0x2E55B7'u32)
   result.state.farmer.hairColor = parseColor(
     childNamed(result.playerNode, "hairstyleColor"), 0x592717'u32)
+  result.state.farmer.eyeColor = parseColor(
+    childNamed(result.playerNode, "newEyeColor"), 0x7A4434'u32)
   result.state.farmer.shirtColor = 0xFFFFFF'u32
   result.state.farmer.female =
     nodeText(childNamed(result.playerNode, "Gender")).toLowerAscii == "female"
