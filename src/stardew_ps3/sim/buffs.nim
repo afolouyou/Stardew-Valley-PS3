@@ -108,6 +108,9 @@ const
   BuffDarkness* = "26"
   BuffWeakness* = "27"
   SturdyRingId* = "525"
+  StatueOfBlessingsCritBuff* = "statue_of_blessings_5"
+    ## The fifth Statue of Blessings buff; GameLocation.damageMonster adds
+    ## 0.1 crit chance while it is active (GameLocation.cs:4707-4710).
 
   MillisecondsPerGameMinute* = 700
     ## Game1.realMilliSecondsPerGameMinute at the default speed; one in-game
@@ -157,6 +160,11 @@ proc isApplied*(manager: BuffManager, id: string): bool =
     if buff.id == id:
       return true
   false
+
+proc hasStatueOfBlessingsCrit*(manager: BuffManager): bool =
+  ## Farmer.hasBuff("statue_of_blessings_5") as read by damageMonster
+  ## (GameLocation.cs:4707): true while the crit blessing is active.
+  manager.isApplied(StatueOfBlessingsCritBuff)
 
 proc hasBuffWithNameContaining*(manager: BuffManager, idSubstring: string): bool =
   ## BuffManager.HasBuffWithNameContaining (BuffManager.cs:160-168).
