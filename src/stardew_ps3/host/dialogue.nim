@@ -59,10 +59,12 @@ const
                                    ## Menus/DialogueBox.cs characterDelay.
   ## The box geometry lives in render/dialogue_view, which draws it; the
   ## pagination below is derived from the same numbers so wrapping can never
-  ## disagree with what fits on screen.
-  DialogueLineH* = 34
+  ## disagree with what fits on screen. The step is the renderer's painted
+  ## line advance (SpriteFont1 line spacing), not a separate guess: 34 used to
+  ## let a 7-line page paint its last line over the advance hint.
+  DialogueLineH* = dialogue_view.DialogueBodyLineH
   ## A paginated page may use at most the lines that fit in the tallest box.
-  ## (360 - 40 header - 44 hint) / 34 = 8 lines.
+  ## (360 - 56 header - 44 hint) / 42 = 6 lines.
   DialogueMaxLines* =
     (dialogue_view.DialoguePanelMaxH - dialogue_view.DialogueHeaderH -
      dialogue_view.DialogueHintH) div DialogueLineH

@@ -20,13 +20,25 @@ const
   DialoguePanelW* = 760
   DialoguePanelMinH* = 180
   DialoguePanelMaxH* = 360
-  DialoguePanelBottom* = 40
+  ## DialogueBox places the box 64 px above the viewport bottom:
+  ## y = Game1.uiViewport.Height - height - 64 (DialogueBox.cs:118, :409, :421,
+  ## :443). 40 px was the port's own margin and sat 24 px too low.
+  DialoguePanelBottom* = 64
   DialoguePadX* = 28
   ## The speaker line is drawn at py + 10 with SpriteFont1's 42 px line, so
   ## the header must reserve 10 + 42 + a small gap before the first body line.
   ## 40 px let the first body line overlap the speaker by 12 px.
   DialogueHeaderH* = 56
   DialogueHintH* = 44
+  ## One body line step at 720p. SpriteFont1's effectiveLineSpacing is 42
+  ## (assets/fonts/UiFont.json) and the dialogue draws it at scale 1, so this
+  ## is both the painted step and the number host/dialogue paginates with.
+  ## They used to disagree (host assumed 34), which let a "fits" page paint
+  ## its last line under the advance hint.
+  DialogueBodyLineH* = 42
+  ## Shortest text-only box: header + one body line + the hint strip. A box
+  ## with a portrait also has to clear the portrait column below.
+  DialogueMinTextH* = DialogueHeaderH + DialogueBodyLineH + DialogueHintH
   ## Portrait column. DialogueBox draws the 64x64 face at 4x (256 px) inside a
   ## 1240-wide box (DialogueBox.cs:686-706); the port's 760-wide 720p box uses
   ## half that, 128 px, which still fits the 180 px minimum height.
@@ -99,17 +111,29 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   # multiply by the snap AND the scale (a 42 px line step became 126 at 150%).
   let bodySize = vanillaScale(fontSprite, 2)
   let hintSize = vanillaScale(fontSmall, 1)
-  # 720p line step: fontLineHeight is the raw metric; lineHeight() would
-  # already carry the UI scale and get scaled again here.
-  let bodyStep = fontLineHeight(fontSprite) * bodySize
-  let responseLines = if view.responsesShown: view.responses.len else: 0
-  let neededH = DialogueHeaderH + (view.lines.len + responseLines) * bodyStep +
-                DialogueHintH
-  let panelH720 = clamp(neededH, DialoguePanelMinH, DialoguePanelMaxH)
+  let bodyStep = DialogueBodyLineH
   # The 720p layout of the screen; every drawn rect is its uiPx image, so a
   # text origin stays in one space (720p) and the font maps it once.
   let uiW = uiScreenWidth(view.screenWidth)
   let uiH = uiScreenHeight(view.screenHeight)
+  let hasPortrait = view.portraitSlot >= 0 and view.portraitTexW >= 64 and
+                    view.portraitTexH >= 64
+  let responseLines = if view.responsesShown: view.responses.len else: 0
+  let neededH = DialogueHeaderH + (view.lines.len + responseLines) * bodyStep +
+                DialogueHintH
+  # A text-only box may shrink to its one-line minimum; a portrait box keeps
+  # the 180 px floor so the 128 px face (top 24) always fits. The answer list
+  # is uncapped in vanilla (heightForQuestions, DialogueBox.cs:334-338), so a
+  # question box may grow past the speech cap up to the screen edge instead
+  # of painting its last answer over the hint.
+  let minH =
+    if hasPortrait: max(DialoguePanelMinH, DialoguePortraitTop +
+                        DialoguePortraitSize + 8)
+    else: DialogueMinTextH
+  let maxH =
+    if responseLines > 0: max(DialoguePanelMaxH, uiH - DialoguePanelBottom - 8)
+    else: DialoguePanelMaxH
+  let panelH720 = clamp(neededH, minH, maxH)
   let px720 = (uiW - DialoguePanelW) div 2
   let py720 = max(8, uiH - panelH720 - DialoguePanelBottom)
   let panelW = cint(uiPx(DialoguePanelW))
@@ -127,8 +151,6 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   # Portrait column: the 64x64 face cell scaled to 128 px, matching the
   # 4x/1240-wide vanilla box at half size (DialogueBox.cs:697-706). Text shifts
   # right by the same reservation dialogueInnerWidth computes.
-  let hasPortrait = view.portraitSlot >= 0 and view.portraitTexW >= 64 and
-                    view.portraitTexH >= 64
   let textX720 = px720 + DialoguePadX +
     (if hasPortrait: DialoguePortraitSize + DialoguePortraitGap else: 0)
   if hasPortrait:
@@ -166,17 +188,26 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
                       cint(bodySize), 0xFFFFFFFF'u32)
     remaining -= line.len + 1
     y += bodyStep
-  # Answers: one line each, the selected one highlighted with a '>' prefix and
-  # the warm header colour, like the vanilla response list. They share the
-  # body font and step so the panel height above is exact.
+  # Answers: one line each. Vanilla draws the selected answer inside a texture
+  # box (x + 4, num - 8, width - 8, height + 16) and dims the others to 60%
+  # alpha (DialogueBox.cs:896-906); the port has no 9-slice cursor box here, so
+  # the highlight is a translucent fill on the same rect. Text is plain white
+  # like SpriteText.drawString, not a coloured prefix.
   if view.responsesShown:
     for i, response in view.responses:
       let selected = i == view.selectedResponse
-      let label = (if selected: "> " else: "  ") & response
+      if selected:
+        let hlX = px720 + 4
+        let hlY = y - 8
+        result = cint(uiBlend(commands, int(result), int(maxCommands),
+                              cint(uiPx(hlX)), cint(uiPx(hlY)),
+                              cint(uiSpan(hlX, hlX + DialoguePanelW - 8)),
+                              cint(uiSpan(hlY, hlY + bodyStep + 16)),
+                              0x33FFF0C0'u32))
       result = textCmds(commands, result, maxCommands, fontSprite,
-                        cint(textX720), cint(y), label,
+                        cint(textX720), cint(y), response,
                         cint(bodySize),
-                        if selected: 0xFFFFE0A0'u32 else: 0xFFD8D0C0'u32)
+                        if selected: 0xFFFFFFFF'u32 else: 0x99FFFFFF'u32)
       y += bodyStep
   # Advance hint appears once every glyph is on screen; show the page counter
   # when the line split into more than one page.
