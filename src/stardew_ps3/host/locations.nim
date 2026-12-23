@@ -1944,7 +1944,17 @@ proc handleMineAction*(world: FarmWorld, x, y: int): bool =
             $fall.healthCost)
     enterMineLevel(world, gMineState.mineLevel + fall.levelsDown)
   of maCoalCart:
-    hostLog("mine: coal cart (containers not implemented)")
+    # MineShaft.cs:3097-3105: open the cart once, drop its coal and consume
+    # one cart from the level's permanent data.
+    let cart = openCoalCart(gMineState, gMineState.mineLevel)
+    if cart.opened:
+      emitSfx(sfxShip)
+      for itemId in cart.loot:
+        discard world.state.farmer.inventory.add(
+          initItemStack("Object", itemId, 1))
+      notifyStatus("The coal cart spills its coal.")
+    else:
+      notifyStatus("The coal cart is empty.")
   of maChallengeStatue:
     hostLog("mine: challenge statue (Skull Cavern only)")
   true

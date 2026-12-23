@@ -206,6 +206,21 @@ proc updateMineLevelData*(state: var MineState, level, feature: int, amount = 1)
   of 3: state.permanentMineChanges[level].elevator += amount
   else: discard
 
+const CoalCartItemId* = "382"
+  ## Object 382 is Coal; the cart's radial debris is that item.
+
+proc openCoalCart*(state: var MineState, level: int):
+    tuple[opened: bool, loot: seq[string]] =
+  ## MineShaft tile 194 (MineShaft.cs:3097-3105): play the open/ship sounds,
+  ## bump the cart tile, drop six coal debris and consume one cart. A level
+  ## whose carts are exhausted (canAdd(2, 0) false) leaves the cart alone.
+  if not state.canAdd(level, 2, 0):
+    return
+  state.updateMineLevelData(level, 2, -1)
+  result.opened = true
+  for _ in 0 ..< 6:
+    result.loot.add CoalCartItemId
+
 proc reachMineLevel*(state: var MineState, level: int) =
   ## loadLevel's bookkeeping (:2936-2943): lowestLevelReached = max(...), and
   ## the elevator is prepared on every 5th level outside Skull Cavern.

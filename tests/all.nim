@@ -9824,3 +9824,4 @@ import ./wave18_museum_grid
 import ./wave18_event_speed
 import ./wave18_terrain_speed
 import ./wave18_cinema_concessions
+import ./wave18_coal_cart
