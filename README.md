@@ -39,7 +39,8 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   seasonal sheets and map actions are handled from the converted maps.
   Submarine (ticket/submerge/curtain fishing), MermaidHouse (tone sequence and
   pearl), BeachNightMarket (passive-festival stalls, warper, magic boat) are
-  wired; Quarry day rules live in `sim/quarry.nim` (host spawning pending).
+  wired; the Quarry runs on Mountain's north-east region and minecart
+  transport reads `Data/Minecarts`.
 - **Save, new game and options.** Multi-save folders under
   `saves/slotN/save.xml` with `info.txt`/`active.txt`; a legacy root
   `save.xml` is migrated into the first free slot on first save/load. Full
@@ -49,7 +50,9 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   check and two-step deletion; zlib-compressed 1.6 save reading (pure-Nim
   inflate) plus a pure-Nim writer with stored and fixed-Huffman deflate
   (`toXml(compress=true)`, ~26x smaller on the test save; `saveNow` still
-  writes plain XML by default); `save.xml_old` backup.
+  writes plain XML by default); `save.xml_old` backup. The parsed save tree
+  is released between saves (`releaseDom`/`ensureDom`) and the map cache is
+  bounded to six locations, see `docs/MEMORY_BUDGET.md`.
   The full XML DOM is preserved byte-for-byte (round-trip test) and typed
   mutation covers inventory/equipment, quests, mail, friendships, eventsSeen,
   skills/professions, mastery, qiGems, grandpa score, containers, buildings,
@@ -167,7 +170,7 @@ has the long form):
   only); some buff `ActionsOnApply` verbs are reported unsupported.
 - **Events/story:** `TemporaryAnimatedSprite` row sprites and real scene shake
   are implemented, but bespoke MaruComet/GreenTea overlay painting (telescope/
-  tea artwork) is not drawn yet; credits has no screen (status flag only);
+  tea artwork) is drawn but simplified; credits has a real paged viewer;
   BoatTunnel is absent, spouse reset at the wedding is not modeled, only
   heart/static/remove specific-sprite ids are resolved, and some complex
   scripted sequences remain partial; `_Winter` portrait override awaits the
@@ -186,12 +189,13 @@ has the long form):
   `toXml(compress=true)` and `saveNow` still writes plain XML by default;
   `lightLevel` and farm lightning rods/crop strikes are wired, but fruit-tree
   lightning countdowns, the bolt sprite and a true rain loop/`csRainStop` are
-  not implemented; thunder flash alpha uses a deterministic stream; heap is
-  ~86 MB in Town (TAS animation upload can peak ~103 MB during events, still
-  inside 128 MiB) with profiling notes but no safe reduction committed;
-  location-scene command budgets are tracked on device rather than in a host
-  harness; physical PS3 hardware has not been tested (validation is on
-  RPCS3).
+  not implemented; thunder flash alpha uses a deterministic stream. Heap in
+  Town is ~90 MB at 1080p (85.8 MiB; TAS animation upload can peak higher
+  during events, still inside 128 MiB); `docs/MEMORY_BUDGET.md` records the
+  host composition, the save-tree release between saves and the six-map LRU
+  cache. Scene command budgets have a headless harness
+  (`tests/wave15_performance.nim`); physical PS3 hardware has not been tested
+  (validation is on RPCS3).
 - **Positioned/layered audio:** distance maths and positional duplicates exist,
   but the backend has no per-voice gain and only one music ring/track; several
   location/season tracks and layered ambience remain unsupported.
@@ -346,7 +350,9 @@ desktop build (tasks, run modes, keys, save contract, troubleshooting),
 runs on a PS3") with the device budget ledger, and the renderer/audio migration
 notes live in `docs/RHI_MIGRATION.md` and `docs/AUDIO.md`. Further references:
 `docs/TOWN.md` (maps/warps/texture slots), `docs/CINEMA.md`,
-`docs/MINIGAMES.md`, `docs/UI_FIDELITY.md`, `docs/HARDWARE.md`. The audit in
+`docs/MINIGAMES.md`, `docs/UI_FIDELITY.md`, `docs/HARDWARE.md`,
+`docs/MEMORY_BUDGET.md` and `docs/FIDELITY_GAPS.md` (the newest verified gap
+list, including MapSeat and FishPond as the high items). The older audit in
 `.opencode/plan/AUDIT/SUMMARY.md` lists remaining gaps.
 
 `save.xml` is a normal Stardew Valley save file. Back it up before testing;
@@ -406,7 +412,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2302 checks at the wave-14
+measurements are recorded in `docs/ACCEPTANCE.md` (2404 checks at the wave-15
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
