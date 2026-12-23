@@ -49,6 +49,9 @@ type
     animalAtlas*: pages_menu.AnimalAtlas ## Animals atlas on the same overlay
                                    ## slot while the Animals tab is open
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
+    farmer*: MenuIconTex    ## Characters/Farmer appearance atlas (slot 0)
+    hasPants*, hasShirt*, hasHair*: bool
+    totalEarnings*: int64
     playerName*, farmName*: string
     money*: int64
     dateText*: string

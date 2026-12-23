@@ -319,11 +319,9 @@ suite "rhi golden: hud clock and stamina":
 suite "rhi golden: game menu inventory":
   test "shell bands, ten tabs and the first item cell":
     let cmds = drawMenuScene(menuView())
-    # 186 -> 230: the InventoryPage now draws the full vanilla furniture:
-    # 36 grid cells, 12 hotbar labels, the partition, the seven equipment
-    # icons, the portrait column, the five info lines, the trash can and the
-    # close button. Still far below RhiMaxCommands.
-    check cmds.len == 230
+    # 159 -> 186: the tab strip is ten atlas icons (no text, no highlight)
+    # and the InventoryPage info column adds player name, farm, funds and date.
+    check cmds.len == 186
     check cmds.len < RhiMaxCommands
     # The four dim bands around the opaque panel, in draw order:
     # top, bottom, left, right (GameMenu.cs:489 equivalent).
@@ -341,14 +339,13 @@ suite "rhi golden: game menu inventory":
     check rhiCmdSlot(cmds[10].kind) == CursorsSlot
     check (cmds[10].x, cmds[10].y) == (328'i32, 36'i32)
     # First item icon: objects atlas, 24-column grid cell for parsnip (24).
-    # 28/29 are the cell blend and the selection highlight, 30 the icon.
-    check rhiCmdSlot(cmds[30].kind) == ObjectsSlot
-    check (cmds[30].x, cmds[30].y, cmds[30].w, cmds[30].h) ==
+    check rhiCmdSlot(cmds[29].kind) == ObjectsSlot
+    check (cmds[29].x, cmds[29].y, cmds[29].w, cmds[29].h) ==
       (256'i32, 156'i32, 64'i32, 64'i32)
-    check (cmds[30].u0, cmds[30].v0, cmds[30].u1, cmds[30].v1) ==
+    check (cmds[29].u0, cmds[29].v0, cmds[29].u1, cmds[29].v1) ==
       (85'i32, 1732'i32, 2645'i32, 3308'i32)
     # Stack count rides the same cell in white.
-    check cmds[31].color == 0xFFFFFFFF'u32
+    check cmds[30].color == 0xFFFFFFFF'u32
 
   test "the map tab widens the shell to 1008 keeping x":
     var view = menuView()
