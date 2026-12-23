@@ -2337,6 +2337,10 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
         initItemStack("Object", harvest.itemId, harvest.stack, harvest.quality))
       if leftover == 0:
         s.setMessage("Collected " & harvest.itemId)
+        # beginUsing plays the tool cue before DoFunction's coin: "Milking"
+        # for the pail (MilkPail.cs:46), "scissors" for the shears
+        # (Shears.cs:51).
+        s.playSfx(if toolName == MilkPailName: sfxMilking else: sfxScissors)
         s.playSfx(sfxCoin)
       else:
         s.setMessage("Inventory full")
@@ -4697,6 +4701,9 @@ proc eventSfx(name: string): Sfx =
   of "dirtyhit": sfxDirtyHit
   of "cowboy_monsterhit": sfxCowboyHit
   of "cowboy_monsterdie": sfxCowboyDie
+  # Wave 17 animal-tool cues (MilkPail.cs:46, Shears.cs:51).
+  of "milking": sfxMilking
+  of "scissors": sfxScissors
   else: sfxNone
 
 proc resolveEventScript(s: Session, key: string): Option[string] =

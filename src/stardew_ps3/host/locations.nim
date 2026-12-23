@@ -87,6 +87,11 @@ type
     sfxDirtyHit      # dirtyHit: soil/tree/object hit (HoeDirt.cs:547)
     sfxCowboyHit     # cowboy_monsterhit
     sfxCowboyDie     # Cowboy_monsterDie
+    # Wave 17: animal-tool cues that exist in the XACT bank and had a staged
+    # consumer but no Sfx. Appended at the end so every existing ordinal is
+    # unchanged.
+    sfxMilking       # Milking: milk pail use (MilkPail.cs:46)
+    sfxScissors      # scissors: shears use (Shears.cs:51)
 
   WarpEntry* = object
     sourceX, sourceY*: int
