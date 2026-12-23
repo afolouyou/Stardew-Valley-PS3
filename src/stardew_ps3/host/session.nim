@@ -736,6 +736,7 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
         height: gView.bank[gView.playerSlot].height),
       hasPants: gView.hasPants, hasShirt: gView.hasShirt,
       hasHair: gView.hasHair,
+      trashCanLevel: s.world.state.farmer.trashCanLevel,
       playerName: s.world.state.farmer.name,
       farmName: s.world.state.farmer.farmName,
       money: s.world.state.farmer.money,

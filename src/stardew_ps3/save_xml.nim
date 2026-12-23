@@ -975,6 +975,8 @@ proc loadFridge(save: SaveDocument) =
   ## items and keep the Chest node so sync rewrites only that list.
   save.state.farmer.houseUpgradeLevel =
     parseIntOr(childNamed(save.playerNode, "houseUpgradeLevel"), 0)
+  save.state.farmer.trashCanLevel =
+    parseIntOr(childNamed(save.playerNode, "trashCanLevel"), 0)
   let locations = childNamed(save.root, "locations")
   if locations.isNil:
     return
@@ -5283,6 +5285,10 @@ proc syncState(save: SaveDocument) =
        save.initialState.farmer.houseUpgradeLevel:
     discard setChildText(save.playerNode, "houseUpgradeLevel",
                          $save.state.farmer.houseUpgradeLevel)
+  if save.state.farmer.trashCanLevel !=
+       save.initialState.farmer.trashCanLevel:
+    discard setChildText(save.playerNode, "trashCanLevel",
+                         $save.state.farmer.trashCanLevel)
   if save.state.farmer.fishCaught != save.initialState.farmer.fishCaught:
     save.syncFishCaught()
   if save.state.farmer.mail.received != save.initialState.farmer.mail.received:

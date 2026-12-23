@@ -37,6 +37,7 @@ type
     cursors*: InvTex            ## LooseSprites/Cursors
     menuTiles*: InvTex          ## Maps/MenuTiles
     farmer*: InvTex             ## Characters/Farmer appearance atlas
+    trashCanLevel*: int         ## Farmer.trashCanLevel: picks the lid sprite
     hasPants*, hasShirt*, hasHair*: bool
     playerName*, farmName*, dateText*: string
     money*, totalEarnings*: int64
@@ -279,11 +280,14 @@ proc drawTrash(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                         cint(x - 4), cint(y - 4), cint(w + 8), cint(h + 8),
                         TrashFocus))
   if view.cursors.width > 0:
+    # InventoryPage.cs:97 / :873: the can and lid cells shift 18 px per
+    # trash-can upgrade level.
+    let srcX = 564 + view.trashCanLevel * 18
     emitSprite(commands, index, maxCommands, view.cursors,
-               int(x), int(y), w, h, 564, 102, 18, 26)
+               int(x), int(y), w, h, srcX, 102, 18, 26)
     emitSprite(commands, index, maxCommands, view.cursors,
                int(x) + uiPx(60), int(y) + uiPx(40), w,
-               uiSpan(0, 40), 564, 129, 18, 10)
+               uiSpan(0, 40), srcX, 129, 18, 10)
   emitLabel(commands, index, maxCommands, ux + pos.x + 4,
             uy + pos.y + TrashHeight + 2, "Trash", 1, DimText)
 

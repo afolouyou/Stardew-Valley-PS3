@@ -9816,3 +9816,4 @@ import ./wave17_hud
 import ./wave18_trinket_volcano
 import ./wave18_seats_overlay
 import ./wave18_tooltip
+import ./wave18_trash

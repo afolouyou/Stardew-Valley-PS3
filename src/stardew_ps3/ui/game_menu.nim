@@ -231,13 +231,22 @@ proc handle*(state: var GameMenuState, farmer: var FarmerState,
             return gmaChanged
           return gmaNone
       of ifkTrash:
-        # InventoryPage.cs:583-586 / Utility.trashItem: the held stack is
-        # deleted, tools and other untrashable items are refused.
+        # InventoryPage.cs:583-586 / Utility.trashItem (Utility.cs:7706-7717):
+        # the held stack is deleted, tools and other untrashable items are
+        # refused, and an upgraded trash can reclaims 15% of the store price
+        # per level into the player's money.
         if input.confirm:
-          if trashHeld(state.held):
-            state.notice = "Item discarded"
-            state.noticeTicks = 60
-            return gmaChanged
+          if state.held.isSome:
+            let price = trashReclamationPrice(state.held.get,
+                                              farmer.trashCanLevel)
+            if trashHeld(state.held):
+              if price > 0:
+                farmer.money += int64(price)
+                state.notice = "Item discarded (+" & $price & "g)"
+              else:
+                state.notice = "Item discarded"
+              state.noticeTicks = 60
+              return gmaChanged
           state.notice = "That item cannot be discarded"
           state.noticeTicks = 60
           return gmaNone

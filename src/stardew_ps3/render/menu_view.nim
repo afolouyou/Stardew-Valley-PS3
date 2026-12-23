@@ -50,6 +50,7 @@ type
                                    ## slot while the Animals tab is open
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
     farmer*: MenuIconTex    ## Characters/Farmer appearance atlas (slot 0)
+    trashCanLevel*: int     ## Farmer.trashCanLevel for the trash-can sprite
     hasPants*, hasShirt*, hasHair*: bool
     totalEarnings*: int64
     playerName*, farmName*: string
@@ -266,6 +267,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
           width: view.menuTiles.width, height: view.menuTiles.height),
         farmer: inventory_view.InvTex(slot: view.farmer.slot,
           width: view.farmer.width, height: view.farmer.height),
+        trashCanLevel: view.trashCanLevel,
         hasPants: view.hasPants, hasShirt: view.hasShirt,
         hasHair: view.hasHair,
         playerName: view.playerName, farmName: view.farmName,

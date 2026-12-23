@@ -326,6 +326,23 @@ proc canBeTrashed*(item: ItemStack): bool =
   else:
     true
 
+proc trashReclamationPrice*(item: ItemStack, trashCanLevel: int): int =
+  ## Utility.getTrashReclamationPrice (Utility.cs:3177-3192): the trash can
+  ## pays 15% of the store price per upgrade level for ordinary objects,
+  ## melee weapons, rings and boots; wallpaper/furniture and anything not
+  ## trashable return -1. Big craftables are excluded by the Object branch
+  ## (`!obj.bigCraftable`) and the port stores them as itemType
+  ## "BigCraftable".
+  if trashCanLevel <= 0 or not canBeTrashed(item):
+    return -1
+  case item.itemType
+  of "Object", "MeleeWeapon", "Ring", "Boots":
+    discard
+  else:
+    return -1
+  int(float64(item.stack) * float64(sellToStorePrice(item)) *
+      0.15 * float64(trashCanLevel))
+
 proc trashHeld*(held: var Option[ItemStack]): bool =
   ## Delete key / trash can (ItemGrabMenu.cs:1280-1284): only the held stack
   ## is trashed, and only when the item allows it. Returns whether it went.

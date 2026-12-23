@@ -161,6 +161,10 @@ type
     ## (stove + fridge) exists from level 1 onwards (FarmHouse.cs:108-118,
     ## :1804).
     houseUpgradeLevel*: int
+    ## Farmer.trashCanLevel (Farmer.cs:621): the trash-can upgrade tier. A
+    ## higher tier reclaims 15% of the store price per level when trashing
+    ## (Utility.getTrashReclamationPrice, Utility.cs:3177-3192).
+    trashCanLevel*: int
     ## Farmer.netSpouse (Farmer.cs:802, :1534-1552): internal NPC name of the
     ## spouse/roommate, "" when unmarried. Serialized as <spouse>.
     spouse*: string
