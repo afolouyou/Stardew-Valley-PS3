@@ -596,6 +596,49 @@ proc syncHayInBuilding(buildingNode: XmlNode, building: BuildingState) =
   for child in kept:
     objects.add child
 
+proc findItemPayload(node: XmlNode): XmlNode =
+  ## First element under `node` that looks like a serialized Item (has an
+  ## <itemId> child). FishPond stores output/neededItem as NetRef<Item>, whose
+  ## exact wrapper tag varies; matching on the payload keeps the reader
+  ## tolerant of <Object>, <Item> or the field element itself.
+  if node.isNil or node.kind != xnElement:
+    return nil
+  if not childNamed(node, "itemId").isNil:
+    return node
+  for child in node:
+    result = findItemPayload(child)
+    if not result.isNil:
+      return
+
+proc loadPondInto(node: XmlNode, building: var BuildingState) =
+  ## Typed read of the FishPond NetFields (FishPond.cs:36-65). Unknown pond
+  ## nodes stay in the DOM untouched.
+  building.pondFishType = nodeText(childNamed(node, "fishType"))
+  building.pondLastUnlockedPopulationGate =
+    parseIntOr(childNamed(node, "lastUnlockedPopulationGate"), 0)
+  building.pondHasCompletedRequest =
+    save_dom.parseBool(nodeText(childNamed(node, "hasCompletedRequest")))
+  building.pondGoldenAnimalCracker =
+    save_dom.parseBool(nodeText(childNamed(node, "goldenAnimalCracker")))
+  building.pondNeededItemCount =
+    parseIntOr(childNamed(node, "neededItemCount"), 0)
+  building.pondDaysSinceSpawn =
+    parseIntOr(childNamed(node, "daysSinceSpawn"), 0)
+  building.pondNettingStyle =
+    parseIntOr(childNamed(node, "nettingStyle"), 0)
+  building.pondSeedOffset =
+    parseIntOr(childNamed(node, "seedOffset"), 0)
+  building.pondHasSpawnedFish =
+    save_dom.parseBool(nodeText(childNamed(node, "hasSpawnedFish")))
+  let needed = findItemPayload(childNamed(node, "neededItem"))
+  if not needed.isNil:
+    building.pondNeededItemId = nodeText(childNamed(needed, "itemId"))
+  let output = findItemPayload(childNamed(node, "output"))
+  if not output.isNil:
+    building.pondOutputItemId = nodeText(childNamed(output, "itemId"))
+    building.pondOutputItemCount =
+      parseIntOr(childNamed(output, "stack"), 1)
+
 proc loadBuildings(save: SaveDocument) =
   if save.farmNode.isNil:
     return
@@ -652,6 +695,7 @@ proc loadBuildings(save: SaveDocument) =
     save.loadAnimalsInto(building, node)
     save.loadSlimeHutchInto(building, node, buildingIndex)
     save.loadFloorItemsInto(building, node, buildingIndex)
+    loadPondInto(node, building)
     save.state.buildings.add building
     save.buildingNodes.add node
     inc buildingIndex
@@ -4044,6 +4088,7 @@ proc syncBuildingChildField(node: XmlNode, parentTag, tag, value: string) =
   discard setChildText(parent, tag, value)
 
 proc syncSlimeHutchFields(buildingNode: XmlNode, building: BuildingState)
+proc syncPondFields(buildingNode: XmlNode, building: BuildingState)
 
 proc syncBuildingFields(node: XmlNode, building: BuildingState) =
   ## Only fields already present in the DOM are rewritten, so a minimal
@@ -4057,7 +4102,13 @@ proc syncBuildingFields(node: XmlNode, building: BuildingState) =
     node.syncBuildingField("buildingType", building.buildingType)
   node.syncBuildingField("skinId", building.skinId)
   node.syncBuildingField("maxOccupants", $building.maxOccupants)
-  node.syncBuildingField("currentOccupants", $building.animals.len)
+  # A Fish Pond keeps its fish count in currentOccupants (FishPond.cs:100);
+  # Coop/Barn interiors use it for their animals.
+  let isPond = "Fish Pond" in building.buildingType or
+               "FishPond" in building.buildingType
+  node.syncBuildingField(
+    "currentOccupants",
+    $(if isPond: building.currentOccupants else: building.animals.len))
   node.syncBuildingField("daysOfConstructionLeft",
                          $building.daysOfConstructionLeft)
   node.syncBuildingField("daysUntilUpgrade", $building.daysUntilUpgrade)
@@ -4072,6 +4123,7 @@ proc syncBuildingFields(node: XmlNode, building: BuildingState) =
   node.syncBuildingChildField("animalDoor", "Y", $building.animalDoorY)
   node.syncHayInBuilding(building)
   node.syncSlimeHutchFields(building)
+  node.syncPondFields(building)
 proc replaceNodeText(node: XmlNode, value: string) =
   ## In-place text edit: keeps the element's tag and attributes.
   if node.isNil or nodeText(node).strip == value:
@@ -4189,6 +4241,54 @@ proc syncSlimeHutchFields(buildingNode: XmlNode, building: BuildingState) =
         if characters[j] == typed[i]:
           characters.delete(j)
           break
+
+proc syncPondItemField(node: XmlNode, tag, itemId: string, count: int) =
+  ## Writes an existing <output>/<neededItem> payload in place. A missing
+  ## holder is only created when the sim has an item, and then gets a minimal
+  ## Object payload like the other newly created items.
+  var holder = childNamed(node, tag)
+  if holder.isNil:
+    if itemId.len == 0:
+      return
+    holder = newElement(tag)
+    node.add holder
+  var payload = findItemPayload(holder)
+  if payload.isNil:
+    if itemId.len == 0:
+      return
+    let item = createItemNode(initItemStack("Object", itemId, max(1, count)))
+    item.tag = "Object"
+    holder.add item
+    return
+  # An emptied pond writes an empty id rather than leaving a stale item: the
+  # holder node itself is never removed, so the DOM shape stays stable.
+  discard setChildText(payload, "itemId", itemId)
+  discard setChildText(payload, "stack", $max(0, count))
+
+proc syncPondFields(buildingNode: XmlNode, building: BuildingState) =
+  ## FishPond NetFields (FishPond.cs:36-65). Only fields already present in
+  ## the DOM are rewritten, so a non-pond Building and a hand-written fixture
+  ## keep their bytes; sign/overrideWaterColor stay untouched.
+  buildingNode.syncBuildingField("fishType", building.pondFishType)
+  buildingNode.syncBuildingField("lastUnlockedPopulationGate",
+                                 $building.pondLastUnlockedPopulationGate)
+  buildingNode.syncBuildingField("hasCompletedRequest",
+                                 $building.pondHasCompletedRequest)
+  buildingNode.syncBuildingField("goldenAnimalCracker",
+                                 $building.pondGoldenAnimalCracker)
+  buildingNode.syncBuildingField("neededItemCount",
+                                 $building.pondNeededItemCount)
+  buildingNode.syncBuildingField("daysSinceSpawn",
+                                 $building.pondDaysSinceSpawn)
+  buildingNode.syncBuildingField("nettingStyle",
+                                 $building.pondNettingStyle)
+  buildingNode.syncBuildingField("seedOffset", $building.pondSeedOffset)
+  buildingNode.syncBuildingField("hasSpawnedFish",
+                                 $building.pondHasSpawnedFish)
+  buildingNode.syncPondItemField("neededItem", building.pondNeededItemId,
+                                 building.pondNeededItemCount)
+  buildingNode.syncPondItemField("output", building.pondOutputItemId,
+                                 building.pondOutputItemCount)
 
 proc createSlimeBallEntry(x, y: int): XmlNode =
   ## XmlSerializer shape for a new <item> in a Slime Hutch <objects>

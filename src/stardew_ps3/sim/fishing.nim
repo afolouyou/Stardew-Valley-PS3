@@ -224,6 +224,10 @@ type
     ## Milliseconds spent in fpDone before returning to idle (200 ms recast,
     ## FishingRod.cs:1744, :2304-2353).
     doneMs*: float64
+    ## Index into FarmWorld.state.buildings of the Fish Pond the bobber landed
+    ## on, -1 when it is ordinary water. A pond bite is always 1000 ms and
+    ## returns the pond's fish (FishingRod.cs:806-810).
+    pondIndex*: int
 
   MinigameContext* = object
     ## Host-supplied state BobberBar/startMinigameEndFunction read besides the
@@ -920,7 +924,7 @@ proc updateBobberBar*(bar: var BobberBar, rng: var CompatRandom,
 proc initFishingState*(rng: CompatRandom): FishingState =
   result = FishingState(phase: fpIdle, rng: rng, powerDir: 1.0,
                         biteTime: -1.0, nibbleTime: -1, firstCast: true,
-                        fishTable: defaultFishTable())
+                        fishTable: defaultFishTable(), pondIndex: -1)
 
 proc startCharging*(state: var FishingState) =
   ## Cross while idle starts the timing cast (FishingRod.cs:383, :2024).

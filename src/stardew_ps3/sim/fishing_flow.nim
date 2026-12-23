@@ -15,7 +15,7 @@
 
 import std/[options, sets, strutils, tables]
 import ../content/[data, map]
-import ./[calendar, collision, event_script, fishing, items, model, professions, rng, skills, types]
+import ./[calendar, collision, event_script, fishing, fish_pond, items, model, professions, rng, skills, types]
 
 const
   StepMs* = 1000.0 / 60.0
@@ -102,6 +102,18 @@ proc distanceToLand*(map: GameMap, tileX, tileY: int): int =
   if width > 11:
     return 6 - 1
   0
+
+proc fishPondAt*(world: FarmWorld, x, y: int): int =
+  ## Index of the Fish Pond occupying a tile, or -1. FishPond is a Building;
+  ## its footprint is tileX..tileX+tilesWide-1 by tileY..tilesHigh-1.
+  for i, building in world.state.buildings:
+    if "Fish Pond" notin building.buildingType and
+       "FishPond" notin building.buildingType:
+      continue
+    if x >= building.tileX and x < building.tileX + building.tilesWide and
+       y >= building.tileY and y < building.tileY + building.tilesHigh:
+      return i
+  -1
 
 proc castTarget*(world: FarmWorld, power: float64): tuple[x, y, depth: int] =
   ## The MVP cast: walk along the facing direction up to the power-scaled
@@ -398,8 +410,16 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
         f.bobberX = target.x
         f.bobberY = target.y
         f.clearWaterDistance = target.depth
-        f.biteTime = calculateTimeUntilFishingBite(
-          f.rng, world.biteParams(f.firstCast))
+        f.pondIndex = world.fishPondAt(target.x, target.y)
+        if f.pondIndex >= 0 and
+           world.state.buildings[f.pondIndex].currentOccupants <= 0:
+          f.pondIndex = -1
+        if f.pondIndex >= 0:
+          # FishingRod.cs:806-810: a stocked pond always bites in 1000 ms.
+          f.biteTime = FishingMilliseconds
+        else:
+          f.biteTime = calculateTimeUntilFishingBite(
+            f.rng, world.biteParams(f.firstCast))
         f.biteAccum = 0
         f.phase = fpWaiting             # cast anim folded into the landing
         result = ActionResult(kind: actionCast, tileX: target.x,
@@ -411,7 +431,17 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
                             tileY: f.bobberY, message: "A bite!")
   of fpNibble:
     if input.use:                          # Cross inside the 800 ms window
-      let hooked =
+      var hooked: Option[FishEntry]
+      if f.pondIndex >= 0:
+        # The pond's species is what bites (FishingRod.cs:806-810); its
+        # Data/Fish row supplies the minigame difficulty/behavior.
+        let fishType = world.state.buildings[f.pondIndex].pondFishType
+        hooked = fishById(f.fishTable, fishType)
+        if hooked.isNone and fishType.len > 0:
+          hooked = some(FishEntry(itemId: fishType, name: "Fish",
+                                  difficulty: 15, behavior: fbMixed,
+                                  minSize: 1, maxSize: 10))
+      if hooked.isNone:
         if f.locationFish.len > 0:
           var caught: Table[string, int]
           for entry in world.state.farmer.fishCaught:
@@ -431,9 +461,9 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
             uniqueIdForGame: world.state.uniqueIdForThisGame,
             fishCaughtCounts: caught,
             tutorialCatch: world.state.farmer.fishCaught.len == 0)
-          chooseFishFromSpawns(f.fishTable, f.locationFish, f.rng, ctx)
+          hooked = chooseFishFromSpawns(f.fishTable, f.locationFish, f.rng, ctx)
         else:
-          chooseFish(f.fishTable, f.rng, world.fishingLocation,
+          hooked = chooseFish(f.fishTable, f.rng, world.fishingLocation,
                      world.state.date.season, world.timeOfDay,
                      world.state.farmer.fishingLevel,
                      raining = world.state.isRaining)
@@ -462,6 +492,11 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
   of fpMinigame:
     f.updateMinigame(input.useHeld, StepMs)
     if f.phase == fpHeldFish:
+      if f.pondIndex >= 0 and
+         f.pondIndex < world.state.buildings.len and
+         world.state.buildings[f.pondIndex].currentOccupants > 0:
+        # FishPond.CatchFish: the pulled fish leaves the pond.
+        dec world.state.buildings[f.pondIndex].currentOccupants
       result = ActionResult(kind: actionFishCaught, tileX: f.bobberX,
                             tileY: f.bobberY,
                             message: world.fishing.hookedFish.name & " pulled in")
@@ -481,4 +516,5 @@ proc fishingStep*(world: FarmWorld, input: PlayerInput): ActionResult =
       f.phase = fpIdle
       f.bobberX = -1
       f.bobberY = -1
+      f.pondIndex = -1
   world.fishing = f

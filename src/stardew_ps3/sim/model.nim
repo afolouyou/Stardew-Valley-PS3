@@ -315,6 +315,23 @@ type
     ## Live (BC)56 balls dropped by the day pass; collected on their tile.
     ## Loaded from and synced back into the hutch interior <objects>.
     slimeBalls*: seq[SlimeBall]
+    ## Fish Pond NetFields (Buildings/FishPond.cs:36-65). fishCount is
+    ## currentOccupants and the cap is maxOccupants, both shared with every
+    ## Building; the rest are pond-only and default to vanilla's zero values.
+    ## The save layer types exactly these fields and leaves <sign>,
+    ## <overrideWaterColor> and unknown nodes untouched.
+    pondFishType*: string
+    pondLastUnlockedPopulationGate*: int
+    pondHasCompletedRequest*: bool
+    pondGoldenAnimalCracker*: bool
+    pondNeededItemId*: string
+    pondNeededItemCount*: int
+    pondOutputItemId*: string
+    pondOutputItemCount*: int
+    pondDaysSinceSpawn*: int
+    pondNettingStyle*: int
+    pondSeedOffset*: int
+    pondHasSpawnedFish*: bool
 
   FriendshipStatus* = enum
     ## Mirrors StardewValley.FriendshipStatus (Friendship.cs / the Status enum).

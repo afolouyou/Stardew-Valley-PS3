@@ -49,7 +49,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                community_center, containers, cooking, crab_pot, crafting,
                credits, cutscenes,
                enchantments, event_commands, fatigue,
-               event_script, farmer_stats, festival, festival_days, food,
+               event_script, farmer_stats, festival, festival_days, fish_pond, food,
                forage, forge, geode, grandpa, island, items, lighting, mines,
                mine_loot, machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
@@ -65,7 +65,7 @@ import ../ui/[carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
               machine_adapter, machine_ui, mastery_ui, menu_data, museum_ui,
               new_game_ui, pages_map, pages_options, perfection_ui,
-              question_ui, quest_log,
+              pond_query, question_ui, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page,
               shop_session,
               sleep_prompt, title, ui_scale, ux_hints, ux_machine]
@@ -339,6 +339,12 @@ type
     machineFocus*: int
     machineRules*: MachineRuleSet
     machinePrompt*: string
+    ## Fish Pond content (Data/FishPondData) keyed by fish id, injected by the
+    ## host. Empty falls back to FishPond's price-derived spawn time.
+    fishPondData*: Table[string, PondData]
+    ## Open PondQueryMenu state and its rising-edge D-pad memory.
+    pondQuery*: PondQueryModel
+    pondNavUpPrev*, pondNavDownPrev*: bool
     ## Vanilla clock HUD cache (DayTimeMoneyBox).
     hudCache*: HudClockCache
     ## Persisted preferences loaded at boot but not yet pushed into the
@@ -797,6 +803,59 @@ proc drawQuestionPrompt*(s: Session, commands: ptr RhiCmd,
   result = textCmds(commands, result, maxCommands, fontSmall,
                     px + cint(24), py + panelH - cint(34),
                     "Cross confirm   Circle cancel",
+                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+
+proc drawPondQuery*(s: Session, commands: ptr RhiCmd,
+                    count, maxCommands: cint): cint =
+  ## PondQueryMenu panel (PondQueryMenu.cs:28-44): species/population,
+  ## output, needs, then the OK / Empty Pond / Change Netting buttons.
+  result = count
+  let panelW = cint(640)
+  let panelH = cint(320)
+  let px = cint((s.screenWidth - int(panelW)) div 2)
+  let py = cint((s.screenHeight - int(panelH)) div 2)
+  result = cint(uiBlend(commands, int(result), int(maxCommands),
+                        px, py, panelW, panelH, 0xE0201810'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands),
+                       px, py, panelW, cint(4), 0xFFC8A060'u32))
+  result = cint(uiFill(commands, int(result), int(maxCommands),
+                       px, py + panelH - cint(4), panelW, cint(4),
+                       0xFFC8A060'u32))
+  var lines: seq[string]
+  let index = s.pondQuery.pondIndex
+  if index >= 0 and index < s.world.state.buildings.len:
+    let pond = s.world.state.buildings[index].toPondState()
+    let data = pondDataFor(s.fishPondData, pond.fishType)
+    lines = pondStatusLines(pond, data)
+  else:
+    lines = @["No pond selected."]
+  if s.pondQuery.confirmingEmpty:
+    lines.add "Empty the pond? Every fish is thrown out."
+  discard beginText(fontSprite)
+  result = textCmds(commands, result, maxCommands, fontSprite,
+                    px + cint(24), py + cint(20), "Fish Pond",
+                    cint(vanillaScale(fontSprite, 2)), 0xFFFFFFFF'u32)
+  var y = py + cint(72)
+  for line in lines:
+    result = textCmds(commands, result, maxCommands, fontSmall,
+                      px + cint(24), y, line,
+                      cint(vanillaScale(fontSmall, 1)), 0xFFE8E0D0'u32)
+    y += cint(30)
+  let options = s.pondQuery.pondQueryOptions
+  var x = px + cint(32)
+  for i, label in options:
+    let width = cint(28 + label.len * 10)
+    if i == s.pondQuery.selected:
+      result = cint(uiBlend(commands, int(result), int(maxCommands),
+                            x - cint(10), py + panelH - cint(84),
+                            width, cint(44), 0x40FFFFFF'u32))
+    result = textCmds(commands, result, maxCommands, fontSmall, x,
+                      py + panelH - cint(76), label,
+                      cint(vanillaScale(fontSmall, 1)), 0xFFFFFFFF'u32)
+    x += width + cint(24)
+  result = textCmds(commands, result, maxCommands, fontSmall,
+                    px + cint(24), py + panelH - cint(34),
+                    "Cross select   Circle close",
                     cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
 
 proc drawFestivalConfirm*(s: Session, commands: ptr RhiCmd,
@@ -2189,6 +2248,7 @@ proc tryBuildingDoor*(s: Session, targetX, targetY: int): bool =
 proc openAnimalQueryMenu*(s: Session, buildingIndex, animalIndex: int)
 proc setMessage*(s: Session, message: string)
 proc loadFarmAnimals(s: Session)
+proc consumeSelectedItem(s: Session): Option[ItemStack]
 
 proc consumeHayItem(s: Session): bool =
   ## Takes one (O)178 from the selected slot, the ActiveObject branch of
@@ -2318,6 +2378,105 @@ proc tryHusbandryAction*(s: Session, tileX, tileY: int): bool =
     return true
   else:
     return false
+
+proc pondAtTile(s: Session, tileX, tileY: int): int =
+  ## Index of the Fish Pond occupying a tile, -1 otherwise.
+  for i, building in s.world.state.buildings:
+    if "Fish Pond" notin building.buildingType and
+       "FishPond" notin building.buildingType:
+      continue
+    if tileX >= building.tileX and
+       tileX < building.tileX + building.tilesWide and
+       tileY >= building.tileY and
+       tileY < building.tileY + building.tilesHigh:
+      return i
+  -1
+
+proc pondContext(s: Session, building: BuildingState): PondContext =
+  PondContext(daysPlayed: uint32(s.world.state.daysPlayed),
+              uniqueIdForThisGame: s.world.state.uniqueIdForThisGame,
+              tileX: building.tileX, tileY: building.tileY)
+
+proc tryFishPondAction*(s: Session, tileX, tileY: int): bool =
+  ## FishPond.doAction (FishPond.cs:288-400): harvest produce, deliver the
+  ## requested item, add a fish, or open PondQueryMenu. Signs, the golden
+  ## cracker animation and the throw animation are presentation and not
+  ## handled here.
+  let index = s.pondAtTile(tileX, tileY)
+  if index < 0:
+    return false
+  var building = s.world.state.buildings[index]
+  if building.daysOfConstructionLeft > 0:
+    return false
+  var pond = building.toPondState()
+  let data = pondDataFor(s.fishPondData, pond.fishType)
+  if pond.fishCount > 0 and pond.maxOccupants == 0:
+    pond.updateMaximumOccupancy(data)
+  # Harvested output goes to the inventory, with vanilla's fishing XP
+  # (FishPond.cs:307-325).
+  if pond.outputItemId.len > 0:
+    let item = initItemStack("Object", pond.outputItemId,
+                             max(1, pond.outputItemCount))
+    let leftover = s.world.state.farmer.inventory.add(item)
+    if leftover > 0:
+      s.setMessage("Inventory full")
+      return true
+    discard s.world.state.farmer.gainExperience(skFishing,
+                                                harvestExperience(0))
+    pond.outputItemId = ""
+    pond.outputItemCount = 0
+    building.applyPondState(pond)
+    s.world.state.buildings[index] = building
+    s.playSfx(sfxCoin)
+    s.setMessage("Collected " & item.itemId)
+    return true
+  let ctx = s.pondContext(building)
+  let held = s.world.selectedItem
+  # Deliver the needed item (FishPond.cs:326-372).
+  if held.isSome and pond.hasUnresolvedNeeds(data, ctx):
+    let feed = pond.feedNeededItem(data, ctx, held.get.itemId,
+                                  seed = s.tickCount)
+    if feed != pfrNone:
+      discard s.consumeSelectedItem()
+      if feed == pfrResolved:
+        s.playSfx(sfxSelect)
+        s.setMessage("Pond request complete")
+      else:
+        s.setMessage("Pond still needs " & $max(1, pond.neededItemCount))
+      building.applyPondState(pond)
+      s.world.state.buildings[index] = building
+      return true
+  # Add a fish (FishPond.cs:373-400). Category -4 is fish; 393/397 are the
+  # coral/seaweed special cases the decompilation accepts.
+  if held.isSome and (held.get.category == -4 or
+                      held.get.itemId in ["393", "397"]):
+    if pond.fishType.len > 0 and held.get.itemId != pond.fishType:
+      s.setMessage("That is not the pond's fish type")
+      return true
+    if pond.fishCount >= pond.maxOccupants and pond.fishCount > 0:
+      s.setMessage("The pond is full")
+      return true
+    if pond.fishCount == 0 and
+       not isLegalFishForPonds(s.fishPondData, held.get.itemId):
+      # Without the extracted Data/FishPondData table every fish is legal;
+      # with it, context-tag matching is the content gate.
+      if s.fishPondData.len > 0:
+        s.setMessage("That fish cannot live in a pond")
+        return true
+    let item = held.get
+    discard s.consumeSelectedItem()
+    discard pond.addFish(item.itemId, data)
+    building.applyPondState(pond)
+    s.world.state.buildings[index] = building
+    s.setMessage("Added " & item.itemId & " to the pond")
+    return true
+  # Otherwise right-click opens the query menu (FishPond.cs:390-398).
+  if pond.fishType.len > 0:
+    s.pondQuery = openPondQuery(index, pond.nettingStyle)
+    s.playSfx(sfxSelect)
+  else:
+    s.setMessage("The pond has no fish")
+  true
 
 proc trySlimeHutchAction*(s: Session, tileX, tileY: int): bool =
   ## Slime Hutch interior interactions (SlimeHutch.cs:151-158,
@@ -2470,7 +2629,6 @@ proc refreshSpecialOrderBoard(s: Session)
 # Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
 # and grants items, both implemented further down with the menu/ inventory code.
 proc addItemToInventory(s: Session, item: ItemStack): bool
-proc consumeSelectedItem(s: Session): Option[ItemStack]
 proc grandpaCandlesNow*(s: Session): int
 proc cinemaTodayMovieId(s: Session): string
 proc cinemaTheaterBuilt(s: Session): GameDate
@@ -2927,6 +3085,9 @@ proc tryMapActionAt*(s: Session,
   # A farm building's human door owns the tile before any Buildings.Action
   # lookup (Building.checkAction, Building.cs:947-963).
   if s.tryBuildingDoor(target.x, target.y):
+    return true
+  # Fish Pond (FishPond.doAction): the whole footprint is interactive.
+  if s.tryFishPondAction(target.x, target.y):
     return true
   # Coop/Barn interior: hay, animal door, produce and petting on the tile in
   # front of the farmer (AnimalHouse.checkAction / FarmAnimal.pet).
@@ -8274,6 +8435,43 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       s.questionNavDownPrev = down or right
       s.playSfx(sfxSelect)
 
+  if s.pondQuery.open:
+    # PondQueryMenu owns the pad: D-pad moves between its buttons, Cross
+    # activates and Circle backs out (PondQueryMenu.cs receiveKeyPress).
+    let navUp = up or left
+    let navDown = down or right
+    let delta = questionNavDelta(navUp, navDown,
+                                 s.pondNavUpPrev, s.pondNavDownPrev)
+    s.pondNavUpPrev = navUp
+    s.pondNavDownPrev = navDown
+    if delta != 0:
+      s.pondQuery.pondQueryMove(delta)
+      s.playSfx(sfxSelect)
+    let action = s.pondQuery.pondQueryActivate(
+      confirm = use, cancel = advanceDay or openCraft)
+    case action
+    of pqaEmpty:
+      let index = s.pondQuery.pondIndex
+      if index >= 0 and index < s.world.state.buildings.len:
+        var building = s.world.state.buildings[index]
+        var pond = building.toPondState()
+        pond.clearPond(s.tickCount)
+        building.applyPondState(pond)
+        s.world.state.buildings[index] = building
+      s.playSfx(sfxCancel)
+    of pqaCycleNetting:
+      let index = s.pondQuery.pondIndex
+      if index >= 0 and index < s.world.state.buildings.len:
+        s.world.state.buildings[index].pondNettingStyle =
+          s.pondQuery.nettingStyle
+      s.playSfx(sfxSelect)
+    of pqaClose, pqaCancelEmpty:
+      s.playSfx(sfxCancel)
+    of pqaNone:
+      discard
+    advanceClockAndTickNpcs()
+    return
+
   if s.question.open:
     # The Yes/No prompt owns the pad. D-pad toggles, Cross confirms, Circle
     # cancels; the clock keeps running underneath like any open dialogue.
@@ -9436,6 +9634,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawSleepConfirm(commands, cint(count), maxCommands))
   if s.question.open:
     count = int(s.drawQuestionPrompt(commands, cint(count), maxCommands))
+  if s.pondQuery.open:
+    count = int(s.drawPondQuery(commands, cint(count), maxCommands))
   if s.festivalPromptOpen:
     count = int(s.drawFestivalConfirm(commands, cint(count), maxCommands))
   if s.eventActive and s.eventVm.hasActiveOverlay():
@@ -9884,6 +10084,25 @@ proc initSession*(s: Session): bool =
                                     professions =
                                       world.state.farmer.professions)
       world.state.piecesOfHay = siloHay)
+    # FishPond.dayUpdate (FishPond.cs:613-664): produce, days-since-spawn,
+    # population gates and water color, once per pond per day.
+    s.world.registerDayStartHandler(proc(world: FarmWorld) =
+      for building in world.state.buildings.mitems:
+        if "Fish Pond" notin building.buildingType and
+           "FishPond" notin building.buildingType:
+          continue
+        var pond = building.toPondState()
+        if pond.fishCount <= 0:
+          continue
+        let data = pondDataFor(s.fishPondData, pond.fishType)
+        if pond.maxOccupants == 0:
+          pond.updateMaximumOccupancy(data)
+        let ctx = PondContext(daysPlayed: uint32(world.state.daysPlayed),
+                              uniqueIdForThisGame:
+                                world.state.uniqueIdForThisGame,
+                              tileX: building.tileX, tileY: building.tileY)
+        discard pond.dayUpdate(data, ctx, fishPrice = 0)
+        building.applyPondState(pond))
     # SlimeHutch.DayUpdate (SlimeHutch.cs:65-128): water drain, sprinkler
     # refill, slime balls, mating and next day's allowance. The interior map
     # supplies getRandomTile bounds/passability; Game1.random is world.rng.
