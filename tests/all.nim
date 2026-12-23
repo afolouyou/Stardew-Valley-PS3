@@ -13,6 +13,7 @@ import ./wave17_audio
 import ./wave16_machmods
 import ./wave17_social
 import ./wave17_skills
+import ./wave17pol_skills
 import ./wave17_icons
 import ./wave17_inventory
 import ./wave16_movement
