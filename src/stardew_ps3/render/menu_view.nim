@@ -362,4 +362,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   else:
     result = drawMenuPages(commands, result, maxCommands, view.tab,
                            view.pages, view.data, view.options, menu,
-                           view.selected, view.mapAtlas)
+                           view.selected, view.mapAtlas,
+                           SkillIconAtlas(slot: view.cursors.slot,
+                                          width: view.cursors.width,
+                                          height: view.cursors.height))

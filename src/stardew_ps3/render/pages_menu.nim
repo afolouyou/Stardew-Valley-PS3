@@ -18,7 +18,7 @@
 
 import std/options
 import bones_rhi
-import ../content/world_map_data
+import ../content/[professions_data, world_map_data]
 import ../ui/[game_menu, layout, pages_animals, pages_collections,
             pages_common, pages_map, pages_options, pages_powers,
             pages_skills, pages_social, ui_scale]
@@ -29,6 +29,13 @@ type
     ## World-map sheet bound for this frame (slot 13 overlay pool,
     ## RHI_CONTRACT §8.3 R2). width == 0 means "not bound": the map page then
     ## keeps its textual list and draws no fake geography.
+    slot*, width*, height*: int
+
+  SkillIconAtlas* = object
+    ## LooseSprites/Cursors bound for this frame: the skill icons at
+    ## (10,428)..(120,428) and the profession badges at y 624+
+    ## (SkillsPage.cs:190-215, :272-290). width == 0 means "not bound": the
+    ## page then draws labelled boxes instead of sprites.
     slot*, width*, height*: int
 
 const
@@ -72,8 +79,8 @@ proc row(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                         if focused: FocusBlend else: RowBlend))
   index = result
 
-proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                atlas: MapAtlas, dstX, dstY, dstW, dstH: int,
+proc emitSprite[T](commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                atlas: T, dstX, dstY, dstW, dstH: int,
                 srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
   ## One textured quad from the world-map sheet. Same encoding as
   ## menu_view.emitMenuSprite; the index only advances on a written command.
@@ -181,39 +188,109 @@ proc rangeText(first, shown, total: int): string =
   "   (" & $(first + 1) & "-" & $(first + shown) & " of " & $total & ")"
 
 proc drawSkills(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                menu: layout.Rect, pages: MenuPages, data: MenuData) =
+                menu: layout.Rect, pages: MenuPages, data: MenuData,
+                icons: SkillIconAtlas) =
+  ## Vanilla SkillsPage layout, in 720p UI space:
+  ## - one row per XP skill with its Cursors icon, the ten level pips and the
+  ##   XP band toward the next level (SkillsPage.cs:152-197)
+  ## - profession badges for the chosen level-5/10 professions
+  ##   (SkillsPage.cs:161-230, :272-290)
+  ## - Luck kept separate: it has no XP, only a level from buffs and the daily
+  ##   roll as a percentage (Farmer.cs:1615, Game1.dailyLuck).
+  const RowPitch = 64
+  const RowHeight = 58
+  const PipWidth = 10
+  const PipGap = 3
+  const PipHeight = 8
+  const BarWidth = 210
+  const IconSrc = [(x: 10, y: 428), (x: 30, y: 428), (x: 60, y: 428),
+                   (x: 20, y: 428), (x: 120, y: 428)]
   let r = contentRect(menu)
   let focus = pages.skills.focusedSkill(data)
-  var y = r.y
-  if data.skills.len == 0:
-    label(commands, index, maxCommands, r.x, r.y,
-          "No skill data in this save yet.", 2, DimText)
-  for i, skill in data.skills:
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w, PageRowHeight,
-                     i == focus))
-    label(commands, index, maxCommands, r.x + 12, y + 2, skill.name, 2,
-          TextColor)
-    if skill.tracked:
-      let levelText = "Lv " & $skill.level
-      let w = textUi(fontSmall, levelText, vanillaScale(fontSmall, 1))
-      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 10,
-            levelText, 1, TextColor)
-      bar(commands, index, maxCommands, r.x + 12, y + 38, r.w - 24, 5,
-          skill.level, 10)
-    else:
-      let missing = "not tracked in this save yet"
-      let w = textUi(fontSmall, missing, vanillaScale(fontSmall, 1))
-      label(commands, index, maxCommands, r.x + r.w - w - 12, y + 10,
-            missing, 1, DimText)
-    y += PageRowPitch
-  y += 8
+  let entries = skillEntries(data)
+  var y = r.y + 8
   label(commands, index, maxCommands, r.x, y,
-        "Total Level: " & $data.totalLevel &
-        "   Luck: " & (if data.luck >= 0: "+" else: "") & $int(data.luck * 100) & "%",
-        2, TextColor)
+        data.playerName & "   Farm: " & data.farmName, 1, DimText)
+  y += 22
+  if entries.len == 0:
+    label(commands, index, maxCommands, r.x, y,
+          "No skill data in this save yet.", 2, DimText)
+  for rowIndex, entry in entries:
+    let skill = data.skills[entry]
+    let focused = entry == focus
+    index = cint(row(commands, index, maxCommands, r.x, y, r.w, RowHeight,
+                     focused))
+    let column = max(0, min(skill.kind, 4))
+    if icons.width > 0:
+      emitSprite(commands, index, maxCommands, icons, uiPx(r.x + 6),
+                 uiPx(y + 4), uiPx(24), uiPx(24), IconSrc[column].x,
+                 IconSrc[column].y, 10, 10)
+    else:
+      index = cint(uiFill(commands, int(index), int(maxCommands),
+                          cint(uiPx(r.x + 6)), cint(uiPx(y + 4)),
+                          cint(uiSpan(r.x + 6, r.x + 30)),
+                          cint(uiSpan(y + 4, y + 28)), 0xFF8A6A40'u32))
+    label(commands, index, maxCommands, r.x + 36, y, skill.name, 2, TextColor)
+    let levelText = "Lv " & $skill.level
+    label(commands, index, maxCommands,
+          r.x + 36 + textUi(fontSprite, skill.name, vanillaScale(fontSprite, 2)) +
+          10, y + 6, levelText, 1, TextColor)
+    # Ten pips, filled up to the level. i == 4 and i == 9 are the profession
+    # milestones (SkillsPage.cs:192-228 draws a wider badge there).
+    for pip in 0 ..< 10:
+      let px = r.x + 36 + pip * (PipWidth + PipGap)
+      let filled = skill.level > pip
+      let milestone = pip == 4 or pip == 9
+      index = cint(uiFill(commands, int(index), int(maxCommands),
+                          cint(uiPx(px)), cint(uiPx(y + 30)),
+                          cint(uiSpan(px, px + PipWidth)),
+                          cint(uiSpan(y + 30, y + 30 + PipHeight)),
+                          if filled: BarFill
+                          elif milestone: 0x90503010'u32
+                          else: BarBack))
+    let barX = r.x + 36 + 10 * (PipWidth + PipGap) + 12
+    index = cint(uiFill(commands, int(index), int(maxCommands),
+                        cint(uiPx(barX)), cint(uiPx(y + 30)),
+                        cint(uiSpan(barX, barX + BarWidth)),
+                        cint(uiSpan(y + 30, y + 30 + PipHeight)), BarBack))
+    let fraction = xpFraction(skill)
+    let fillW = int(float64(BarWidth) * fraction)
+    if fillW > 0:
+      index = cint(uiFill(commands, int(index), int(maxCommands),
+                          cint(uiPx(barX)), cint(uiPx(y + 30)),
+                          cint(uiSpan(barX, barX + fillW)),
+                          cint(uiSpan(y + 30, y + 30 + PipHeight)), BarFill))
+    label(commands, index, maxCommands, barX + BarWidth + 10, y + 24,
+          xpText(skill), 1, if skill.tracked: DimText else: BadText)
+    # Chosen profession badges. Vanilla stacks them in two columns at the
+    # right of the grid (SkillsPage.cs:161-230); two fit per row here.
+    var badgeX = r.x + r.w - 84
+    for id in activeProfessions(data, column):
+      if badgeX < barX + BarWidth:
+        break
+      index = cint(uiFill(commands, int(index), int(maxCommands),
+                          cint(uiPx(badgeX - 2)), cint(uiPx(y + 2)),
+                          cint(uiSpan(badgeX - 2, badgeX + 30)),
+                          cint(uiSpan(y + 2, y + 34)), FocusBlend))
+      if icons.width > 0:
+        emitSprite(commands, index, maxCommands, icons, uiPx(badgeX),
+                   uiPx(y + 4), uiPx(24), uiPx(24),
+                   (id mod 6) * 16, 624 + (id div 6) * 16, 16, 16)
+      label(commands, index, maxCommands, badgeX, y + 36,
+            professionName(id), 1, TextColor)
+      badgeX -= 46
+    y += RowPitch
+  # Luck is not a sixth skill: level from buffs, daily luck as a percentage.
+  y += 6
+  label(commands, index, maxCommands, r.x, y,
+        "Luck: " & luckText(data) & "    Luck level: " & $data.luckLevel, 2,
+        TextColor)
+  y += 26
+  label(commands, index, maxCommands, r.x, y,
+        "Total Level: " & $totalLevel(data), 2, TextColor)
   pageFooter(commands, index, maxCommands, menu,
-             "Up/Down selects a skill. " & $trackedSkills(data) &
-             " of " & $data.skills.len & " skills have level data.")
+             "Up/Down selects a skill. " & $trackedSkillRows(data) &
+             " of " & $entries.len & " skills have level data.")
 
 proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 menu: layout.Rect, pages: MenuPages, data: MenuData) =
@@ -657,7 +734,8 @@ proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
                     tab: GameMenuTab, pages: MenuPages, data: MenuData,
                     options: MenuOptions, menu: layout.Rect,
-                    selected: int, mapAtlas: MapAtlas = MapAtlas()): cint =
+                    selected: int, mapAtlas: MapAtlas = MapAtlas(),
+                    skillIcons: SkillIconAtlas = SkillIconAtlas()): cint =
   ## Draws the content page under the tab strip. The shell (panel, tab icons,
   ## page title, backdrop) is render/menu_view's job.
   result = count
@@ -666,7 +744,7 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmInventory:
     discard  # menu_view owns the live inventory grid
   of gmSkills:
-    drawSkills(commands, index, maxCommands, menu, pages, data)
+    drawSkills(commands, index, maxCommands, menu, pages, data, skillIcons)
   of gmSocial:
     drawSocial(commands, index, maxCommands, menu, pages, data)
   of gmMap:
