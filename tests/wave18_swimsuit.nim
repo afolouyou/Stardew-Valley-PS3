@@ -20,3 +20,30 @@ suite "wave18 bathing clothes":
     check not layers.pants
     check not layers.shirt
     check layers.hair
+
+import std/options
+import stardew_ps3/render/appearance
+import stardew_ps3/sim/[items, model]
+
+suite "wave18 hat layer":
+  test "the appearance atlas reserves a hat band":
+    check appearance.AtlasWidth == 128
+    check appearance.AtlasHeight == 288
+    check appearance.HatY == 256
+    check appearance.HatY + appearance.HatCell <= appearance.AtlasHeight
+
+  test "an equipped hat composes a hat cell from the real sheets":
+    var save = initGameSave()
+    save.farmer.equipment.hat = some(initItemStack("Hat", "0", 1))
+    let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
+                                          save.farmer)
+    check composed.hasBase
+    check composed.hasHat
+    check composed.texture.width == appearance.AtlasWidth
+    check composed.texture.height == appearance.AtlasHeight
+
+  test "no hat means no hat layer":
+    let save = initGameSave()
+    let composed = composeFarmerAppearance("build/ps3/run/assets/textures/",
+                                          save.farmer)
+    check not composed.hasHat

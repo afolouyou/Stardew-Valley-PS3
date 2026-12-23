@@ -9,12 +9,16 @@
 ## row, so those frames land in columns 1/0/2 of rows 0/32/64
 ## (FarmerSprite.cs:832-834). Idle is always the middle frame (0, 6 or 12).
 
+import std/[options, strutils]
 import ./texture
 import ../sim/model
 
 const
-  AtlasWidth* = 64
-  AtlasHeight* = 256
+  ## 128 wide since wave 18: the first 64 columns keep the original
+  ## base/pants/hair/shirt stack, and the hat cells (20x20) live at x 64/84/104
+  ## in the new bottom band.
+  AtlasWidth* = 128
+  AtlasHeight* = 288
 
   ## Atlas columns: one 16px cell per facing.
   BaseUpX* = 0
@@ -29,6 +33,14 @@ const
   PantsY* = 96
   HairY* = 192
   ShirtY* = 224
+  ## Hat band. FarmerRenderer draws a 20x20 hat cell per facing from
+  ## Characters/Farmer/hats, offset by facing: up +60, right +20, down 0,
+  ## left +40 (FarmerRenderer.cs:639-661, :680, :755).
+  HatY* = 256
+  HatCell* = 20
+  HatUpX* = 64
+  HatSideX* = 84
+  HatDownX* = 104
 
   ## Source sheet row per facing (FarmerSprite.SourceRect).
   DownRow = 0
@@ -45,6 +57,7 @@ type
     hasPants*: bool
     hasShirt*: bool
     hasHair*: bool
+    hasHat*: bool
 
 proc blankTexture(width, height: int): Texture =
   result.width = width
@@ -137,6 +150,32 @@ proc composeFarmerAppearance*(textureDirectory: string,
         copied = true
     result.hasShirt = copied
   shirts.rgba = @[]
+
+  # Equipped hat (FarmerRenderer.cs:636-642): the hat item's sprite index
+  # selects a 20x20 cell; rows are 4 cells per hat (80 px per facing block).
+  let hatIndex =
+    if farmer.equipment.hat.isSome:
+      let hat = farmer.equipment.hat.get
+      if hat.spriteIndex >= 0: hat.spriteIndex
+      else:
+        try: parseInt(hat.itemId)
+        except ValueError: -1
+    else: -1
+  var hats = loadTexture(textureDirectory & "Characters_Farmer_hats.rgba")
+  if hatIndex >= 0 and hats.width >= HatCell and hats.height >= HatCell:
+    let cellX = (HatCell * hatIndex) mod hats.width
+    let blockY = ((HatCell * hatIndex) div hats.width) * HatCell * 4
+    var copied = false
+    for entry in [(HatUpX, 60), (HatSideX, 20), (HatDownX, 0)]:
+      let destX = entry[0]
+      let offsetY = entry[1]
+      if cellX + HatCell <= hats.width and
+         blockY + offsetY + HatCell <= hats.height:
+        result.texture.blit(destX, HatY, HatCell, HatCell, hats,
+                            cellX, blockY + offsetY, 0xFFFFFF'u32)
+        copied = true
+    result.hasHat = copied
+  hats.rgba = @[]
 
   let hair = loadTexture(textureDirectory & "Characters_Farmer_hairstyles.rgba")
   if farmer.hairIndex >= 0 and hair.width > 0:
