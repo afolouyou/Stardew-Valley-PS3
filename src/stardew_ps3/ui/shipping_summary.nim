@@ -21,6 +21,7 @@ type
   ShippingRow* = object
     kind*: ShippingRowKind
     label*: string
+    itemId*: string     ## item rows only: icon source
     count*: int
     value*: int
 
@@ -62,6 +63,7 @@ proc shippingRows*(summary: ShippingSummary): seq[ShippingRow] =
   ## order, then the grand total (ShippingMenu.cs:248-290).
   for line in summary.lines:
     result.add ShippingRow(kind: shippingItemRow, label: line.name,
+                           itemId: line.itemId,
                            count: line.count, value: line.total)
   for category in 0 ..< ShippingCategoryLabels.len:
     let amount = summary.categoryTotals[category]

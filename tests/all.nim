@@ -3821,13 +3821,13 @@ suite "shipping summary":
       objectItem("388", "Wood", 10, 2, -16),
       objectItem("130", "Tuna", 3, 100, -4)])
     check summary.lines.len == 3
-    check summary.lines[0] == ShippedLine(name: "Parsnip", count: 5,
+    check summary.lines[0] == ShippedLine(name: "Parsnip", itemId: "24", count: 5,
                                           unitPrice: 35, total: 175,
                                           category: 0)
-    check summary.lines[1] == ShippedLine(name: "Wood", count: 10,
+    check summary.lines[1] == ShippedLine(name: "Wood", itemId: "388", count: 10,
                                           unitPrice: 2, total: 20,
                                           category: 4)
-    check summary.lines[2] == ShippedLine(name: "Tuna", count: 3,
+    check summary.lines[2] == ShippedLine(name: "Tuna", itemId: "130", count: 3,
                                           unitPrice: 100, total: 300,
                                           category: 2)
     check summary.categoryTotals == [175, 0, 300, 0, 20, 495]
@@ -9825,3 +9825,4 @@ import ./wave18_event_speed
 import ./wave18_terrain_speed
 import ./wave18_cinema_concessions
 import ./wave18_coal_cart
+import ./wave18_shipping_icons

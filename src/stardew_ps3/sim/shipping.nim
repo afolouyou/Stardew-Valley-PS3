@@ -9,6 +9,7 @@ import ./[items, profession_effects]
 type
   ShippedLine* = object
     name*: string
+    itemId*: string     ## unqualified object id, for the summary icon
     count*: int
     unitPrice*: int
     total*: int
@@ -88,7 +89,8 @@ proc buildShippingSummary*(items: openArray[ItemStack],
     let count = item.stack
     let lineTotal = unitPrice * count
     let category = shippingCategory(item)
-    result.lines.add ShippedLine(name: item.name, count: count,
+    result.lines.add ShippedLine(name: item.name, itemId: item.itemId,
+                                 count: count,
                                  unitPrice: unitPrice, total: lineTotal,
                                  category: category)
     result.categoryTotals[category] += lineTotal

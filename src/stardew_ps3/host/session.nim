@@ -1001,7 +1001,9 @@ proc drawShippingSummary*(s: Session, commands: ptr RhiCmd, count,
   shipping_view.drawShippingSummary(commands, count, maxCommands,
     shipping_view.ShippingView(
       screenWidth: s.screenWidth, screenHeight: s.screenHeight,
-      rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len))
+      rows: rows, pageIndex: pageIndex, pageCount: gShippingPages.len,
+      objectsSlot: ObjectsSlot, objectsTexW: gView.bank[ObjectsSlot].width,
+      objectsTexH: gView.bank[ObjectsSlot].height))
 
 # --- texture bank and title atlases -----------------------------------------
 

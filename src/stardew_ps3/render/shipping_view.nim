@@ -4,10 +4,12 @@
 ## same chrome as the sleep confirmation. Extracted verbatim from ps3_main so
 ## the host capture harness can render it without the console entry point.
 
+import std/options
+
 import bones_rhi
 
 import ../ui/ui_scale
-import ./font
+import ./[font, scene, uv]
 import ../ui/shipping_summary
 
 type
@@ -15,6 +17,8 @@ type
     screenWidth*, screenHeight*: int
     rows*: seq[ShippingRow]   ## the page currently shown
     pageIndex*, pageCount*: int
+    ## Maps/springobjects atlas for the item icons (width 0 = text only).
+    objectsSlot*, objectsTexW*, objectsTexH*: int
 
 proc drawShippingSummary*(commands: ptr RhiCmd, count, maxCommands: cint,
                           view: ShippingView): cint =
@@ -46,13 +50,41 @@ proc drawShippingSummary*(commands: ptr RhiCmd, count, maxCommands: cint,
     let label =
       if row.kind == shippingItemRow: row.label
       else: "  " & row.label
+    var textOffset = 0
+    if row.kind == shippingItemRow and row.itemId.len > 0 and
+       view.objectsTexW > 0 and view.objectsTexH > 0:
+      # 16x16 object cell at 2x in front of the line (ShippingMenu draws the
+      # item icon next to its name).
+      let src = objectSourceRect(row.itemId)
+      if src.isSome:
+        let cell = src.get
+        let mapped = spriteUv(cell.x, cell.y, cell.w, cell.h,
+                             view.objectsTexW, view.objectsTexH, RhiUvScale)
+        if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+          let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+          var command = table[int(result)]
+          command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha,
+                                     view.objectsSlot)
+          command.x = int32(px + uiPx(28))
+          command.y = int32(y - uiPx(2))
+          command.w = int32(uiPx(28))
+          command.h = int32(uiPx(28))
+          command.u0 = mapped.u0
+          command.v0 = mapped.v0
+          command.u1 = mapped.u1
+          command.v1 = mapped.v1
+          command.color = 0xFFFFFFFF'u32
+          table[int(result)] = command
+          inc result
+          textOffset = uiPx(34)
     let color =
       case row.kind
       of shippingItemRow: 0xFFFFFFFF'u32
       of shippingCategoryRow: 0xFFFFE0A0'u32
       of shippingTotalRow: 0xFF80E080'u32
     result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(uiPx(28)), y, label, cint(rowSize), color)
+                      px + cint(uiPx(28)) + cint(textOffset), y, label,
+                      cint(rowSize), color)
     if row.kind == shippingItemRow:
       result = textCmds(commands, result, maxCommands, fontSmall,
                         px + cint(uiPx(370)), y, "x" & $row.count,
