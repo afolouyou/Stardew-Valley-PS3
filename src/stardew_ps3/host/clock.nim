@@ -193,7 +193,21 @@ proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
                    state.isRaining,
                    isGreenRainDay(date.day, date.season, date.year, uniqueId),
                    location)
-  npcSetMailReceived(handle, state.farmer.mail.received)
+  npcSetMailReceived(handle, state.farmer.mail.received,
+                     state.farmer.mail.mailbox, state.farmer.mail.forTomorrow)
+  # Home-condition clock inputs (GameStateQuery): DAYS_PLAYED/TIME come from
+  # the save and clock, IS_GREEN_RAIN_DAY looks at tomorrow
+  # (GameStateQuery.cs:366-372).
+  var tomorrow = date
+  tomorrow.advanceDay()
+  npcSetHomeClock(handle, int(state.daysPlayed), gClock.timeOfDay,
+                  isGreenRainDay(tomorrow.day, tomorrow.season, tomorrow.year,
+                                 uniqueId))
+  # Every festival date key of the year, for IS_FESTIVAL_DAY offsets.
+  var festivalKeys: seq[string] = @[]
+  for fest in clockEnv.festivals:
+    festivalKeys.add fest.id
+  npcSetFestivalKeys(handle, festivalKeys)
   # Passive festival schedule keys (NPC.cs:5775-5797): active today means the
   # window matches and the condition passes. Same fail-closed condition policy
   # as isPassiveActiveToday (only an empty condition is modelled); the day
@@ -218,6 +232,7 @@ proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
   var names: seq[string] = @[]
   var hearts: seq[int] = @[]
   var married: seq[string] = @[]
+  var relationshipTypes: seq[string] = @[]
   for name, friendship in state.friendships:
     names.add name
     hearts.add max(0, friendship.points) div 250
@@ -225,7 +240,19 @@ proc syncNpcContext*(world: FarmWorld, handle: NpcHandle, location: string,
     # partner entry, but spouse is authoritative.
     if name == state.farmer.spouse:
       married.add name
-  npcSetFriendships(handle, names, hearts, married)
+    # One FriendshipStatus per entry, mapped exactly like
+    # GameStateQuery.PLAYER_NPC_RELATIONSHIP's IsMatch
+    # (GameStateQuery.cs:1585-1620).
+    relationshipTypes.add block:
+      case friendship.status
+      of friendFriendly: "friendly"
+      of friendDated: "dating"
+      of friendEngaged: "engaged"
+      of friendMarried:
+        if friendship.roommateMarriage: "roommate" else: "married"
+      of friendDivorced:
+        if friendship.roommateMarriage: "" else: "divorced"
+  npcSetFriendships(handle, names, hearts, married, relationshipTypes)
 
 proc advanceClockAndTickNpcs*() =
   ## Single owner of the game clock step and NPC motion. Vanilla's frame loop

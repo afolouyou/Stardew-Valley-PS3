@@ -11,9 +11,7 @@
 ##      Game1.isRaining && random.NextBool() inside valley context, with
 ##      exclusion guards for Krobus-on-Friday, Penny-with-pamHouseUpgrade and
 ##      Emily-in-fall-day-15 (NPC.cs:3868-3880). Implemented here via the
-##      separate rainyLines table; the two mail-gated guards stay deferred
-##      because mailReceived does not exist in the port yet, and the seam is
-##      documented at each skip site rather than silently omitted.
+##      separate rainyLines table plus DialogueContext.mailReceived.
 ##   3. Season-prefixed pass then bare pass through tryToRetrieveDialogue's
 ##      ladder (NPC.cs:3881-3884, 4012-4075): <dayOfMonth>[_<year>|_*] ->
 ##      <shortDay><tier>[_<year]> -> <shortDay>, year clamped to 2.
@@ -79,6 +77,10 @@ type
                              ## Only consulted when rainy = true; empty or
                              ## absent rows fall through to the ladder exactly
                              ## like a null TryGetDialogue return (NPC.cs:3875).
+    mailReceived*: HashSet[string]
+                             ## Game1.MasterPlayer.mailReceived, read by the
+                             ## rainy-day exclusion guards (NPC.cs:3868):
+                             ## Penny is skipped once pamHouseUpgrade arrived.
     rainy*: bool             ## Game1.isRaining && random.NextBool() gate from
                              ## loadCurrentDialogue (NPC.cs:3868). The caller
                              ## rolls NextBool with the same day-seeded RNG so
@@ -105,6 +107,9 @@ const
   ## stays exported for older callers; per-character ceilings come from
   ## marriage.maxFriendshipPoints (Utility.cs:2399-2422).
   FirstTalkPoints* = 20
+  ## The Statue of Blessings' fourth blessing doubles the first-talk grant
+  ## (NPC.cs:2933-2936: hasBuff("statue_of_blessings_4") -> amount = 60).
+  BlessedTalkPoints* = 60
   MaxFriendshipPoints* = VillagerFriendshipCap
 
 proc formatTimeOfDay*(timeOfDay: int): string =
@@ -617,25 +622,26 @@ proc resolveLine*(dialogues: Table[string, string], ctx: DialogueContext,
     some(picked)
 
   # Rainy-day override (NPC.cs:3868-3880): fires before the season/bare ladder
-  # when Game1.isRaining && random.NextBool() inside valley context. Exclusion
-  # guards implemented here:
-  #   - Krobus on Friday (pure calendar math, NPC.cs:3868 condition)
-  # Deferred guards (mailReceived does not exist in the port yet):
-  #   - Penny with pamHouseUpgrade mail flag
-  #   - Emily in Fall day 15
+  # when Game1.isRaining && random.NextBool() inside valley context, with the
+  # vanilla exclusion guards:
+  #   - Krobus on Friday
+  #   - Penny once pamHouseUpgrade mail arrived
+  #   - Emily in Fall on day 15
+  # The NextBool draw happens BEFORE the guards in vanilla, so it is consumed
+  # even when a guard excludes the NPC (keeping later draws aligned).
   # When the override hits, we look up ctx.npcName in rainyLines (the flat
   # Dictionary<string,string> keyed by character name); a missing row falls
   # through to the regular ladder exactly like vanilla's null TryGetDialogue
   # return (NPC.cs:3875).
   if ctx.rainy and rng.nextBool():
-    # Krobus-on-Friday exclusion (NPC.cs:3868).
     let fridayExcluded = ctx.npcName == "Krobus" and
                          shortDayName(dayOfMonth) == "Fri"
-    # Penny-pamHouseUpgrade and Emily-fall-15 guards deferred: the port has
-    # no mailReceived set, so these conditions cannot be evaluated. When that
-    # system lands, add them here alongside the krobus check.
-    if not fridayExcluded and ctx.npcName.len > 0 and
-       rainyLines.hasKey(ctx.npcName):
+    let pennyExcluded = ctx.npcName == "Penny" and
+                        "pamHouseUpgrade" in ctx.mailReceived
+    let emilyExcluded = ctx.npcName == "Emily" and
+                        ctx.season == "fall" and dayOfMonth == 15
+    if not fridayExcluded and not pennyExcluded and not emilyExcluded and
+       ctx.npcName.len > 0 and rainyLines.hasKey(ctx.npcName):
       let parts = rainyLines[ctx.npcName].split("||")
       let picked = pickCandidate(parts, ctx.daysPlayed)
       if picked.len > 0:
@@ -753,20 +759,28 @@ proc splitPages*(text: string): seq[string] =
 
 proc conversationFriendship*(current: FriendshipState, datable = false,
                              spouse = false,
-                             bookFriendship = false): FriendshipState =
+                             bookFriendship = false,
+                             blessed = false,
+                             divorced = false): FriendshipState =
   ## grantConversationFriendship (NPC.cs:2923-2937): award FirstTalkPoints and
-  ## set TalkedToToday on the first conversation of the day. The grant goes
-  ## through Farmer.changeFriendship (Farmer.cs:5565-5595), so the
+  ## set TalkedToToday on the first conversation of the day. The Statue of
+  ## Blessings' fourth blessing raises the grant to 60 (:2933-2936), and a
+  ## divorced NPC still marks the talk but receives no points (:2930). The
+  ## grant goes through Farmer.changeFriendship (Farmer.cs:5565-5595), so the
   ## Book_Friendship and spouse multipliers apply and the total clamps to
   ## Utility.GetMaximumHeartsForCharacter (Utility.cs:2399-2422). A later
   ## conversation the same day returns the state unchanged.
   if current.talkedToToday:
     return current
   result = current
-  # A Married entry is the spouse even when the caller does not pass the flag.
-  discard applyFriendshipChange(result, FirstTalkPoints, datable,
-                                spouse or isMarried(current.status),
-                                bookFriendship)
+  if not divorced:
+    # A Married entry is the spouse even when the caller does not pass the flag.
+    discard applyFriendshipChange(result,
+                                  if blessed: BlessedTalkPoints
+                                  else: FirstTalkPoints,
+                                  datable,
+                                  spouse or isMarried(current.status),
+                                  bookFriendship)
   result.talkedToToday = true
 
 # --- dialogue command interpreter -------------------------------------------

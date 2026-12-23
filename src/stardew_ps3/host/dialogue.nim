@@ -13,7 +13,7 @@
 import std/[math, options, sets, strutils, tables]
 import ../content/data          # resolveLocalizedText, same resolver as the shop
 import ../content/dialogue_data # Data/EngagementDialogue keys and lines
-import ../sim/[calendar, dialogue, festival, gifting, interaction, marriage, model, npc_facade, rng, shop, types, world]
+import ../sim/[buffs, calendar, dialogue, festival, gifting, interaction, marriage, model, npc_facade, rng, shop, types, world]
 import ../render/dialogue_view
 import ../ui/dialogue
 import ./[clock, locations, services]
@@ -143,9 +143,11 @@ var
   ## %noturn: the speaker should keep facing away (dontFaceFarmer). Exposed for
   ## the NPC turn logic; the host does not move NPC facing during dialogue yet.
   gDialogueDontFaceFarmer* = false
-  ## Day index of the last spouse kiss. NPC.hasBeenKissedToday is saved with
-  ## the NPC in vanilla; the port has no NPC state in the save, so the latch
-  ## lives for the session and expires when daysPlayed moves on.
+  ## Day index of the last spouse kiss. NPC.hasBeenKissedToday is a NetBool
+  ## serialized with the NPC (NPC.cs:323, AddField at :905), but the port's save
+  ## has no per-NPC state, so the latch lives for the session and expires when
+  ## daysPlayed moves on. Persisting it needs an NPC block in save_xml, which
+  ## this lane does not own.
   gKissedSpouseDay* = -1
   dialogueEnv*: DialogueEnv
   dialogueHooks*: DialogueHooks
@@ -659,7 +661,12 @@ proc talkToNpc*(index: int) =
   let spouse = marriage.isMarried(old.status)
   let bookFriendship =
     world.state.farmer.playerStats.getOrDefault("Book_Friendship", 0) != 0
-  let updated = conversationFriendship(old, datable, spouse, bookFriendship)
+  # grantConversationFriendship (NPC.cs:2923-2937): the 4th Statue of
+  # Blessings buff raises the grant to 60, and a divorced NPC gets none.
+  let blessed = world.state.farmer.buffs.hasBuffWithNameContaining(
+    "statue_of_blessings_4")
+  let updated = conversationFriendship(old, datable, spouse, bookFriendship,
+                                       blessed, old.status == friendDivorced)
   world.state.friendships[internalName] = updated
   # Engaged spouse talk (NPC.cs:3845-3854): while engaged, the spouse's
   # EngagementDialogue row replaces the ordinary daily line, with a 0/1
@@ -700,10 +707,17 @@ proc talkToNpc*(index: int) =
     season: seasonName(world.state.date.season),
     year: world.state.date.year,
     # Rainy override (NPC.cs:3868-3880): the resolver rolls NextBool with the
-    # same day-seeded RNG, so only isRaining needs threading here; internalName
-    # lets it look up this villager in the flat rainy table and apply the
-    # Krobus-on-Friday exclusion.
+    # same day-seeded RNG; internalName lets it look up this villager in the
+    # flat rainy table and mailReceived feeds the Penny guard (Krobus-Friday
+    # and Emily-fall-15 need only the calendar).
     npcName: internalName,
+    # Rainy-day exclusion guards read Game1.MasterPlayer.mailReceived
+    # (NPC.cs:3868): Penny after pamHouseUpgrade, Emily never on fall 15.
+    mailReceived: block:
+      var received = initHashSet[string]()
+      for mail in world.state.farmer.mail.received:
+        received.incl mail
+      received,
     rainy: world.state.isRaining,
     # %spouse now comes from the typed Farmer.spouse field (Farmer.cs:802,
     # :1534-1552); children/pet names come from the FarmHouse character state

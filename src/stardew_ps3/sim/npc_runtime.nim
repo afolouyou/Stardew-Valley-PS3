@@ -54,6 +54,18 @@ type
     ## variants are separate port rows but share one vanilla map name, so the
     ## host sets this from CommunityCenter.updateMap (default: the ruined map).
     communityCenterLocation*: string
+    ## Extra Home-condition inputs (NPC.ReadNpcHomeData ->
+    ## GameStateQuery.CheckConditions, NPC.cs:851-866) beyond date/mail/hearts:
+    ## the other two mail containers, per-NPC relationship types, the festival
+    ## calendar and the clock-derived DAYS_PLAYED/TIME/GREEN_RAIN values. The
+    ## host fills them from the save; an absent value keeps the clause false.
+    homeMailbox*: HashSet[string]
+    homeMailTomorrow*: HashSet[string]
+    friendshipRelationships*: Table[string, HashSet[string]]
+    festivalKeys*: HashSet[string]
+    daysPlayed*: int
+    timeOfDay*: int
+    greenRainTomorrow*: bool
 
 const
   NpcDepthBias* = 0.0024   ## ~24 px / 10000, between CropBias (0.0032) and
@@ -91,6 +103,10 @@ proc newNpcRuntime*(): NpcRuntime =
   result.dayContext = npcdoc.ScheduleDayContext(dayOfMonth: 1, year: 1)
   result.heartsByNpc = initTable[string, int]()
   result.marriedNpcs = initHashSet[string]()
+  result.homeMailbox = initHashSet[string]()
+  result.homeMailTomorrow = initHashSet[string]()
+  result.friendshipRelationships = initTable[string, HashSet[string]]()
+  result.festivalKeys = initHashSet[string]()
 
 proc spawnCharacters*(runtime: NpcRuntime,
                       characters: seq[npcdoc.CharacterData],
@@ -130,8 +146,19 @@ proc spawnCharacters*(runtime: NpcRuntime,
       var homeCtx = npcdoc.HomeContext(
         date: GameDate(day: day.dayOfMonth, season: season, year: day.year),
         mailReceived: day.mailReceived,
+        mailboxMail: runtime.homeMailbox,
+        tomorrowMail: runtime.homeMailTomorrow,
+        friendshipRelationships: runtime.friendshipRelationships,
+        festivalKeys: runtime.festivalKeys,
+        daysPlayed: runtime.daysPlayed,
+        timeOfDay: runtime.timeOfDay,
+        greenRainTomorrow: runtime.greenRainTomorrow,
         targetLocation: day.targetLocation,
         weather: (if day.raining: "Rain" else: "Sunny"))
+      # Passive festivals active today feed IS_PASSIVE_FESTIVAL_TODAY; the
+      # "open" variant depends on the clock window and stays unknown here.
+      for passive in day.passiveFestivals:
+        homeCtx.passiveFestivalsToday.incl passive.id
       # Friendship-backed Home clauses read the same save data as the heart
       # keys: points = hearts * 250 (Farmer.cs:2785-2788) and a name in the
       # table means an entry exists in friendshipData.

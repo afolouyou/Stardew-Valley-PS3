@@ -21,7 +21,7 @@
 ## the packed atlas origin. Extend it when the pipeline grows.
 
 import std/[json, options, os, sets, strutils, tables]
-import ../sim/calendar
+import ../sim/[calendar, progression]
 
 type
   ScheduleEntry* = object
@@ -598,6 +598,17 @@ type
     ## clause false, never true.
     date*: GameDate
     mailReceived*: HashSet[string]
+    ## Farmer.mailbox / mailForTomorrow, the other two containers of
+    ## PLAYER_HAS_MAIL (GameStateQuery.cs:1154-1185, Farmer.cs:3914-3921).
+    mailboxMail*: HashSet[string]
+    tomorrowMail*: HashSet[string]
+    ## Per-NPC relationship types (lowercase friendly/dating/engaged/married/
+    ## roommate/divorced), for PLAYER_NPC_RELATIONSHIP
+    ## (GameStateQuery.cs:1531-1630).
+    friendshipRelationships*: Table[string, HashSet[string]]
+    ## Every festival date key ("spring13") known for the year, for
+    ## IS_FESTIVAL_DAY's day offset (GameStateQuery.cs:352-375).
+    festivalKeys*: HashSet[string]
     ## Context location for LOCATION_NAME / HAS_TARGET_LOCATION. Empty means
     ## "not known", so those clauses evaluate false.
     targetLocation*: string
@@ -677,6 +688,54 @@ func seasonFromArg(value: string): Season =
   of "winter": Winter
   else: Spring
 
+proc splitOutsideQuotes(value: string, separator: char): seq[string] =
+  ## Split on `separator` while a double-quoted run stays intact
+  ## (GameStateQuery.Parse's top-level comma split and ArgUtility's
+  ## whitespace split both honour quotes). Quotes are kept here; the token
+  ## reader below strips them.
+  result = @[]
+  var current = ""
+  var quoted = false
+  for c in value:
+    if c == '"':
+      quoted = not quoted
+      current.add c
+    elif c == separator and not quoted:
+      result.add current
+      current = ""
+    else:
+      current.add c
+  result.add current
+
+proc queryTokens(value: string): seq[string] =
+  ## Whitespace-separated arguments with the surrounding double quotes removed
+  ## (ArgUtility.SplitBySpace semantics for the quoted ANY arguments).
+  # Tabs/newlines are ordinary argument separators in GameStateQuery strings;
+  # normalize them to spaces before the quote-aware split.
+  for token in splitOutsideQuotes(value.replace('\t', ' ').replace('\n', ' '), ' '):
+    if token.len == 0:
+      continue
+    var t = token
+    if t.len >= 2 and t[0] == '"' and t[^1] == '"':
+      t = t[1 .. ^2]
+    result.add t
+
+proc relationshipMatches(types: HashSet[string],
+                         wanted: openArray[string]): bool =
+  ## GameStateQuery.PLAYER_NPC_RELATIONSHIP's local IsMatch: OR over the
+  ## requested types against one friendship's relationship type.
+  for kind in wanted:
+    if kind in types:
+      return true
+  false
+
+func floorMod(value, modulus: int): int =
+  ## Positive remainder, so a negative IS_FESTIVAL_DAY offset still lands on
+  ## a real day of the 112-day year (C#'s % would keep the sign, but the
+  ## vanilla call only ever adds a forward offset to a non-negative day).
+  let rem = value mod modulus
+  if rem < 0: rem + modulus else: rem
+
 proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
   ## GameStateQuery.CheckConditions subset for CharacterData.Home rows.
   ## Comma-separated queries are AND-ed (GameStateQuery.CheckConditionsImpl,
@@ -684,8 +743,10 @@ proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
   ## supported vocabulary is the world state a Home row can plausibly read:
   ## date (DATE_RANGE/SEASON/SEASON_DAY/DAY_OF_MONTH/DAY_OF_WEEK/YEAR/TIME/
   ## DAYS_PLAYED/IS_GREEN_RAIN_DAY/IS_FESTIVAL_DAY/IS_PASSIVE_FESTIVAL_*),
-  ## mail (PLAYER_HAS_MAIL), friendship (PLAYER_FRIENDSHIP_POINTS/HEARTS/
-  ## HAS_MET), events (IS_EVENT/PLAYER_HAS_SEEN_EVENT), location
+  ## mail (PLAYER_HAS_MAIL over received/mailbox/tomorrow), friendship
+  ## (PLAYER_FRIENDSHIP_POINTS/HEARTS/HAS_MET/PLAYER_NPC_RELATIONSHIP), the
+  ## quoted nested ANY combinator, events (IS_EVENT/PLAYER_HAS_SEEN_EVENT),
+  ## location
   ## (LOCATION_NAME/ACCESSIBLE/CONTEXT/IS_INDOORS/IS_OUTDOORS/SEASON and the
   ## player-location pair), weather and WORLD_STATE_FIELD. Any other clause
   ## (or a malformed one) is false, so a conditional row falls through to the
@@ -694,8 +755,10 @@ proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
     return true
   if condition.strip.toUpperAscii == "FALSE":
     return false
-  for group in condition.split(','):
-    let parts = group.splitWhitespace
+  # Commas AND the queries together, but a comma inside a quoted ANY argument
+  # belongs to the nested condition, not the top level (GameStateQuery.Parse).
+  for group in splitOutsideQuotes(condition, ','):
+    let parts = queryTokens(group)
     if parts.len == 0:
       continue
     var negated = false
@@ -707,16 +770,47 @@ proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
     case key.toUpperAscii
     of "PLAYER_HAS_MAIL":
       # PLAYER_HAS_MAIL <playerKey> <mailId> [Mailbox|Tomorrow|Received|Any]
-      # (GameStateQuery.cs:1154-1185). Only Received/Any are modelled; the
-      # mailbox and tomorrow queues are not, so they stay false.
+      # (GameStateQuery.cs:1154-1185, Farmer.cs:3914-3921).
       if parts.len >= 3 and playerKeyIsCurrent(parts[1]):
         let mailId = parts[2]
         let mailType = (if parts.len >= 4: parts[3].toLowerAscii else: "any")
-        matched = mailId in ctx.mailReceived and
-                 mailType in ["received", "any"]
+        case mailType
+        of "mailbox": matched = mailId in ctx.mailboxMail
+        of "tomorrow": matched = mailId in ctx.tomorrowMail
+        of "received": matched = mailId in ctx.mailReceived
+        of "any":
+          # Farmer.hasOrWillReceiveMail also accepts the no-letter suffix in
+          # the tomorrow queue (Farmer.cs:3916-3918).
+          matched = mailId in ctx.mailReceived or
+                    mailId in ctx.mailboxMail or
+                    mailId in ctx.tomorrowMail or
+                    (mailId & NoLetterSuffix) in ctx.tomorrowMail
+        else: matched = false
       elif parts.len == 2 and playerKeyIsCurrent(""):
         # Lenient bare form kept from the pre-wave-14 parser.
         matched = parts[1] in ctx.mailReceived
+    of "ANY":
+      # ANY "query 1" "query 2" ... (GameStateQuery.cs:253-257): true when any
+      # quoted argument is itself a passing condition. Each argument is a full
+      # comma-separated query, so it is evaluated recursively.
+      matched = argAny(parts, 1, proc(value: string): bool =
+        homeConditionMatches(value, ctx))
+    of "PLAYER_NPC_RELATIONSHIP":
+      # PLAYER_NPC_RELATIONSHIP <playerKey> <npcName|Any> <type>+
+      # (GameStateQuery.cs:1531-1630).
+      if parts.len >= 4 and playerKeyIsCurrent(parts[1]):
+        let npcName = parts[2]
+        var wanted: seq[string] = @[]
+        for i in 3 ..< parts.len:
+          wanted.add parts[i].toLowerAscii
+        if npcName.toLowerAscii == "any":
+          for _, types in ctx.friendshipRelationships:
+            if relationshipMatches(types, wanted):
+              matched = true
+              break
+        else:
+          matched = relationshipMatches(
+            ctx.friendshipRelationships.getOrDefault(npcName), wanted)
     of "SEASON":
       matched = argAny(parts, 1, proc(value: string): bool =
         value.toLowerAscii == seasonName(ctx.date.season).toLowerAscii)
@@ -767,10 +861,21 @@ proc homeConditionMatches*(condition: string, ctx: HomeContext): bool =
     of "IS_GREEN_RAIN_DAY":
       matched = ctx.greenRainTomorrow
     of "IS_FESTIVAL_DAY":
-      # Only the default day offset 0 is modelled; a non-zero offset asks
-      # about a future date this context does not carry, so it stays false.
-      matched = ctx.festivalToday and
-               (parts.len < 3 or parseIntSafe(parts[2], 0) == 0)
+      # IS_FESTIVAL_DAY [locationContextId] [dayOffset]
+      # (GameStateQuery.cs:352-375): the date is shifted by dayOffset over the
+      # 112-day year and checked against Data/Festivals. A specific location
+      # context needs Data/LocationContexts, which this pure context does not
+      # carry; only any/here/target with an unknown context fail closed.
+      let offset = if parts.len > 2: parseIntSafe(parts[2], 0) else: 0
+      let contextArg = if parts.len > 1: parts[1].toLowerAscii else: "any"
+      if contextArg in ["any", ""]:
+        let total = floorMod(daysPlayedFor(ctx.date) + offset, 112)
+        let key = seasonName(Season(total div 28)).toLowerAscii & $(total mod 28 + 1)
+        matched = key in ctx.festivalKeys
+      else:
+        # A named/here/target context cannot be resolved without the
+        # location-context table in this pure module: fail closed.
+        matched = false
     of "IS_PASSIVE_FESTIVAL_TODAY":
       matched = parts.len > 1 and parts[1] in ctx.passiveFestivalsToday
     of "IS_PASSIVE_FESTIVAL_OPEN":
