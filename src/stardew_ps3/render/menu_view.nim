@@ -44,6 +44,8 @@ type
     cursors*: MenuIconTex   ## LooseSprites/Cursors: the tab icons
     mapAtlas*: pages_menu.MapAtlas ## LooseSprites/map* on the overlay slot
                                    ## while the Map tab is open
+    animalAtlas*: pages_menu.AnimalAtlas ## Animals atlas on the same overlay
+                                   ## slot while the Animals tab is open
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
     playerName*, farmName*: string
     money*: int64
@@ -362,4 +364,4 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   else:
     result = drawMenuPages(commands, result, maxCommands, view.tab,
                            view.pages, view.data, view.options, menu,
-                           view.selected, view.mapAtlas)
+                           view.selected, view.mapAtlas, view.animalAtlas)

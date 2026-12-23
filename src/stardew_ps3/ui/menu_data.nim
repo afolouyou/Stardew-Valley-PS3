@@ -167,16 +167,32 @@ proc buildSocial(save: GameSave, content: ContentData = ContentData(),
   result.sort(proc(a, b: SocialEntry): int = cmp(a.name, b.name))
 
 proc buildAnimals(save: GameSave): seq[AnimalEntry] =
-  for building in save.buildings:
+  ## One entry per FarmAnimal, kept in building order so the page can group by
+  ## <buildingIndex>. Inside a building the rows follow AnimalPage.FindAnimals
+  ## (AnimalPage.cs:188-190): base type, type, friendship descending.
+  for buildingIndex, building in save.buildings:
+    var rows: seq[AnimalEntry]
     for animal in building.animals:
-      result.add AnimalEntry(
+      rows.add AnimalEntry(
         name: animal.name,
         species: speciesName(animal.kind),
         building: building.buildingType,
+        buildingIndex: buildingIndex,
+        id: animal.id,
         friendship: animal.friendship,
         happiness: animal.happiness,
         age: animal.age,
+        daysOwned: animal.daysOwned,
+        wasPet: animal.wasPet,
+        wasAutoPet: animal.wasAutoPet,
+        mood: animal.moodMessage,
+        produce: animal.currentProduce,
         produceReady: animal.currentProduce.len > 0)
+    rows.sort(proc(a, b: AnimalEntry): int =
+      result = cmp(a.species, b.species)
+      if result == 0:
+        result = cmp(b.friendship, a.friendship))
+    result.add rows
 
 proc buildPowers(save: GameSave): seq[PowerEntry] =
   for power in PowerMails:

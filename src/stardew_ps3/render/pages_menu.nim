@@ -16,9 +16,9 @@
 ## luck (SkillsPage.cs:152-197, :521), OptionsPage widgets
 ## (OptionsElement.cs:43-133).
 
-import std/options
+import std/[options, tables]
 import bones_rhi
-import ../content/world_map_data
+import ../content/[animal_atlas, world_map_data]
 import ../ui/[game_menu, layout, pages_animals, pages_collections,
             pages_common, pages_map, pages_options, pages_powers,
             pages_skills, pages_social, ui_scale]
@@ -30,6 +30,14 @@ type
     ## RHI_CONTRACT §8.3 R2). width == 0 means "not bound": the map page then
     ## keeps its textual list and draws no fake geography.
     slot*, width*, height*: int
+
+  AnimalAtlas* = object
+    ## Animals atlas bound while the Animals tab is open (same overlay slot as
+    ## the map: the two tabs never draw together). `sprites` is the parsed
+    ## animal_atlas.json lookup; width == 0 means "not bound" and the page
+    ## keeps its text rows.
+    slot*, width*, height*: int
+    sprites*: Table[string, AnimalSprite]
 
 const
   TextColor = 0xFF3A2410'u32
@@ -72,22 +80,23 @@ proc row(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                         if focused: FocusBlend else: RowBlend))
   index = result
 
-proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                atlas: MapAtlas, dstX, dstY, dstW, dstH: int,
-                srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
-  ## One textured quad from the world-map sheet. Same encoding as
+proc emitAtlasQuad(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                   slot, atlasWidth, atlasHeight: int,
+                   dstX, dstY, dstW, dstH: int,
+                   srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## One textured quad from any bound sheet. Same encoding as
   ## menu_view.emitMenuSprite; the index only advances on a written command.
   if index >= maxCommands or dstW <= 0 or dstH <= 0:
     return
-  if atlas.slot < 0 or atlas.width <= 0 or atlas.height <= 0:
+  if slot < 0 or atlasWidth <= 0 or atlasHeight <= 0:
     return
   let mapped = spriteUv(srcX, srcY, srcW, srcH,
-                        atlas.width, atlas.height, RhiUvScale)
+                        atlasWidth, atlasHeight, RhiUvScale)
   if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
     return
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var command = table[int(index)]
-  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, atlas.slot)
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, slot)
   command.x = int32(dstX)
   command.y = int32(dstY)
   command.w = int32(dstW)
@@ -99,6 +108,22 @@ proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   command.color = (uint32(alpha) shl 24) or 0xFFFFFF'u32
   table[int(index)] = command
   inc index
+
+proc emitSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                atlas: MapAtlas, dstX, dstY, dstW, dstH: int,
+                srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## World-map sheet quad (MapAtlas on the overlay slot).
+  emitAtlasQuad(commands, index, maxCommands, atlas.slot,
+                atlas.width, atlas.height, dstX, dstY, dstW, dstH,
+                srcX, srcY, srcW, srcH, alpha)
+
+proc emitAnimalSprite(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                      atlas: AnimalAtlas, dstX, dstY, dstW, dstH: int,
+                      srcX, srcY, srcW, srcH: int, alpha: uint8 = 255) =
+  ## Animals atlas quad for one portrait (AnimalPage.cs:79-93).
+  emitAtlasQuad(commands, index, maxCommands, atlas.slot,
+                atlas.width, atlas.height, dstX, dstY, dstW, dstH,
+                srcX, srcY, srcW, srcH, alpha)
 
 proc bar(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
          x, y, w, h, filled, total: int) =
@@ -499,13 +524,110 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
              rangeText(first, visible, entries.len))
 
 
-proc drawAnimals(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                 menu: layout.Rect, pages: MenuPages, data: MenuData) =
+proc animalLine(animal: AnimalEntry): string =
+  ## Compact second line of a list row: the values AnimalPage.cs:540-558
+  ## draws as hearts and pet icons, spelled out.
+  let hearts = heartIcons(animal.friendship)
+  "hearts " & $animal.friendshipHearts & "/10 (" & $hearts.full & "+" &
+    $hearts.half & ")   happy " & $animal.happiness &
+    "   age " & $animal.age & "   " & petStatus(animal)
+
+proc drawAnimalRow(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                   r: layout.Rect, y: int, animal: AnimalEntry,
+                   focused: bool, newBuilding: bool,
+                   atlas: AnimalAtlas) =
+  if newBuilding and y > r.y:
+    # Thin separator between buildings; the list is grouped, not sorted by
+    # name, so a header line is the only cue that fits in the 48 px pitch.
+    index = cint(uiFill(commands, int(index), int(maxCommands),
+                        cint(uiPx(r.x)), cint(uiPx(y - 2)),
+                        cint(uiSpan(r.x, r.x + r.w)), cint(uiPx(1)),
+                        0x503A2410'u32))
+  index = cint(row(commands, index, maxCommands, r.x, y, r.w,
+                   PageRowHeight, focused))
+  let portrait = portraitSource(AnimalAtlasData(sprites: atlas.sprites), animal.species)
+  if portrait.w > 0 and portrait.h > 0:
+    const PortraitH = 40
+    let portraitW = max(1, portrait.w * PortraitH div portrait.h)
+    emitAnimalSprite(commands, index, maxCommands, atlas,
+                     uiPx(r.x + 6), uiPx(y + 2),
+                     uiSpan(r.x + 6, r.x + 6 + portraitW),
+                     uiSpan(y + 2, y + 2 + PortraitH),
+                     portrait.x, portrait.y, portrait.w, portrait.h)
+  let textX = r.x + 76
+  label(commands, index, maxCommands, textX, y + 1,
+        fit(fontSmall, animal.name & "  (" & animal.species & ")",
+            r.w - 300, vanillaScale(fontSmall, 1)), 1, TextColor)
+  let buildingW = textUi(fontSmall, animal.building, 1)
+  label(commands, index, maxCommands, r.x + r.w - buildingW - 8, y + 1,
+        animal.building, 1,
+        if focused: TextColor else: DimText)
+  label(commands, index, maxCommands, textX, y + 23,
+        fit(fontSmall, animalLine(animal), r.w - 16, vanillaScale(fontSmall, 1)),
+        1, DimText)
+
+proc drawAnimalDetail(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                      menu: layout.Rect, pages: MenuPages,
+                      data: MenuData, atlas: AnimalAtlas) =
   let r = contentRect(menu)
-  let small = vanillaScale(fontSmall, 1)
+  let focus = pages.animals.focusedAnimal(data)
+  if focus < 0:
+    return
+  let animal = data.animals[focus]
+  let portrait = portraitSource(AnimalAtlasData(sprites: atlas.sprites), animal.species)
+  if portrait.w > 0 and portrait.h > 0:
+    const PortraitH = 140
+    let portraitW = max(1, portrait.w * PortraitH div portrait.h)
+    emitAnimalSprite(commands, index, maxCommands, atlas,
+                     uiPx(r.x + 8), uiPx(r.y + 8),
+                     uiSpan(r.x + 8, r.x + 8 + portraitW),
+                     uiSpan(r.y + 8, r.y + 8 + PortraitH),
+                     portrait.x, portrait.y, portrait.w, portrait.h)
+  let textX = r.x + 220
+  var y = r.y + 8
+  label(commands, index, maxCommands, textX, y, animal.name, 2, TextColor)
+  y += 46
+  label(commands, index, maxCommands, textX, y,
+        animal.species & "   in " & animal.building, 1, DimText)
+  y += 34
+  let hearts = heartIcons(animal.friendship)
+  label(commands, index, maxCommands, textX, y,
+        "Friendship " & $animal.friendship & "/1000   " &
+        $animal.friendshipHearts & "/10 hearts", 1, TextColor)
+  bar(commands, index, maxCommands, textX, y + 30, 320, 8,
+      hearts.full * 2 + hearts.half, 10)
+  y += 50
+  label(commands, index, maxCommands, textX, y,
+        "Happiness " & $animal.happiness & "/255   Age " & $animal.age &
+        " days   Owned " & $animal.daysOwned & " days", 1, DimText)
+  y += 30
+  label(commands, index, maxCommands, textX, y,
+        "Mood: " & moodText(animal.mood) & "   " & petStatus(animal), 1,
+        DimText)
+  y += 30
+  if animal.produceReady:
+    label(commands, index, maxCommands, textX, y,
+          "Produce ready to collect.", 1, GoodText)
+  else:
+    label(commands, index, maxCommands, textX, y, "No produce waiting.", 1,
+          DimText)
+  pageFooter(commands, index, maxCommands, menu,
+             "Up/Down changes animal   Cross returns to the list. " &
+             "Buying and selling stay in Marnie's shop.")
+
+proc drawAnimals(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
+                 menu: layout.Rect, pages: MenuPages, data: MenuData,
+                 atlas: AnimalAtlas) =
+  let r = contentRect(menu)
   if data.animals.len == 0:
     label(commands, index, maxCommands, r.x, r.y,
           "No animals are saved in this game.", 2, DimText)
+    pageFooter(commands, index, maxCommands, menu,
+               "Animals come from the <animals> entries of saved buildings.")
+    return
+  if pages.animals.detail:
+    drawAnimalDetail(commands, index, maxCommands, menu, pages, data, atlas)
+    return
   let focus = pages.animals.focusedAnimal(data)
   var y = r.y
   let visible = visibleRows(r)
@@ -513,19 +635,13 @@ proc drawAnimals(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   for i in 0 ..< min(visible, data.animals.len - first):
     let animalIndex = first + i
     let animal = data.animals[animalIndex]
-    index = cint(row(commands, index, maxCommands, r.x, y, r.w,
-                     PageRowHeight, animalIndex == focus))
-    label(commands, index, maxCommands, r.x + 12, y + 2,
-          fit(fontSprite, animal.name & "  (" & animal.species & ")",
-              r.w div 2, vanillaScale(fontSprite, 2)), 2, TextColor)
-    label(commands, index, maxCommands, r.x + r.w div 2, y + 10,
-          "friendship " & $animal.friendshipHearts & "/10   happiness " &
-          $animal.happiness & "   age " & $animal.age, 1, DimText)
-    bar(commands, index, maxCommands, r.x + 12, y + 38, r.w - 24, 4,
-        animal.friendship div 100, 10)
+    let newBuilding = animalIndex == 0 or
+      data.animals[animalIndex - 1].buildingIndex != animal.buildingIndex
+    drawAnimalRow(commands, index, maxCommands, r, y, animal,
+                  animalIndex == focus, newBuilding, atlas)
     y += PageRowPitch
   pageFooter(commands, index, maxCommands, menu,
-             "Animals come from the <animals> entries of saved buildings." &
+             "Up/Down animal   Left/Right building   Cross details" &
              rangeText(first, visible, data.animals.len))
 
 proc shortPower(name: string): string =
@@ -657,7 +773,8 @@ proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
                     tab: GameMenuTab, pages: MenuPages, data: MenuData,
                     options: MenuOptions, menu: layout.Rect,
-                    selected: int, mapAtlas: MapAtlas = MapAtlas()): cint =
+                    selected: int, mapAtlas: MapAtlas = MapAtlas(),
+                    animalAtlas: AnimalAtlas = AnimalAtlas()): cint =
   ## Draws the content page under the tab strip. The shell (panel, tab icons,
   ## page title, backdrop) is render/menu_view's job.
   result = count
@@ -674,7 +791,7 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmCrafting:
     drawCrafting(commands, index, maxCommands, menu, selected, data)
   of gmAnimals:
-    drawAnimals(commands, index, maxCommands, menu, pages, data)
+    drawAnimals(commands, index, maxCommands, menu, pages, data, animalAtlas)
   of gmPowers:
     drawPowers(commands, index, maxCommands, menu, pages, data)
   of gmCollections:
