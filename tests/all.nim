@@ -9815,3 +9815,4 @@ import ./wave12_cinema
 import ./wave17_hud
 import ./wave18_trinket_volcano
 import ./wave18_seats_overlay
+import ./wave18_tooltip

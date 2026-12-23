@@ -176,8 +176,19 @@ suite "wave17pol inventory: rendered page geometry":
       let close = layout.Rect(x: menu.x + uiPx(cp.x), y: menu.y + uiPx(cp.y),
                               w: uiSpan(0, CloseWidth),
                               h: uiSpan(0, CloseWidth))
+      # The cursor tooltip is an overlay on top of the page (vanilla's
+      # drawHoverText can cover any chrome), so it is excluded from the
+      # static-layout invariants below.
+      let tip = tooltipBoxFor(invView(menu))
+      let tipRect = if tip.isSome:
+        layout.Rect(x: uiPx(tip.get.x), y: uiPx(tip.get.y),
+                    w: uiSpan(tip.get.x, tip.get.x + tip.get.w),
+                    h: uiSpan(tip.get.y, tip.get.y + tip.get.h))
+        else: layout.Rect()
       var portrait, texts = 0
       for c in cmds:
+        if tip.isSome and intersects(c, tipRect):
+          continue
         let slot = rhiCmdSlot(c.kind)
         if rhiKind(c.kind) == RhiKindTexturedQuadAlpha and slot == FarmerSlot:
           inc portrait

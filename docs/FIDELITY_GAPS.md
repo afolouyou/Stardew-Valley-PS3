@@ -128,9 +128,12 @@ Verified present in this checkout (old audit entry -> current port):
 - **L2. Credits has no screen.** The event command is parsed
   (`sim/event_commands.nim`, `ecCredits`) but only a status flag is set; the
   Summit/credits presentation is not drawn.
-- **L3. Visual parity edges.** Bespoke MaruComet/GreenTea artwork, some menu
-  tooltips and several sprite/particle details are simplified (README
-  "Visual parity/polish"; `render/*`).
+- **L3. Visual parity edges.** Several sprite/particle/menu details are still
+  simplified relative to vanilla (README "Visual parity/polish"; `render/*`).
+  Closed since this audit: the bespoke MaruComet/GreenTea artwork (wave 15
+  STORY-FINAL), and the generic cursor tooltip: wave 18 added the shared
+  `render/tooltip.nim` (wrap + viewport clamp from `IClickableMenu.cs:996-1414`)
+  and the Inventory page now shows item tooltips through it.
 - **L4. Machine `outputCount` deterministic overload** still constructs a
   throwaway `initCompatRandom(0)` (`sim/machines.nim:925-929`). No behaviour
   bug, only a discarded RNG object.

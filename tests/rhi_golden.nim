@@ -324,8 +324,12 @@ suite "rhi golden: game menu inventory":
     # icons, the portrait column, the five info lines, the trash can and the
     # close button. The Inventory page has no page title (the tab strip is
     # the header, InventoryPage.cs:764), so nine glyph commands fewer than
-    # the old titled layout. Still far below RhiMaxCommands.
-    check cmds.len == 221
+    # the old titled layout.
+    # 221 -> 233: the shared cursor tooltip over the focused parsnip cell
+    # (render/tooltip.nim: backdrop, top rule and the title/stack/type text),
+    # drawn last like IClickableMenu.drawHoverText. Still far below
+    # RhiMaxCommands.
+    check cmds.len == 233
     check cmds.len < RhiMaxCommands
     # The four dim bands around the opaque panel, in draw order:
     # top, bottom, left, right (GameMenu.cs:489 equivalent).

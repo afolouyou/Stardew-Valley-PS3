@@ -17,7 +17,7 @@ import std/options
 import bones_rhi
 import ../sim/[equipment, items]
 import ../ui/[inventory_page, layout, ui_scale]
-import ./[appearance, font, scene, uv]
+import ./[appearance, font, scene, tooltip, uv]
 
 type
   InvTex* = object
@@ -301,6 +301,70 @@ proc drawClose(view: InventoryView, commands: ptr RhiCmd, index: var cint,
     emitSprite(commands, index, maxCommands, view.cursors,
                int(x), int(y), size, size, 337, 494, 12, 12)
 
+proc focusedItem(view: InventoryView): Option[ItemStack] =
+  ## The item under the pad cursor: a grid slot or one of the seven
+  ## equipment cells.
+  if view.equipFocus < 0:
+    if view.selected >= 0 and view.selected < view.inventory.slots.len:
+      return view.inventory.slots[view.selected]
+    return none(ItemStack)
+  let slot = focusSlot(view.equipFocus)
+  if slot.isSome:
+    return view.equipment.equipped(slot.get)
+  none(ItemStack)
+
+proc tooltipContent(view: InventoryView, ux, uy: int):
+    tuple[box: TooltipBox, lines: seq[string]] =
+  ## Box and wrapped lines of the cursor tooltip, empty when the focused slot
+  ## holds nothing.
+  let item = view.focusedItem()
+  if item.isNone:
+    return
+  let it = item.get
+  var lines: seq[string] = @[if it.name.len > 0: it.name else: it.itemId]
+  if it.stack > 1:
+    lines.add "x" & $it.stack
+  if it.quality > 0:
+    lines.add ["", "Silver", "Gold", "Iridium"][min(3, it.quality)] & " quality"
+  if it.itemType.len > 0:
+    lines.add it.itemType
+  result.lines = tooltipLines(lines, TooltipMaxWidth, measureSmall)
+  var anchorX, anchorY: int
+  if view.equipFocus < 0:
+    let cell = layout.inventoryCellRect(layout.inventoryOrigin(view.menu),
+                                       view.selected)
+    anchorX = uiScreenWidth(cell.x) + uiScreenWidth(cell.w)
+    anchorY = uiScreenHeight(cell.y)
+  else:
+    let pos = equipmentPosition(view.equipFocus)
+    anchorX = ux + pos.x + EquipCell
+    anchorY = uy + pos.y
+  let lineH = lineHeight(fontSmall, vanillaScale(fontSmall, 1))
+  result.box = tooltipLayout(result.lines,
+                             anchorX, anchorY,
+                             uiScreenWidth(view.screenWidth),
+                             uiScreenHeight(view.screenHeight),
+                             lineH, measure = measureSmall)
+
+proc tooltipBoxFor*(view: InventoryView): Option[TooltipBox] =
+  ## The box the cursor tooltip occupies in 720p UI space, none when the
+  ## focused slot is empty. Exposed so layout tests can exclude the cursor
+  ## overlay (vanilla's drawHoverText may overlap the page chrome).
+  view.tooltipContent(uiScreenWidth(view.menu.x),
+                      uiScreenHeight(view.menu.y)).box.option
+
+proc drawTooltip(view: InventoryView, commands: ptr RhiCmd, index: var cint,
+                 maxCommands: cint, ux, uy: int) =
+  ## Cursor tooltip for the focused slot (IClickableMenu.drawHoverText,
+  ## IClickableMenu.cs:996-1414). Vanilla shows the item's name and details;
+  ## the port only owns the fields the save model carries.
+  let content = view.tooltipContent(ux, uy)
+  if content.lines.len == 0:
+    return
+  let lineH = lineHeight(fontSmall, vanillaScale(fontSmall, 1))
+  index = tooltipCmds(commands, index, maxCommands, content.box, content.lines,
+                      lineH)
+
 proc drawInventoryPage*(commands: ptr RhiCmd, count, maxCommands: cint,
                         view: InventoryView): cint =
   ## Emits the inventory page inside an already drawn GameMenu shell.
@@ -325,6 +389,8 @@ proc drawInventoryPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   view.drawInfo(commands, result, maxCommands, ux, uy)
   view.drawTrash(commands, result, maxCommands, ux, uy)
   view.drawClose(commands, result, maxCommands, ux, uy)
+  # Tooltip last so nothing paints over it.
+  view.drawTooltip(commands, result, maxCommands, ux, uy)
 
   if view.held.isSome:
     let src = itemIconSource(view.held.get)
