@@ -926,9 +926,16 @@ proc ensureMineMonsterAtlas*(s: Session) =
   ## Binds the packed monster sheet to slot 7 the first frame of a mine floor.
   ## The index JSON is tiny; the RGBA sheet is uploaded once and its CPU copy
   ## released by uploadTextureSlot, so the PS3 heap cost is transient.
+  ## Also used by the Volcano floors (same slot, no NPCs draw there). The
+  ## dimension check re-binds when a map switch rebuilt the bank (e.g. the NPC
+  ## atlas landed on slot 7) even though the bound flag was still set.
   if s.monsterAtlas.sprites.len == 0:
     s.monsterAtlas = loadMonsterAtlas(s.assetRoot & "/data/monster_atlas.json")
-  if s.monsterAtlasBound or s.monsterAtlas.sprites.len == 0:
+  if s.monsterAtlas.sprites.len == 0:
+    return
+  if s.monsterAtlasBound and
+     gView.bank[MonsterSlot].width == s.monsterAtlas.width and
+     gView.bank[MonsterSlot].height == s.monsterAtlas.height:
     return
   gView.bank[MonsterSlot] =
     loadTexture(s.assetRoot & "/textures/Monsters_atlas.rgba")
@@ -8570,10 +8577,15 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                                   itemId: chest.itemId)
   if gVolcanoActive:
     # Generated Volcano floor: the same map-slot draw path as the mine, with
-    # lava blob tiles on Buildings and simple markers for entities.
+    # lava blob tiles on Buildings and real monster sprites from the packed
+    # Monsters atlas (slot 7; volcano floors have no NPCs, so it is free).
+    s.ensureMineMonsterAtlas()
     gView.buildVolcanoScene(gVolcanoMap, gVolcanoFloor, s.world.state.farmer,
                             s.screenWidth, s.screenHeight,
-                            monsters = gVolcanoMonsters)
+                            monsters = gVolcanoMonsters,
+                            monsterAtlas = s.monsterAtlas,
+                            projectiles = gVolcanoProjectiles,
+                            playerProjectiles = gVolcanoPlayerProjectiles)
   elif gMineFloorActive:
     # Generated mina floor: the mine map layers plus stones/ores/ladder and
     # real monster sprites. Slot 7 is re-bound to the packed monster atlas

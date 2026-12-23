@@ -1057,6 +1057,9 @@ type
     ## GreenSlime.specialNumber (GreenSlime.cs:67-68, :136): the slime hutch
     ## extra drop keys off value 1 (:721-734).
     specialNumber*: int
+    ## AnimatedSprite timer (AnimatedSprite.cs:28, :175 ms default interval).
+    ## Presentation-only: render/volcano_view picks the frame column from it.
+    animMs*: int
 
   VolcanoMonsterDeath* = object
     xp*: int
@@ -1084,6 +1087,17 @@ proc volcanoMonsterDataName*(kind: VolcanoMonsterKind): string =
   of vmTigerSlime: "Tiger Slime"
   of vmSpiker: "Spiker"
   of vmDwarvishSentry: "Dwarvish Sentry"
+
+proc spikerDirectionFromBackTile*(tileIndex: int): int =
+  ## VolcanoDungeon.cs:1504-1513: the Back-layer dungeon tile at the spawn
+  ## point chooses the Spiker's initial target direction (default 1 = right).
+  ## Expressed through volcanoTileIndex so the mapping stays tied to the real
+  ## 16-column dungeon sheet.
+  case tileIndex
+  of volcanoTileIndex(9, 33), volcanoTileIndex(10, 33): 2   # 537, 538 down
+  of volcanoTileIndex(8, 34), volcanoTileIndex(9, 35): 3    # 552, 569 left
+  of volcanoTileIndex(9, 34), volcanoTileIndex(10, 35): 0   # 553, 570 up
+  else: 1
 
 proc initVolcanoMonster*(kind: VolcanoMonsterKind, data: MonsterData,
                          x, y: int, rng: var CompatRandom,
@@ -1288,6 +1302,7 @@ proc updateVolcanoMonsterAI*(m: var VolcanoMonsterState, dtMs,
   ## class's behaviorAtGameTick; presentation-only animation is skipped.
   if m.dead or m.health <= 0:
     return
+  m.animMs += dtMs
   if m.invincibleMs > 0:
     m.invincibleMs = max(0, m.invincibleMs - dtMs)
   case m.kind
@@ -1457,6 +1472,18 @@ proc hotHeadBombHits*(m: VolcanoMonsterState, farmerX, farmerY: int): bool =
   let bombX = int(m.positionX) div 64
   let bombY = int(m.positionY) div 64
   abs(farmerX div 64 - bombX) <= 2 and abs(farmerY div 64 - bombY) <= 2
+
+proc hotHeadBombHitsMonster*(bomb, target: VolcanoMonsterState): bool =
+  ## Same bombRadius 2 blast, measured against another monster's tile. The
+  ## caller feeds the hit through takeVolcanoMonsterDamage(isBomb = true):
+  ## Spiker returns -1 (Spiker.cs:92-95) and a submerged Lava Lurk ignores it
+  ## (LavaLurk.cs:250-256), so both immunities fall out of the damage path.
+  if target.dead:
+    return false
+  let bombX = int(bomb.positionX) div 64
+  let bombY = int(bomb.positionY) div 64
+  abs(int(target.positionX) div 64 - bombX) <= 2 and
+    abs(int(target.positionY) div 64 - bombY) <= 2
 
 
 proc volcanoMonsterExplosionDamage*(m: VolcanoMonsterState): int =
