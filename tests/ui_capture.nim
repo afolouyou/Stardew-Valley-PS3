@@ -38,7 +38,7 @@ import stardew_ps3/content/[data, map]
 import stardew_ps3/render/[craft_view, dialogue_view, font, hud_view,
                            menu_draw, menu_layout, menu_view, scene,
                            shipping_view, texture, title_view]
-import stardew_ps3/sim/[items, model, world]
+import stardew_ps3/sim/[equipment, items, model, world]
 import stardew_ps3/ui/[game_menu, hud, shipping_summary, ui_scale, ux_hints]
 
 ## Capture size. Runtime values (not consts) so --size can switch resolution;
@@ -438,16 +438,22 @@ proc captureHudWorld(cap: var Capture, outDir: string) =
   cap.save("hud-world", cmds, outDir)
 
 proc captureGameMenu(cap: var Capture, outDir: string) =
+  ensureWorld(cap)
   var inv = initInventory(36)
   inv.slots[0] = some(initItemStack("Object", "24", stack = 3))
   inv.slots[1] = some(initItemStack("Object", "16", stack = 12))
+  var equipment = initEquipmentState()
+  equipment.setEquipped(slotHat, some(initItemStack("Hat", "4", 1)))
+  equipment.setEquipped(slotLeftRing,
+                        some(initItemStack("Object", "527", 1)))
+  equipment.setEquipped(slotBoots, some(initItemStack("Boots", "508", 1)))
   # The vanilla chrome box: MenuTiles in the overlay slot the game uses (12;
   # 13 is the shop portrait per RHI_CONTRACT §8.3 R2).
   cap.loadSlot(OverlaySlot, "Maps_MenuTiles")
   let view = GameMenuView(
     open: true, screenWidth: ScreenW, screenHeight: ScreenH,
     tab: gmInventory, selected: 0, notice: "", noticeTicks: 0,
-    inventory: inv, held: none(ItemStack),
+    inventory: inv, equipment: equipment, held: none(ItemStack),
     objects: MenuIconTex(slot: ObjectsSlot, width: cap.slotWidth(ObjectsSlot),
                          height: cap.slotHeight(ObjectsSlot)),
     cursors: MenuIconTex(slot: CursorsSlot, width: cap.slotWidth(CursorsSlot),
@@ -455,7 +461,12 @@ proc captureGameMenu(cap: var Capture, outDir: string) =
     menuTiles: MenuBoxAtlas(slot: OverlaySlot,
                             width: cap.slotWidth(OverlaySlot),
                             height: cap.slotHeight(OverlaySlot)),
+    farmer: MenuIconTex(slot: 0, width: cap.slotWidth(0),
+                        height: cap.slotHeight(0)),
+    hasPants: gWorldView.hasPants, hasShirt: gWorldView.hasShirt,
+    hasHair: gWorldView.hasHair,
     playerName: "Alex", farmName: "Test Farm", money: 500,
+    totalEarnings: 1234567,
     dateText: "Summer 8, Year 1")
   cap.drawOverWorld("game-menu-inventory", outDir,
     proc(buffer: ptr RhiCmd, count, maxCommands: cint): cint =

@@ -14,6 +14,7 @@ import ./wave16_machmods
 import ./wave17_social
 import ./wave17_skills
 import ./wave17_icons
+import ./wave17_inventory
 import ./wave16_movement
 import ./wave16_fishpond
 import ./wave15_audit

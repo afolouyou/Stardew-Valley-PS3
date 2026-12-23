@@ -2,8 +2,8 @@
 ## plain `GameMenuView` from its globals and this module pushes rsx2d commands.
 ##
 ## Moved out of ps3_main in the stage-3 refactor. Geometry lives in ui/layout;
-## item icons resolve through render/scene.objectSourceRect, and the tab strip
-## stays textual until the MenuTiles/Cursors_1_6 sheets are staged.
+## the inventory page lives in render/inventory_view and the tab strip stays
+## textual until the MenuTiles/Cursors_1_6 sheets are staged.
 ##
 ## The sprite encoding duplicates the small quad-to-command conversion instead
 ## of exporting emitSceneQuad, so this module owns no other renderer's inter-
@@ -13,7 +13,7 @@ import std/options
 import bones_rhi
 import ../sim/[equipment, items]
 import ../ui/[game_menu, layout, pages_common, pages_options, ui_scale, ux_hints]
-import ./[font, menu_box, pages_menu, scene, uv]
+import ./[font, inventory_view, menu_box, pages_menu, uv]
 export menu_box
 
 type
@@ -139,22 +139,6 @@ proc menuLabel(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   index = textCmds(commands, index, maxCommands, kind,
                    cint(x), cint(y), text, cint(size), argb)
 
-proc menuItemSource(item: ItemStack, sheetWidth, sheetHeight: int): Option[IconRect] =
-  ## Single icon resolver (sim/items.resolveItemIcon) mapped into the packed
-  ## item atlas (render/scene.itemIconSourceRect). Covers Objects, tools and
-  ## weapons; types with no staged sheet still fall back to a flat square.
-  itemIconSourceRect(resolveItemIcon(item), sheetWidth, sheetHeight)
-
-proc equipmentSlotLabel(slot: EquipmentSlot): string =
-  case slot
-  of slotHat: "Hat"
-  of slotShirt: "Shirt"
-  of slotPants: "Pants"
-  of slotBoots: "Boots"
-  of slotLeftRing: "Ring L"
-  of slotRightRing: "Ring R"
-  of slotTrinket: "Trinket"
-
 proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                    view: GameMenuView): cint =
   ## GameMenu shell: 880x680 cream panel, ten vanilla tabs and the live
@@ -250,118 +234,41 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
 
   case view.tab
   of gmInventory:
-    ## The live inventory grid stays here; every other page is emitted by
-    ## render/pages_menu so this module keeps owning the shell.
-    let origin = layout.inventoryOrigin(menu)
-    let inv = view.inventory
-    let selected = view.selected
-    let objectsBound = view.objects.width > 0
-    for i in 0 ..< game_menu.GridCapacity:
-      let cell = layout.inventoryCellRect(origin, i)
-      let isSel = i == selected
-      result = cint(uiBlend(commands,int(result),int(maxCommands),
-                       cint(cell.x + 2), cint(cell.y + 2),
-                       cint(cell.w - 4), cint(cell.h - 4),
-                       if isSel: 0x70D8B060'u32 else: 0x28A07040'u32))
-      if i >= inv.slots.len or inv.slots[i].isNone:
-        continue
-      let item = inv.slots[i].get
-      if objectsBound:
-        let src = menuItemSource(item, view.objects.width,
-                                 view.objects.height)
-        if src.isSome:
-          let s = src.get
-          emitMenuSprite(commands, result, maxCommands, view.objects,
-                         cell.x, cell.y, 64, 64, s.x, s.y, s.w, s.h)
-        else:
-          result = cint(uiBlend(commands,int(result),int(maxCommands),
-                           cint(cell.x + 16), cint(cell.y + 16),
-                           cint(32), cint(32), 0xC09A6A3A'u32))
-      if item.stack > 1:
-        menuLabel(commands, result, maxCommands,
-                  uiScreenWidth(cell.x) + 36, uiScreenHeight(cell.y) + 42,
-                  $item.stack, 1, 0xFFFFFFFF'u32)
-    if view.held.isSome:
-      let src = menuItemSource(view.held.get, view.objects.width,
-                               view.objects.height)
-      if src.isSome:
-        let s = src.get
-        let cell = layout.inventoryCellRect(origin, selected)
-        emitMenuSprite(commands, result, maxCommands, view.objects,
-                       cell.x + 10, cell.y + 10, 44, 44,
-                       s.x, s.y, s.w, s.h, 190)
-    let originUiX = uiScreenWidth(origin.x)
-    let originUiY = uiScreenHeight(origin.y)
-    # Equipment strip under the grid, one cell per EquipmentMenuSlots entry
-    # (InventoryPage.cs:71-153). The item description moves below it so the
-    # two never overlap.
-    const EquipCell = 56
-    const EquipGap = 4
-    let equipY = originUiY + layout.InventoryRows * layout.InventoryCell + 8
-    if view.equipFocus > 0:
-      # The strip only draws while it is focused, so the default inventory
-      # frame keeps its exact command count (tests/rhi_golden.nim).
-      for i, slot in EquipmentMenuSlots:
-        let cellX = originUiX + i * (EquipCell + EquipGap)
-        let focused = i == view.equipFocus - 1
-        result = cint(uiBlend(commands,int(result),int(maxCommands),
-                         cint(uiPx(cellX)), cint(uiPx(equipY)),
-                         cint(uiSpan(cellX, cellX + EquipCell)),
-                         cint(uiSpan(equipY, equipY + EquipCell)),
-                         (if focused: 0x70D8B060'u32 else: 0x28A07040'u32)))
-        menuLabel(commands, result, maxCommands, cellX + 4, equipY + 2,
-                  equipmentSlotLabel(slot), 1,
-                  (if focused: 0xFF3A2410'u32 else: 0xFF6A4A28'u32))
-        let equipped = view.equipment.equipped(slot)
-        if equipped.isSome:
-          let itemName = equipped.get.name
-          let short = if itemName.len > 9: itemName[0 ..< 9] else: itemName
-          menuLabel(commands, result, maxCommands, cellX + 4, equipY + 24,
-                    short, 1, 0xFF3A2410'u32)
-    let footerY =
-      if view.equipFocus > 0: equipY + EquipCell + 20
-      else: originUiY + layout.InventoryRows * layout.InventoryCell + 20
-    if selected < inv.slots.len and inv.slots[selected].isSome:
-      let item = inv.slots[selected].get
-      menuLabel(commands, result, maxCommands, originUiX, footerY,
-                item.name & "  x" & $item.stack, 2, 0xFF3A2410'u32)
-      let kind = if item.objType.len > 0: item.objType else: item.itemType
-      menuLabel(commands, result, maxCommands, originUiX,
-                footerY + fontLineHeight(fontSprite) *
-                vanillaScale(fontSprite, 2),
-                kind & "   " & $item.price & "g", 1, 0xFF6A4A28'u32)
-    else:
-      menuLabel(commands, result, maxCommands, originUiX, footerY,
-                "Empty slot", 2, 0xFF6A4A28'u32)
+    ## InventoryPage (InventoryPage.cs:764-890) lives in
+    ## render/inventory_view; this module keeps owning the shell and the tabs.
     var footer = flowHintText(flowGameMenu)
     when defined(sdvDebug):
       # -d:sdvDebug keeps Square=save and Triangle=advance-day, so the release
       # "Square split" hint would be false in a debug build.
       footer = hintText([hintMove, hintBack, hintSwitchTab])
-    menuLabel(commands, result, maxCommands, originUiX,
-              uy + uh - 36, footer, 1, 0xFF6A4A28'u32)
-    # Bottom info column (InventoryPage.draw, InventoryPage.cs:864-872):
-    # player name under the portrait column, then farm name, funds and date
-    # centred at x + 576. Dialogue font at scale 1; the date is dimmed.
-    # textWidth is a screen-pixel measurement, so every centring offset is
-    # converted back to UI space before it is used as an origin.
-    let infoX = ux + 32 + 512 + 32
-    let infoY = uy + layout.BorderWidth + layout.SpaceToClearTopBorder
-    menuLabel(commands, result, maxCommands,
-              ux + 192 - 8 -
-              uiScreenWidth(textWidth(fontSprite, view.playerName)) div 2,
-              infoY + 448 + 8, view.playerName, 2, 0xFF3A2410'u32)
-    let farmLine = "Farm: " & view.farmName
-    menuLabel(commands, result, maxCommands,
-              infoX - uiScreenWidth(textWidth(fontSprite, farmLine)) div 2,
-              infoY + 256 + 4, farmLine, 2, 0xFF3A2410'u32)
-    let fundsLine = "Current Funds: " & $view.money & "g"
-    menuLabel(commands, result, maxCommands,
-              infoX - uiScreenWidth(textWidth(fontSprite, fundsLine)) div 2,
-              infoY + 320 + 4, fundsLine, 2, 0xFF3A2410'u32)
-    menuLabel(commands, result, maxCommands,
-              infoX - uiScreenWidth(textWidth(fontSprite, view.dateText)) div 2,
-              infoY + 448, view.dateText, 2, 0xFF2E1C0C'u32)
+    if view.selected >= 0 and view.selected < view.inventory.slots.len and
+       view.inventory.slots[view.selected].isSome:
+      let item = view.inventory.slots[view.selected].get
+      footer = item.name & " x" & $item.stack & "   " & footer
+    result = inventory_view.drawInventoryPage(commands, result, maxCommands,
+      inventory_view.InventoryView(
+        screenWidth: view.screenWidth,
+        screenHeight: view.screenHeight,
+        menu: menu,
+        selected: view.selected,
+        equipFocus: view.equipFocus - 1,
+        inventory: view.inventory,
+        equipment: view.equipment,
+        held: view.held,
+        objects: inventory_view.InvTex(slot: view.objects.slot,
+          width: view.objects.width, height: view.objects.height),
+        cursors: inventory_view.InvTex(slot: view.cursors.slot,
+          width: view.cursors.width, height: view.cursors.height),
+        menuTiles: inventory_view.InvTex(slot: view.menuTiles.slot,
+          width: view.menuTiles.width, height: view.menuTiles.height),
+        farmer: inventory_view.InvTex(slot: view.farmer.slot,
+          width: view.farmer.width, height: view.farmer.height),
+        hasPants: view.hasPants, hasShirt: view.hasShirt,
+        hasHair: view.hasHair,
+        playerName: view.playerName, farmName: view.farmName,
+        dateText: view.dateText, money: view.money,
+        totalEarnings: view.totalEarnings,
+        footer: footer))
   else:
     result = drawMenuPages(commands, result, maxCommands, view.tab,
                            view.pages, view.data, view.options, menu,
