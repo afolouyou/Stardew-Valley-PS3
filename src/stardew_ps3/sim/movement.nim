@@ -8,7 +8,7 @@
 ## isBuildingPassable; NEVER redefines shared types. Keep presentation-free.
 
 import std/math
-import ./[collision, crops, model, types]
+import ./[collision, crops, model, quarry, types]
 
 proc facing*(world: FarmWorld): Direction =
   case world.state.farmer.facing
@@ -60,6 +60,10 @@ proc isTilePassable*(world: FarmWorld, tx, ty: int): bool =
   # Terrain features on the Farm: grown trees and bushes block, grass does
   # not (Tree.isPassable, Tree.cs:737-745; Bush.getBoundingBox, Bush.cs:302-320).
   if world.map.name == "Farm" and world.state.farm.blocksMovement(tx, ty):
+    return false
+  # Quarry stones/ores/trees spawned on Mountain block their tiles like any
+  # Object or grown Tree (Mountain.cs:238-321).
+  if world.map.name == "Mountain" and world.quarry.quarryBlocks(tx, ty):
     return false
   if not world.npcBlocker.isNil and world.npcBlocker(tx, ty):
     return false

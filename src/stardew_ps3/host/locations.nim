@@ -21,6 +21,7 @@ import ../render/texture
 import ../render/volcano_view
 import ../sim/[buffs, calendar, collision, combat, equipment, farmer_stats,
                items, mines, model, monster, monster_data, projectiles_player,
+               quarry, raccoon,
                resources, rng, skills, skull_cavern, slingshot,
                trinkets_runtime, types, volcano, weapon_data, world]
 from ../sim/movement import warpLookahead
@@ -202,6 +203,10 @@ var
   ## -1 means no FarmHouse map has been chosen yet; used to reload when the
   ## level changes (debug switch) and to apply the level-3 cellar override.
   gLoadedHouseUpgrade* = -1
+  ## Forest raccoon map-override state: -1 none, 0 stump, 1 house. The Forest
+  ## map is reloaded from disk whenever the state changes (vanilla's
+  ## updateMap), so a repaired stump never leaves the old overlay behind.
+  gForestRaccoonApplied* = -1
   locationHooks*: LocationHooks
 
 proc locationName*(location: LocationKind): string =
@@ -216,22 +221,28 @@ proc locationFromName*(name: string): Option[LocationKind] =
 proc mapFor*(location: LocationKind): GameMap =
   gMaps[location]
 
-proc applyMapOverride*(base: var GameMap, overlay: GameMap) =
+proc applyMapOverride*(base: var GameMap, overlay: GameMap,
+                       offsetX = 0, offsetY = 0) =
   ## Minimal GameLocation.ApplyMapOverride (GameLocation.cs:1684-1834) for the
-  ## cases the port needs: paste an overlay map at (0,0) over the matching
-  ## layers, replacing non-empty tiles and merging per-tile properties. Map
-  ## and layer properties are deliberately left alone (the cellar overlay
-  ## carries a Warp property of its own that must not replace the house's).
+  ## cases the port needs: paste an overlay map at (offsetX, offsetY) over the
+  ## matching layers, replacing non-empty tiles and merging per-tile
+  ## properties. Map and layer properties are deliberately left alone (the
+  ## cellar overlay carries a Warp property of its own that must not replace
+  ## the house's).
   for overlayLayer in overlay.layers:
     if not base.layerIndex.hasKey(overlayLayer.id):
       continue
     let layerIndex = base.layerIndex[overlayLayer.id]
     var layer = base.layers[layerIndex]
-    let width = min(layer.width, overlayLayer.width)
-    let height = min(layer.height, overlayLayer.height)
-    for y in 0 ..< height:
-      for x in 0 ..< width:
-        let source = y * overlayLayer.width + x
+    for oy in 0 ..< overlayLayer.height:
+      let y = oy + offsetY
+      if y < 0 or y >= layer.height:
+        continue
+      for ox in 0 ..< overlayLayer.width:
+        let x = ox + offsetX
+        if x < 0 or x >= layer.width:
+          continue
+        let source = oy * overlayLayer.width + ox
         let target = y * layer.width + x
         if overlayLayer.tiles[source] != EmptyTileCode:
           layer.tiles[target] = overlayLayer.tiles[source]
@@ -253,6 +264,73 @@ proc applyCellarOverride(map: var GameMap) =
     return
   applyMapOverride(map, loadMap(path))
   hostLog("FarmHouse_Cellar override applied")
+
+proc applyForestRaccoonOverride*(world: FarmWorld, inPlace = false) =
+  ## Forest.MakeMapModifications (Forest.cs:367-389): with raccoonTreeFallen
+  ## and an unrepaired stump apply Forest_RaccoonStump; once stumpFixed apply
+  ## Forest_RaccoonHouse. Both pastes are 7x6 at (53,2). The base map is
+  ## reloaded first so switching states never stacks two overlays.
+  let mail = world.state.farmer.mail.received
+  let want =
+    if raccoonStumpFixed(mail): 1
+    elif raccoonTreeFallen(mail): 0
+    else: -1
+  if want == gForestRaccoonApplied:
+    return
+  if gMaps[locationForest].width == 0:
+    return
+  gMaps[locationForest] = loadMap(AssetRoot & "/maps/Forest.json")
+  if want >= 0:
+    let name = if want == 1: "Forest_RaccoonHouse" else: "Forest_RaccoonStump"
+    let path = AssetRoot & "/maps/" & name & ".json"
+    if fileExists(path):
+      applyMapOverride(gMaps[locationForest], loadMap(path), 53, 2)
+      hostLog(name & " override applied")
+  gForestRaccoonApplied = want
+  if inPlace and gLocation == locationForest:
+    # The view's texture bank is unchanged; the draw path reads world.map
+    # every frame, so swapping the map value is enough.
+    world.map = gMaps[locationForest]
+
+proc quarryTileOpen(world: FarmWorld, map: GameMap, x, y: int): bool =
+  ## Mountain.isTileOpenForQuarryStone (Mountain.cs:323-330): the Back layer
+  ## must be Diggable and the tile must have no collision, terrain feature or
+  ## object. The port's spawn list stands in for the object/feature check.
+  if map.effectiveTileProperty("Back", x, y, "Diggable").len == 0:
+    return false
+  if not map.isTilePassable(x, y, false):
+    return false
+  return world.quarry.quarryIndexAt(x, y) < 0
+
+proc ensureQuarry*(world: FarmWorld) =
+  ## Mountain's constructor runs quarryDayUpdate ten times
+  ## (Mountain.cs:57-62); the port does it on first entry, seeded from the
+  ## save so a reload of the same day rebuilds the same quarry.
+  if world.quarry.initialized:
+    return
+  let seed = int32((world.state.uniqueIdForThisGame xor
+                    (uint64(world.state.daysPlayed) * 0x9E3779B97F4A7C15'u64)) and
+                   0x7fffffff'u64)
+  world.quarry = initQuarryState(seed)
+  let map = world.map
+  world.quarry.quarryPasses(
+    world.state.date.year,
+    proc(x, y: int): bool = quarryTileOpen(world, map, x, y), 10)
+  world.quarry.initialized = true
+  hostLog("quarry spawned: " & $world.quarry.spawns.len & " entries")
+
+proc updateQuarryDay*(world: FarmWorld) =
+  ## Mountain.DayUpdate (Mountain.cs:219) runs one more quarry pass. Only
+  ## meaningful once the Mountain was visited this session.
+  if not world.quarry.initialized:
+    return
+  let map = if gLocation == locationMountain: world.map
+            else: gMaps[locationMountain]
+  if map.width == 0:
+    return
+  world.quarry.quarryPasses(
+    world.state.date.year,
+    proc(x, y: int): bool = quarryTileOpen(world, map, x, y), 1)
 
 proc notifyStatus(message: string)
 
@@ -456,6 +534,9 @@ proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
   let mapFile = if house: houseMapFile(houseUpgrade) else: def.mapFile
   gMaps[location] = loadMap(AssetRoot & "/maps/" & mapFile)
   gWarps[location] = warps.parseWarps(gMaps[location])
+  if location == locationForest:
+    # Freshly parsed base map: no raccoon overlay is applied yet.
+    gForestRaccoonApplied = -1
   if house:
     gLoadedHouseUpgrade = houseUpgrade
     if houseUpgrade >= 3:
@@ -544,6 +625,10 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   if isVolcanoLocation(location):
     enterVolcanoLevel(world, volcanoLevelOf(location))
   world.map = mapFor(location)
+  if location == locationForest:
+    applyForestRaccoonOverride(world)
+  if location == locationMountain:
+    ensureQuarry(world)
   # Caldera.resetLocalState (Caldera.cs:43-52): first visit queues the
   # reachedCaldera mail flag for tomorrow. Pure rule lives in sim/volcano.
   if location == locationCaldera:

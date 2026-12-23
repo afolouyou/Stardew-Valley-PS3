@@ -12,6 +12,8 @@
 ## collision/terrain feature/object.
 
 import ./rng
+import ./crops
+import std/strutils
 
 const
   QuarryRectX* = 106
@@ -92,3 +94,84 @@ proc quarryDayUpdate*(rng: var CompatRandom, year: int,
                              itemId: rng.choose(["32", "38", "40", "42",
                                                 "668", "670"]),
                              minutesUntilReady: 2)
+
+# ---------------------------------------------------------------------------
+# Host runtime
+# ---------------------------------------------------------------------------
+
+type
+  QuarryState* = object
+    ## Runtime view of Mountain's objects/terrainFeatures in the quarry
+    ## rectangle. Vanilla persists them in the Mountain GameLocation node; the
+    ## port keeps them in memory for now (documented pending), seeded from the
+    ## constructor's ten passes.
+    spawns*: seq[QuarrySpawn]
+    initialized*: bool
+    rng*: CompatRandom
+
+proc initQuarryState*(seed: int32): QuarryState =
+  QuarryState(rng: initCompatRandom(seed))
+
+proc quarryPasses*(state: var QuarryState, year: int,
+                   tileOpen: proc(x, y: int): bool, passes: int) =
+  for _ in 0 ..< passes:
+    for spawn in quarryDayUpdate(state.rng, year, tileOpen):
+      state.spawns.add spawn
+
+proc quarryIndexAt*(state: QuarryState, x, y: int): int =
+  for i, spawn in state.spawns:
+    if spawn.x == x and spawn.y == y:
+      return i
+  -1
+
+proc quarryBlocks*(state: QuarryState, x, y: int): bool =
+  ## Every quarry stone/ore/tree is an Object or a Tree terrain feature, so it
+  ## blocks the tile (Object.isPassable false; Tree.isPassable false while it
+  ## is not a stump).
+  state.quarryIndexAt(x, y) >= 0
+
+proc takeQuarrySpawn*(state: var QuarryState, x, y: int): QuarrySpawn =
+  let index = state.quarryIndexAt(x, y)
+  if index < 0:
+    return
+  result = state.spawns[index]
+  state.spawns.delete(index)
+
+proc quarryDisplayItemId*(spawn: QuarrySpawn): string =
+  ## The Objects-atlas cell to draw. Coal nodes and seed spots are not plain
+  ## Object ids, so they borrow the coal/mixed-seed icon; everything else is
+  ## already a numeric Object id.
+  if spawn.kind != qsObject:
+    return ""
+  if spawn.itemId.startsWith("BasicCoalNode"):
+    return "382"
+  if spawn.itemId == "SeedSpot":
+    return "770"
+  spawn.itemId
+
+proc quarryObjectStates*(state: QuarryState): seq[MapObjectState] =
+  ## Objects for the scene layer. Trees have no bound tree texture yet, so
+  ## they stay simulated (blocking + choppable) but are not drawn.
+  for spawn in state.spawns:
+    if spawn.kind != qsObject:
+      continue
+    result.add MapObjectState(tileX: spawn.x, tileY: spawn.y,
+                              itemId: spawn.itemId,
+                              spriteIndex: quarryDisplayItemId(spawn),
+                              name: spawn.itemId,
+                              category: -999,
+                              health: spawn.minutesUntilReady)
+
+proc quarryLoot*(spawn: QuarrySpawn): tuple[itemId: string, count: int] =
+  ## What a broken quarry node yields. Stone/ore/gem objects drop themselves;
+  ## the two special Object constructors are resolved to their real items.
+  case spawn.kind
+  of qsTree:
+    ("388", 1)                       # one Wood from a stage-1 tree
+  of qsObject:
+    if spawn.itemId.startsWith("BasicCoalNode"):
+      ("382", 1)                     # Coal
+    elif spawn.itemId == "SeedSpot":
+      ("770", 1)                     # Mixed Seeds
+    else:
+      (spawn.itemId, 1)

@@ -47,15 +47,16 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
                cutscenes,
-               enchantments, event_commands,
+               enchantments, event_commands, fatigue,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, grandpa, island, items, lighting, mines,
                mine_loot, machines,
                mastery, minigames, marriage, model, movement, museum, music_director,
+               minecart, quarry,
                night_market,
                npc_facade, perfection, pets, placement, professions,
-               progression, quests, rng, shop, skills, skull_cavern,
-               slime_hutch, sound, tailoring, trigger_actions, volcano,
+               progression, quests, raccoon, rng, shop, skills, skull_cavern,
+               slime_hutch, sound, tailoring, tools, trigger_actions, volcano,
                weather, world]
 import ../sim/[achievements, special_orders, tv]
 import ../sim/minigames/cranegame
@@ -422,6 +423,10 @@ type
     question*: QuestionPrompt
     questionAskedDay*: int
     questionNavUpPrev*, questionNavDownPrev*: bool
+    ## Minecart destination menu (Data/Minecarts). Owns the pad while open;
+    ## drawn through the notice line (documented deviation from vanilla's
+    ## PagedResponses dialogue).
+    minecart*: MinecartMenu
     ## Slow counter for the simple child/pet wander (one step every ~2 s).
     familyWanderTicks*: int
     ## Minigame (IMinigame) currently owning the screen. Opened by the debug
@@ -2360,6 +2365,11 @@ proc grandpaCandlesNow*(s: Session): int
 proc cinemaTodayMovieId(s: Session): string
 proc cinemaTheaterBuilt(s: Session): GameDate
 proc cinemaMovieTitle(s: Session, id: string): string
+# Wave 15 map actions (minecarts, raccoon stump) use the inventory helpers that
+# live with the menu code further down.
+proc countItemId(inventory: Inventory, itemId: string): int
+proc consumeItemId(inventory: var Inventory, itemId: string,
+                   count: int): int
 
 proc openCraneGame*(s: Session) =
   ## CraneGame entry (MovieTheater.cs:1897-1925): 500g, then the minigame.
@@ -2616,6 +2626,117 @@ proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
     discard
   false
 
+proc minecartDestinationLabel(s: Session,
+                              destination: MinecartDestination): string =
+  let resolved = resolveLocalizedText(destination.displayName,
+                                      s.content.strings)
+  if resolved.len > 0 and not resolved.startsWith("["):
+    return resolved
+  if destination.id.len > 0:
+    return destination.id
+  destination.targetLocation
+
+proc refreshMinecartNotice(s: Session) =
+  if not s.minecart.open:
+    return
+  var text = "Minecart:"
+  for i, destination in s.minecart.options:
+    text.add(if i == s.minecart.cursor: "  > " else: "    ")
+    text.add(s.minecartDestinationLabel(destination))
+  text.add("   (D-pad, Cross ride, Circle back)")
+  s.showActionNotice(text)
+
+proc openMinecartAt*(s: Session, networkId, excludeId: string): bool =
+  ## Mountain/BusStop/Town tile-index checks and the Mine map's
+  ## MinecartTransport action all land here (GameLocation.cs:10240-10281).
+  let attempt = openMinecartMenu(networkId, excludeId, s.content.minecarts,
+                                s.world.state.farmer.mail.received)
+  if attempt.locked:
+    let network = s.content.minecarts.getOrDefault(networkId)
+    let message = resolveLocalizedText(network.lockedMessage,
+                                       s.content.strings)
+    s.showActionNotice(
+      if message.len > 0 and not message.startsWith("["): message
+      else: "The minecart is out of order.")
+    return true
+  if not attempt.opened:
+    s.showActionNotice("The minecart has nowhere to go.")
+    return true
+  s.minecart = attempt.menu
+  s.refreshMinecartNotice()
+  s.playSfx(sfxSelect)
+  true
+
+proc fixRaccoonStumpAction(s: Session): bool =
+  ## Forest.performAction "FixRaccoonStump" (Forest.cs:878-900) plus the Yes
+  ## branch (:900-928). The port skips the Yes/No dialogue and repairs on the
+  ## press, like its other question tiles; it also grants raccoonMovedIn at
+  ## once instead of tomorrow so the repaired stump survives a reload.
+  let mail = s.world.state.farmer.mail.received
+  let seeds = countItemId(s.world.state.farmer.inventory, RaccoonSeedItemId)
+  case raccoonStumpAction(mail, seeds)
+  of rsaUnavailable:
+    return false
+  of rsaAlreadyFixed:
+    s.showActionNotice("The raccoon family already lives here.")
+  of rsaHint:
+    s.showActionNotice("The stump could be repaired with " &
+                       $RaccoonSeedCost & " seeds.")
+    if shouldAddStumpQuest(mail):
+      s.world.state.farmer.mail.received.add RaccoonCheckedStumpMail
+      discard s.questEngine.accept(s.world.state.farmer.questLog,
+                                   RaccoonStumpQuestId)
+  of rsaCanFix:
+    discard consumeItemId(s.world.state.farmer.inventory, RaccoonSeedItemId,
+                          RaccoonSeedCost)
+    for i in countdown(s.world.state.farmer.questLog.len - 1, 0):
+      if s.world.state.farmer.questLog[i].id == RaccoonStumpQuestId:
+        s.world.state.farmer.questLog.delete(i)
+    s.world.state.farmer.mail.received.add RaccoonMovedInMail
+    applyForestRaccoonOverride(s.world, inPlace = true)
+    s.showActionNotice("The raccoon stump is repaired.")
+    s.playSfx(sfxBigSelect)
+  true
+
+proc breakQuarryAt(s: Session, x, y: int): bool =
+  ## Pickaxe on a quarry stone/ore, axe on a quarry tree (Mountain.cs:238-321
+  ## places ordinary Objects and Trees, so the normal tool rules apply).
+  if gLocation != locationMountain:
+    return false
+  let index = s.world.quarry.quarryIndexAt(x, y)
+  if index < 0 or index >= s.world.quarry.spawns.len:
+    return false
+  let spawn = s.world.quarry.spawns[index]
+  let held = s.world.selectedItem()
+  if held.isNone:
+    return false
+  let tool = held.get.itemType
+  var cost = 0
+  if spawn.kind == qsTree:
+    if tool != "Axe":
+      return false
+    # Axe.cs:68-71: 2 * power - ForagingLevel * 0.1, power 1.
+    cost = max(0, int(float(AxeBaseCost) -
+                     float(s.world.state.farmer.foragingLevel) *
+                     SkillDiscountPerLevel))
+  else:
+    if tool != "Pickaxe":
+      return false
+    # Pickaxe.cs:88-91: 2 * (power + 1) - MiningLevel * 0.1, power 0.
+    cost = max(0, int(float(PickaxeBaseCost) -
+                     float(s.world.state.farmer.miningLevel) *
+                     SkillDiscountPerLevel))
+  spendStamina(s.world.state.farmer.stamina, cost)
+  let loot = quarryLoot(spawn)
+  if not s.addItemToInventory(initItemStack("Object", loot.itemId,
+                                           loot.count)):
+    s.showActionNotice("Your inventory is full.")
+    return true
+  discard s.world.quarry.takeQuarrySpawn(x, y)
+  s.playSfx(sfxHoe)
+  s.showActionNotice(if spawn.kind == qsTree: "Chopped" else: "Mined")
+  true
+
 proc tryMapActionAt*(s: Session,
                      target: tuple[x, y: int]): bool =
   ## GameLocation.checkAction resolves Buildings.Action on one tile. Layer-tile
@@ -2754,6 +2875,24 @@ proc tryMapActionAt*(s: Session,
           s.playSfx(sfxCoin)
           beginWarp(locationDesert, 16, 24)
         return true
+      # BusStop.checkAction (BusStop.cs:73-77): the minecart tiles open the
+      # Default network without the Bus destination.
+      if tile.present and tile.index in [958, 1080, 1081]:
+        return s.openMinecartAt("Default", "Bus")
+    if gLocation == locationMountain:
+      # Mountain.checkAction (Mountain.cs:80-84): same three tile indices,
+      # excluding the Quarry destination the cart already stands at.
+      let tile = s.world.map.tileAt("Buildings", target.x, target.y)
+      if tile.present and tile.index in [958, 1080, 1081]:
+        return s.openMinecartAt("Default", "Quarry")
+    if gLocation == locationTown:
+      # Town.checkAction (Town.cs:318-331): the Town cart is a Landscape
+      # tile, and it does not open during a festival.
+      let tile = s.world.map.tileAt("Landscape", target.x, target.y)
+      if tile.present and (tile.index == 958 or
+                           tile.index in [1080, 1081]) and
+         s.world.festival.phase == fpInactive:
+        return s.openMinecartAt("Default", "Town")
     # Caldera (Caldera.cs:160-171): forge tiles, the CA mask and the chest are
     # tile-index interactions, not Action properties.
     if gLocation == locationCaldera:
@@ -3310,6 +3449,13 @@ proc tryMapActionAt*(s: Session,
       s.mailLog.add letter.id
       s.showActionNotice("Letter: " & letter.id)
     return true
+  of mapActionMinecart:
+    # MinecartTransport <network> [exclude] (GameLocation.cs:10240-10321).
+    return s.openMinecartAt(
+      if action.targetName.len > 0: action.targetName else: "Default",
+      action.excludeDestination)
+  of mapActionFixRaccoonStump:
+    return s.fixRaccoonStumpAction()
   of mapActionUnsupported:
     s.showActionNotice("Unavailable: " & action.name)
     return true
@@ -7863,6 +8009,39 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     advanceClockAndTickNpcs()
     return
 
+  if s.minecart.open:
+    # Minecart destination picker owns the pad. Up/Down moves, Cross rides,
+    # Circle/Start backs out (vanilla uses a PagedResponses dialogue).
+    if upPressed:
+      s.minecart.moveMinecartCursor(-1)
+      s.refreshMinecartNotice()
+      s.playSfx(sfxSelect)
+    elif downPressed:
+      s.minecart.moveMinecartCursor(1)
+      s.refreshMinecartNotice()
+      s.playSfx(sfxSelect)
+    if use:
+      let index = s.minecart.selectedDestination()
+      if index >= 0:
+        let destination = s.minecart.options[index]
+        s.minecart.closeMinecartMenu()
+        s.world.notice = ""
+        let target = locationFromName(destination.targetLocation)
+        if target.isSome:
+          beginWarp(target.get, destination.targetX, destination.targetY,
+                    sfxDoorClose)
+        else:
+          s.showActionNotice("Unsupported minecart destination: " &
+                             destination.targetLocation)
+    elif advanceDay or openCraft or menu:
+      s.minecart.closeMinecartMenu()
+      s.world.notice = ""
+      s.playSfx(sfxCancel)
+    if s.minecart.open:
+      s.refreshMinecartNotice()
+    advanceClockAndTickNpcs()
+    return
+
   # Farm-event question (QuestionEvent.cs:31-49): once per in-game day at
   # home, when the spouse can have a child, the 5% roll opens the Yes/No
   # prompt. The roll uses its own day-seeded stream so the world RNG sequence
@@ -8129,6 +8308,7 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     # because this button advances from whatever time the day is currently at.
     s.world.advanceToNextDay(calculateMinutesUntilMorning(gClock.timeOfDay))
     calderaDayUpdate(s.world.state.farmer.mail, gCalderaVisited)
+    updateQuarryDay(s.world)
     gCalderaVisited = false
     gClock.resetForNewDay()
     s.saveNow()
@@ -8223,6 +8403,9 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     elif s.tryPanAction(dialogueTarget.x, dialogueTarget.y):
       discard
     elif s.tryReturnScepter():
+      discard
+    elif gLocation == locationMountain and
+         s.breakQuarryAt(dialogueTarget.x, dialogueTarget.y):
       discard
     elif s.tryMapAction():
       discard
@@ -8614,6 +8797,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          npcs = npcList, machines = machineList,
                          chests = chestList, animals = animalList,
                          children = childList, pets = petList,
+                         extraObjects = (if gLocation == locationMountain:
+                                           s.world.quarry.quarryObjectStates()
+                                         else: @[]),
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = false)
     # Movie frame over the auditorium screen. Same world-space rect the
