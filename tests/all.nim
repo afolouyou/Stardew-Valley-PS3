@@ -11,6 +11,7 @@ import ./wave16_machmods
 import ./wave16_movement
 import ./wave15_audit
 import ./wave16_combat
+import ./wave16_stack
 import ./wave15_weather
 import ./wave15_performance
 import ./wave14_shops

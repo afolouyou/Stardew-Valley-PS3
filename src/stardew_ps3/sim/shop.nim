@@ -649,8 +649,9 @@ proc addBuybackItem*(buyback: var seq[BuybackEntry], item: ItemStack,
   while left > 0:
     var merged = false
     for i in 0 ..< buyback.len:
-      if buyback[i].item.sameItem(item) and buyback[i].stock < MaxItemStack:
-        let moved = min(left, MaxItemStack - buyback[i].stock)
+      let cap = maximumStackSize(buyback[i].item)
+      if buyback[i].item.sameItem(item) and buyback[i].stock < cap:
+        let moved = min(left, cap - buyback[i].stock)
         buyback[i].stock += moved
         left -= moved
         merged = true
@@ -658,18 +659,19 @@ proc addBuybackItem*(buyback: var seq[BuybackEntry], item: ItemStack,
     if not merged:
       var row = item
       row.stack = 1
-      let moved = min(left, MaxItemStack)
+      let moved = min(left, maximumStackSize(row))
       buyback.add BuybackEntry(item: row, price: unitPrice, stock: moved)
       left -= moved
 
 # --- transactions -----------------------------------------------------------
 
 proc maximumStackSize*(entry: StockEntry): int =
-  ## Item.maximumStackSize: seeds/craftables cap at 999; recipes are unique.
+  ## Item.maximumStackSize of the row's template: 999 for ordinary objects,
+  ## 1 for tools/equipment and tackle (Item.cs:720-751 Object.cs:5677).
   if entry.isRecipe:
     1
   else:
-    MaxItemStack
+    maximumStackSize(entry.item)
 
 proc affordableUnits*(entry: StockEntry, money: int64): int =
   ## How many units the player can pay for right now, capped by remaining

@@ -277,6 +277,10 @@ proc parseItemNode(save: SaveDocument, node: XmlNode,
   item.waterLeft = parseIntOr(childNamed(node, "WaterLeft"), -1)
   item.isBottomless = save_dom.parseBool(nodeText(childNamed(node, "isBottomless")))
   item.preserve = nodeText(childNamed(node, "preserve")).strip
+  # Object.orderData is a NetString compared by Item.canStackWith
+  # (Object.cs:460-461, Item.cs:735-738). Read-only: the writer never rewrites
+  # the node, so round-trips keep its original bytes.
+  item.orderData = nodeText(childNamed(node, "orderData"))
   item.defenseBonus = parseIntOr(childNamed(node, "defenseBonus"), 0)
   item.immunityBonus = parseIntOr(childNamed(node, "immunityBonus"), 0)
   # Fields ItemStack does not type but equipment effects read: the rings

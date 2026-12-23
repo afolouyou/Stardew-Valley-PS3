@@ -63,8 +63,9 @@ proc consolidateShipping*(items: openArray[ItemStack]): seq[ItemStack] =
   while i < result.len:
     var j = i + 1
     while j < result.len:
-      if result[i].stack < MaxItemStack and result[i].sameItem(result[j]):
-        let space = MaxItemStack - result[i].stack
+      let cap = maximumStackSize(result[i])
+      if result[i].stack < cap and result[i].sameItem(result[j]):
+        let space = cap - result[i].stack
         let moved = min(space, result[j].stack)
         result[i].stack += moved
         result[j].stack -= moved
