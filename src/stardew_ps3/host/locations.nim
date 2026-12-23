@@ -143,6 +143,9 @@ var
   gWarps*: array[LocationKind, seq[MapWarp]]
   ## Maps per location, filled by the host from LocationDefs[].mapFile.
   gMaps*: array[LocationKind, GameMap]
+  ## LRU stamp per cached map (see releaseInactiveMaps) and its clock.
+  gMapCacheUse: array[LocationKind, uint32]
+  gMapCacheClock: uint32
   gView*: FarmView
   gError* = ""
   gFade* = 0
@@ -221,8 +224,74 @@ proc locationName*(location: LocationKind): string =
 proc locationFromName*(name: string): Option[LocationKind] =
   locationForName(name)
 
+const
+  MapCacheLimit* = 6
+    ## Parsed maps kept resident. Two are needed at boot (Farm and the start
+    ## location) and a warp normally needs only the destination, so six
+    ## covers backtracking without letting a long play session accumulate one
+    ## 1-2 MB map per visited location.
+
+proc touchMapCache(location: LocationKind) =
+  inc gMapCacheClock
+  gMapCacheUse[location] = gMapCacheClock
+
 proc mapFor*(location: LocationKind): GameMap =
+  touchMapCache(location)
   gMaps[location]
+
+proc loadedMapCount*(): int =
+  ## Number of parsed location maps currently resident.
+  for location in LocationKind:
+    if gMaps[location].width != 0:
+      inc result
+
+proc selectMapEvictions*(loaded: openArray[bool],
+                         lastUsed: openArray[uint32],
+                         pinned: openArray[bool], limit: int): seq[int] =
+  ## Pure LRU selection behind releaseInactiveMaps: indices to evict, least
+  ## recently used first, so at most `limit` entries stay resident. Pinned
+  ## entries are never chosen, and `lastUsed == 0` marks an entry with no LRU
+  ## history (injected outside ensureLocationMap, as host tests do) which is
+  ## left alone rather than guessed at.
+  var resident = 0
+  for i in 0 ..< loaded.len:
+    if loaded[i]:
+      inc resident
+  var evicted = newSeq[bool](loaded.len)
+  while resident > limit:
+    var victim = -1
+    var oldest = high(uint32)
+    for i in 0 ..< loaded.len:
+      if not loaded[i] or evicted[i] or pinned[i] or lastUsed[i] == 0:
+        continue
+      if lastUsed[i] <= oldest:
+        oldest = lastUsed[i]
+        victim = i
+    if victim < 0:
+      break
+    evicted[victim] = true
+    result.add victim
+    dec resident
+
+proc releaseInactiveMaps*() =
+  ## Evict least-recently-used maps beyond MapCacheLimit. The current
+  ## location and the Farm are pinned: the live map and world.farmMap read
+  ## them directly, and the day pass always runs against the Farm. Everything
+  ## else reloads lazily through ensureLocationMap on the next warp, so this
+  ## only trades a re-parse for memory.
+  var loaded, pinned: array[LocationKind, bool]
+  var lastUsed: array[LocationKind, uint32]
+  for location in LocationKind:
+    loaded[location] = gMaps[location].width != 0
+    pinned[location] = location == gLocation or location == locationFarm
+    lastUsed[location] = gMapCacheUse[location]
+  for index in selectMapEvictions(loaded, lastUsed, pinned, MapCacheLimit):
+    let victim = LocationKind(index)
+    if victim == locationFarmHouse:
+      gLoadedHouseUpgrade = -1
+    gMaps[victim] = default(GameMap)
+    gWarps[victim] = @[]
+    gMapCacheUse[victim] = 0
 
 proc applyMapOverride*(base: var GameMap, overlay: GameMap,
                        offsetX = 0, offsetY = 0) =
@@ -533,6 +602,7 @@ proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
     # width == 0 sentinel honest for callers that ask first.
     if gMaps[location].width == 0:
       gMaps[location] = loadMap(AssetRoot & "/maps/Mines/VolcanoTemplate.json")
+      touchMapCache(location)
     return
   let def = locationDef(location)
   let house = location == locationFarmHouse and houseUpgrade >= 0
@@ -542,6 +612,7 @@ proc ensureLocationMap*(location: LocationKind, houseUpgrade = -1) =
     return
   let mapFile = if house: houseMapFile(houseUpgrade) else: def.mapFile
   gMaps[location] = loadMap(AssetRoot & "/maps/" & mapFile)
+  touchMapCache(location)
   gWarps[location] = warps.parseWarps(gMaps[location])
   if location == locationForest:
     # Freshly parsed base map: no raccoon overlay is applied yet.
@@ -693,6 +764,9 @@ proc useLocation*(world: FarmWorld, location: LocationKind, spawnX, spawnY: int,
   refreshMusicHook()
   if not initial:
     notifyStatus("Entered " & locationName(location))
+  # Bound the resident map cache after the switch: current and Farm stay
+  # pinned, older interiors/outdoors reload lazily if revisited.
+  releaseInactiveMaps()
 
 proc useFestivalMap*(world: FarmWorld, map: GameMap, spawnX, spawnY: int) =
   ## changeToTemporaryMap (Event.cs:2880-2900): the festival runs on its own

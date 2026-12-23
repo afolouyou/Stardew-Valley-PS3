@@ -127,6 +127,10 @@ type
     # S4: version gate. Empty when absent; non-empty values are compared
     # against the supported baseline before any typed mutation is applied.
     gameVersion*: string
+    # <disconnectLocation> text captured at load. summary() reads the live
+    # tree when it is present, but releaseDom may drop that tree, so the
+    # resume location has to survive in the typed shell too.
+    disconnectLocation: string
     # Wave 2 social core: <friendshipData> node and per-NPC Friendship XmlNodes
     # retained so sync edits only the typed fields and leaves every unknown
     # sub-element/attribute byte-for-byte intact (same DOM-preserving discipline
@@ -1732,6 +1736,9 @@ proc loadSaveXml*(xml: string): SaveDocument =
   new(result)
   result.root = parseXml(source)
   result.originalXml = source
+  let disconnectNode = childNamed(result.root, "disconnectLocation")
+  if not disconnectNode.isNil:
+    result.disconnectLocation = nodeText(disconnectNode)
   let rootStart = source.find("<SaveGame")
   if rootStart > 0:
     result.prolog = source[0 ..< rootStart]
@@ -2262,6 +2269,84 @@ proc loadSaveXml*(xml: string): SaveDocument =
       copy.itemsToStartSellingTomorrow.add item
     result.initialState.shopPlayerItems[name] = copy
 
+const
+  DomReleaseMinBytes* = 1_000_000
+    ## Below this the retained tree is cheap and keeping it avoids a
+    ## needless re-parse; above it the tree is the single largest heap
+    ## owner of a loaded save, so the host drops it between saves.
+
+proc releaseDom*(save: SaveDocument): bool =
+  ## Drop the retained XML tree while keeping everything the running game
+  ## needs: the typed state, its round-trip baseline and the original bytes.
+  ## `ensureDom` rebuilds an identical tree on the next save, so syncState
+  ## still edits the same nodes with the same identities. Returns true when
+  ## a tree was actually released.
+  ##
+  ## A real 1.6 save is ~3.7 MB of XML and parses into ~37 MB of Nim
+  ## XmlNode objects (295k nodes on the packaged seed). Holding that for the
+  ## whole session is what pushes Town towards the PS3 heap ceiling, and the
+  ## typed state already carries every runtime change.
+  if save.isNil or save.root.isNil:
+    return false
+  if save.originalXml.len < DomReleaseMinBytes:
+    return false
+  let state = save.state
+  let baseline = save.initialState
+  let original = save.originalXml
+  let nextUid = save.nextUid
+  let nextBuilding = save.nextBuildingSerial
+  let uniqueId = save.uniqueIDForThisGame
+  let latest = save.latestID
+  let version = save.gameVersion
+  let disconnect = save.disconnectLocation
+  let dirty = save.dirty
+  let shell = SaveDocument(state: state, initialState: baseline,
+                           originalXml: original, nextUid: nextUid,
+                           nextBuildingSerial: nextBuilding,
+                           uniqueIDForThisGame: uniqueId, latestID: latest,
+                           gameVersion: version,
+                           disconnectLocation: disconnect, dirty: dirty)
+  save[] = move(shell[])
+  true
+
+proc ensureDom*(save: SaveDocument): bool =
+  ## Rebuild the retained tree from the original bytes after releaseDom.
+  ## The typed state and its baseline are transplanted back onto the fresh
+  ## document, and the node/serial counters are carried over so a UID
+  ## allocated by an earlier save can never be handed out again. Returns
+  ## true when a tree was rebuilt (or one was already present).
+  if save.isNil:
+    return false
+  if not save.root.isNil:
+    return true
+  if save.originalXml.len == 0:
+    return false
+  var rebuilt: SaveDocument
+  try:
+    rebuilt = loadSaveXml(save.originalXml)
+  except CatchableError:
+    return false
+  let state = save.state
+  let baseline = save.initialState
+  let nextUid = max(save.nextUid, rebuilt.nextUid)
+  let nextBuilding = max(save.nextBuildingSerial, rebuilt.nextBuildingSerial)
+  let uniqueId = save.uniqueIDForThisGame
+  let latest = save.latestID
+  let version = save.gameVersion
+  let disconnect = save.disconnectLocation
+  let dirty = save.dirty
+  save[] = rebuilt[]
+  save.state = state
+  save.initialState = baseline
+  save.nextUid = nextUid
+  save.nextBuildingSerial = nextBuilding
+  save.uniqueIDForThisGame = uniqueId
+  save.latestID = latest
+  save.gameVersion = version
+  save.disconnectLocation = disconnect
+  save.dirty = dirty
+  true
+
 proc summary*(save: SaveDocument): SaveSummary =
   result.farmerName = save.state.farmer.name
   result.money = save.state.farmer.money
@@ -2274,7 +2359,12 @@ proc summary*(save: SaveDocument): SaveSummary =
   # that node back out on write (syncState only updates existing nodes).
   var loc = save.state.farmer.lastSleepLocation
   if loc.len == 0:
-    loc = nodeText(childNamed(save.root, "disconnectLocation"))
+    # The tree may have been released between saves (releaseDom); the load
+    # captured this value so the resume location is still resolvable.
+    loc = if not save.root.isNil:
+            nodeText(childNamed(save.root, "disconnectLocation"))
+          else:
+            save.disconnectLocation
   if loc.len == 0:
     loc = save.state.farmer.homeLocation
   result.currentLocation = loc
@@ -5131,6 +5221,12 @@ proc toXml*(save: SaveDocument, compress = false): string =
   if save.state == save.initialState:
     result = save.originalXml
   else:
+    # releaseDom may have dropped the tree between saves; rebuild it from the
+    # original bytes so syncState edits the same nodes it would have edited
+    # without the release. Failing to rebuild must not silently write the
+    # pre-play bytes over the runtime changes.
+    if save.root.isNil and not save.ensureDom():
+      raise newException(ValueError, "save DOM unavailable for serialization")
     save.syncState()
     save.dirty = true
     result = save.prolog
