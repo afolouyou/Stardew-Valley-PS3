@@ -1535,7 +1535,9 @@ proc attackMineMonsters*(world: FarmWorld, targetX, targetY: int): bool =
         critPowerMultiplier = effects.criticalPowerMultiplier,
         knockbackMultiplier = effects.knockbackMultiplier,
         weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier,
-        professions = farmer.professions)
+        professions = farmer.professions,
+        statueBlessing = farmer.buffs.hasStatueOfBlessingsCrit(),
+        monsterSlipperiness = monster.slipperiness)
       if hit.critical and world.state.farmer.equipment.trinket.isSome:
         # GameLocation.cs:4726-4731: a critical hit with IridiumSpur applies
         # a Speed +1 buff for GeneralStat seconds.
@@ -1792,7 +1794,8 @@ proc attackVolcanoMonsters*(world: FarmWorld, targetX, targetY: int): bool =
         critPowerMultiplier = effects.criticalPowerMultiplier,
         knockbackMultiplier = effects.knockbackMultiplier,
         weaponPrecisionMultiplier = effects.weaponPrecisionMultiplier,
-        professions = farmer.professions)
+        professions = farmer.professions,
+        statueBlessing = farmer.buffs.hasStatueOfBlessingsCrit())
       monster.positionX += hit.knockbackX
       monster.positionY += hit.knockbackY
       monster.invincibleMs = invulnerabilityMs(weapon.kind)
