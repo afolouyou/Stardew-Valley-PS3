@@ -93,6 +93,9 @@ type
     ## the host from real save state.
     playerName*, farmName*, dateText*, locationName*: string
     money*: int64
+    ## Farmer.totalMoneyEarned as persisted in stats, for InventoryPage's
+    ## "Total Earnings" line (InventoryPage.cs:888).
+    totalEarnings*: int64
     skills*: seq[SkillInfo]
     professions*: seq[string]
     luck*: float64

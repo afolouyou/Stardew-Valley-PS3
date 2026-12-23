@@ -13,10 +13,10 @@
 ## (ui/menu_data.nim), so this module stays free of the world and the renderer.
 
 import std/options
-import ./[inventory, layout, nav, pages_animals, pages_collections,
-         pages_common, pages_map, pages_options, pages_powers, pages_skills,
-         pages_social]
-import ../sim/[equipment, items, model]
+import ./[inventory, inventory_page, layout, nav, pages_animals,
+         pages_collections, pages_common, pages_map, pages_options,
+         pages_powers, pages_skills, pages_social]
+import ../sim/[containers, equipment, items, model]
 
 export pages_common
 
@@ -56,10 +56,10 @@ type
     open*: bool
     tab*: GameMenuTab
     cursor*: int
-    ## Equipment focus inside the inventory page: -1 selects the item grid,
-    ## 0..EquipmentMenuSlots.high one of the seven equipment icons. Vanilla
-    ## handles those as ClickableComponents next to the grid
-    ## (InventoryPage.cs:71-153).
+    ## Inventory focus: -1 is the item grid, 0..EquipmentMenuSlots.high the
+    ## seven equipment icons, then the trash can and the close button
+    ## (ui/inventory_page focus indices). Vanilla handles all of them as
+    ## ClickableComponents next to the grid (InventoryPage.cs:71-153).
     equipCursor*: int
     held*: Option[ItemStack]
     ## Transient line shown inside the menu (e.g. the blocked-close refusal).
@@ -189,41 +189,65 @@ proc handle*(state: var GameMenuState, farmer: var FarmerState,
     return state.handleExitPage(input)
   of gmInventory:
     if state.equipCursor >= 0:
-      # Equipment icons (InventoryPage.cs:291-410): a horizontal strip in the
-      # port, so Left/Right move, Up returns to the grid and Cross swaps the
-      # held stack with the focused field.
-      if input.left or input.right:
-        let delta = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
-        let next = max(0, min(state.equipCursor + delta,
-                             EquipmentMenuSlots.high))
-        if next != state.equipCursor:
-          state.equipCursor = next
-          return gmaChanged
-        return gmaNone
-      if input.up:
+      # Equipment / trash / close components (InventoryPage.cs:71-153,
+      # :573-601). The focus graph lives in ui/inventory_page; Up from an
+      # equipment icon returns to the grid, like its vanilla upNeighborID,
+      # while the trash and close buttons keep their own vertical link.
+      if input.up and focusKind(state.equipCursor) == ifkEquipment:
         state.equipCursor = -1
         return gmaChanged
-      let slot = EquipmentMenuSlots[state.equipCursor]
-      if input.confirm:
-        if state.held.isSome:
-          let item = state.held.get
-          if not slotAccepts(item, slot):
-            return gmaNone
-          let displaced = farmer.equipment.equipped(slot)
-          farmer.equipment.setEquipped(slot, some(item))
-          state.held = displaced
-          return gmaChanged
-        let taken = farmer.equipment.unequipItem(slot)
-        if taken.isSome:
-          state.held = taken
-          return gmaChanged
-        return gmaNone
-      if input.secondary:
-        if state.held.isNone and
-           farmer.equipment.equipped(slot).isSome:
-          discard inventory.unequipToInventory(farmer, farmer.inventory, slot)
-          return gmaChanged
-        return gmaNone
+      let dCol = (if input.right: 1 else: 0) - (if input.left: 1 else: 0)
+      let dRow = (if input.down: 1 else: 0) - (if input.up: 1 else: 0)
+      if dCol != 0 or dRow != 0:
+        let next = moveFocus(state.equipCursor, dCol, dRow)
+        if next == InventoryGridFocus:
+          state.equipCursor = -1
+        elif next != state.equipCursor:
+          state.equipCursor = next
+        else:
+          return gmaNone
+        return gmaChanged
+      case focusKind(state.equipCursor)
+      of ifkEquipment:
+        let slot = focusSlot(state.equipCursor).get
+        if input.confirm:
+          if state.held.isSome:
+            let item = state.held.get
+            if not slotAccepts(item, slot):
+              return gmaNone
+            let displaced = farmer.equipment.equipped(slot)
+            farmer.equipment.setEquipped(slot, some(item))
+            state.held = displaced
+            return gmaChanged
+          let taken = farmer.equipment.unequipItem(slot)
+          if taken.isSome:
+            state.held = taken
+            return gmaChanged
+          return gmaNone
+        if input.secondary:
+          if state.held.isNone and
+             farmer.equipment.equipped(slot).isSome:
+            discard inventory.unequipToInventory(farmer, farmer.inventory, slot)
+            return gmaChanged
+          return gmaNone
+      of ifkTrash:
+        # InventoryPage.cs:583-586 / Utility.trashItem: the held stack is
+        # deleted, tools and other untrashable items are refused.
+        if input.confirm:
+          if trashHeld(state.held):
+            state.notice = "Item discarded"
+            state.noticeTicks = 60
+            return gmaChanged
+          state.notice = "That item cannot be discarded"
+          state.noticeTicks = 60
+          return gmaNone
+      of ifkClose:
+        if input.confirm:
+          if state.closeMenu(farmer.inventory):
+            return gmaClose
+          return gmaCloseBlocked
+      of ifkGrid:
+        discard
       return gmaNone
     if input.up or input.down or input.left or input.right:
       let limit = farmer.inventory.slotLimit

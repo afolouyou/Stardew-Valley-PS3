@@ -299,6 +299,10 @@ proc buildMenuData*(save: GameSave, content: ContentData, map: GameMap,
   result.playerName = save.farmer.name
   result.farmName = save.farmer.farmName
   result.money = save.farmer.money
+  # Farmer.totalMoneyEarned is a stats counter in 1.6 (Farmer.cs: totalMoneyEarned
+  # reads stats); the save layer keeps it in playerStats.
+  result.totalEarnings =
+    int64(save.farmer.playerStats.getOrDefault("totalMoneyEarned", 0))
   result.dateText = dateText
   result.locationName = map.name
   result.skills = buildSkills(save)
