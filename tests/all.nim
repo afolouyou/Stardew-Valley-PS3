@@ -10,6 +10,7 @@ import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, 
 import ./wave15_audit
 import ./wave15_weather
 import ./wave14_shops
+import ./wave15_shops
 import ./wave14_locations
 import ./wave14_story
 import ./wave14_weather_light

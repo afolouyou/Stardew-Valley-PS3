@@ -324,8 +324,19 @@ proc parseShopItem(node: JsonNode): ShopItemDef =
     jsonInt(node, shopKey(node, "TradeItemAmount", "trade_item_amount"), 1)
   result.availableStock =
     jsonInt(node, shopKey(node, "AvailableStock", "available_stock"), -1)
-  result.availableStockLimit =
-    jsonString(node, shopKey(node, "AvailableStockLimit", "available_stock_limit"))
+  # AvailableStockLimit is a LimitedStockMode enum: assetdump writes it as the
+  # numeric value (0 Global, 1 Player, 2 None) while hand-written fixtures use
+  # the enum name. Accept both and normalize to the name.
+  let limitKey = shopKey(node, "AvailableStockLimit", "available_stock_limit")
+  if not node.isNil and node.hasKey(limitKey):
+    case node[limitKey].kind
+    of JString: result.availableStockLimit = node[limitKey].getStr
+    of JInt:
+      result.availableStockLimit = case node[limitKey].getInt
+        of 1: "Player"
+        of 2: "None"
+        else: "Global"
+    else: discard
   result.ignoreShopPriceModifiers =
     jsonBool(node, shopKey(node, "IgnoreShopPriceModifiers",
                            "ignore_shop_price_modifiers"))

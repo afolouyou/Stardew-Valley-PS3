@@ -12,6 +12,9 @@ type
     qkChildAdoption    ## QuestionEvent(1), adoption branch.
     qkSpousePermission ## A spouse asking before spending money or changing the house.
     qkPetAdoption      ## Marnie's pet adoption question.
+    qkShopConfirm      ## A vanilla shop/tile Yes/No prompt (Submarine, painter,
+                       ## club seller, warper, gift giver). The pending action
+                       ## lives on the host session, not in the prompt.
 
   QuestionChoice* = enum
     qcYes = "Yes"
