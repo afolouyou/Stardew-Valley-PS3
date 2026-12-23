@@ -79,6 +79,22 @@ proc movePlayer*(world: FarmWorld, direction: Direction,
                  distance: float64): bool =
   movement.movePlayer(world, direction, distance)
 
+proc terrainSpeedBuff*(world: FarmWorld): float64 =
+  ## Grass.doCollisionAction (Grass.cs:214-220) and HoeDirt.doCollisionAction
+  ## (HoeDirt.cs:353-365): -0.33 with the Book_Grass stat, -1 without it.
+  ## HoeDirt only applies to a crop past phase 0 while running.
+  let standing = tileForStanding(int(world.state.farmer.positionX),
+                                 int(world.state.farmer.positionY))
+  let bookGrass = world.state.farmer.playerStats.getOrDefault("Book_Grass") != 0
+  for grass in world.state.farm.grasses:
+    if grass.tileX == standing.x and grass.tileY == standing.y:
+      return if bookGrass: -0.33 else: -1.0
+  for dirt in world.state.farm.terrain:
+    if dirt.tileX == standing.x and dirt.tileY == standing.y and
+       dirt.crop.isSome and dirt.crop.get.currentPhase != 0:
+      return if bookGrass: -0.33 else: -1.0
+  0.0
+
 proc movementContext*(world: FarmWorld,
                       event: MovementContext = defaultMovementContext()):
                       MovementContext =
@@ -99,6 +115,10 @@ proc movementContext*(world: FarmWorld,
     min(world.selectedItem.map(maxToolPower).get(0),
         world.toolChargeMs div ToolChargeTierMs)
   result.hasBookHorse = farmer.playerStats.getOrDefault("Book_Horse") != 0
+  # Terrain collision speed changes (Farmer.temporarySpeedBuff): tall grass and
+  # a grown crop under the farmer slow the step, reset every movement like
+  # Farmer.cs:8543. Flooring's farm speed bonus is not typed yet.
+  result.temporarySpeedBuff = world.terrainSpeedBuff()
 
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt = FixedStepSeconds) =
