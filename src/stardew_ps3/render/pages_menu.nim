@@ -349,29 +349,48 @@ proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   if playerPoint.region == page.region:
     let px = ox + (playerPoint.x - src.x) * destW div max(1, src.w)
     let py = oy + (playerPoint.y - src.y) * destH div max(1, src.h)
+    # Vanilla centres a 64x64 mini-portrait on the player's map pixel
+    # (MapPage.cs:271, :278). We have no portrait atlas here, so draw the same
+    # footprint as an outlined rectangle plus a solid centre dot.
     index = cint(uiBlend(commands, int(index), int(maxCommands),
-                        cint(uiPx(px - 4)), cint(uiPx(py - 4)),
-                        cint(uiSpan(px - 4, px + 5)),
-                        cint(uiSpan(py - 4, py + 5)), 0xFFE03030'u32))
+                        cint(uiPx(px - PlayerMarkerHalf)),
+                        cint(uiPx(py - PlayerMarkerHalf)),
+                        cint(uiSpan(px - PlayerMarkerHalf,
+                                    px + PlayerMarkerHalf)),
+                        cint(uiSpan(py - PlayerMarkerHalf,
+                                    py + PlayerMarkerHalf)), 0x30E03030'u32))
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(uiPx(px - 5)), cint(uiPx(py - 5)),
+                        cint(uiSpan(px - 5, px + 6)),
+                        cint(uiSpan(py - 5, py + 6)), 0xFFE03030'u32))
     label(commands, index, maxCommands, px + 6, py - 6, "You", 1, TextColor)
 
-  # NPC markers: same location->map resolution as the player, offset when
-  # several share a pixel (MapPage.drawMiniPortraits offsets duplicates).
+  # Extra markers (NPCs in the loaded location): same location->map
+  # resolution as the player, shifted when several land on one pixel exactly
+  # like drawMiniPortraits (MapPage.cs:272-276).
   let showNpcNames = page.npcs.len <= 8
-  for i, npc in page.npcs:
+  var placed: seq[tuple[x, y: int]]
+  for npc in page.npcs:
     let found = page.worldMap.playerPoint(page.playerLocation,
                                           npc.tileX, npc.tileY)
     if found.isNone or found.get.region != page.region:
       continue
-    let offset = (i mod 4) * 4
-    let nx = ox + (found.get.x - src.x) * destW div max(1, src.w) + offset
-    let ny = oy + (found.get.y - src.y) * destH div max(1, src.h) + offset
+    let bx = ox + (found.get.x - src.x) * destW div max(1, src.w)
+    let by = oy + (found.get.y - src.y) * destH div max(1, src.h)
+    var duplicate = 0
+    for prior in placed:
+      if prior.x == bx and prior.y == by:
+        inc duplicate
+    placed.add (x: bx, y: by)
+    let shifted = markerOffset(duplicate)
+    let nx = bx + shifted.dx
+    let ny = by + shifted.dy
     index = cint(uiBlend(commands, int(index), int(maxCommands),
-                        cint(uiPx(nx - 2)), cint(uiPx(ny - 2)),
-                        cint(uiSpan(nx - 2, nx + 3)),
-                        cint(uiSpan(ny - 2, ny + 3)), 0xC040A0FF'u32))
+                        cint(uiPx(nx - 4)), cint(uiPx(ny - 4)),
+                        cint(uiSpan(nx - 4, nx + 5)),
+                        cint(uiSpan(ny - 4, ny + 5)), 0xC040A0FF'u32))
     if showNpcNames:
-      label(commands, index, maxCommands, nx + 4, ny - 4, npc.name, 1,
+      label(commands, index, maxCommands, nx + 6, ny - 4, npc.name, 1,
             DimText)
 
   # Right column: region, current location, selected tooltip, warps.
@@ -420,6 +439,13 @@ proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
       label(commands, index, maxCommands, rx + 8, y,
             fit(fontSmall, exits[i], rw - 16, small), 1, DimText)
       y += 22
+  # drawScroll (MapPage.cs:285-296) centres the map's scroll text under the
+  # artwork; the warp list replaces it while it is open.
+  if not page.showExits and data.locationName.len > 0:
+    let scrollW = textUi(fontSmall, data.locationName, small)
+    label(commands, index, maxCommands,
+          r.x + max(0, (r.w - scrollW) div 2), r.y + r.h - 22,
+          data.locationName, 1, DimText)
   pageFooter(commands, index, maxCommands, menu,
              "Left/Right region   Up/Down location   Cross " &
              (if page.showExits: "hide" else: "show") & " warps" &
@@ -464,6 +490,14 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
         "   All collections: " & $total.got & "/" & $total.total &
         (if pages.collections.missingOnly: "   [missing only]" else: ""),
         2, TextColor)
+  # Segmented completion bar for the active tab, the same cell meter the
+  # skills page uses. Vanilla draws one grid per collection
+  # (CollectionsPage.cs:290-305); the port keeps the list but still shows how
+  # full it is at a glance.
+  let tabProgress = data.tabProgress(pages.collections.tab)
+  if tabProgress.total > 0:
+    bar(commands, index, maxCommands, r.x, r.y + 64, r.w, 6,
+        tabProgress.got, tabProgress.total)
   var y = r.y + 84
   if entries.len == 0:
     label(commands, index, maxCommands, r.x, y,
@@ -539,31 +573,33 @@ proc drawPowers(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                 menu: layout.Rect, pages: MenuPages, data: MenuData) =
   let r = contentRect(menu)
   let focus = pages.powers.focusedPower(data)
-  let columns = PowersGridColumns
-  let cell = max(1, r.w div columns)
   for i, power in data.powers:
-    let col = i mod columns
-    let rowIndex = i div columns
-    let x = r.x + col * cell
-    let y = r.y + rowIndex * cell
-    # Both the cell and its labels are UI-space; map each through uiPx/uiSpan.
+    let cell = powerCell(i)
+    let x = r.x + cell.x
+    let y = r.y + cell.y
+    # Vanilla draws a 64x64 icon and shadows it until its UnlockedCondition
+    # passes (PowersTab.cs:71-77): owned powers read bright, locked ones dim.
     index = cint(uiBlend(commands, int(index), int(maxCommands), cint(uiPx(x)),
-                        cint(uiPx(y)), cint(uiSpan(x, x + cell - 6)),
-                        cint(uiSpan(y, y + cell - 6)),
-                        if i == focus: FocusBlend else: RowBlend))
-    label(commands, index, maxCommands, x + 8, y + 4,
-          (if power.owned: "[x]" else: "[ ]"), 1,
+                        cint(uiPx(y)), cint(uiSpan(x, x + cell.w)),
+                        cint(uiSpan(y, y + cell.h)),
+                        if i == focus: FocusBlend
+                        elif power.owned: RowBlend else: 0x28FFFFFF'u32))
+    label(commands, index, maxCommands, x + 6, y + 4,
+          (if power.owned: "[x]" else: "?"), 1,
           if power.owned: GoodText else: DimText)
-    label(commands, index, maxCommands, x + 6, y + 30,
+    label(commands, index, maxCommands, x + 4, y + 40,
           shortPower(power.name), 1, if power.owned: TextColor else: DimText)
-  let gridRows = max(1, (data.powers.len + columns - 1) div columns)
   if data.powers.len == 0:
     label(commands, index, maxCommands, r.x, r.y,
           "No power data in this save.", 2, DimText)
   elif focus >= 0:
     let power = data.powers[focus]
-    label(commands, index, maxCommands, r.x, r.y + gridRows * cell + 8,
-          fit(fontSprite, power.name &
+    let detailY = r.y + powerGridRows(data.powers.len) * PowersCellPitch + 8
+    # performHoverAction shows the label only for unlocked powers and "???"
+    # otherwise (PowersTab.cs:96-101); we have no icon atlas, so the name is
+    # the identity and the lock state is spelled out.
+    label(commands, index, maxCommands, r.x, detailY,
+          fit(fontSprite, (if power.owned: power.name else: "???") &
               (if power.owned: "  (owned)" else: "  (not owned)"), r.w,
               vanillaScale(fontSprite, 2)),
           2, TextColor)

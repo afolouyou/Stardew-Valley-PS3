@@ -36,6 +36,19 @@ type
     ## Cross on the map toggles the warp list without leaving the tab.
     showExits*: bool
 
+const
+  ## drawMiniPortraits draws a 16x16 farmer sprite at 4x (64 px) with its
+  ## top-left at the map pixel minus 32, so the portrait is centred on the
+  ## point (MapPage.cs:271, :278).
+  PlayerMarkerSize* = 64
+  PlayerMarkerHalf* = 32
+
+proc markerOffset*(duplicate: int): tuple[dx, dy: int] =
+  ## When several markers share one map pixel vanilla shifts each one by
+  ## 48 px: x by (value % 2), y by (value / 2) (MapPage.cs:276). Kept here so
+  ## the renderer and the tests share one rule.
+  (dx: 48 * (duplicate mod 2), dy: 48 * (duplicate div 2))
+
 proc regionCount*(state: MapPageState): int =
   state.worldMap.regionCount
 

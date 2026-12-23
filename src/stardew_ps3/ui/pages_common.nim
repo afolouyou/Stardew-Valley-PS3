@@ -117,6 +117,16 @@ type
 const
   SocialSlotsPerPage* = 5   ## SocialPage.cs:145
   PowersGridColumns* = 9    ## PowersTab.cs:65
+  ## PowersTab spaces its 64x64 icons 76 px apart in both axes
+  ## (PowersTab.cs:66 `int num = 9`, :71-72 `64x64`, :73 `num2 % num * 76`).
+  PowersCellPitch* = 76
+  PowersIconSize* = 64
+  ## CollectionsPage lays its 64x64 item icons in a 10-column grid with a
+  ## 68 px pitch (CollectionsPage.cs:180 `int num4 = 10`, :290-291 `* 68`,
+  ## :305 `new Rectangle(x2, num7, 64, 64)`).
+  CollectionsGridColumns* = 10
+  CollectionsCellPitch* = 68
+  CollectionsIconSize* = 64
 
 proc collectionTabName*(tab: CollectionTab): string =
   case tab
