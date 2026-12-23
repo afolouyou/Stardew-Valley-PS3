@@ -6415,6 +6415,15 @@ proc cinemaView(s: Session): cinema_view.CinemaView =
   result.subtitle = seasonName(s.world.state.date.season) & " " &
     $s.world.state.date.day & " - " & s.cinemaMovieTitle(s.cinemaTodayMovieId())
   result.rows = s.cinemaRows()
+  # Poster art: LooseSprites/Movies is bound in the theater lobby, and
+  # MovieTheater.GetSourceRectForPoster is the 13x19 cell of the current film
+  # (sim/cinema.posterSourceRect, MovieTheater.cs:685-688).
+  result.moviesSlot = MoviesSlot
+  result.moviesTexW = gView.bank[MoviesSlot].width
+  result.moviesTexH = gView.bank[MoviesSlot].height
+  let posterMovie = s.cinemaData.movieData(s.cinemaTodayMovieId())
+  if posterMovie.isSome:
+    result.poster = some(posterSourceRect(posterMovie.get))
   result.selected = s.cinemaMenu.cursor - s.cinemaMenu.scroll
   result.notice = s.cinemaMenu.notice
   case s.cinemaMenu.page

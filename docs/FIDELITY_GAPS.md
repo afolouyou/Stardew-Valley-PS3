@@ -139,7 +139,9 @@ Verified present in this checkout (old audit entry -> current port):
   portrait on the left and a 28 px inset; the PondQueryMenu presentation
   (`PondQueryMenu.cs` geometry, fish grid, buttons and confirmation); and the
   dialogue page arrow plus friendship jewel from Cursors
-  (`DialogueBox.cs:151,569-583,707-710`).
+  (`DialogueBox.cs:151,569-583,707-710`); and the cinema panel header now draws
+  the current film's poster cell from LooseSprites/Movies
+  (`MovieTheater.cs:685-688`) with the header text reserved out of its column.
 - **L4. Machine `outputCount` deterministic overload** still constructs a
   throwaway `initCompatRandom(0)` (`sim/machines.nim:925-929`). No behaviour
   bug, only a discarded RNG object.

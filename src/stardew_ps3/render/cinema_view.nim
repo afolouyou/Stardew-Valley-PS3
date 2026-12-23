@@ -9,8 +9,10 @@ import bones_rhi
 
 import std/strutils
 
+import std/options
+
 import ../ui/ui_scale
-import ./font
+import ./[font, uv]
 
 type
   CinemaView* = object
@@ -25,6 +27,10 @@ type
     ## screening page.
     showScreen*: bool
     screenLine*: string
+    ## LooseSprites/Movies bound in the theater: the poster cell of the
+    ## current film (MovieTheater.cs:685-688). width 0 = not bound, skip.
+    moviesSlot*, moviesTexW*, moviesTexH*: int
+    poster*: Option[tuple[x, y, w, h: int]]
 
 proc wrapLines(text: string, maxWidth, size: int): seq[string] =
   ## Greedy word wrap, measured with the same layout the draw uses. The movie
@@ -72,9 +78,39 @@ proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   let titleSize = vanillaScale(fontSprite, 2)
   let rowSize = vanillaScale(fontSmall, 2)
   let innerW = int(panelW) - int(uiPx(48))
+  # Poster cell of the current film on the right of the header
+  # (MovieTheater.cs:685-688 draws the 13x19 cell at 4x). The header text
+  # narrows by the same reservation so the two never overlap.
+  const PosterSrcW = 13
+  const PosterSrcH = 19
+  const PosterScale = 4
+  let posterW = PosterSrcW * PosterScale
+  let posterH = PosterSrcH * PosterScale
+  let showPoster = view.poster.isSome and view.moviesTexW >= PosterSrcW and
+                  view.moviesTexH >= PosterSrcH
+  let headW = innerW - (if showPoster: posterW + 12 else: 0)
+  if showPoster:
+    let poster = view.poster.get
+    let mapped = spriteUv(poster.x, poster.y, poster.w, poster.h,
+                          view.moviesTexW, view.moviesTexH, RhiUvScale)
+    if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+      let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+      var command = table[int(result)]
+      command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, view.moviesSlot)
+      command.x = int32(px + panelW - uiPx(24 + posterW))
+      command.y = int32(py + uiPx(14))
+      command.w = int32(uiPx(posterW))
+      command.h = int32(uiPx(posterH))
+      command.u0 = mapped.u0
+      command.v0 = mapped.v0
+      command.u1 = mapped.u1
+      command.v1 = mapped.v1
+      command.color = 0xFFFFFFFF'u32
+      table[int(result)] = command
+      inc result
   # Wrap the title instead of letting it run over the panel; when it needs a
   # second line, push the subtitle and rows down by one line height.
-  let titleLines = wrapLines(view.title, innerW, titleSize)
+  let titleLines = wrapLines(view.title, headW, titleSize)
   var titleY = py + cint(uiPx(14))
   for line in titleLines:
     result = textCmds(commands, result, maxCommands, fontSprite,
@@ -86,7 +122,7 @@ proc drawCinemaMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   if view.subtitle.len > 0:
     result = textCmds(commands, result, maxCommands, fontSmall,
                       px + cint(uiPx(24)), headBottom,
-                      fit(view.subtitle, innerW, vanillaScale(fontSmall, 1)),
+                      fit(view.subtitle, headW, vanillaScale(fontSmall, 1)),
                       cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
   var y = max(py + cint(uiPx(78)), headBottom + cint(uiPx(30)))
   if view.showScreen:

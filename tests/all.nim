@@ -9819,3 +9819,4 @@ import ./wave18_tooltip
 import ./wave18_trash
 import ./wave18_pond_menu
 import ./wave18_dialogue_decor
+import ./wave18_cinema_poster
