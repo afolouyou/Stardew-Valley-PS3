@@ -24,7 +24,10 @@ const
   ## y = Game1.uiViewport.Height - height - 64 (DialogueBox.cs:118, :409, :421,
   ## :443). 40 px was the port's own margin and sat 24 px too low.
   DialoguePanelBottom* = 64
-  DialoguePadX* = 28
+  ## Text inset. Vanilla draws the dialogue at x + 8, y + 8 with the width
+  ## minus the portrait area (DialogueBox.cs:908, :928); 28 was the port's own
+  ## margin and pushed the text 20 px right.
+  DialoguePadX* = 8
   ## The speaker line is drawn at py + 10 with SpriteFont1's 42 px line, so
   ## the header must reserve 10 + 42 + a small gap before the first body line.
   ## 40 px let the first body line overlap the speaker by 12 px.
@@ -39,12 +42,17 @@ const
   ## Shortest text-only box: header + one body line + the hint strip. A box
   ## with a portrait also has to clear the portrait column below.
   DialogueMinTextH* = DialogueHeaderH + DialogueBodyLineH + DialogueHintH
-  ## Portrait column. DialogueBox draws the 64x64 face at 4x (256 px) inside a
-  ## 1240-wide box (DialogueBox.cs:686-706); the port's 760-wide 720p box uses
-  ## half that, 128 px, which still fits the 180 px minimum height.
+  ## Portrait column. DialogueBox draws the 64x64 face at 4x (256 px) on the
+  ## RIGHT side of the box (DialogueBox.cs:686-706, `num = x + width - 448 + 4`),
+  ## with the text on the left at width - 460 - 24 (:908, :928). The port's
+  ## 760-wide 720p box uses half the portrait size, 128 px, which still fits
+  ## the 180 px minimum height.
   DialoguePortraitSize* = 128
   DialoguePortraitGap* = 12
   DialoguePortraitTop* = 24
+  ## Right margin of the portrait column (vanilla leaves 8 px to the edge the
+  ## same way the text does).
+  DialoguePortraitRight* = 8
 
 proc dialogueInnerWidth*(hasPortrait: bool): int =
   ## Wrapping width shared by host/dialogue pagination and this renderer. The
@@ -151,8 +159,10 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
   # Portrait column: the 64x64 face cell scaled to 128 px, matching the
   # 4x/1240-wide vanilla box at half size (DialogueBox.cs:697-706). Text shifts
   # right by the same reservation dialogueInnerWidth computes.
-  let textX720 = px720 + DialoguePadX +
-    (if hasPortrait: DialoguePortraitSize + DialoguePortraitGap else: 0)
+  # Vanilla keeps the text on the left and the portrait on the right
+  # (DialogueBox.cs:686-706, :908, :928); dialogueInnerWidth reserves the
+  # same portrait column.
+  let textX720 = px720 + DialoguePadX
   if hasPortrait:
     let columns = max(1, view.portraitTexW div 64)
     let rows = max(1, view.portraitTexH div 64)
@@ -164,7 +174,8 @@ proc drawDialogueBox*(commands: ptr RhiCmd, count, maxCommands: cint,
     var portraitCount = result
     emitPortrait(commands, portraitCount, maxCommands, view.portraitSlot,
                  view.portraitTexW, view.portraitTexH, srcX, srcY,
-                 int(uiPx(px720 + DialoguePadX)),
+                 int(uiPx(px720 + DialoguePanelW - DialoguePortraitRight -
+                          DialoguePortraitSize)),
                  int(uiPx(py720 + DialoguePortraitTop)),
                  int(uiPx(DialoguePortraitSize)))
     result = portraitCount

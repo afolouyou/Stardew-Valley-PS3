@@ -153,12 +153,15 @@ suite "wave17 dialogue box geometry":
                                 rhiCmdSlot(it.kind) == PortraitSlotLocal)
     check portrait.len == 1
     let px720 = (uiScreenWidth(1280) - DialoguePanelW) div 2
-    check portrait[0].x == int32(uiPx(px720 + DialoguePadX))
+    # DialogueBox.cs:686-706 keeps the portrait on the right edge.
+    check portrait[0].x ==
+      int32(uiPx(px720 + DialoguePanelW - DialoguePortraitRight -
+                 DialoguePortraitSize))
     check portrait[0].w == int32(uiPx(DialoguePortraitSize))
     check DialoguePortraitSize == 128
-    # Body text starts after the 128 px face plus the gap.
+    # Body text stays on the left of the 128 px face.
     let firstText = textQuads(cmds)[0]
-    check firstText.x >= portrait[0].x + portrait[0].w
+    check firstText.x + firstText.w <= portrait[0].x
 
   test "answers grow the panel instead of running under the hint":
     installFixtureFonts()

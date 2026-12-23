@@ -80,8 +80,10 @@ suite "wave13 engagement dialogue":
 
 suite "wave13 host dialogue box":
   test "portrait availability only reserves the column when a sheet exists":
-    check dialogueInnerWidth(false) == 704
-    check dialogueInnerWidth(true) == 704 - (128 + 12)
+    # DialogueBox.cs:908,928: x + 8 with the portrait area reserved.
+    check dialogueInnerWidth(false) == DialoguePanelW - 16
+    check dialogueInnerWidth(true) ==
+      DialoguePanelW - 16 - (DialoguePortraitSize + DialoguePortraitGap)
 
   test "Dwarvish conversion applies to the displayed pages":
     dialogueEnv = DialogueEnv()
