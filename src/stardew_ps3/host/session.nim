@@ -13,7 +13,7 @@
 ## Field names are the old globals without the `g` prefix. `newSession` keeps
 ## their original initial values so module-init time behaviour is unchanged.
 
-import std/[algorithm, options, sets, strutils, tables]
+import std/[algorithm, json, options, sets, strutils, tables]
 from std/private/oscommon import fileExists
 
 import bones_rhi
@@ -32,7 +32,8 @@ import ../content/[actions, achievements_data, animal_data, building_data,
 import ../content/machines as machine_content
 import ../host/[clock, dialogue, locations]
 import ../render/[buff_view, carpenter_view, cinema_view, climate_view,
-                  craft_view, cooking_view, customize_view, cutscene_view,
+                  craft_view, cooking_view, credits_view, customize_view,
+                  cutscene_view,
                   dialogue_view, event_overlay, fishing_view, font, forge_view,
                   hud_view, intro_view, item_grab_view, levelup_view,
                   loadgame_view, letter_view as letter_render, mastery_view,
@@ -46,7 +47,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                collision,
                husbandry, milk_shears, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
-               cutscenes,
+               credits, cutscenes,
                enchantments, event_commands,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, grandpa, island, items, lighting, mines,
@@ -431,6 +432,14 @@ type
     ## minigame it owns the pad and freezes the world while it runs.
     cutscene*: CutsceneSession
     cutsceneArtBound*: bool
+    ## `cutscene marucomet` / `cutscene greenTea` sheet currently bound in the
+    ## overlay pool, "" when none (render/cutscene_view customEventArtFiles).
+    customEventArt*: string
+    ## Credits (AboutMenu) page state opened by the `credits` event end
+    ## (Event.cs:4712-4718). The overlay freezes the world while it is open.
+    credits*: CreditsState
+    creditsOpen*: bool
+    creditsArtBound*: bool
     ## New Game chains GrandpaStory into the bus Intro, as vanilla does
     ## (TitleMenu.cs:1334 then GrandpaStory.cs:110).
     cutsceneChainIntro*: bool
@@ -1079,6 +1088,64 @@ proc bindCutsceneArt*(s: Session): bool =
       bound = true
   s.cutsceneArtBound = bound
   bound
+
+proc syncCustomEventArt*(s: Session) =
+  ## Bind the sheet a `cutscene <id>` custom event script draws, and release it
+  ## when the script ends. Same overlay-pool contract as bindCutsceneArt: no
+  ## new fixed slot, and the slot is cleared on the way out (RHI_CONTRACT
+  ## §8.3 R2/R5).
+  let wanted = s.eventVm.customName
+  if wanted == s.customEventArt:
+    return
+  if s.customEventArt.len > 0:
+    for item in customEventArtFiles(s.customEventArt):
+      rhiClearTextureSlot(item.slot)
+      gView.bank[item.slot] = default(Texture)
+  s.customEventArt = wanted
+  if wanted.len > 0:
+    for item in customEventArtFiles(wanted):
+      gView.bank[item.slot] =
+        loadTexture(s.assetRoot & "/textures/" & item.name & ".rgba")
+      if gView.bank[item.slot].width > 0:
+        s.uploadTextureSlot(gView.bank, item.slot)
+
+proc loadCreditsLines(assetRoot: string): seq[string] =
+  ## `Strings\credits` is a JSON array, which loadStrings deliberately skips
+  ## (it only keeps string and dictionary entries), so the credits page reads
+  ## it directly. A missing dump leaves the page empty.
+  var stream: File
+  try:
+    stream = open(assetRoot & "/data/strings_all.json", fmRead)
+  except IOError:
+    return @[]
+  defer: stream.close()
+  let root = parseJson(stream.readAll())
+  if root.kind != JObject or not root.hasKey("Strings\\credits"):
+    return @[]
+  for node in root["Strings\\credits"]:
+    if node.kind == JString:
+      result.add node.getStr
+
+proc openCredits*(s: Session) =
+  ## Event.cs:4712-4718 switches to gameMode 10 and plays the wedding track;
+  ## the credits page itself is AboutMenu over Strings\credits. The overlay
+  ## reuses the shop/title slot 13 for the logo image while it owns the screen.
+  s.credits = parseCredits(loadCreditsLines(s.assetRoot))
+  s.creditsOpen = s.credits.blocks.len > 0
+  s.creditsArtBound = false
+  if s.creditsOpen:
+    gView.bank[TitleSlot] = loadTexture(
+      s.assetRoot & "/textures/LooseSprites_yellowLettersLogo.rgba")
+    if gView.bank[TitleSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, TitleSlot)
+      s.creditsArtBound = true
+
+proc closeCredits*(s: Session) =
+  s.creditsOpen = false
+  if s.creditsArtBound:
+    rhiClearTextureSlot(TitleSlot)
+    gView.bank[TitleSlot] = default(Texture)
+    s.creditsArtBound = false
 
 proc openCutscene*(s: Session; kind: CutsceneKind; season = -1): bool =
   ## Open one cutscene with a deterministic seed, mirroring openMinigame.
@@ -3858,8 +3925,9 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
           s.world.state.farmer.mail.received.add "leoMoved"
       of "credits":
         ## Event.cs:4712-4718: credits switch gameMode to 10 and play the
-        ## wedding track. The port has no credits screen yet; record it so the
-        ## event still ends cleanly instead of hanging.
+        ## wedding track. Open the AboutMenu-style page over Strings\credits;
+        ## it freezes the world until the player pages back out.
+        s.openCredits()
         s.setStatus("Credits")
       else:
         discard
@@ -4019,6 +4087,14 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
         s.world.state.farmer.positionY =
           float32(marriage.WeddingExitTileY * PixelsPerTile)
         s.world.state.farmer.facing = 2
+    of efChangePortrait:
+      ## Event `changePortrait` handoff (Event.cs:2666-2689). The event VM
+      ## already stores the suffix on the actor; mirror it into the
+      ## DialogueBox resolver's override so a box opened while the override is
+      ## live asks for Portraits\<name>_<suffix>. armSpeakerContext still
+      ## clears it for ordinary conversations, which is DIALOGUE's policy.
+      gDialoguePortraitOverride =
+        if effect.choices.len > 0: effect.choices[0] else: ""
     of efPositionOffset, efMakeInvisible, efMakeVisible, efEmote,
        efTemporarySprite, efRemoveTemporarySprites, efFade, efGlobalFade,
        efGlobalFadeToClear, efGlobalFadeViewport, efViewport, efSetRunning,
@@ -4036,7 +4112,7 @@ proc applyEventEffects(s: Session, effects: seq[EventEffect]) =
        efHospitalDeath, efShowItemsLost, efBeginSimultaneous,
        efEndSimultaneous, efResetVariable, efBroadcastEvent,
        efAddConversationTopic, efDump, efChangeName, efChangeSprite,
-       efChangePortrait, efExtendSourceRect, efDrawOffset, efHideShadow,
+       efExtendSourceRect, efDrawOffset, efHideShadow,
        efAnimateHeight, efFarmerEat, efStopRunning, efEyes, efShowKissFrame,
        efPlayFramesAhead:
       discard
@@ -4058,6 +4134,7 @@ proc stepEventVm(s: Session, dtMs = 16): bool =
     s.eventVm.seedPlayerFlags(mail)
   let effects = s.eventVm.stepEvent(dtMs)
   s.applyEventEffects(effects)
+  s.syncCustomEventArt()
   ## The event owns the screen fade while it runs: globalFade/globalFadeToClear
   ## animate vm.fadeLevel and drawFrame paints gFade as a full-screen blend, so
   ## the fade is real and gradual instead of an instant jump.
@@ -8457,6 +8534,22 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                             cint(0), cint(s.screenWidth),
                             cint(s.screenHeight), uint32(gFade) shl 24))
     return cint(mgCount)
+  if s.eventActive and s.eventVm.customName in ["marucomet", "greentea"]:
+    # `cutscene marucomet` / `cutscene greenTea` own the screen in vanilla
+    # (currentMinigame.draw replaces the world frame), so nothing is built
+    # underneath them either.
+    var customCount =
+      if s.eventVm.customName == "marucomet":
+        int(drawMaruComet(commands, cint(0), maxCommands, s.eventVm.maruComet,
+                          gView.bank, s.screenWidth, s.screenHeight))
+      else:
+        int(drawGreenTea(commands, cint(0), maxCommands, s.eventVm.greenTea,
+                         gView.bank, s.screenWidth, s.screenHeight))
+    if gFade > 0:
+      customCount = int(uiBlend(commands, customCount, int(maxCommands),
+                                cint(0), cint(0), cint(s.screenWidth),
+                                cint(s.screenHeight), uint32(gFade) shl 24))
+    return cint(customCount)
   let table = cast[ptr UncheckedArray[RhiCmd]](commands)
   var count = 0
   table[0] = RhiCmd(kind: RhiKindFillRect, x: 0, y: 0,
@@ -9056,6 +9149,26 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     count = int(s.drawCarpenterOverlay(commands, cint(count), maxCommands))
   if s.forge.open:
     count = int(s.drawForgeOverlay(commands, cint(count), maxCommands))
+  if s.creditsOpen:
+    ## AboutMenu: dark backdrop, parchment panel, paged blocks. Text is laid
+    ## out in 720p UI space, so the view gets UI-space screen dimensions and
+    ## maps its fills/quads through ui_scale itself.
+    var creditTextures: seq[CreditsTexture] = @[]
+    if s.creditsArtBound and gView.bank[TitleSlot].width > 0:
+      creditTextures.add CreditsTexture(
+        name: "LooseSprites/yellowLettersLogo", slot: TitleSlot,
+        width: gView.bank[TitleSlot].width,
+        height: gView.bank[TitleSlot].height)
+    if gView.bank[CursorsSlot].width > 0:
+      creditTextures.add CreditsTexture(
+        name: "LooseSprites/Cursors", slot: CursorsSlot,
+        width: gView.bank[CursorsSlot].width,
+        height: gView.bank[CursorsSlot].height)
+    count = int(drawCredits(commands, cint(count), maxCommands,
+      CreditsView(screenWidth: uiScreenWidth(s.screenWidth),
+                  screenHeight: uiScreenHeight(s.screenHeight),
+                  state: s.credits, textures: creditTextures,
+                  version: "v1.6.15")))
   if gFade > 0:
     # Same explicit-cint discipline as drawHud/drawShop: the selective
     # std/tables import no longer guarantees implicit int->cint coercion here.
@@ -10068,6 +10181,16 @@ proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
   if warp != 0:
     switchLocation(s.world)
     advanceClockAndTickNpcs()
+    return
+  if s.creditsOpen:
+    ## AboutMenu owns the pad while it is up: up/down page, cross or start
+    ## closes (:128-198). The world is frozen underneath.
+    if up != 0:
+      discard moveCredits(s.credits, -1)
+    elif down != 0:
+      discard moveCredits(s.credits, 1)
+    if menu != 0 or use != 0:
+      s.closeCredits()
     return
   let fishingLocation = s.fishingLocationName()
   if s.world.fishingLocation != fishingLocation:

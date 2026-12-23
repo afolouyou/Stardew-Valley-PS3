@@ -189,6 +189,8 @@ type
                                ## explicit source rect (long form / specific sprites).
     textureName*: string       ## sheet name; the default row sheet is TileSheets/animations.
     drawAboveAlwaysFront*: bool
+    delayMs*: int              ## delayBeforeAnimationStart: frozen until it runs out.
+    tint*: uint32              ## Color tint, 0x00RRGGBB (white when unset).
 
   EventEffect* = object
     kind*: EventEffectKind
@@ -326,6 +328,12 @@ type
     maruComet*: MaruCometState
     greenTea*: GreenTeaState
     customRng*: CompatRandom
+    ## Event `changePortrait` handoff (Event.cs:2666-2689): the latest suffix
+    ## ("" when the command reset the actor's appearance) and its actor. The
+    ## host maps a non-empty suffix onto DialogueBox's
+    ## gDialoguePortraitOverride without the sim touching host globals.
+    portraitOverride*: string
+    portraitOverrideActor*: string
 
 const
   PixelsPerTile* = 64
@@ -561,10 +569,23 @@ proc advanceTempSprite*(sprite: var EventTempSprite, dtMs: int): bool =
   ## so it does not depend on the step size.
   if dtMs <= 0:
     return true
-  sprite.elapsedMs += dtMs
-  let ticks = float32(dtMs) / 16.0'f32
-  if sprite.alphaFade > 0:
-    sprite.alpha = max(0.0'f32, sprite.alpha - sprite.alphaFade * ticks)
+  var effectiveDt = dtMs
+  if sprite.delayMs > 0:
+    ## delayBeforeAnimationStart freezes the sprite, and the step that
+    ## crosses it carries the remainder into the animation timer
+    ## (TemporaryAnimatedSprite.cs:1709-1720).
+    if dtMs <= sprite.delayMs:
+      sprite.delayMs -= dtMs
+      return true
+    effectiveDt = dtMs - sprite.delayMs
+    sprite.delayMs = 0
+  sprite.elapsedMs += effectiveDt
+  let ticks = float32(effectiveDt) / 16.0'f32
+  if sprite.alphaFade != 0:
+    ## alpha -= alphaFade per update: positive fades out, negative fades in
+    ## (TemporaryAnimatedSprite.cs:1745).
+    sprite.alpha = max(0.0'f32, min(1.0'f32,
+                      sprite.alpha - sprite.alphaFade * ticks))
   if sprite.motionX != 0 or sprite.motionY != 0:
     sprite.pixelX += int(sprite.motionX * ticks)
     sprite.pixelY += int(sprite.motionY * ticks)
@@ -572,9 +593,10 @@ proc advanceTempSprite*(sprite: var EventTempSprite, dtMs: int): bool =
 
 proc baseTempSprite(): EventTempSprite =
   EventTempSprite(scale: 1.0'f32, alpha: 1.0'f32, pingPongMotion: 1,
-                  length: 1, intervalMs: 100)
+                  length: 1, intervalMs: 100, tint: 0xFFFFFF'u32)
 
-proc specificTempSprites*(spriteId: string, args: seq[string]):
+proc specificTempSprites*(spriteId: string, args: seq[string];
+                          rng: var CompatRandom; eventId = ""):
     seq[EventTempSprite] =
   ## The subset of Event.addSpecificTemporarySprite the port resolves
   ## (Event.cs:6220-10836). Each entry cites the exact vanilla construction.
@@ -619,6 +641,94 @@ proc specificTempSprites*(spriteId: string, args: seq[string]):
     sprite.intervalMs = 999999
     sprite.scale = 4.0'f32
     result.add sprite
+  of "springOnion":
+    ## Event.cs:7728-7738: the Cursors onion patch, id 999, which the
+    ## curtainOpen/curtainClose ids below animate.
+    var onion = baseTempSprite()
+    onion.spriteId = spriteId
+    onion.textureName = "LooseSprites/Cursors"
+    onion.x = 84
+    onion.y = 39
+    onion.sourceX = 1
+    onion.sourceY = 129
+    onion.sourceW = 16
+    onion.sourceH = 16
+    onion.intervalMs = 200
+    onion.length = 8
+    onion.totalLoops = 999999
+    onion.layerDepth = 0.4736'f32
+    onion.scale = 4.0'f32
+    onion.id = 999
+    result.add onion
+  of "grandpaNight":
+    ## Event.cs:9897-9909: two 639x176 Cursors bands that fade in from
+    ## alpha 0.01 (alphaFade -0.002), cyan in front and blue flipped below.
+    var front = baseTempSprite()
+    front.spriteId = spriteId
+    front.textureName = "LooseSprites/Cursors"
+    front.x = 0
+    front.y = 1
+    front.sourceX = 0
+    front.sourceY = 1453
+    front.sourceW = 639
+    front.sourceH = 176
+    front.intervalMs = 9999
+    front.totalLoops = 999999
+    front.layerDepth = 0.9'f32
+    front.scale = 4.0'f32
+    front.alpha = 0.01'f32
+    front.alphaFade = -0.002'f32
+    front.tint = 0x00FFFF'u32
+    result.add front
+    var below = front
+    below.y = 12                  # new Vector2(0f, 768f) in pixels
+    below.flipped = true
+    below.tint = 0x0000FF'u32
+    result.add below
+  of "maruTelescope":
+    ## Event.cs:6590-6620: nine Cursors sparkles at random tiles that rise
+    ## after 8 s, plus one shooting star for event 5183338. The port has no
+    ## global Game1.random, so the VM's event generator stands in (same
+    ## Next(min,max) shape).
+    for i in 0 ..< 9:
+      var sparkle = baseTempSprite()
+      sparkle.spriteId = spriteId
+      sparkle.textureName = "LooseSprites/Cursors"
+      sparkle.x = int(rng.nextInt(1, 28))
+      sparkle.y = int(rng.nextInt(1, 20))
+      sparkle.sourceX = 256
+      sparkle.sourceY = 1680
+      sparkle.sourceW = 16
+      sparkle.sourceH = 16
+      sparkle.intervalMs = 80
+      sparkle.length = 5
+      sparkle.layerDepth = 1.0'f32
+      sparkle.scale = 4.0'f32
+      sparkle.delayMs = 8000 + i * int(rng.nextInt(2000))
+      sparkle.motionX = 4.0'f32
+      sparkle.motionY = 4.0'f32
+      result.add sparkle
+    if eventId == "5183338":
+      var star = baseTempSprite()
+      star.spriteId = spriteId
+      star.textureName = "LooseSprites/Cursors"
+      star.x = -2
+      star.y = 13
+      star.sourceX = 206
+      star.sourceY = 1827
+      star.sourceW = 15
+      star.sourceH = 27
+      star.intervalMs = 80
+      star.length = 4
+      star.totalLoops = 999
+      star.layerDepth = 1.0'f32
+      star.scale = 4.0'f32
+      star.delayMs = 7000
+      star.motionX = 2.0'f32
+      star.motionY = -0.5'f32
+      star.alpha = 0.01'f32
+      star.alphaFade = -0.005'f32
+      result.add star
   else:
     var sprite = baseTempSprite()
     sprite.spriteId = spriteId
@@ -1850,7 +1960,12 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
     if index >= 0:
       case command.kind
       of ecChangeSprite: vm.actors[index].sprite = value
-      of ecChangePortrait: vm.actors[index].portrait = value
+      of ecChangePortrait:
+        vm.actors[index].portrait = value
+        ## The suffix is what DialogueBox resolves as
+        ## Portraits\<name>_<suffix> (host/dialogue.gDialoguePortraitOverride).
+        vm.portraitOverride = value
+        vm.portraitOverrideActor = name
       else: vm.actors[index].displayName = value
     vm.pushEffect EventEffect(
       kind: (case command.kind
@@ -2168,7 +2283,18 @@ proc executeCommand(vm: var EventVm, command: EventCommand): bool =
       vm.tempSprites = kept
       inc vm.commandIndex
       return true
-    let resolved = specificTempSprites(spriteId, command.args)
+    if spriteId == "curtainOpen" or spriteId == "curtainClose":
+      ## Event.cs:7737-7742 / :9890-9895: retarget the springOnion sprite
+      ## (id 999) and play "shwip"; it is an edit, not a new sprite.
+      let targetX = if spriteId == "curtainOpen": 672 else: 644
+      for sprite in vm.tempSprites.mitems:
+        if sprite.id == 999:
+          sprite.sourceX = targetX
+      vm.pushEffect EventEffect(kind: efSound, text: "shwip")
+      inc vm.commandIndex
+      return true
+    let resolved = specificTempSprites(spriteId, command.args,
+                                       vm.customRng, vm.eventId)
     for sprite in resolved:
       vm.tempSprites.add sprite
     vm.pushEffect EventEffect(kind: efSpecificTemporarySprite,
