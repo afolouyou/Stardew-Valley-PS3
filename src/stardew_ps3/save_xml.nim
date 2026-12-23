@@ -4,7 +4,7 @@
 ## retained tree so unknown elements and attributes survive.
 
 import std/[algorithm, options, sets, strutils, strtabs, tables, xmlparser, xmltree]
-import ./[save_dom, save_farm, save_player, save_zlib]
+import ./[save_dom, save_farm, save_migrators, save_player, save_zlib]
 import ./content/island_data
 import ./sim/[animals, calendar, community_center, crops, equipment, forage,
                  island, items, mines, model, museum, placement, resources,
@@ -1784,6 +1784,15 @@ proc loadSaveXml*(xml: string): SaveDocument =
   # open legacy/unversioned test saves. zlib-framed input was already decoded
   # at the top of this proc (save_zlib), so the DOM here is always plain XML.
   result.gameVersion = nodeText(childNamed(result.root, "gameVersion"))
+  # Save migrations (SaveMigrator.ApplySaveFixes, SaveGame.cs:1243-1247) run
+  # before the typed load so the state below reflects the migrated DOM. Only
+  # explicitly versioned saves older than this build are touched; unversioned
+  # fixtures and current saves keep their exact bytes.
+  let migration = migrateSaveDom(result.root, result.gameVersion)
+  if migration.migrated:
+    var migrated = result.prolog
+    migrated.add result.root, 0, 0, false
+    result.originalXml = migrated
   # SaveGame root strings (SaveGame.cs:62-64, :370-378): vanilla always writes
   # them, but an absent node stays "" rather than being invented.
   result.state = initGameSave()

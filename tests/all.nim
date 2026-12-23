@@ -28,6 +28,7 @@ import ./wave13_casino_bath
 import ./wave13_mastery_ui
 import ./wave14_progression_ui
 import ./wave15_ui
+import ./wave16_migrator
 import ./wave12_npc_schedules
 import ./wave14_npc_data
 import ./wave12_locations
