@@ -4,7 +4,7 @@
 ## (LibraryMuseum.cs:552-555); the saved pieces sit at their tiles and the
 ## next free spot is highlighted with the held item on it.
 
-import std/[json, options, unittest]
+import std/[json, options, tables, unittest]
 
 import bones_rhi
 import text
@@ -12,6 +12,7 @@ import text
 import stardew_ps3/render/[font, museum_view, texture]
 import stardew_ps3/ui/[museum_ui, ui_scale]
 import stardew_ps3/content/npc
+import stardew_ps3/sim/museum
 
 const
   ScreenW = 1280
@@ -119,3 +120,13 @@ suite "wave18 mug shot data":
     for c in chars:
       check c.mugShotW >= 1
       check c.mugShotH >= 1
+
+suite "wave18 museum pieces in the world":
+  test "sorted pieces keep tile and item for the scene objects":
+    var state = initMuseumState()
+    state.pieces[(30, 8)] = "72"
+    state.pieces[(26, 5)] = "24"
+    let pieces = sortedPieces(state)
+    check pieces.len == 2
+    check pieces[0] == (x: 26, y: 5, itemId: "24")
+    check pieces[1] == (x: 30, y: 8, itemId: "72")

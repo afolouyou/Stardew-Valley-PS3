@@ -48,6 +48,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                collision,
                husbandry, milk_shears, movement, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
+               crops,
                credits, cutscenes,
                enchantments, event_commands, fatigue,
                event_script, farmer_stats, festival, festival_days, fish_pond,
@@ -6252,6 +6253,16 @@ proc museumTick(s: Session, up, down, left, right, use, prevSlot, nextSlot,
   s.museumMenu.tickNotice()
   true
 
+proc museumObjectStates*(s: Session): seq[MapObjectState] =
+  ## Donated pieces sit on their museum tiles in the world
+  ## (LibraryMuseum.museumPieces stores tile -> item id, LibraryMuseum.cs:47-50);
+  ## the scene draws them from the Objects atlas like any object.
+  for piece in sortedPieces(s.world.state.museum):
+    result.add MapObjectState(tileX: piece.x, tileY: piece.y,
+                              itemId: piece.itemId,
+                              spriteIndex: piece.itemId,
+                              name: piece.itemId, category: -999)
+
 proc museumView(s: Session): museum_view.MuseumView =
   result.screenWidth = s.screenWidth
   result.screenHeight = s.screenHeight
@@ -10184,6 +10195,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          children = childList, pets = petList,
                          extraObjects = (if gLocation == locationMountain:
                                            s.world.quarry.quarryObjectStates()
+                                         elif gLocation ==
+                                              locationArchaeologyHouse:
+                                           s.museumObjectStates()
                                          else: @[]),
                          extraTrees = (if gLocation == locationMountain:
                            s.world.quarry.quarryTrees()
