@@ -65,7 +65,9 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
                        critPowerMultiplier = 0.0'f32,
                        knockbackMultiplier = 0.0'f32,
                        weaponPrecisionMultiplier = 0.0'f32,
-                       professions: Professions = default(Professions)): HitResult =
+                       professions: Professions = default(Professions),
+                       statueBlessing = false,
+                       monsterSlipperiness = 2): HitResult =
   ## GameLocation.damageMonster followed by Monster.takeDamage. Draw order is
   ## the vanilla one: trajectory jitter, base damage, critical, then the
   ## monster's miss roll. The caller owns invulnerability and hitbox checks.
@@ -74,11 +76,19 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
   ## (1 + CriticalChanceMultiplier), critMultiplier * (1 +
   ## CriticalPowerMultiplier), knockback * (1 + KnockbackMultiplier),
   ## precision * (1 + WeaponPrecisionMultiplier)).
+  ## statueBlessing is Farmer.hasBuff("statue_of_blessings_5") and
+  ## monsterSlipperiness is Monster.Slipperiness (default NetInt(2),
+  ## Monster.cs:89); -1 means the monster ignores knockback.
   var trajectory = awayFromPlayerTrajectory(rng, monsterX, monsterY,
                                             playerX, playerY, facing)
   if knockbackMultiplier > 0:
     trajectory.x *= 1.0'f32 + knockbackMultiplier
     trajectory.y *= 1.0'f32 + knockbackMultiplier
+  # GameLocation.cs:4698-4701: a monster with Slipperiness == -1 (the armored
+  # Bug, Bug.cs:51) is not knocked back. The trajectory jitter above already
+  # consumed its RNG draws, exactly like vanilla, so only the vector is zeroed.
+  if monsterSlipperiness == -1:
+    trajectory = (x: 0.0'f32, y: 0.0'f32)
   result.trajectoryX = trajectory.x
   result.trajectoryY = trajectory.y
   result.appliedDamage = 0
@@ -94,9 +104,14 @@ proc resolveWeaponHit*(rng: var CompatRandom, weapon: WeaponData,
   if weapon.kind == wtDagger:
     weaponCrit += 0.005
     weaponCrit *= 1.12
-  let modifiedCritChance =
-    weaponCrit * float64(1.0'f32 + critChanceMultiplier) *
-      professions.critChanceMultiplier()
+  # GameLocation.cs:4707-4714: the statue blessing adds a flat 0.1 to the
+  # crit chance the weapon already buffed, then Scout scales the total by 1.5.
+  # GameLocation.cs:4716-4720 derives the luck bonus from that final value.
+  var modifiedCritChance =
+    weaponCrit * float64(1.0'f32 + critChanceMultiplier)
+  if statueBlessing:
+    modifiedCritChance += 0.1
+  modifiedCritChance *= professions.critChanceMultiplier()
   let effectiveCritChance =
     modifiedCritChance + float64(luckLevel) * (modifiedCritChance / 40.0)
   result.critical = rng.nextDouble() < effectiveCritChance

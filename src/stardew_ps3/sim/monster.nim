@@ -51,6 +51,9 @@ type
     damageToFarmer*: int
     resilience*: int
     speed*: int
+    ## Monster.Slipperiness (Monster.cs:215-224). Base NetInt default is 2
+    ## (:89); -1 means the monster is not knocked back (GameLocation.cs:4698).
+    slipperiness*: int
     missChance*: float64
     moveTowardPlayerThreshold*: int
     experience*: int
@@ -138,6 +141,10 @@ proc initMonster*(kind: MonsterKind, data: MonsterData, level, tileX, tileY: int
   result.damageToFarmer = data.damageToFarmer
   result.resilience = data.resilience
   result.speed = data.speed
+  # Monster.slipperiness starts at 2 (Monster.cs:89). Per-kind constructor
+  # overrides are not modelled yet; the armored Bug's -1 (Bug.cs:51) is the
+  # only value combat treats specially, and the host can set the field.
+  result.slipperiness = 2
   result.missChance = data.missChance
   result.moveTowardPlayerThreshold = data.moveTowardPlayerThreshold
   result.experience = data.experience
