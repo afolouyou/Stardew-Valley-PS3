@@ -172,39 +172,37 @@ has the long form):
 - **Out of scope by design:** online multiplayer/co-op, netcode, Steam
   integration, mods, chat/emotes, and non-English localized asset variants /
   language switching.
-- **World leftovers:** Quarry day-update rules exist in `sim/quarry.nim`, but
-  host object spawning and minecart destination integration are not wired;
-  Stadium and Forest_RaccoonHouse/Stump remain debug views because vanilla
-  reaches them via events/overrides; Submarine/Mermaid/NightMarket purchases
-  skip some confirm dialogues (direct actions/notices); `ClubSeller` skips its
-  confirmation; Animal Catalogue, seasonal stock limits and the 4% NPC-buyer
-  dialogue branch for nightly sold stock are not implemented.
+- **World leftovers:** Stadium and Forest_RaccoonHouse/Stump remain debug
+  views because vanilla reaches them via events/overrides (the raccoon stump's
+  repair action and map override are wired); Submarine/Mermaid/NightMarket and
+  ClubSeller have their Yes/No confirmations; seasonal stock limits and the
+  pure 4% NPC-buyer branch are implemented, but the NPC buyer's dialogue line
+  is not displayed yet and the Animal Catalogue book is not wired.
 - **Simulation depth:** dynamic MineShaft/VolcanoDungeon objects are not saved
   by vanilla (only mine stats are persisted); SlimeHutch slime balls/interior
-  objects and player-sold shop stock persist, while AnimalHouse floor items
-  and Beach/Forest/FarmCave objects remain runtime-only/DOM-only. Some
-  profession perks are partial (Tracker UI, Acrobat special cooldown, Trapper
-  crab-pot recipe); Volcano monster sprites remain markers, Spiker initial
-  direction follows the generator, HotHead explosions do not hurt other
-  monsters and player projectiles are not integrated in the volcano (melee
-  only); some buff `ActionsOnApply` verbs are reported unsupported.
+  objects, AnimalHouse floor items and player-sold shop stock persist, while
+  Beach/Forest/FarmCave objects remain runtime-only/DOM-only. Some profession
+  perks are partial (Acrobat special cooldown, Trapper crab-pot recipe; the
+  Tracker arrows are drawn as stair-step fills because rotated quads are not
+  supported); Volcano monsters draw real atlas sprites, Spiker's initial
+  direction comes from the Back tile, HotHead bombs hurt other monsters, and
+  slingshot plus trinket projectiles resolve in the volcano; some buff
+  `ActionsOnApply` verbs are reported unsupported.
 - **Events/story:** `TemporaryAnimatedSprite` row sprites and real scene shake
-  are implemented, but bespoke MaruComet/GreenTea overlay painting (telescope/
-  tea artwork) is drawn but simplified; credits has a real paged viewer;
-  BoatTunnel is absent, spouse reset at the wedding is not modeled, only
-  heart/static/remove specific-sprite ids are resolved, and some complex
-  scripted sequences remain partial; `_Winter` portrait override awaits the
-  event VM `changePortrait` handoff; `$r` uses a next-page fallback when no
-  speaker lines exist.
-- **Dialogue/NPC edges:** Penny/Emily rain dialogue guards are deferred (mail
-  not in resolver context); four sheet-less actors are not spawned;
-  unsupported home conditions fail closed; `preferRain2` uses one draw per
-  rainy day instead of vanilla's in-schedule order; `$action` aliases/registry
-  are shared with events/shops; blessing-latch state is session/day-scoped.
-- **Progression edges:** mastery claim animation uses procedural shapes (no
-  Cursor sprite sheet) and the perfection tracker toggle is read-only; buff
-  icons fall back to the text list whenever slot 12 is busy; some minor menu
-  tooltips/model variants remain simplified.
+  are implemented; MaruComet/GreenTea have dedicated (simplified) artwork and
+  credits a paged viewer. BoatTunnel is absent, the spouse reset at the wedding
+  is not modeled, a subset of `specificTemporarySprite` ids is resolved, and
+  some complex scripted sequences remain partial; `changePortrait` now exposes
+  the suffix but the event dialogue box does not draw portraits, and `$r` uses
+  a next-page fallback when no speaker lines exist.
+- **Dialogue/NPC edges:** four sheet-less actors are not spawned; unsupported
+  home conditions fail closed; `preferRain2` uses one draw per rainy day
+  instead of vanilla's in-schedule order; `$action` aliases/registry are
+  shared with events/shops; the kiss/blessing latch is session/day-scoped
+  (no per-NPC block in the save).
+- **Progression edges:** buff icons fall back to the text list whenever
+  slot 12 is busy; some minor model variants remain simplified (the item
+  quality-2 case is typed).
 - **Saves/audio/visuals:** the real deflate-fixed zlib writer is opt-in via
   `toXml(compress=true)` and `saveNow` still writes plain XML by default;
   `lightLevel` and farm lightning rods/crop strikes are wired, but fruit-tree
