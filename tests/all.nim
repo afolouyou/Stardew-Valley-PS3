@@ -13,6 +13,7 @@ import ./wave15_audit
 import ./wave16_combat
 import ./wave16_stack
 import ./wave16_frenzy
+import ./wave16_seats
 import ./wave15_weather
 import ./wave15_performance
 import ./wave14_shops
