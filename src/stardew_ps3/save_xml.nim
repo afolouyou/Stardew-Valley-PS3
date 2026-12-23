@@ -172,6 +172,13 @@ type
     # (troughs, sprinklers) stays in the DOM verbatim.
     slimeBallObjectsNodes: Table[string, XmlNode]
     slimeBallNodes: Table[(string, int, int), XmlNode]
+    # AnimalHouse interior <objects> spawned floor drops (FarmAnimal.cs:1082-
+    # 1092): the overnight produce is an ordinary Object with isSpawnedObject
+    # true, keyed by tile. One retained node per entry so a collected drop
+    # deletes exactly its item and a new drop appends a full entry while hay,
+    # troughs and every other object keep their bytes.
+    floorObjectsNodes: Table[string, XmlNode]
+    floorNodes: Table[(string, int, int), XmlNode]
     # FarmHouse <furniture> container plus one retained node per typed entry,
     # in the same order as state.furniture. Added furniture appends a node;
     # removed furniture deletes exactly its node.
@@ -460,6 +467,63 @@ proc isHayObject(item: XmlNode): bool =
   not obj.isNil and
     nodeText(childNamed(obj, "parentSheetIndex")).strip == "178"
 
+proc objectTile(objectNode: XmlNode): (int, int) =
+  ## A GameLocation object's tile from its tileLocation (the dictionary key is
+  ## read by the caller; the Object's own field is the fallback).
+  let tile = childNamed(objectNode, "tileLocation")
+  (parseIntOr(childNamed(tile, "X"), 0),
+   parseIntOr(childNamed(tile, "Y"), 0))
+
+proc isSpawnedFloorObject(obj: XmlNode): bool =
+  ## Overnight animal produce is an ordinary Object placed by
+  ## Utility.spawnObjectAround (FarmAnimal.cs:1082-1092), which sets
+  ## isSpawnedObject and canBeGrabbed. Hay (:208-215) and slime balls
+  ## (SlimeHutch.cs:100) are added directly and never carry the flag, so the
+  ## flag alone separates a floor drop from the other interior objects.
+  if obj.isNil or not save_dom.parseBool(
+      nodeText(childNamed(obj, "isSpawnedObject"))):
+    return false
+  not isHayObject(obj) and not isSlimeBallObject(obj)
+
+proc loadFloorItemsInto(save: SaveDocument, building: var BuildingState,
+                        buildingNode: XmlNode, buildingIndex: int) =
+  ## <indoors><GameLocation><objects> spawned drops -> BuildingState.floor.
+  ## Every entry stays in the DOM; the retained node lets sync delete exactly
+  ## the drop that was picked up.
+  let indoors = childNamed(buildingNode, "indoors")
+  if indoors.isNil:
+    return
+  let location = childNamed(indoors, "GameLocation")
+  if location.isNil:
+    return
+  let objects = childNamed(location, "objects")
+  if objects.isNil:
+    return
+  let key = buildingKey(building, buildingIndex)
+  for entry in objects:
+    if entry.kind != xnElement or entry.tag != "item":
+      continue
+    let objectNode = objectValueNode(entry)
+    if not objectNode.isSpawnedFloorObject:
+      continue
+    let keyTile = childNamed(childNamed(entry, "key"), "Vector2")
+    let valueTile = childNamed(objectNode, "tileLocation")
+    let tileX = parseIntOr(childNamed(keyTile, "X"),
+                           parseIntOr(childNamed(valueTile, "X"), 0))
+    let tileY = parseIntOr(childNamed(keyTile, "Y"),
+                           parseIntOr(childNamed(valueTile, "Y"), 0))
+    if save.floorNodes.hasKey((key, tileX, tileY)):
+      continue
+    let itemId = nodeText(childNamed(objectNode, "itemId")).strip
+    if itemId.len == 0:
+      continue
+    building.floor.add FloorItem(
+      itemId: itemId,
+      quality: parseIntOr(childNamed(objectNode, "quality"), 0),
+      tileX: tileX, tileY: tileY)
+    save.floorObjectsNodes[key] = objects
+    save.floorNodes[(key, tileX, tileY)] = entry
+
 proc objectStack(obj: XmlNode): int =
   let node = if childNamed(obj, "stack").isNil: childNamed(obj, "Stack")
              else: childNamed(obj, "stack")
@@ -583,6 +647,7 @@ proc loadBuildings(save: SaveDocument) =
             break
     save.loadAnimalsInto(building, node)
     save.loadSlimeHutchInto(building, node, buildingIndex)
+    save.loadFloorItemsInto(building, node, buildingIndex)
     save.state.buildings.add building
     save.buildingNodes.add node
     inc buildingIndex
@@ -1682,6 +1747,8 @@ proc loadSaveXml*(xml: string): SaveDocument =
   result.tapperNodes = initTable[(int, int), XmlNode]()
   result.slimeBallObjectsNodes = initTable[string, XmlNode]()
   result.slimeBallNodes = initTable[(string, int, int), XmlNode]()
+  result.floorObjectsNodes = initTable[string, XmlNode]()
+  result.floorNodes = initTable[(string, int, int), XmlNode]()
   result.friendshipNodes = initTable[string, XmlNode]()
   result.craftingRecipesValues = initTable[string, int]()
   result.cookingRecipesValues = initTable[string, int]()
@@ -4154,6 +4221,139 @@ proc syncSlimeHutchObjects(save: SaveDocument, buildingNode: XmlNode,
     objects.add entry
     save.slimeBallNodes[(key, tile[0], tile[1])] = entry
 
+proc createFloorItemEntry(item: FloorItem): XmlNode =
+  ## A GameLocation <objects> entry for an overnight animal drop
+  ## (FarmAnimal.cs:1082-1092 -> Utility.spawnObjectAround). Existing nodes are
+  ## never rebuilt; this shape is only used for a drop that happened after load.
+  ## The port knows the itemId and quality but not Data/Objects' name/category,
+  ## so those keep their deserialization defaults; the PC client resolves the
+  ## item by itemId anyway.
+  var children: seq[XmlNode]
+  children.add newItemText("isLostItem", "false")
+  children.add newIntText("category", 0)
+  children.add newItemText("hasBeenInInventory", "false")
+  children.add newItemText("name", "")
+  children.add newIntText("parentSheetIndex", int(parseIntOrZero(item.itemId)))
+  children.add newItemText("itemId", item.itemId)
+  children.add newItemText("specialItem", "false")
+  children.add newItemText("isRecipe", "false")
+  children.add newIntText("quality", item.quality)
+  children.add newIntText("stack", 1)
+  children.add newIntText("SpecialVariable", 0)
+  let tileLocation = newElement("tileLocation")
+  tileLocation.add newIntText("X", item.tileX)
+  tileLocation.add newIntText("Y", item.tileY)
+  children.add tileLocation
+  children.add newIntText("owner", 0)
+  children.add newItemText("type", "Basic")
+  children.add newItemText("canBeSetDown", "true")
+  children.add newItemText("canBeGrabbed", "true")
+  children.add newItemText("isSpawnedObject", "true")
+  children.add newItemText("questItem", "false")
+  children.add newItemText("isOn", "false")
+  children.add newIntText("fragility", 0)
+  children.add newIntText("price", 0)
+  children.add newIntText("edibility", -300)
+  children.add newItemText("bigCraftable", "false")
+  children.add newItemText("setOutdoors", "false")
+  children.add newItemText("setIndoors", "true")
+  children.add newItemText("readyForHarvest", "false")
+  children.add newItemText("showNextIndex", "false")
+  children.add newItemText("flipped", "false")
+  children.add newItemText("isLamp", "false")
+  children.add newIntText("minutesUntilReady", 0)
+  let box = newElement("boundingBox")
+  box.add newIntText("X", item.tileX * 64)
+  box.add newIntText("Y", item.tileY * 64)
+  box.add newIntText("Width", 64)
+  box.add newIntText("Height", 64)
+  let boxLocation = newElement("Location")
+  boxLocation.add newIntText("X", item.tileX * 64)
+  boxLocation.add newIntText("Y", item.tileY * 64)
+  box.add boxLocation
+  let boxSize = newElement("Size")
+  boxSize.add newIntText("X", 64)
+  boxSize.add newIntText("Y", 64)
+  box.add boxSize
+  children.add box
+  let scale = newElement("scale")
+  scale.add newIntText("X", 0)
+  scale.add newIntText("Y", 0)
+  children.add scale
+  children.add newIntText("uses", 0)
+  let objectNode = newXmlTree("Object", children)
+  let key = newElement("key")
+  let vector = newElement("Vector2")
+  vector.add newIntText("X", item.tileX)
+  vector.add newIntText("Y", item.tileY)
+  key.add vector
+  let value = newElement("value")
+  value.add objectNode
+  let entry = newElement("item")
+  entry.add key
+  entry.add value
+  entry
+
+proc syncFloorObjects(save: SaveDocument, buildingNode: XmlNode,
+                      building: BuildingState, buildingIndex: int) =
+  ## Mirrors BuildingState.floor into the AnimalHouse interior <objects>
+  ## dictionary. A collected drop deletes exactly its retained <item>; a drop
+  ## from the day pass appends a full entry. Hay, troughs and every other
+  ## interior object keep their bytes, and no entry is ever duplicated: the
+  ## key is the tile, which is unique in the vanilla dictionary.
+  let key = buildingKey(building, buildingIndex)
+  var objects = save.floorObjectsNodes.getOrDefault(key)
+  if objects.isNil:
+    let indoors = childNamed(buildingNode, "indoors")
+    if indoors.isNil:
+      return
+    let location = childNamed(indoors, "GameLocation")
+    if location.isNil:
+      return
+    objects = childNamed(location, "objects")
+  # Collected drops: retained node no longer has a live floor item.
+  var removals: seq[(int, int)]
+  for (k, x, y) in save.floorNodes.keys:
+    if k != key:
+      continue
+    var alive = false
+    for item in building.floor:
+      if item.tileX == x and item.tileY == y:
+        alive = true
+        break
+    if not alive:
+      removals.add (x, y)
+  for tile in removals:
+    let node = save.floorNodes[(key, tile[0], tile[1])]
+    save.floorNodes.del((key, tile[0], tile[1]))
+    if objects.isNil:
+      continue
+    for i in 0 ..< objects.len:
+      if objects[i] == node:
+        objects.delete(i)
+        break
+  # New drops: a live floor item with no retained node.
+  var additions: seq[FloorItem]
+  for item in building.floor:
+    if not save.floorNodes.hasKey((key, item.tileX, item.tileY)):
+      additions.add item
+  if additions.len == 0:
+    return
+  if objects.isNil:
+    let indoors = childNamed(buildingNode, "indoors")
+    if indoors.isNil:
+      return
+    let location = childNamed(indoors, "GameLocation")
+    if location.isNil:
+      return
+    objects = newElement("objects")
+    location.add objects
+    save.floorObjectsNodes[key] = objects
+  for item in additions:
+    let entry = createFloorItemEntry(item)
+    objects.add entry
+    save.floorNodes[(key, item.tileX, item.tileY)] = entry
+
 proc sameFootprint(node: XmlNode, building: BuildingState): bool =
   nodeText(childNamed(node, "buildingType")) == building.buildingType and
     parseIntOr(childNamed(node, "tileX"), -1) == building.tileX and
@@ -4204,6 +4404,7 @@ proc syncBuildings(save: SaveDocument) =
 
     syncBuildingFields(node, building)
     save.syncSlimeHutchObjects(node, building, i)
+    save.syncFloorObjects(node, building, i)
     syncAnimalsInBuilding(save, node, building, animalHome, i)
   # Demolished buildings: drop their nodes, keep the document order of the
   # survivors and append the new ones after them.
