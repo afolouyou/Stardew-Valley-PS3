@@ -3485,6 +3485,10 @@ proc saveNow*(s: Session, ) =
     if s.minigame.kind == mgkPrairieKing:
       s.world.state.farmer.jotpkProgress = s.minigame.captureJotpk()
   storeMineProgress(s.world.state)
+  # The XML tree is dropped between saves (releaseDom) to keep ~37 MB of
+  # parsed nodes off the PS3 heap while playing; setGameState needs it back.
+  if s.saveDocument.root.isNil:
+    discard s.saveDocument.ensureDom()
   s.saveDocument.setGameState(s.world.state)
   # A legacy single save.xml is adopted into the first free slot on the first
   # save (rename, not a 3.7 MB copy), so the saves folder becomes the source
@@ -3523,6 +3527,9 @@ proc saveNow*(s: Session, ) =
     if s.saveSlot > 0:
       discard writeSlotMeta(s.installRoot, s.saveSlot, s.currentSaveMeta())
       discard writeActiveSlot(s.installRoot, s.saveSlot)
+    # The tree was only needed to serialize this save; drop it again so the
+    # steady-state heap stays low until the next save rebuilds it.
+    discard s.saveDocument.releaseDom()
     s.setStatus("Saved")
   else:
     # writeTextFile only returns a bool, so record the surrounding evidence:
@@ -9820,6 +9827,11 @@ proc initSession*(s: Session): bool =
           "none/0/farmer 5 5 2/cutscene greenTea/end"
       discard s.beginEventScript(script, "debug_" & debugStart)
       platformLog(("custom event: " & debugStart).cstring)
+    # Everything the running game reads now lives in the typed state: drop
+    # the parsed XML tree (tens of MB on a real 1.6 save) until the next save
+    # rebuilds it. Small fixtures stay resident, so node-level tests are not
+    # affected.
+    discard s.saveDocument.releaseDom()
     return true
     true
   except CatchableError as error:
