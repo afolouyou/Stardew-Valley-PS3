@@ -112,3 +112,53 @@ proc pondStatusLines*(state: PondState, data: PondData,
     if state.daysSinceSpawn < spawnTime:
       result.add "Growing: " & $state.daysSinceSpawn & "/" &
         $spawnTime & " days"
+
+# --- vanilla geometry -------------------------------------------------------
+#
+# PondQueryMenu.cs:
+#   :24-26   width 384, height 512
+#   :28      unresolved_needs_extra_height 116
+#   :64-74   OK / Empty / Change Netting buttons at x + width + 4,
+#            stacked at height-64, -256 and -192 minus borderWidth
+#   :163-176 confirmation box 400 px wide, centred, Yes/No under it
+#   :384-387 measureTotalHeight = 644 + extra text height
+
+const
+  PondMenuWidth* = 384
+  PondMenuHeight* = 512
+  PondNeedsExtraHeight* = 116
+  PondBorderWidth* = 12
+  PondButtonSize* = 64
+  PondConfirmWidth* = 400
+
+proc pondMenuTotalHeight*(hasNeeds: bool): int =
+  PondMenuHeight + (if hasNeeds: PondNeedsExtraHeight else: 0)
+
+proc pondMenuRect*(viewportW, viewportH: int,
+                   hasNeeds: bool): tuple[x, y, w, h: int] =
+  ## Centred 384-wide box; the needs section grows it downward.
+  let h = pondMenuTotalHeight(hasNeeds)
+  (x: (viewportW - PondMenuWidth) div 2, y: (viewportH - h) div 2,
+   w: PondMenuWidth, h: h)
+
+proc pondButtonRect*(menu: tuple[x, y, w, h: int],
+                     which: int): tuple[x, y, w, h: int] =
+  ## One right-edge button, in PondOk/PondEmpty/PondNetting order.
+  let y = case which
+    of PondOk: menu.y + menu.h - 64 - PondBorderWidth
+    of PondEmpty: menu.y + menu.h - 256 - PondBorderWidth
+    else: menu.y + menu.h - 192 - PondBorderWidth
+  (x: menu.x + menu.w + 4, y: y, w: PondButtonSize, h: PondButtonSize)
+
+proc pondConfirmRect*(viewportW, viewportH,
+                      textHeight: int): tuple[x, y, w, h: int] =
+  ## The Yes/No confirmation, centred over the pond box.
+  (x: viewportW div 2 - PondConfirmWidth div 2,
+   y: viewportH div 2 - textHeight div 2,
+   w: PondConfirmWidth, h: textHeight)
+
+proc pondConfirmButtonRect*(confirm: tuple[x, y, w, h: int],
+                            yes: bool): tuple[x, y, w, h: int] =
+  (x: (if yes: confirm.x + confirm.w div 2 - 64 - 4
+       else: confirm.x + confirm.w div 2 + 4),
+   y: confirm.y + confirm.h + 32, w: 64, h: 64)

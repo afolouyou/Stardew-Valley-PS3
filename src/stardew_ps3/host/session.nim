@@ -40,8 +40,8 @@ import ../render/[billboard_view, buff_view, carpenter_view, cinema_view, climat
                   loadgame_view, letter_view as letter_render, mastery_view,
                   mine_view,
                   menu_draw, menu_view, minigame_view, museum_view, pages_menu,
-                  quest_view, scene, seat_view, shipping_view, shop_view, slots,
-                  texture, title_view, uv, volcano_view]
+                  pond_query_view, quest_view, scene, seat_view, shipping_view,
+                  shop_view, slots, texture, title_view, uv, volcano_view]
 import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                casino, cinema,
                climate_visual,
@@ -857,56 +857,48 @@ proc drawQuestionPrompt*(s: Session, commands: ptr RhiCmd,
 
 proc drawPondQuery*(s: Session, commands: ptr RhiCmd,
                     count, maxCommands: cint): cint =
-  ## PondQueryMenu panel (PondQueryMenu.cs:28-44): species/population,
-  ## output, needs, then the OK / Empty Pond / Change Netting buttons.
-  result = count
-  let panelW = cint(640)
-  let panelH = cint(320)
-  let px = cint((s.screenWidth - int(panelW)) div 2)
-  let py = cint((s.screenHeight - int(panelH)) div 2)
-  result = cint(uiBlend(commands, int(result), int(maxCommands),
-                        px, py, panelW, panelH, 0xE0201810'u32))
-  result = cint(uiFill(commands, int(result), int(maxCommands),
-                       px, py, panelW, cint(4), 0xFFC8A060'u32))
-  result = cint(uiFill(commands, int(result), int(maxCommands),
-                       px, py + panelH - cint(4), panelW, cint(4),
-                       0xFFC8A060'u32))
-  var lines: seq[string]
+  ## PondQueryMenu (PondQueryMenu.cs): the vanilla 384-wide box with the fish
+  ## grid, status lines, needed/output items and the OK / Empty / Netting
+  ## buttons, plus the centred Yes/No confirmation before emptying.
+  var pond = PondState()
+  var data = PondData()
   let index = s.pondQuery.pondIndex
   if index >= 0 and index < s.world.state.buildings.len:
-    let pond = s.world.state.buildings[index].toPondState()
-    let data = pondDataFor(s.fishPondData, pond.fishType)
-    lines = pondStatusLines(pond, data)
-  else:
-    lines = @["No pond selected."]
-  if s.pondQuery.confirmingEmpty:
-    lines.add "Empty the pond? Every fish is thrown out."
+    pond = s.world.state.buildings[index].toPondState()
+    data = pondDataFor(s.fishPondData, pond.fishType)
+  let fish = fishById(s.world.fishing.fishTable, pond.fishType)
+  let fishName = if fish.isSome: fish.get.name else: pond.fishType
+  let objectsW = gView.bank[ObjectsSlot].width
+  let objectsH = gView.bank[ObjectsSlot].height
+  proc iconFor(id: string): Option[PondIcon] =
+    if id.len == 0 or objectsW <= 0 or objectsH <= 0:
+      return none(PondIcon)
+    let src = scene.itemIconSourceRect(
+      items.resolveItemIcon(initItemStack("Object", id, 1)), objectsW, objectsH)
+    if src.isNone:
+      return none(PondIcon)
+    some(PondIcon(srcX: src.get.x, srcY: src.get.y, srcW: src.get.w,
+                  srcH: src.get.h))
+  let view = PondQueryView(
+    screenWidth: s.screenWidth, screenHeight: s.screenHeight,
+    model: s.pondQuery,
+    fishName: fishName, fishCount: pond.fishCount,
+    maxOccupants: max(1, pond.maxOccupants),
+    goldenCracker: pond.goldenAnimalCracker,
+    neededItemId: pond.neededItemId, neededItemCount: pond.neededItemCount,
+    outputItemId: pond.outputItemId, outputItemCount: pond.outputItemCount,
+    daysSinceSpawn: pond.daysSinceSpawn,
+    spawnTime: data.effectiveSpawnTime(0),
+    statusLines: pondStatusLines(pond, data, fishName),
+    confirmText: "Empty the pond? Every fish will be thrown out.",
+    cursors: PondTex(slot: CursorsSlot, width: gView.bank[CursorsSlot].width,
+                     height: gView.bank[CursorsSlot].height),
+    objects: PondTex(slot: ObjectsSlot, width: objectsW, height: objectsH),
+    fishIcon: iconFor(pond.fishType),
+    neededIcon: iconFor(pond.neededItemId),
+    outputIcon: iconFor(pond.outputItemId))
   discard beginText(fontSprite)
-  result = textCmds(commands, result, maxCommands, fontSprite,
-                    px + cint(24), py + cint(20), "Fish Pond",
-                    cint(vanillaScale(fontSprite, 2)), 0xFFFFFFFF'u32)
-  var y = py + cint(72)
-  for line in lines:
-    result = textCmds(commands, result, maxCommands, fontSmall,
-                      px + cint(24), y, line,
-                      cint(vanillaScale(fontSmall, 1)), 0xFFE8E0D0'u32)
-    y += cint(30)
-  let options = s.pondQuery.pondQueryOptions
-  var x = px + cint(32)
-  for i, label in options:
-    let width = cint(28 + label.len * 10)
-    if i == s.pondQuery.selected:
-      result = cint(uiBlend(commands, int(result), int(maxCommands),
-                            x - cint(10), py + panelH - cint(84),
-                            width, cint(44), 0x40FFFFFF'u32))
-    result = textCmds(commands, result, maxCommands, fontSmall, x,
-                      py + panelH - cint(76), label,
-                      cint(vanillaScale(fontSmall, 1)), 0xFFFFFFFF'u32)
-    x += width + cint(24)
-  result = textCmds(commands, result, maxCommands, fontSmall,
-                    px + cint(24), py + panelH - cint(34),
-                    "Cross select   Circle close",
-                    cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
+  pond_query_view.drawPondQuery(commands, count, maxCommands, view)
 
 proc drawFestivalConfirm*(s: Session, commands: ptr RhiCmd,
                           count, maxCommands: cint): cint =
