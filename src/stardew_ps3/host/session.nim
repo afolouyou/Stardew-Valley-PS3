@@ -45,7 +45,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                casino, cinema,
                climate_visual,
                collision,
-               husbandry, milk_shears, panning, return_scepter, children,
+               husbandry, milk_shears, movement, panning, return_scepter, children,
                community_center, containers, cooking, crab_pot, crafting,
                credits, cutscenes,
                enchantments, event_commands, fatigue,
@@ -5127,9 +5127,16 @@ proc tickLocalEvent(s: Session, up, down, left, right, use, useHeld: bool): bool
   if s.eventLine.len > 0:
     return true
   if s.eventVm.playerControl:
+    # getMovementSpeed's event branch (Farmer.cs:8070-8089) reads eventUp and
+    # playerControlSequence. EventVm has no farmerAddedSpeed yet (the `speed`
+    # command is not modelled), so that input stays at its 0 default.
     discard s.world.step(PlayerInput(up: up, down: down, left: left,
                                      right: right, running: s.autoRun,
-                                     useHeld: useHeld))
+                                     useHeld: useHeld),
+                         event = MovementContext(
+                           eventActive: true, eventUp: true,
+                           eventPlayerControlSequence:
+                             s.eventVm.playerControlSequence.len > 0))
   true
 
 proc progressQuests(s: Session, event: QuestEvent) =
