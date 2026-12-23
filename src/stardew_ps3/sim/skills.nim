@@ -10,7 +10,7 @@
 ## This module is pure (model + stdlib only). The save layer maps the XP to the
 ## XML array and the host wires real actions to `gainExperience`.
 
-import std/math
+import std/[math, sets, strutils]
 import ./[mastery, model]
 
 type
@@ -105,6 +105,44 @@ proc levelOf*(farmer: FarmerState, kind: SkillKind): int =
   of skMining: farmer.miningLevel
   of skCombat: farmer.combatLevel
   of skLuck: farmer.luckLevel
+
+proc unlockConditionMet*(condition: string, farmer: FarmerState): bool =
+  ## Data/CraftingRecipes / CookingRecipes unlock conditions the port can
+  ## evaluate: "s <skill> <level>" (a skill level) and "p <professionId>"
+  ## (a chosen profession). Empty means always unlocked; anything else
+  ## (mail, events, ...) stays locked, the same fail-closed rule as vanilla's
+  ## GameStateQuery.
+  let parts = condition.splitWhitespace()
+  if parts.len == 0 or condition == "null":
+    return true
+  case parts[0].toLowerAscii
+  of "s":
+    if parts.len < 3:
+      return false
+    let skill = case parts[1].toLowerAscii
+      of "farming": skFarming
+      of "fishing": skFishing
+      of "foraging": skForaging
+      of "mining": skMining
+      of "combat": skCombat
+      else: skLuck
+    if skill == skLuck:
+      return false
+    var required = 0
+    try:
+      required = parseInt(parts[2])
+    except ValueError:
+      return false
+    levelOf(farmer, skill) >= required
+  of "p":
+    if parts.len < 2:
+      return false
+    try:
+      parseInt(parts[1]) in farmer.professions
+    except ValueError:
+      false
+  else:
+    false
 
 proc setLevel*(farmer: var FarmerState, kind: SkillKind, value: int) =
   case kind

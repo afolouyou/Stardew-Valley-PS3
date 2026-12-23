@@ -8551,12 +8551,32 @@ proc drawForgeOverlay*(s: Session, commands: ptr RhiCmd,
       "  (X to store)"
   drawForgePanel(commands, count, maxCommands, view)
 
+proc learnUnlockableRecipes*(s: Session) =
+  ## Farmer learns every recipe whose Data unlock condition is now met
+  ## ("s Fishing 3" for the Crab Pot, "p <id>" for profession recipes). The
+  ## LevelUpMenu shows the learned recipes in vanilla; the port just adds
+  ## them to the known sets the crafting/cooking pages read.
+  for name in s.content.craftingRecipeOrder:
+    if s.world.state.farmer.knownRecipes.contains(name):
+      continue
+    if unlockConditionMet(s.content.craftingRecipes[name].unlockCondition,
+                          s.world.state.farmer):
+      s.world.state.farmer.knownRecipes.incl name
+  for name in s.cooking.order:
+    if s.world.state.farmer.knownCookingRecipes.contains(name):
+      continue
+    if s.cooking.recipes.hasKey(name) and
+       unlockConditionMet(s.cooking.recipes[name].unlockCondition,
+                          s.world.state.farmer):
+      s.world.state.farmer.knownCookingRecipes.incl name
+
 proc startNextLevelUp*(s: Session) =
   ## Opens the next queued Farmer.newLevels entry, if any (Game1.cs:9126-9132).
   if s.levelUp.open:
     return
   if not s.world.state.farmer.hasLevelUp:
     return
+  s.learnUnlockableRecipes()
   let entry = s.world.state.farmer.takePendingLevelUp()
   s.levelUp = beginLevelUp(s.world.state.farmer, entry.skill, entry.level)
 
