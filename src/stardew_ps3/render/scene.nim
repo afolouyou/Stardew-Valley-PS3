@@ -120,6 +120,9 @@ type
     hasPants*: bool
     hasShirt*: bool
     hasHair*: bool
+    ## Farmer.bathingClothes (Farmer.cs:717): the bath house swimsuit, which
+    ## replaces the shirt, pants and hat (FarmerRenderer.cs:663-785, :5471).
+    bathingClothes*: bool
     cameraX*: int
     cameraY*: int
     viewportWidth*: int
@@ -474,6 +477,12 @@ proc farmerStandingPixelY*(positionY: int): int =
   ## (Character.cs:346-355): (X+8, Y, 48, 32) centres at Y+16
   ## (Farmer.cs:5933-5941).
   positionY + 16
+
+proc farmerClothingLayers*(bathing: bool): tuple[pants, shirt, hair: bool] =
+  ## What FarmerRenderer draws over the base sprite. With bathing clothes on,
+  ## the shirt and pants overlays are skipped (FarmerRenderer.cs:663-713) and
+  ## the hat is not drawn (:5471); the hair stays.
+  (pants: not bathing, shirt: not bathing, hair: true)
 
 proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                         includeCrops = true, includeBuildings = true,
@@ -964,10 +973,11 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
         else: [2, 1, 2][walkFrame]
       view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
                      baseX, walkFrame * 32, 16, 32, flipX = flip)
-      if view.hasPants:
+      let layers = farmerClothingLayers(view.bathingClothes)
+      if view.hasPants and layers.pants:
         view.addSprite(view.playerSlot, playerX, playerY, 64, 128,
                        baseX, PantsY + walkFrame * 32, 16, 32, flipX = flip)
-      if view.hasShirt:
+      if view.hasShirt and layers.shirt:
         let shirtX =
           case direction
           of 0: 24
@@ -977,7 +987,7 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
         view.addSprite(view.playerSlot, playerX + 16,
                        playerY + 56 + featureY * 4, 32, 32,
                        shirtX, ShirtY, 8, 8)
-      if view.hasHair:
+      if view.hasHair and layers.hair:
         let genderOffset =
           if state.farmer.female and state.farmer.hairIndex < 16: 4
           elif not state.farmer.female and state.farmer.hairIndex >= 16: -4
@@ -1153,6 +1163,9 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.quads.setLen(0)
   view.viewportWidth = viewportWidth
   view.viewportHeight = viewportHeight
+  # Farmer.bathingClothes (Farmer.cs:717) comes from the live world, not the
+  # save appearance atlas.
+  view.bathingClothes = world.bathingClothes
   let camera = cameraTarget(world.map, world, viewportWidth, viewportHeight)
   view.cameraX = camera.x
   view.cameraY = camera.y
