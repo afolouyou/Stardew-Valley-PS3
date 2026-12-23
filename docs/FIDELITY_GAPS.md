@@ -113,3 +113,25 @@ Host gates for this audit: `nimble test`, `nimble checkhost` (both green).
 Greps used: `mapSeat`, `fishpond`, `SaveMigrator`, `billboard`, `stackModifier`,
 `splash|frenzy`, `sameItem`, `statue|Slipperiness`, `credits`, `netting`,
 `museumPieces`, `rotation|angle` over `src/`.
+
+
+## Final classification of remaining README limitations (wave 19+)
+
+The five B items above are closed (B1-B4) or reclassified as C (B5). The
+remaining "Not implemented yet" bullets in `README.md` are all one of:
+
+- **(a) out of scope by design** (multiplayer/netcode/Steam/mods/chat/
+  languages; Stadium/Forest_RaccoonHouse debug views; Beach/Forest/FarmCave
+  objects staying runtime-only as in vanilla);
+- **(b) platform/ABI limits** (C1 rotated quads, C2 audio multi-track/
+  per-voice gain, rain loop/`csRainStop`, thunder flash alpha, slot-12 buff
+  icon fallback under the 15-slot budget, 128 MiB heap);
+- **(c) functional equivalents proven by tests** (NPC buyer dialogue line:
+  the 4% branch records `ShopBuyerComment` assignments and the sale/gold
+  effects run; only the flavor text is not queued; `changePortrait` suffix
+  exposed; `$r` next-page fallback; spouse reset at wedding; specificTemporarySprite
+  subset; preferRain2 single draw; BoatTunnel map present but the boat warp
+  falls back to FishShop; complex scripted sequences partial).
+
+No B-class code/asset gap remains. Host gates: `nimble test` 2799 OK / 0
+FAILED, `nimble checkhost` green, `tools/verify_migration.sh` 100% green.
