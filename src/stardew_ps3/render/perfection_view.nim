@@ -20,6 +20,7 @@ const
   DimInk = 0xFF6A4A28'u32
   GoodInk = 0xFF2A6A2A'u32
   RowBlend = 0x18A07040'u32
+  FocusBlend = 0x38C08A3A'u32
   BarBack = 0x503A2410'u32
   BarFill = 0xFFC08A3A'u32
   CandleWax = 0xFFE8D8A8'u32
@@ -85,7 +86,8 @@ proc drawCandle(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
                       cint(uiSpan(y - h - w div 2, y - h)), CandleFlame))
 
 proc drawPerfectionPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
-                          x, y, w, h: int, data: MenuData): cint =
+                          x, y, w, h: int, data: MenuData,
+                          cursor = 0): cint =
   ## Draws the tracker inside the page body rect (720p UI space). Returns the
   ## new command count; every emission is bounded by maxCommands.
   result = count
@@ -100,24 +102,29 @@ proc drawPerfectionPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
   bar(commands, result, maxCommands, x, y + 34, w, 8,
       perfectionBarSegments(data.perfectionPercent))
 
-  # Two columns of requirement rows: six on the left, the rest on the right.
+  # Column-major requirement rows, two columns visible. The layout is shared
+  # with the input handler (ui/perfection_ui) so the highlighted row is always
+  # on screen; when the rows overflow the window follows the cursor.
   let colW = max(80, (w - 16) div 2)
   let rowH = 30
-  let pitch = 34
-  let rowsTop = y + 56
+  let rowsTop = y + PerfectionRowsTop
   let rows = data.perfectionRows
-  let perColumn = max(1, (h - 170) div pitch)
-  for i, entry in rows:
-    let col = i div perColumn
-    let row = i mod perColumn
-    if col > 1:
-      break
-    let rx = x + col * (colW + 16)
-    let ry = rowsTop + row * pitch
+  let layout = perfectionLayout(rows.len, h)
+  let visible = layout.perColumn * 2
+  let focus = clampPerfectionCursor(cursor, rows.len)
+  let first =
+    if rows.len <= visible: 0
+    else: max(0, min(focus - visible + 1, rows.len - visible))
+  for i in first ..< min(rows.len, first + visible):
+    let entry = rows[i]
+    let cell = perfectionCell(i - first, layout.perColumn)
+    let rx = x + cell.column * (colW + 16)
+    let ry = rowsTop + cell.row * PerfectionRowPitch
     result = cint(uiBlend(commands, int(result), int(maxCommands),
                           cint(uiPx(rx)), cint(uiPx(ry)),
                           cint(uiSpan(rx, rx + colW)),
-                          cint(uiSpan(ry, ry + rowH)), RowBlend))
+                          cint(uiSpan(ry, ry + rowH)),
+                          if i == focus: FocusBlend else: RowBlend))
     label(commands, result, maxCommands, rx + 6, ry + 1,
           (if entry.got: "[x] " else: "[ ] ") &
           fit(fontSmall, entry.name, colW div 2, small), 1,
@@ -125,6 +132,15 @@ proc drawPerfectionPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
     label(commands, result, maxCommands, rx + colW div 2,
           ry + 1, fit(fontSmall, entry.detail, colW div 2 - 8, small), 1,
           DimInk)
+
+  # Full text of the focused row: the two columns truncate long names, so the
+  # selected requirement is repeated unclipped above the shrine.
+  if rows.len > 0 and h >= 400:
+    let entry = rows[focus]
+    label(commands, result, maxCommands, x, y + 344,
+          fit(fontSmall, (if entry.got: "[x] " else: "[ ] ") & entry.name &
+              ": " & entry.detail, w, small), 1,
+          if entry.got: GoodInk else: Ink)
 
   # Grandpa shrine: candles on an arc plus the raw score.
   let gy = y + h - 92

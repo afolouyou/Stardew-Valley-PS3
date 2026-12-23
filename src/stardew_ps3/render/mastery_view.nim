@@ -14,7 +14,7 @@ import bones_rhi
 
 import ../sim/mastery
 import ../ui/[mastery_ui, ui_scale]
-import ./font
+import ./[font, uv]
 
 type
   MasteryView* = object
@@ -28,6 +28,47 @@ type
     ## Milliseconds into the claim animation, -1 when not animating
     ## (MasteryTrackerMenu.cs:280-309; ui/mastery_ui owns the timeline).
     claimElapsedMs*: int
+    ## LooseSprites/Cursors (slot 9): the spirit-candle cell. width 0 = unbound.
+    cursorsSlot*, cursorsWidth*, cursorsHeight*: int
+    ## LooseSprites/Cursors_1_6: hat, plaques and reward icon. width 0 means
+    ## the sheet is not bound and the view keeps the procedural fallback.
+    sheetSlot*, sheetWidth*, sheetHeight*: int
+
+const
+  ## Vanilla draws the shrine at 4x; the panel is a miniature, so one game
+  ## pixel becomes two UI pixels.
+  ShrineScale = 2
+  ShrineOriginX = 50   ## leftmost plaque/candle x in game pixels
+  ShrineOriginY = 50
+
+proc emitMasterySprite(commands: ptr RhiCmd, index: cint, maxCommands: cint,
+                       slot, sheetWidth, sheetHeight: int,
+                       srcX, srcY, srcW, srcH, dx, dy, dw, dh: int): cint =
+  ## One textured quad from a 1.6 sheet, same encoding as
+  ## menu_view.emitMenuSprite. The index only advances on a written command.
+  result = index
+  if index >= maxCommands or dw <= 0 or dh <= 0:
+    return
+  if slot < 0 or sheetWidth <= 0 or sheetHeight <= 0:
+    return
+  let mapped = spriteUv(srcX, srcY, srcW, srcH, sheetWidth, sheetHeight,
+                        RhiUvScale)
+  if mapped.u1 <= mapped.u0 or mapped.v1 <= mapped.v0:
+    return
+  let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+  var command = table[int(index)]
+  command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, slot)
+  command.x = int32(dx)
+  command.y = int32(dy)
+  command.w = int32(dw)
+  command.h = int32(dh)
+  command.u0 = mapped.u0
+  command.v0 = mapped.v0
+  command.u1 = mapped.u1
+  command.v1 = mapped.v1
+  command.color = 0xFFFFFFFF'u32
+  table[int(index)] = command
+  inc result
 
 const
   PanelWidth = 900
@@ -167,6 +208,14 @@ proc drawMasteryPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
                         fit(fontSmall, tag & ": " & reward.description,
                             innerW - 24, smallSize),
                         cint(smallSize), DimText)
+      if reward.kind == mrPerk:
+        # The third row is the mastery perk itself; vanilla draws its icon
+        # from Cursors_1_6 (MasteryTrackerMenu.cs:52-144).
+        result = emitMasterySprite(commands, result, maxCommands,
+          view.sheetSlot, view.sheetWidth, view.sheetHeight,
+          MasteryRewardIconSrc.x, MasteryRewardIconSrc.y,
+          MasteryRewardIconSrc.w, MasteryRewardIconSrc.h,
+          uiPx(right - 40), uiPx(y + 12), uiPx(34), uiPx(32))
       y += RowPitch
     let claimLine =
       if claimed: "This track is already claimed."
@@ -189,30 +238,43 @@ proc drawMasteryPanel*(commands: ptr RhiCmd, count, maxCommands: cint,
 
   # Claim presentation (MasteryTrackerMenu.cs:311-416): one candle per delay,
   # the Grandpa hat after 250 ms, the theme at 2 s and the toast at 4 s. The
-  # candle points are the decompiled shrine coordinates, folded into a strip
-  # in the panel's bottom-right corner so they never cover the reward rows.
+  # sprite rects and positions come from ui/mastery_ui; here they are scaled
+  # into the panel's bottom-right corner so they never cover the reward rows.
+  # The candles are a Cursors cell (slot 9, always bound in the world), the
+  # hat and plaques a Cursors_1_6 cell (bound only while the overlay slot is
+  # free). Unbound sheets keep the procedural fallback.
   let presentation = masteryPresentation(view.claimed, view.claimElapsedMs)
   if presentation.completed:
-    let shrineX = right - 150
-    let shrineY = py + PanelHeight - 120
-    for i in 0 ..< presentation.visibleCandles:
-      let point = MasteryCandlePoints[i]
-      let cx = shrineX + (point[0] - 58)
-      let cy = shrineY + (67 - point[1])
-      result = cint(uiFill(commands, int(result), int(maxCommands),
-                           cint(uiPx(cx)), cint(uiPx(cy)),
-                           cint(uiSpan(cx, cx + 5)), cint(uiSpan(cy, cy + 12)),
-                           0xFFE8D8A8'u32))
-      result = cint(uiFill(commands, int(result), int(maxCommands),
-                           cint(uiPx(cx + 1)), cint(uiPx(cy - 6)),
-                           cint(uiSpan(cx + 1, cx + 4)), cint(uiSpan(cy - 6, cy)),
-                           0xFFF0A030'u32))
-    if presentation.showHat:
-      result = cint(uiFill(commands, int(result), int(maxCommands),
-                           cint(uiPx(shrineX + 1)), cint(uiPx(shrineY - 22)),
-                           cint(uiSpan(shrineX + 1, shrineX + 12)),
-                           cint(uiSpan(shrineY - 22, shrineY - 12)),
-                           0xFF8A5A2A'u32))
+    let shrineX = right - 320
+    let shrineY = py + PanelHeight - 160
+    for sprite in masteryShrineSprites(view.claimed, view.claimElapsedMs):
+      let dx = shrineX + (sprite.x - ShrineOriginX) * ShrineScale
+      let dy = shrineY + (sprite.y - ShrineOriginY) * ShrineScale
+      let dw = sprite.srcW * ShrineScale
+      let dh = sprite.srcH * ShrineScale
+      let before = result
+      case sprite.kind
+      of mskCandle:
+        result = emitMasterySprite(commands, result, maxCommands,
+          view.cursorsSlot, view.cursorsWidth, view.cursorsHeight,
+          sprite.srcX, sprite.srcY, sprite.srcW, sprite.srcH,
+          uiPx(dx), uiPx(dy), uiPx(dw), uiPx(dh))
+      of mskHat, mskPlaque:
+        result = emitMasterySprite(commands, result, maxCommands,
+          view.sheetSlot, view.sheetWidth, view.sheetHeight,
+          sprite.srcX, sprite.srcY, sprite.srcW, sprite.srcH,
+          uiPx(dx), uiPx(dy), uiPx(dw), uiPx(dh))
+      if result == before and result < maxCommands:
+        # Fallback shape keeps the sequence readable without the sheets.
+        let color =
+          case sprite.kind
+          of mskCandle: 0xFFF0A030'u32
+          of mskHat: 0xFF8A5A2A'u32
+          of mskPlaque: 0xFFC8A060'u32
+        result = cint(uiBlend(commands, int(result), int(maxCommands),
+                             cint(uiPx(dx)), cint(uiPx(dy)),
+                             cint(uiSpan(dx, dx + dw)),
+                             cint(uiSpan(dy, dy + dh)), color))
     if presentation.showToast:
       result = textCmds(commands, result, maxCommands, fontSprite,
                         cint(left), cint(py + PanelHeight - 96),

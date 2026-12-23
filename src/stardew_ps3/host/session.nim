@@ -364,6 +364,10 @@ type
     ## Set when the atlas is not staged: the HUD keeps the text fallback and
     ## stops retrying the disk every frame.
     buffIconAtlasMissing*: bool
+    ## LooseSprites/Cursors_1_6 bound on IntroSlot (14) while the mastery
+    ## panel is open (hat, plaques, reward icon, claim button). Released on
+    ## close; no event or festival portrait runs while a menu owns the pad.
+    masteryAtlasBound*: bool
     ## TileSheets/animations bound on an overlay-pool slot for event
     ## TemporaryAnimatedSprite row sprites (Event.cs:1264-1275). The slot is
     ## picked by render/slots.eventSpriteSlot and dropped logically at event
@@ -976,6 +980,23 @@ proc syncMenuChrome*(s: Session, wanted: bool) =
     rhiClearTextureSlot(MenuChromeSlot)
     gView.bank[MenuChromeSlot] = default(Texture)
     s.menuChromeBound = false
+
+proc syncMasteryAtlas*(s: Session, wanted: bool) =
+  ## Binds LooseSprites/Cursors_1_6 on IntroSlot (14) only while the mastery
+  ## panel is open and releases it afterwards (RHI_CONTRACT §8.3 R2/R5). Slot
+  ## 14 is free during gameplay: the splash is over and event/cutscene art and
+  ## the festival portrait never draw while a menu owns the pad. The spirit
+  ## candles come from LooseSprites/Cursors (slot 9) and need no binding.
+  if wanted and not s.masteryAtlasBound:
+    gView.bank[IntroSlot] =
+      loadTexture(s.assetRoot & "/textures/LooseSprites_Cursors_1_6.rgba")
+    if gView.bank[IntroSlot].width > 0:
+      s.uploadTextureSlot(gView.bank, IntroSlot)
+      s.masteryAtlasBound = true
+  elif not wanted and s.masteryAtlasBound:
+    rhiClearTextureSlot(IntroSlot)
+    gView.bank[IntroSlot] = default(Texture)
+    s.masteryAtlasBound = false
 
 proc syncFishingBobber*(s: Session, wanted: bool) =
   ## Binds TileSheets/bobbers on BobbersSlot only while a bobber is in the
@@ -5220,6 +5241,16 @@ proc masteryView(s: Session): mastery_view.MasteryView =
   result.claimed = data.state.claimed
   result.notice = s.masteryMenu.notice
   result.claimElapsedMs = s.masteryMenu.claimElapsedMs
+  # Candles live on LooseSprites/Cursors (slot 9, bound by the world scene);
+  # the hat/plaques/reward icon on Cursors_1_6 (slot 14 while the panel is
+  # open). Unbound sheets leave width 0 and the view falls back to shapes.
+  result.cursorsSlot = CursorsSlot
+  result.cursorsWidth = gView.bank[CursorsSlot].width
+  result.cursorsHeight = gView.bank[CursorsSlot].height
+  result.sheetSlot = IntroSlot
+  if s.masteryAtlasBound:
+    result.sheetWidth = gView.bank[IntroSlot].width
+    result.sheetHeight = gView.bank[IntroSlot].height
 
 proc drawMasteryPanel(s: Session, commands: ptr RhiCmd, count,
                       maxCommands: cint): cint =
@@ -8936,7 +8967,9 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       titleScreen = false,
       rainPass = rainPass,
       cinemaOpen = s.cinemaMenu.open or s.cinemaScreening.phase != spIdle,
-      slot = BuffIconsSlot)
+      slot = BuffIconsSlot,
+      eventOpen = s.eventActive,
+      dialogueOpen = gDialogueNpcIndex >= 0)
     var buffIconSlot = -1
     if buffPlan.useIcons and not s.buffIconAtlasMissing:
       if not s.buffIconAtlasBound:
@@ -8985,6 +9018,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                    s.animalShopMenu.open or s.animalShop.open or
                    s.animalQuery.open or s.forge.open or s.grab.open)
   s.syncMapAtlas(s.gameMenu.open and s.gameMenu.tab == gmMap)
+  s.syncMasteryAtlas(s.masteryMenu.open)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
   if s.shop.open:
