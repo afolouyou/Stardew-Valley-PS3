@@ -3170,12 +3170,12 @@ proc fillBillboardCalendar(s: Session) =
       s.bbString("Strings\\1_6_Strings:Bookseller", "Bookseller")))
   # Weddings: a friendship <WeddingDate> on this day. A past date is pushed
   # to tomorrow (:320-324) and only shown when it still falls this season.
-  let today = totalDays(date)
+  let today = marriage.totalDays(date)
   for npcName, friendship in s.world.state.friendships:
     if friendship.weddingDate.isNone:
       continue
     var wedding = friendship.weddingDate.get
-    var weddingTotal = totalDays(wedding)
+    var weddingTotal = marriage.totalDays(wedding)
     if weddingTotal < today:
       wedding = date
       advanceDay(wedding)
