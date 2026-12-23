@@ -168,6 +168,10 @@ type
     copyQuality*: bool
     copyPrice*: bool
     condition*: string
+    ## ISpawnItemData.StackModifiers / StackModifierMode, applied to the stack
+    ## after the min/max roll (ItemQueryResolver.cs:926-948).
+    stackModifiers*: seq[MachineQuantityModifier]
+    stackModifierMode*: string
     qualityModifiers*: seq[MachineQuantityModifier]
     qualityModifierMode*: string
     priceModifiers*: seq[MachineQuantityModifier]
@@ -599,6 +603,8 @@ proc parseOutput(node: JsonNode): MachineOutput =
     copyQuality: jsonBool(node, "copyQuality"),
     copyPrice: jsonBool(node, "copyPrice"),
     condition: jsonString(node, "condition"),
+    stackModifiers: parseQuantityModifiers(node, "stackModifiers"),
+    stackModifierMode: jsonString(node, "stackModifierMode"),
     qualityModifiers: parseQuantityModifiers(node, "qualityModifiers"),
     qualityModifierMode: jsonString(node, "qualityModifierMode"),
     priceModifiers: parseQuantityModifiers(node, "priceModifiers"),
@@ -910,8 +916,9 @@ proc matchesInput*(trigger: MachineTrigger, input: ItemStack): bool =
 
 proc outputCount*(output: MachineOutput, rng: var CompatRandom): int =
   ## ItemQueryResolver.ApplyItemFields stack rule
-  ## (ItemQueryResolver.cs:926-941): both -1 keeps the created item's stack
-  ## (1); maxStack > 1 draws Next(min, max + 1); else minStack > 1 repeats it.
+  ## (ItemQueryResolver.cs:926-941): both -1 reports the created item's stack
+  ## (the caller's base is 1 here; resolveOutputEx reuses the item's own stack),
+  ## maxStack > 1 draws Next(min, max + 1); else minStack > 1 repeats it.
   if output.minStack == -1 and output.maxStack == -1:
     return 1
   if output.maxStack > 1:
@@ -921,12 +928,6 @@ proc outputCount*(output: MachineOutput, rng: var CompatRandom): int =
   if output.minStack > 1:
     return output.minStack
   1
-
-proc outputCount*(output: MachineOutput): int =
-  ## Deterministic shortcut for rules whose range is pinned (min == max) or
-  ## absent. Prefer the RNG overload for a genuine range.
-  var rng = initCompatRandom(0)
-  output.outputCount(rng)
 
 proc matchingTrigger*(rule: MachineRule,
                       input: ItemStack): Option[MachineTrigger] =
@@ -1425,11 +1426,19 @@ proc resolveOutputEx*(output: MachineOutput, input: ItemStack,
     return
   let count = output.outputCount(context.rng)
   var resolved = result.item.get
-  # ItemQueryResolver.ApplyItemFields: a pinned range overwrites the created
-  # stack; otherwise the item keeps its own stack (1 for a fresh output, the
-  # Seed Maker's 1-3, DROP_IN's copied 1).
-  if output.minStack != -1 or output.maxStack != -1:
-    resolved.stack = count
+  # ItemQueryResolver.ApplyItemFields (ItemQueryResolver.cs:926-948): the
+  # stack starts at the created item's stack when no range is pinned, is
+  # overwritten by a min/max roll, then StackModifiers are always applied (even
+  # with no range) before the final assignment.
+  var stack = count
+  if output.minStack == -1 and output.maxStack == -1:
+    stack = resolved.stack
+  if output.stackModifiers.len > 0:
+    stack = applyQuantityModifiers(stack, output.stackModifiers,
+                                   output.stackModifierMode, context.rng)
+  if output.minStack != -1 or output.maxStack != -1 or
+     output.stackModifiers.len > 0:
+    resolved.stack = stack
   if output.copyQuality:
     resolved.quality = input.quality
     if output.qualityModifiers.len > 0:

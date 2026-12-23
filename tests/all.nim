@@ -7,6 +7,7 @@ import stardew_ps3/sim/[animals, bed, calendar, collision, combat, crafting, cro
 from stardew_ps3/sim/movement import warpLookahead
 import stardew_ps3/render/[fishing_view, scene, texture, uv]
 import stardew_ps3/ui/[dialogue, game_menu, hud, inventory, layout, machine_ui, modal, nav, shipping_summary, shop_helpers, shop_session, sleep_prompt, stamina_hud, ui_scale, ux_machine]
+import ./wave16_machmods
 import ./wave15_audit
 import ./wave16_combat
 import ./wave15_weather
@@ -1252,7 +1253,8 @@ suite "processing machines":
     check copper.get.daysUntilReady == -1
     check copper.get.triggers[0].requiredCount == 5
     check copper.get.directOutput.get.itemId == "(O)334"
-    check copper.get.directOutput.get.outputCount == 1
+    var rng = initCompatRandom(0)
+    check copper.get.directOutput.get.outputCount(rng) == 1
     # RequiredCount is checked against the dropped stack (:2422-2435 trigger).
     check findMachineRule(machineFurnace,
                           initItemStack("Object", "378", 4), rules).isNone
@@ -1260,7 +1262,7 @@ suite "processing machines":
     let fire = findMachineRule(machineFurnace,
                                initItemStack("Object", "82", 1), rules).get
     check fire.directOutput.get.itemId == "(O)338"
-    check fire.directOutput.get.outputCount == 3
+    check fire.directOutput.get.outputCount(rng) == 3
     check findMachineRule(machineFurnace, initItemStack("Object", "386", 5),
                           rules).get.minutesUntilReady == 480
     check findMachineRule(machineFurnace,
@@ -1305,8 +1307,9 @@ suite "processing machines":
     check findMachineRule(machineKeg, initItemStack("Object", "433", 5), rules)
       .get.minutesUntilReady == 120
     # Rice pins 2 Vinegar (MinStack/MaxStack 2).
+    var riceRng = initCompatRandom(0)
     check findMachineRule(machineKeg, initItemStack("Object", "423", 1), rules)
-      .get.directOutput.get.outputCount == 2
+      .get.directOutput.get.outputCount(riceRng) == 2
     # The FLAVORED_ITEM row matches a vegetable through its category tag.
     var juice = keg[^1]
     check juice.id == "Default_Juice"
