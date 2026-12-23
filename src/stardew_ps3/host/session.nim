@@ -9741,6 +9741,15 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
 
 # --- the frame -----------------------------------------------------------------
 
+proc trackerTargets(s: Session): seq[tuple[x, y: int]] =
+  ## What the Tracker profession points at (Game1.cs:14569-14645): spawned
+  ## forage objects and the ore pan point. The port types forage in the Farm
+  ## state and the pan point on the session.
+  for f in s.world.state.farm.forage:
+    result.add (x: f.tileX, y: f.tileY)
+  if s.orePanPoint.isSome:
+    result.add s.orePanPoint.get
+
 proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   if s.world.isNil or commands.isNil or maxCommands <= 1:
     return 0
@@ -10406,7 +10415,11 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
     volumeHudTicks: s.volumeHudTicks,
     volumeMasterPercent: masterPercent,
     volumeMusicPercent: musicPercent,
-    volumeSfxPercent: sfxPercent)
+    volumeSfxPercent: sfxPercent,
+    cameraX: gView.cameraX, cameraY: gView.cameraY,
+    trackerTargets: (if TrackerProfession in s.world.state.farmer.professions and
+                        not locationDef(gLocation).interior:
+      s.trackerTargets() else: @[]))
   # The festival screen has no HUD or hotbar (the map sheets occupy the slots
   # the item atlas would use). The exit confirmation below is the only chrome.
   # The cinema panel is a modal overlay too: its 820-wide panel would sit under

@@ -13,6 +13,7 @@ import std/unicode
 import bones_rhi
 import text
 import ../ui/[hud, stamina_hud, ui_scale]
+import ./tracker_view
 import ./[font, scene, ui_metrics, uv]
 
 const
@@ -37,6 +38,10 @@ type
     stamina*, maxStamina*: int
     health*, maxHealth*: int
     inMine*: bool
+    ## Tracker profession (id 17): off-screen forage/pan-point tiles to point
+    ## at, plus the world camera the HUD is drawn over.
+    trackerTargets*: seq[tuple[x, y: int]]
+    cameraX*, cameraY*: int
     raining*: bool
     ## Remaining updateWeatherIcon inputs (Game1.cs:9068-9099). Kept separate
     ## from `raining` so the clock can show snow, debris, a wedding, a festival
@@ -495,6 +500,19 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
 
   result = emitStaminaBar(commands, result, maxCommands, state)
   result = emitMachinePrompt(commands, result, maxCommands, state)
+  # Tracker edge arrows (Game1.cs:14569-14645), drawn over the world HUD.
+  if state.trackerTargets.len > 0:
+    let uiW = uiScreenWidth(state.screenWidth)
+    let uiH = uiScreenHeight(state.screenHeight)
+    let camX = state.cameraX
+    let camY = state.cameraY
+    for arrow in trackerArrows(state.trackerTargets, camX, camY, uiW, uiH):
+      for step in trackerTriangle(arrow):
+        result = cint(uiFill(commands, int(result), int(maxCommands),
+                             cint(uiPx(step.x)), cint(uiPx(step.y)),
+                             cint(uiSpan(step.x, step.x + step.w)),
+                             cint(uiSpan(step.y, step.y + step.h)),
+                             0xFFFFFFFF'u32))
 
 proc drawNotice*(commands: ptr RhiCmd, count, maxCommands: cint,
                  status, worldNotice: string,

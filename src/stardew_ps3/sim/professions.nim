@@ -80,3 +80,9 @@ proc professionNames*(farmer: FarmerState): seq[string] =
   ids.sort()
   for id in ids:
     result.add professionName(id)
+
+const
+  TrackerProfession* = 17
+    ## Foraging level-10 "Tracker" (Farmer.cs:8324, Game1.cs:14569 draws the
+    ## off-screen arrows for it).
+
