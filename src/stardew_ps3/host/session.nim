@@ -40,7 +40,7 @@ import ../render/[billboard_view, buff_view, carpenter_view, cinema_view, climat
                   loadgame_view, letter_view as letter_render, mastery_view,
                   mine_view,
                   menu_draw, menu_view, minigame_view, museum_view, pages_menu,
-                  quest_view, scene, shipping_view, shop_view, slots,
+                  quest_view, scene, seat_view, shipping_view, shop_view, slots,
                   texture, title_view, uv, volcano_view]
 import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                casino, cinema,
@@ -404,6 +404,13 @@ type
     ## Set when the atlas is not staged: the HUD keeps the text fallback and
     ## stops retrying the disk every frame.
     buffIconAtlasMissing*: bool
+    ## TileSheets/ChairTiles bound on the overlay slot for the occupied-seat
+    ## overlay (MapSeat.Draw). Released when the farmer stands up or another
+    ## overlay owner needs the slot; render/seat_view.planSeatOverlaySlot owns
+    ## the decision and slots.nim documents the ownership.
+    seatOverlayBound*: bool
+    seatOverlaySlot*: int
+    seatOverlayAtlasMissing*: bool
     ## LooseSprites/Cursors_1_6 bound on IntroSlot (14) while the mastery
     ## panel is open (hat, plaques, reward icon, claim button). Released on
     ## close; no event or festival portrait runs while a menu owns the pad.
@@ -516,6 +523,7 @@ proc newSession*(): Session =
     screenWidth: DefaultScreenWidth,
     screenHeight: DefaultScreenHeight,
     sittingSeat: -1,
+    seatOverlaySlot: -1,
     walkPhase: 1,
     autoRun: true,
     shopModifier: smOne,
@@ -9921,6 +9929,66 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
         color: (if pet.petType == pets.PetTypeCat: 0xFFB08040'u32
                 else: 0xFF8B5A2B'u32),
         flipX: pet.facing == 3)
+    # Occupied-seat overlay (MapSeat.Draw). The quads join the scene's depth
+    # sort below, so the ChairTiles atlas must be bound before the scene is
+    # built. The slot is borrowed from the overlay pool only while a farmer is
+    # seated and no other owner is active (render/seat_view.planSeatOverlaySlot,
+    # RHI_CONTRACT §8.3). Released here when the farmer stands up so the next
+    # owner of slot 12 never inherits stale chair art.
+    var seatList: seq[SeatOverlay] = @[]
+    let seatMenuOpen = s.gameMenu.open or s.shop.open or s.carpentry.open or
+      s.animalShopMenu.open or s.animalShop.open or s.masteryMenu.open or
+      s.craftOpen or s.cookPage.open or s.questLog.open or s.forge.open
+    let seatRainPass = s.world.state.isRaining or s.world.state.isLightning or
+      s.world.state.isSnowing or s.world.state.isDebrisWeather or
+      isGreenRainDay(s.world.state.date.day, s.world.state.date.season,
+                     s.world.state.date.year,
+                     s.world.state.uniqueIdForThisGame)
+    var seatPlan = seat_view.planSeatOverlaySlot(
+      seatedFarmer = s.sittingSeat >= 0,
+      menuOpen = seatMenuOpen,
+      shopOpen = s.shop.open,
+      festival = s.world.festival.phase != fpInactive,
+      titleScreen = false,
+      rainPass = seatRainPass,
+      buffIcons = buffHudEntries(s.world.state.farmer.buffs).len > 0,
+      cinemaOpen = s.cinemaMenu.open or s.cinemaScreening.phase != spIdle,
+      eventOpen = s.eventActive,
+      dialogueOpen = gDialogueNpcIndex >= 0)
+    # A map can claim slot 12 with one of its own sheets (loadFarmView assigns
+    # mapSlotStart + i); never bind the seat overlay over a map sheet.
+    for mapSlot in gView.mapSlots:
+      if mapSlot == seatPlan:
+        seatPlan = -1
+    if seatPlan < 0:
+      # Drop ownership but leave the pixels in the slot: another overlay owner
+      # may already have rebound it this frame, and every owner binds its own
+      # texture before drawing, so stale chair art is never sampled.
+      s.seatOverlayBound = false
+      s.seatOverlaySlot = -1
+    else:
+      if s.seatOverlayBound and s.seatOverlaySlot != seatPlan:
+        s.seatOverlayBound = false
+        s.seatOverlaySlot = -1
+      if not s.seatOverlayBound and not s.seatOverlayAtlasMissing:
+        var tex = loadTexture(
+          s.assetRoot & "/textures/TileSheets_ChairTiles.rgba")
+        if tex.width > 0 and tex.height > 0:
+          gView.bank[seatPlan] = tex
+          s.uploadTextureSlot(gView.bank, seatPlan)
+          s.seatOverlayBound = true
+          s.seatOverlaySlot = seatPlan
+        else:
+          s.seatOverlayAtlasMissing = true
+      if s.seatOverlayBound and s.seatOverlaySlot == seatPlan:
+        let sheetWidth = gView.bank[seatPlan].width
+        let sheetHeight = gView.bank[seatPlan].height
+        let seasonIdx = ord(s.world.state.date.season)
+        for seat in s.mapSeats:
+          let overlay = buildSeatOverlay(seat, seasonIdx, seatPlan)
+          if seatOverlayUsesChairSheet(seat) and
+             seatOverlayInBounds(overlay, sheetWidth, sheetHeight):
+            seatList.add overlay
     gView.buildFarmScene(s.world, s.screenWidth, s.screenHeight,
                          showFarmFeatures = gLocation == locationFarm,
                          showBuildings = gLocation == locationFarm,
@@ -9931,6 +9999,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                          extraObjects = (if gLocation == locationMountain:
                                            s.world.quarry.quarryObjectStates()
                                          else: @[]),
+                         seats = seatList,
                          farmerWalkFrame = WalkPhaseFrames[s.walkPhase],
                          showHud = false)
     # Movie frame over the auditorium screen. Same world-space rect the
@@ -10290,7 +10359,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
       cinemaOpen = s.cinemaMenu.open or s.cinemaScreening.phase != spIdle,
       slot = BuffIconsSlot,
       eventOpen = s.eventActive,
-      dialogueOpen = gDialogueNpcIndex >= 0)
+      dialogueOpen = gDialogueNpcIndex >= 0,
+      seatOverlay = s.seatOverlayBound)
     var buffIconSlot = -1
     if buffPlan.useIcons and not s.buffIconAtlasMissing:
       if not s.buffIconAtlasBound:

@@ -54,11 +54,15 @@ type
 proc planBuffIconSlot*(menuOpen, shopOpen, festival, titleScreen,
                        rainPass, cinemaOpen: bool,
                        slot = 12, eventOpen = false,
-                       dialogueOpen = false): BuffIconSlotPlan =
+                       dialogueOpen = false,
+                       seatOverlay = false): BuffIconSlotPlan =
   ## One owner per slot. `reason` is for logs/tests, never drawn. `eventOpen`
   ## covers the event overlay's TemporaryAnimatedSprite sheet (it may take 12
   ## when nothing else does, render/slots.eventSpriteSlot) and `dialogueOpen`
   ## the speaker portrait pool; both must win over a HUD decoration.
+  ## `seatOverlay` is the occupied-chair overlay already bound on the slot
+  ## this frame (render/seat_view): its quads are in the world command list,
+  ## so rebinding the slot for HUD icons would make them sample the chair art.
   result.slot = slot
   if menuOpen:
     result.reason = "menu"
@@ -76,6 +80,8 @@ proc planBuffIconSlot*(menuOpen, shopOpen, festival, titleScreen,
     result.reason = "event"
   elif dialogueOpen:
     result.reason = "dialogue"
+  elif seatOverlay:
+    result.reason = "seat"
   else:
     result.useIcons = true
     result.reason = "free"

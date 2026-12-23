@@ -10,7 +10,7 @@ import ../content/map
 import ../sim/[crops, items, model, world]
 import ../ui/[hud, machine_ui]
 import ../ui/ui_scale
-import ./[appearance, slots, texture, ui_metrics]
+import ./[appearance, seat_view, slots, texture, ui_metrics]
 export slots
 
 type
@@ -520,6 +520,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         children: openArray[ChildDrawInfo] = [],
                         pets: openArray[PetDrawInfo] = [],
                         extraObjects: openArray[MapObjectState] = [],
+                        seats: openArray[SeatOverlay] = [],
                         farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
@@ -555,6 +556,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
     animalIndex: int
     childIndex: int
     petIndex: int
+    seatIndex: int
 
   var entries: seq[Entry]
   if includeBuildings:
@@ -687,6 +689,17 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                       dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
                       npcIndex: -1, objectIndex: -1, machineIndex: -1,
                       petIndex: i + 1)
+  # Occupied-seat overlay (MapSeat.Draw, MapSeat.cs:271-309). Its layer depth
+  # ((tileY + sizeY) + 0.1) * 64 / 10000 sorts it against every other entity,
+  # so a highback chair's back lands over the sitting farmer instead of being
+  # painted afterwards. One-based index: an omitted field means no seat.
+  for i, seat in seats:
+    if not seat.draw:
+      continue
+    entries.add Entry(depth: seat.layerDepth, order: 2,
+                      dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                      npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                      seatIndex: i + 1)
   # Player sort point is StandingPixel.Y, the bounding-box centre
   # (Character.cs:346-355). No extra bias beyond the default 0 disambiguator.
   let playerY = float(farmerStandingPixelY(int(state.farmer.positionY)))
@@ -815,6 +828,13 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    pet.tileY * 64 + 38 - camY, 36, 22, body)
       view.addFill(headX - camX, pet.tileY * 64 + 24 - camY, 18, 18,
                    0xFFD8A868'u32)
+      continue
+    if entry.seatIndex > 0:
+      let seat = seats[entry.seatIndex - 1]
+      view.addSprite(seat.slot, seat.worldX - camX, seat.worldY - camY,
+                     seat.srcW * SeatOverlayScale,
+                     seat.srcH * SeatOverlayScale,
+                     seat.srcX, seat.srcY, seat.srcW, seat.srcH)
       continue
     if entry.objectIndex >= 0:
       let obj =
@@ -1054,6 +1074,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      children: openArray[ChildDrawInfo] = [],
                      pets: openArray[PetDrawInfo] = [],
                      extraObjects: openArray[MapObjectState] = [],
+                     seats: openArray[SeatOverlay] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
   view.quads.setLen(0)
@@ -1072,7 +1093,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
                           chests, animals, children, pets, extraObjects,
-                          farmerWalkFrame)
+                          seats, farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:

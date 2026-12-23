@@ -9812,3 +9812,4 @@ import ./wave10_cinema
 import ./wave11_bugbash
 import ./wave12_cinema
 import ./wave17_hud
+import ./wave18_seats_overlay
