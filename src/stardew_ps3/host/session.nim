@@ -4624,14 +4624,18 @@ proc saveNow*(s: Session, ) =
 # the Linux host drives) and render/shop_view + drawShopPage draw it. One
 # implementation for both hosts, so the two screens cannot drift apart.
 
+proc fishingLocationNameFor*(kind: LocationKind): string =
+  ## Data/Locations name of a map for the fish spot filter. Vanilla keys the
+  ## fish data by GameLocation.Name (GameLocation.cs:13974-14042), so every
+  ## registered location maps to its Data/Locations row; the splash point and
+  ## cast target already require water, so interiors without water simply
+  ## never fish. The old three-case version silently disabled splash points
+  ## and location fish in Mountain/Forest/Beach/Sewer.
+  locationDef(kind).name
+
 proc fishingLocationName*(s: Session, ): string =
-  ## Data/Locations name of the current map for the fish spot filter; empty
-  ## indoors (no water there).
-  case gLocation
-  of locationFarm: "Farm"
-  of locationTown: "Town"
-  of locationBusStop: "BusStop"
-  else: ""
+  ## Data/Locations name of the current map for the fish spot filter.
+  fishingLocationNameFor(gLocation)
 
 # --- the game tick -----------------------------------------------------------
 
