@@ -66,6 +66,13 @@ const
                         ## while the shop owns the screen and clear it when the
                         ## shop closes, so the title never inherits stale art.
   IntroSlot* = 14      ## Minigames/TitleButtons (splash).
+  SocialPortraitSlot* = 14
+                       ## Portraits strip for the Social page while the
+                       ## GameMenu is open. Shares IntroSlot /
+                       ## DialogueFestivalPortraitSlot: the splash is long over
+                       ## and a dialogue box cannot be open while the GameMenu
+                       ## owns the pad, so the overlay pool has one owner at a
+                       ## time (RHI_CONTRACT §8.3 R2). Cleared on page leave.
   MenuChromeSlot* = 12 ## Maps/MenuTiles 9-slice while a menu is open. Shares
                         ## 12 with CloudsSlot on purpose: the overlay pool
                         ## (RHI_CONTRACT §8.3 R2) has one owner per slot at a

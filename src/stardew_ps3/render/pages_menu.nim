@@ -216,7 +216,8 @@ proc drawSkills(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
              " of " & $data.skills.len & " skills have level data.")
 
 proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
-                menu: layout.Rect, pages: MenuPages, data: MenuData) =
+                menu: layout.Rect, pages: MenuPages, data: MenuData,
+                portraitAtlas: MapAtlas, cursors: MapAtlas) =
   const SocialPitch = 68
   const SocialRowH = 64
   let r = contentRect(menu)
@@ -227,66 +228,129 @@ proc drawSocial(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
   var y = r.y
   let small = vanillaScale(fontSmall, 1)
   let rightX = r.x + r.w div 2
+  let portraitReady = portraitAtlas.slot >= 0 and
+                      portraitAtlas.width >= SocialPortraitCell and
+                      portraitAtlas.height >= SocialPortraitCell *
+                                               max(1, visible.count)
+  let cursorsReady = cursors.slot >= 0 and cursors.width > 0 and
+                     cursors.height > 0
   for i in 0 ..< visible.count:
-    let entry = data.social[visible.first + i]
-    let focused = pages.social.nav.cursor == visible.first + i
+    let entryIndex = visible.first + i
+    let entry = data.social[entryIndex]
+    let focused = pages.social.nav.cursor == entryIndex
     index = cint(row(commands, index, maxCommands, r.x, y, r.w, SocialRowH,
                      focused))
-    label(commands, index, maxCommands, r.x + 12, y + 2, entry.name, 2,
+    if portraitReady:
+      # 64x64 neutral portrait frame 1:1: same on-screen width as vanilla's
+      # 16x24 mug shot at 4x (SocialPage.cs:411).
+      emitSprite(commands, index, maxCommands, portraitAtlas,
+                 uiPx(r.x + 4), uiPx(y + 2),
+                 uiSpan(0, SocialPortraitCell), uiSpan(0, SocialPortraitCell),
+                 0, portraitSourceY(i),
+                 SocialPortraitCell, SocialPortraitCell)
+    let textX = r.x + (if portraitReady: SocialPortraitCell + 12 else: 12)
+    label(commands, index, maxCommands, textX, y + 2, entry.name, 2,
           TextColor)
-    label(commands, index, maxCommands, r.x + 12, y + 36,
-          heartsText(entry.hearts) & "  " & $entry.hearts & "/10 hearts", 1,
-          if entry.hearts >= 8: GoodText else: DimText)
+    let dating = entry.status in ["Dating", "Engaged"]
+    let married = entry.status == "Married"
+    if cursorsReady:
+      # Real Cursors heart cells at 4x, exactly the vanilla source rects
+      # (SocialPage.cs:826). The port does not know romanceability from the
+      # save, so the locked pair is only darkened when the status says so.
+      for h in 0 ..< heartCellCount(entry.hearts, dating = dating,
+                                   married = married):
+        let cell = heartCell(entry.hearts, h, dating = dating,
+                             married = married)
+        emitSprite(commands, index, maxCommands, cursors,
+                   uiPx(textX + h * SocialHeartStep), uiPx(y + 38),
+                   uiSpan(0, SocialHeartW * SocialHeartScale),
+                   uiSpan(0, SocialHeartH * SocialHeartScale),
+                   cell.srcX, SocialHeartY, SocialHeartW, SocialHeartH,
+                   alpha = (if cell.dim: 90'u8 else: 255'u8))
+      # Gift / talked-today pips, right-aligned in the row (2x so three fit).
+      let pipY = y + 40
+      let pipX = r.x + r.w - 66
+      emitSprite(commands, index, maxCommands, cursors,
+                 uiPx(pipX), uiPx(pipY), uiSpan(0, SocialGiftW * 2),
+                 uiSpan(0, SocialGiftH * 2),
+                 SocialGiftX + (if entry.talkedToToday: 9 else: 0),
+                 SocialGiftY, SocialGiftW, SocialGiftH)
+      emitSprite(commands, index, maxCommands, cursors,
+                 uiPx(pipX + 22), uiPx(pipY), uiSpan(0, SocialGiftW * 2),
+                 uiSpan(0, SocialGiftH * 2),
+                 SocialGiftX + (if entry.giftsThisWeek >= 1: 9 else: 0),
+                 SocialGiftY, SocialGiftW, SocialGiftH)
+      emitSprite(commands, index, maxCommands, cursors,
+                 uiPx(pipX + 44), uiPx(pipY), uiSpan(0, SocialGiftW * 2),
+                 uiSpan(0, SocialGiftH * 2),
+                 SocialGiftX + (if entry.giftsThisWeek >= 2: 9 else: 0),
+                 SocialGiftY, SocialGiftW, SocialGiftH)
+    else:
+      label(commands, index, maxCommands, textX, y + 36,
+            heartsText(entry.hearts) & "  " & $entry.hearts & "/10 hearts", 1,
+            if entry.hearts >= 8: GoodText else: DimText)
     label(commands, index, maxCommands, rightX, y + 6,
           fit(fontSmall, entry.status & "   gifts " & $entry.giftsThisWeek &
-              "/2", r.x + r.w - rightX - 12, small), 1, DimText)
+              "/2" & (if entry.giftsToday > 0: " (today " & $entry.giftsToday &
+                      ")" else: ""), r.x + r.w - rightX - 12, small), 1, DimText)
     label(commands, index, maxCommands, rightX, y + 36,
           fit(fontSmall, $entry.points & " points" &
               (if entry.birthday.len > 0: "   bday " & entry.birthday else: "") &
               (if entry.lastGift.len > 0: "   last gift " & entry.lastGift else: "") &
               (if entry.talkedToToday: "   talked today" else: ""),
-              r.x + r.w - rightX - 12, small), 1, DimText)
+              r.x + r.w - rightX - 80, small), 1, DimText)
     y += SocialPitch
   pageFooter(commands, index, maxCommands, menu,
              "Page " & $(pages.social.pageOf() + 1) & "/" & $pageCount(data) &
              (if pages.social.profileOpen: "   Up/Down switches gift category, Circle closes."
               else: "   Up/Down scrolls, Cross opens the profile."))
   # ProfileMenu overlay (ProfileMenu.cs:133-145, :299-355): one category tab at
-  # a time, each item tagged with its revealed taste. The port has no portrait
-  # art for the profile header, so the name and status carry the identity.
+  # a time, each item tagged with its revealed taste. The header portrait comes
+  # from the same strip cell as the selected list row when it is on screen.
   if pages.social.profileOpen and pages.social.nav.cursor >= 0 and
-     pages.social.nav.cursor < data.social.len:
+  pages.social.nav.cursor < data.social.len:
     let entry = data.social[pages.social.nav.cursor]
     index = row(commands, index, maxCommands, r.x, r.y, r.w, r.h, true)
+    let portraitRow = pages.social.nav.cursor - visible.first
+    let profilePortrait = portraitReady and portraitRow >= 0 and
+                          portraitRow < visible.count
+    if profilePortrait:
+      emitSprite(commands, index, maxCommands, portraitAtlas,
+                 uiPx(r.x + 12), uiPx(r.y + 40),
+                 uiSpan(0, SocialPortraitCell * 2),
+                 uiSpan(0, SocialPortraitCell * 2),
+                 0, portraitSourceY(portraitRow),
+                 SocialPortraitCell, SocialPortraitCell)
+    let textX = r.x + (if profilePortrait: SocialPortraitCell * 2 + 20 else: 12)
     var y = r.y + 4
-    label(commands, index, maxCommands, r.x + 12, y,
+    label(commands, index, maxCommands, textX, y,
           "Profile: " & entry.name & "   " & entry.status, 2, TextColor)
     y += 40
-    label(commands, index, maxCommands, r.x + 12, y,
+    label(commands, index, maxCommands, textX, y,
           heartsText(entry.hearts) & "  " & $entry.points & " points" &
           (if entry.birthday.len > 0: "   birthday " & entry.birthday else: ""),
           1, DimText)
     y += 30
     if entry.giftLog.len == 0:
-      label(commands, index, maxCommands, r.x + 12, y,
+      label(commands, index, maxCommands, textX, y,
             "No gifts revealed yet.", 1, DimText)
     else:
       let categoryIndex = max(0, min(pages.social.profileCategory,
                                     entry.giftLog.len - 1))
       let category = entry.giftLog[categoryIndex]
-      label(commands, index, maxCommands, r.x + 12, y,
+      label(commands, index, maxCommands, textX, y,
             category.name & "  (" & $(categoryIndex + 1) & "/" &
             $entry.giftLog.len & ")", 2, TextColor)
       y += 34
       if category.items.len == 0:
-        label(commands, index, maxCommands, r.x + 24, y,
+        label(commands, index, maxCommands, textX + 12, y,
               "Nothing revealed in this category.", 1, DimText)
       else:
         var shown = 0
         for item in category.items:
           if shown >= 9:
             break
-          label(commands, index, maxCommands, r.x + 24, y,
+          label(commands, index, maxCommands, textX + 12, y,
                 item.taste & "  " & item.name, 1,
                 if item.taste == "Loved": GoodText
                 elif item.taste == "Hated" or item.taste == "Disliked": BadText
@@ -657,7 +721,9 @@ proc drawExit(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
                     tab: GameMenuTab, pages: MenuPages, data: MenuData,
                     options: MenuOptions, menu: layout.Rect,
-                    selected: int, mapAtlas: MapAtlas = MapAtlas()): cint =
+                    selected: int, mapAtlas: MapAtlas = MapAtlas(),
+                    socialPortrait: MapAtlas = MapAtlas(),
+                    cursors: MapAtlas = MapAtlas()): cint =
   ## Draws the content page under the tab strip. The shell (panel, tab icons,
   ## page title, backdrop) is render/menu_view's job.
   result = count
@@ -668,7 +734,8 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmSkills:
     drawSkills(commands, index, maxCommands, menu, pages, data)
   of gmSocial:
-    drawSocial(commands, index, maxCommands, menu, pages, data)
+    drawSocial(commands, index, maxCommands, menu, pages, data,
+               socialPortrait, cursors)
   of gmMap:
     drawMap(commands, index, maxCommands, menu, pages, data, mapAtlas)
   of gmCrafting:

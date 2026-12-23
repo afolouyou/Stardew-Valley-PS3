@@ -65,7 +65,7 @@ import ../sim/minigames/cranegame
 import ../ui/[billboard_ui, carpenter_ui, cinema_ui, cooking_ui, forge_ui, game_menu, intro,
               item_grab, levelup_ui, letter_view as letter_ui, load_game_ui,
               machine_adapter, machine_ui, mastery_ui, menu_data, museum_ui,
-              new_game_ui, pages_map, pages_options, perfection_ui,
+              new_game_ui, pages_map, pages_options, pages_social, perfection_ui,
               pond_query, question_ui, quest_log,
               shipping_bin, shipping_summary, shop_helpers, shop_page,
               shop_session,
@@ -383,6 +383,11 @@ type
     ## rebinds instead of showing stale art.
     mapAtlasBound*: bool
     mapAtlasKey*: string
+    ## Portraits strip for the Social tab bound to slot 14 (SocialPortraitSlot)
+    ## while the page is open. The key is the visible entry list, so paging or
+    ## a friendship change recomposes it.
+    socialPortraitBound*: bool
+    socialPortraitKey*: string
     ## TileSheets/rain bound on the shared overlay slot for the climate pass.
     ## Released (logically) whenever a menu takes the slot over.
     rainAtlasBound*: bool
@@ -700,6 +705,9 @@ proc drawGameMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint): 
       mapAtlas: pages_menu.MapAtlas(slot: MapAtlasSlot,
         width: gView.bank[MapAtlasSlot].width,
         height: gView.bank[MapAtlasSlot].height),
+      socialPortrait: pages_menu.MapAtlas(slot: SocialPortraitSlot,
+        width: gView.bank[SocialPortraitSlot].width,
+        height: gView.bank[SocialPortraitSlot].height),
       menuTiles: menu_view.MenuBoxAtlas(slot: MenuChromeSlot,
         width: gView.bank[MenuChromeSlot].width,
         height: gView.bank[MenuChromeSlot].height),
@@ -1163,6 +1171,50 @@ proc syncMapAtlas*(s: Session, wanted: bool) =
     s.mapAtlasBound = false
     s.mapAtlasKey = ""
 
+
+proc syncSocialPortraits*(s: Session, wanted: bool) =
+  ## Composes the visible Social rows' portraits into one strip on slot 14
+  ## (SocialPortraitSlot) while the Social tab is open, and clears it on leave
+  ## (RHI_CONTRACT §8.3 R5). One slot cannot hold five different Portraits_*
+  ## sheets, so the strip stacks the 64x64 neutral cell of each visible entry
+  ## and the renderer samples row i from cell i. The mug-shot source rect lives
+  ## in Data/Characters (NPC.cs:5253), which assetdump does not emit, so the
+  ## whole cell is used rather than inventing a crop.
+  if s.world.isNil:
+    return
+  let entries = s.menuData.social
+  let vis =
+    if entries.len == 0: (first: 0, count: 0)
+    else: visibleEntries(s.gameMenu.pages.social, s.menuData)
+  if not wanted or vis.count <= 0:
+    if s.socialPortraitBound:
+      rhiClearTextureSlot(SocialPortraitSlot)
+      gView.bank[SocialPortraitSlot] = default(Texture)
+      s.socialPortraitBound = false
+      s.socialPortraitKey = ""
+    return
+  var key = $vis.first & ":"
+  for i in 0 ..< vis.count:
+    key.add entries[vis.first + i].name
+    key.add ';'
+  if s.socialPortraitBound and s.socialPortraitKey == key:
+    return
+  var strip = Texture(width: SocialPortraitCell,
+                      height: SocialPortraitCell * vis.count)
+  strip.rgba = newSeq[uint8](strip.width * strip.height * 4)
+  for i in 0 ..< vis.count:
+    let name = entries[vis.first + i].name
+    let sheet = loadTexture(s.assetRoot & "/textures/Portraits_" & name & ".rgba")
+    if sheet.width < SocialPortraitCell or sheet.height < SocialPortraitCell:
+      continue
+    for row in 0 ..< SocialPortraitCell:
+      copyMem(addr strip.rgba[(i * SocialPortraitCell + row) * strip.width * 4],
+              addr sheet.rgba[row * sheet.width * 4], SocialPortraitCell * 4)
+  rhiClearTextureSlot(SocialPortraitSlot)
+  gView.bank[SocialPortraitSlot] = strip
+  s.uploadTextureSlot(gView.bank, SocialPortraitSlot)
+  s.socialPortraitBound = true
+  s.socialPortraitKey = key
 
 proc bindTitleAtlases*(s: Session): bool =
   ## Load the painted title sheets once the splash is over: TitleButtons (sign
@@ -10229,6 +10281,7 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                    s.animalShopMenu.open or s.animalShop.open or
                    s.animalQuery.open or s.forge.open or s.grab.open)
   s.syncMapAtlas(s.gameMenu.open and s.gameMenu.tab == gmMap)
+  s.syncSocialPortraits(s.gameMenu.open and s.gameMenu.tab == gmSocial)
   s.syncMasteryAtlas(s.masteryMenu.open)
   if s.grab.open:
     count = int(s.drawItemGrabMenu(commands, cint(count), maxCommands))
@@ -11179,6 +11232,8 @@ proc resetTransientState(s: Session) =
   s.bobberBound = false
   s.mapAtlasBound = false
   s.mapAtlasKey = ""
+  s.socialPortraitBound = false
+  s.socialPortraitKey = ""
   s.rainAtlasBound = false
   s.menuChromeBound = false
   s.pendingAchievementNotices = @[]

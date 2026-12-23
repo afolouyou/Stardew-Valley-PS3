@@ -44,6 +44,8 @@ type
     cursors*: MenuIconTex   ## LooseSprites/Cursors: the tab icons
     mapAtlas*: pages_menu.MapAtlas ## LooseSprites/map* on the overlay slot
                                    ## while the Map tab is open
+    socialPortrait*: pages_menu.MapAtlas ## Portraits strip (slot 14) while
+                                         ## the Social tab is open
     menuTiles*: MenuBoxAtlas ## Maps/MenuTiles: the vanilla 9-slice chrome
     playerName*, farmName*: string
     money*: int64
@@ -362,4 +364,7 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
   else:
     result = drawMenuPages(commands, result, maxCommands, view.tab,
                            view.pages, view.data, view.options, menu,
-                           view.selected, view.mapAtlas)
+                           view.selected, view.mapAtlas, view.socialPortrait,
+                           MapAtlas(slot: view.cursors.slot,
+                                    width: view.cursors.width,
+                                    height: view.cursors.height))
