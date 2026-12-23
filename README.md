@@ -187,8 +187,9 @@ has the long form):
   Tracker arrows are drawn as stair-step fills because rotated quads are not
   supported); Volcano monsters draw real atlas sprites, Spiker's initial
   direction comes from the Back tile, HotHead bombs hurt other monsters, and
-  slingshot plus trinket projectiles resolve in the volcano; some buff
-  `ActionsOnApply` verbs are reported unsupported.
+  slingshot plus trinket projectiles resolve in the volcano. Every
+  `ActionsOnApply` verb present in the staged Data/Buffs is supported by the
+  shared trigger-action engine; unknown verbs are reported, not dropped.
 - **Events/story:** `TemporaryAnimatedSprite` row sprites and real scene shake
   are implemented; MaruComet/GreenTea have dedicated (simplified) artwork and
   credits a paged viewer. BoatTunnel is absent, the spouse reset at the wedding
