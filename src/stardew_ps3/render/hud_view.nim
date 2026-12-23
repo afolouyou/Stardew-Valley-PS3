@@ -387,8 +387,9 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     # Vanilla's health bar sits at the right edge above the hotbar and is shown
     # in MineShaft, Woods, SlimeHutch, VolcanoDungeon or whenever the player is
     # hurt (Game1.cs:14534-14556). Only MineShaft and the hurt case can be
-    # expressed from this snapshot. The MVP draws the same geometry with flat
-    # fills instead of Cursors sub-sprites.
+    # expressed from this snapshot. The frame is the same three Cursors cells
+    # the stamina gauge uses (top cap 268,408, stretched middle 268,424 and
+    # bottom cap 268,448, all at 4x).
     # Lay the gauge out in 720p UI space and map each edge once: mixing the
     # real screen size into the fill was fine, but the numeric readout goes
     # through textCmds, which maps its origin again (invisible at 1080p).
@@ -404,10 +405,33 @@ proc drawHud*(commands: ptr RhiCmd, count, maxCommands: cint,
     let frameW = 48
     let barX = uiW - 112
     let barY = uiH - (224 + 16 + max(0, state.maxHealth - 100))
-    result = cint(uiBlend(commands, int(result), int(maxCommands),
-                         cint(uiPx(barX)), cint(uiPx(barY)),
-                         cint(uiPx(frameW)), cint(uiPx(barH)),
-                         0x80202020'u32))
+    let healthTexW = state.cursorsTexW
+    let healthTexH = state.cursorsTexH
+    if healthTexW > 0 and healthTexH > 0:
+      # Top cap.
+      emitCursorSprite(commands, result, maxCommands, state.cursorsSlot,
+                       healthTexW, healthTexH, uiPx(barX), uiPx(barY),
+                       (x: 268, y: 408, w: 12, h: 16), 0xFFFFFF'u32, 255)
+      # Stretched middle column between the caps.
+      let midY = uiPx(barY) + uiPx(64)
+      let midH = uiPx(barH) - uiPx(128)
+      if midH > 0 and result < maxCommands:
+        emitSceneQuad(commands, int(result), SceneQuad(
+          kind: quadSprite, slot: state.cursorsSlot,
+          dstX: uiPx(barX), dstY: midY, dstW: uiPx(frameW), dstH: midH,
+          srcX: 268, srcY: 424, srcW: 12, srcH: 16,
+          texW: healthTexW, texH: healthTexH, color: 0xFFFFFF'u32, alpha: 255))
+        inc result
+      # Bottom cap.
+      emitCursorSprite(commands, result, maxCommands, state.cursorsSlot,
+                       healthTexW, healthTexH, uiPx(barX),
+                       uiPx(barY) + uiPx(barH) - uiPx(64),
+                       (x: 268, y: 448, w: 12, h: 16), 0xFFFFFF'u32, 255)
+    else:
+      result = cint(uiBlend(commands, int(result), int(maxCommands),
+                           cint(uiPx(barX)), cint(uiPx(barY)),
+                           cint(uiPx(frameW)), cint(uiPx(barH)),
+                           0x80202020'u32))
     let fraction = min(1.0, max(0.0,
       float(state.health) / float(state.maxHealth)))
     let fillH = int(float(barH) * fraction)

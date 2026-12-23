@@ -87,26 +87,35 @@ suite "wave11 ui fidelity: health gauge":
       let cmds = recordHud(state)
       let blends = cmds.filterIt(rhiKind(it.kind) == RhiKindBlendRect)
       # The stamina fill and its darker top edge are blend rects too, so pick
-      # the health gauge by its vanilla frame width and fill column.
-      let frames = blends.filterIt(it.w == int32(uiPx(48)))
-      check frames.len == 1
+      # the health fill by its vanilla 24 px column.
       let uiW = uiScreenWidth(state.screenWidth)
       let barH = 168
-      let frame = frames[0]
-      let fills = blends.filterIt(it.x == frame.x + int32(uiPx(12)) and
+      # The stamina fill shares the 24 px width, so anchor on the health
+      # column (frame + 12) first.
+      let fills = blends.filterIt(it.x == int32(uiPx(uiW - 112 + 12)) and
                                   it.w == int32(uiPx(24)) and
                                   it.h > int32(uiPx(4)))
       check fills.len == 1
       let fill = fills[0]
+      let frameX = fill.x - int32(uiPx(12))
       # Game1.cs:14534-14556: frame at staminaOrigin.X - 56 = right - 112.
-      check frame.x == int32(uiPx(uiW - 112))
-      check fill.x == int32(uiPx(uiW - 112 + 12))
+      check frameX == int32(uiPx(uiW - 112))
       check fill.w == int32(uiPx(24))
       # Fill starts 48 px below the frame top and grows upward.
-      check fill.y + fill.h == frame.y + int32(uiPx(48 + barH))
+      let frameY = int32(uiPx(uiScreenHeight(state.screenHeight) - (224 + 16)))
+      check fill.y + fill.h == frameY + int32(uiPx(48 + barH))
       check fill.h == int32(uiPx(barH div 2))
+      # The frame itself is three Cursors cells (top cap 268,408, stretched
+      # middle 268,424 and bottom cap 268,448 at 4x).
+      var caps = 0
+      for c in cmds:
+        if rhiKind(c.kind) == RhiKindTexturedQuadAlpha and
+           rhiCmdSlot(c.kind) == state.cursorsSlot and
+           int(c.x) == int(uiPx(uiW - 112)):
+          inc caps
+      check caps >= 3
       # No horizontal overlap with the stamina gauge at right - 56.
-      check frame.x + frame.w <= int32(state.screenWidth - uiPx(56))
+      check frameX + int32(uiPx(48)) <= int32(state.screenWidth - uiPx(56))
     setUiScaleForScreenHeight(720)
 
 suite "wave11 ui fidelity: clock text":
