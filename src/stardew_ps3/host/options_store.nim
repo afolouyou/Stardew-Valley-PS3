@@ -34,6 +34,7 @@ proc encodeOptions*(o: MenuOptions): string =
   result.add "music_volume=" & $o.musicVolume & "\n"
   result.add "sfx_volume=" & $o.sfxVolume & "\n"
   result.add "auto_run=" & (if o.autoRun: "1" else: "0") & "\n"
+  result.add "pin_toolbar=" & (if o.pinToolbar: "1" else: "0") & "\n"
 
 proc parseIntOr(s: string, fallback: int): int =
   try:
@@ -76,6 +77,11 @@ proc decodeOptions*(text: string, fallback: MenuOptions): MenuOptions =
       case value.toLowerAscii
       of "1", "true", "on", "yes": result.autoRun = true
       of "0", "false", "off", "no": result.autoRun = false
+      else: discard
+    of "pin_toolbar":
+      case value.toLowerAscii
+      of "1", "true", "on", "yes": result.pinToolbar = true
+      of "0", "false", "off", "no": result.pinToolbar = false
       else: discard
     else:
       discard

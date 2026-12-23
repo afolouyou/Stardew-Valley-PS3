@@ -10099,7 +10099,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
   # same cost as before (the same quads, just later).
   if s.world.festival.phase == fpInactive:
     let firstHotbarQuad = gView.quads.len
-    gView.drawHotbar(s.world.state, s.screenWidth, s.screenHeight)
+    gView.drawHotbar(s.world.state, s.screenWidth, s.screenHeight,
+                     s.gameMenu.options.pinToolbar)
     for i in firstHotbarQuad ..< gView.quads.len:
       if count >= int(maxCommands):
         break

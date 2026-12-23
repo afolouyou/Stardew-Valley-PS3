@@ -8,7 +8,7 @@
 import std/[algorithm, options, strutils, tables]
 import ../content/map
 import ../sim/[crops, model, world]
-import ../ui/machine_ui
+import ../ui/[hud, machine_ui]
 import ../ui/ui_scale
 import ./[appearance, slots, texture, ui_metrics]
 export slots
@@ -864,47 +864,61 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    64, 128, source.x, source.y, source.w, source.h,
                    flipX = crop.flip)
 
-proc hotbarBackdropRect*(viewportWidth, viewportHeight: int):
-    tuple[x, y, w, h: int] =
-  ## Toolbar.cs:197-205: the 800x96 texture box at (W/2 - 400, H - 104). The
-  ## centre and the bottom edge are exact anchors; the box and its offsets are
-  ## 720p and go through the UI scale point once.
+proc hotbarBackdropRect*(viewportWidth, viewportHeight: int,
+                         atTop = false): tuple[x, y, w, h: int] =
+  ## Toolbar.cs:197-205. The box is 800x96 at (W/2 - 400, y-104). At the bottom
+  ## y is the viewport height; at the top it is the fixed 8 derived from
+  ## Toolbar.cs:180-188 (see ui/hud.nim). The centre and the edge are exact
+  ## anchors; the box and its offsets are 720p and go through uiPx once.
   (viewportWidth div 2 + uiPx(HotbarBackdropXOffset),
-   viewportHeight - uiPx(HotbarBackdropYOffset),
+   if atTop: uiPx(ToolbarTopBackdropY)
+   else: viewportHeight - uiPx(HotbarBackdropYOffset),
    uiPx(HotbarBackdropW), uiPx(HotbarBackdropH))
 
-proc hotbarCellRect*(viewportWidth, viewportHeight, index: int):
-    tuple[x, y, w, h: int] =
-  ## Toolbar.cs:31-36: cell i at (W/2 - 384 + 64*i, H - 96 + 8), 64x64, no gap.
-  ## One uiPx for the whole left offset keeps the 64 px pitch exact.
+proc hotbarCellRect*(viewportWidth, viewportHeight, index: int,
+                     atTop = false): tuple[x, y, w, h: int] =
+  ## Toolbar.cs:31-36 / :142: cell i at (W/2 - 384 + 64*i, y-88), 64x64, no
+  ## gap. One uiPx for the whole left offset keeps the 64 px pitch exact.
   (viewportWidth div 2 + uiPx(HotbarCellXOffset + index * HotbarSlotSize),
-   viewportHeight - uiPx(HotbarCellYOffset),
+   if atTop: uiPx(ToolbarTopCellY)
+   else: viewportHeight - uiPx(HotbarCellYOffset),
    uiPx(HotbarSlotSize), uiPx(HotbarSlotSize))
 
 proc drawHotbar*(view: var FarmView, state: GameSave, viewportWidth,
-                viewportHeight: int) =
+                viewportHeight: int, pinnedToolbar = false) =
   if state.farmer.inventory.slots.len <= 0:
     return
   let selectedIndex = state.farmer.currentToolIndex
-  let backdrop = hotbarBackdropRect(viewportWidth, viewportHeight)
-  view.addBlend(backdrop.x, backdrop.y, backdrop.w, backdrop.h, 0xA0101010'u32)
+  # Toolbar.cs:159-197: the bar follows the farmer, flipping to the top while
+  # the player is in the lower half of the viewport (unless "Pin Toolbar" is
+  # on), and a pinned bar fades near the bottom edge. The farmer's screen Y is
+  # its world Y minus the camera, exactly as the scene pass draws it.
+  let playerScreenY = int(state.farmer.positionY) - view.cameraY
+  let atTop = toolbarAtTop(playerScreenY, viewportHeight, pinnedToolbar)
+  let transparency = toolbarTransparency(playerScreenY, viewportHeight,
+                                        pinnedToolbar)
+  let backdrop = hotbarBackdropRect(viewportWidth, viewportHeight, atTop)
+  view.addBlend(backdrop.x, backdrop.y, backdrop.w, backdrop.h,
+                scaleAlpha(0xA0101010'u32, transparency))
   # Lane A: real item icons from Maps/springobjects.rgba when the slot is bound
   # and the index resolves; otherwise keep the old colored-square placeholder so
   # scenes without the atlas still show something.
   let objectsBound = view.bank[ObjectsSlot].width > 0
   let cellArtBound = view.bank[CursorsSlot].width > 0
+  let cellAlpha = uint8(255 * transparency div 100)
   for i in 0 ..< HotbarSlotCount:
-    let cell = hotbarCellRect(viewportWidth, viewportHeight, i)
+    let cell = hotbarCellRect(viewportWidth, viewportHeight, i, atTop)
     let selected = i == selectedIndex
     if cellArtBound:
       # MenuTiles cell art packed into the UI atlas: normal or selected.
       let srcX = if selected: HotbarCellSelectedSrcX else: HotbarCellSrcX
       view.addSprite(CursorsSlot, cell.x, cell.y, cell.w, cell.h,
                      srcX, HotbarCellSrcY, HotbarCellSrcSize,
-                     HotbarCellSrcSize)
+                     HotbarCellSrcSize, alpha = cellAlpha)
     else:
       view.addBlend(cell.x, cell.y, cell.w, cell.h,
-                    if selected: 0xC0E8C870'u32 else: 0x80202020'u32)
+                    scaleAlpha(if selected: 0xC0E8C870'u32
+                               else: 0x80202020'u32, transparency))
     if i >= state.farmer.inventory.slots.len or
        state.farmer.inventory.slots[i].isNone:
       continue
@@ -921,7 +935,7 @@ proc drawHotbar*(view: var FarmView, state: GameSave, viewportWidth,
         let dstX = cell.x + (cell.w - dstW) div 2
         let dstY = cell.y + (cell.h - dstH) div 2
         view.addSprite(ObjectsSlot, dstX, dstY, dstW, dstH,
-                       s.x, s.y, s.w, s.h)
+                       s.x, s.y, s.w, s.h, alpha = cellAlpha)
         iconDrawn = true
     if not iconDrawn:
       let colour =
@@ -931,7 +945,8 @@ proc drawHotbar*(view: var FarmView, state: GameSave, viewportWidth,
       view.addBlend(cell.x + uiPx(HotbarPlaceholderInset),
                     cell.y + uiPx(HotbarPlaceholderInset),
                     cell.w - 2 * uiPx(HotbarPlaceholderInset),
-                    cell.h - 2 * uiPx(HotbarPlaceholderInset), colour)
+                    cell.h - 2 * uiPx(HotbarPlaceholderInset),
+                    scaleAlpha(colour, transparency))
 
 proc drawLayerGroup(view: var FarmView, map: GameMap, group: string) =
   ## xTile layers are drawn by their effective Draw group. This covers

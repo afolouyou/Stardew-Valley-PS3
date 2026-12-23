@@ -21,6 +21,7 @@ type
     optSfxVolume
     optUiScale
     optAutoRun
+    optPinToolbar
 
   OptionKind* = enum
     okSlider
@@ -41,6 +42,7 @@ type
     sfxVolume*: int
     uiScaleMode*: int    ## 0 auto, 1 force 100%, 2 force 150%
     autoRun*: bool
+    pinToolbar*: bool    ## Options.cs:205 pinToolbarToggle, default false
 
 const
   UiScaleChoices* = ["Auto", "100%", "150%"]
@@ -50,7 +52,7 @@ proc initMenuOptions*(): MenuOptions =
   ## Mirrors audioBoot's defaults (platform/audio.nim:53-55) and the vanilla
   ## auto-run default, so the page starts in sync with the engine.
   MenuOptions(cursor: 0, masterVolume: 100, musicVolume: 55, sfxVolume: 90,
-              uiScaleMode: 0, autoRun: true)
+              uiScaleMode: 0, autoRun: true, pinToolbar: false)
 
 proc uiScaleLabel*(mode: int): string =
   UiScaleChoices[max(0, min(mode, UiScaleChoices.high))]
@@ -71,7 +73,11 @@ proc optionRows*(o: MenuOptions): seq[OptionRow] =
               detail: "Auto is vanilla's default 100%; 150% enlarges the UI."),
     OptionRow(id: optAutoRun, label: "Auto Run", kind: okToggle,
               valueText: (if o.autoRun: "On" else: "Off"),
-              detail: "Hold nothing to run; walks at run speed while moving.")]
+              detail: "Hold nothing to run; walks at run speed while moving."),
+    OptionRow(id: optPinToolbar, label: "Pin Toolbar", kind: okToggle,
+              valueText: (if o.pinToolbar: "On" else: "Off"),
+              detail: "Keep the toolbar at the bottom; off lets it follow " &
+                      "the farmer to the top of the screen.")]
 
 proc focusedOption*(o: MenuOptions): OptionId =
   let rows = o.optionRows
@@ -101,6 +107,10 @@ proc adjustOption*(o: var MenuOptions, id: OptionId, delta: int): bool =
   of optAutoRun:
     if delta != 0:
       o.autoRun = not o.autoRun
+      result = true
+  of optPinToolbar:
+    if delta != 0:
+      o.pinToolbar = not o.pinToolbar
       result = true
 
 proc handleOptions*(o: var MenuOptions, input: GameMenuInput): bool =

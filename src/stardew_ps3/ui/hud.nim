@@ -175,6 +175,58 @@ proc moneyFieldOffset*(paintedDigits: int): int =
   ## (MoneyDial.cs:118-140), so a 3-digit amount starts at column 5 of 8.
   (MoneyNumDigits - paintedDigits) * MoneyDigitPitch
 
+# ---------------------------------------------------------------------------
+# Toolbar placement (Toolbar.cs)
+# ---------------------------------------------------------------------------
+
+const
+  ## Toolbar.cs:176-189. With no overscan Utility.makeSafeMarginY(8) returns
+  ## 8, so yPositionOnScreen is `H + 8 - 8` at the bottom and
+  ## `112 - 8 + 8` at the top. The backdrop sits at y-96-8 and the cells at
+  ## y-96+8 (:197-200), which is where the 104/88 bottom insets and the 8/24
+  ## top insets come from.
+  ToolbarTopY* = 112
+  ToolbarSafeMargin* = 8
+  ToolbarTopBackdropY* = 8    ## 112 - 96 - 8
+  ToolbarTopCellY* = 24      ## 112 - 96 + 8
+  ToolbarBottomBackdropInset* = 104
+  ToolbarBottomCellInset* = 88
+  ToolbarBackdropW* = 800
+  ToolbarBackdropH* = 96
+  ToolbarCellPitch* = 64
+  ToolbarCellCount* = 12
+  ToolbarFirstCellX* = -384  ## from the viewport centre (Toolbar.cs:35)
+  ToolbarBackdropX* = -400  ## 16 left of the first cell (Toolbar.cs:197)
+  ## Toolbar.cs:166-168: a pinned toolbar fades to 33% near the bottom edge.
+  ToolbarBottomFadeThreshold* = 192
+  ToolbarPinnedMinTransparency* = 33
+
+proc toolbarAtTop*(playerScreenY, viewportHeight: int, pinned: bool): bool =
+  ## Toolbar.cs:162-189. Pinned keeps it at the bottom. Otherwise it jumps to
+  ## the top while the player's screen Y is strictly past the viewport middle
+  ## plus 64 px, so the bar never covers the farmer.
+  if pinned:
+    false
+  else:
+    playerScreenY > viewportHeight div 2 + 64
+
+proc toolbarTransparency*(playerScreenY, viewportHeight: int,
+                          pinned: bool): int =
+  ## Percent, the steady state of Toolbar.cs:165-169: an unpinned toolbar is
+  ## fully opaque; a pinned one fades to 33% while the player is within
+  ## 192 device px of the bottom edge. Vanilla eases this over frames; the HUD
+  ## is stateless per frame here, so the target value is used directly.
+  if pinned and playerScreenY > viewportHeight - ToolbarBottomFadeThreshold:
+    ToolbarPinnedMinTransparency
+  else:
+    100
+
+proc scaleAlpha*(color: uint32, percent: int): uint32 =
+  ## `Color.White * transparency` for the toolbar: keep the RGB channels and
+  ## scale only the alpha byte (the rsx2d blend pass skips alpha 0).
+  let alpha = int((color shr 24) and 0xFF'u32) * max(0, min(100, percent)) div 100
+  (uint32(alpha) shl 24) or (color and 0x00FFFFFF'u32)
+
 proc dimmedTextColor*(color: uint32): uint32 =
   ## Half each RGB channel but keep the alpha opaque, mirroring vanilla's
   ## `textColor * 0.5f` for the paused clock time (DayTimeMoneyBox.cs:497).
