@@ -46,10 +46,14 @@ suite "wave18 trees: atlas layout":
     # tools/pack_item_icons.py stacks terrain below the 1152 px item block.
     check TerrainAtlasItemBaseY == ItemAtlasHeight
     check TerrainAtlasTreeBaseY == 1152
-    check TerrainAtlasGrassY == 1152 + 12 * 160
+    # Two tree sheets per row since wave 19 (six rows) so the atlas with the
+    # fruit-tree block stays under the 4096 per-axis limit.
+    check TerrainAtlasGrassY == 1152 + 6 * 160
     check TerrainAtlasBushY == TerrainAtlasGrassY + 240
     check TerrainAtlasHeight == TerrainAtlasBushY + 352
-    check TerrainAtlasHeight == 3664
+    check TerrainAtlasHeight == 2704
+    check TerrainAtlasExtendedHeight == 2704 + 720
+    check TerrainAtlasExtendedHeight <= 4096
 
   test "seasonal sheets are distinct bands in packer order":
     check seasonIndex(Spring) == 0
@@ -57,9 +61,12 @@ suite "wave18 trees: atlas layout":
     check seasonIndex(Fall) == 2
     check seasonIndex(Winter) == 3
     check treeSheetY("1", Spring) == TerrainAtlasTreeBaseY
-    check treeSheetY("1", Winter) == TerrainAtlasTreeBaseY + 3 * 160
-    check treeSheetY("2", Spring) == TerrainAtlasTreeBaseY + 4 * 160
-    check treeSheetY("3", Winter) == TerrainAtlasTreeBaseY + 11 * 160
+    check treeSheetY("1", Winter) == TerrainAtlasTreeBaseY + 1 * 160
+    check treeSheetX("1", Spring) == 0
+    check treeSheetX("1", Winter) == 144
+    check treeSheetY("2", Spring) == TerrainAtlasTreeBaseY + 2 * 160
+    check treeSheetY("3", Winter) == TerrainAtlasTreeBaseY + 5 * 160
+    check treeSheetX("3", Winter) == 144
     check treeSheetWidth(Winter) == 48
     check treeSheetWidth(Spring) == 144
 
@@ -90,12 +97,13 @@ suite "wave18 trees: tree cells":
     let canopy = treeCanopySource(tree, Winter, treeSheetWidth(Winter),
                                   TerrainAtlasHeight)
     check canopy.w == 48
-    check canopy.x == 0                 # clamped: winter sheet is 48 wide
+    # Clamped to the 48 px winter sheet, then shifted into its column.
+    check canopy.x == treeSheetX("1", Winter)
     check canopy.y == treeSheetY("1", Winter)
     check canopy.y + canopy.h <= TerrainAtlasHeight
     let stump = treeStumpSource(tree, Winter, treeSheetWidth(Winter),
                                 TerrainAtlasHeight)
-    check stump.x == 32
+    check stump.x == treeSheetX("1", Winter) + 32
     check stump.w == 16
 
   test "young trees have no canopy or stump":

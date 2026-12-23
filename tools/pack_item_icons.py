@@ -13,14 +13,14 @@ ObjectsSlot:
 
 With --terrain the Farm's terrain-feature sheets are appended below them:
 
-    y =1152 .. 3072  TerrainFeatures/tree{1,2,3}_{spring,summer,fall,winter}
-                     (12 sheets, 160 px tall each, in that order; winter
-                     sheets are 48 px wide and copied at x=0)
-    y =3072 .. 3312  TerrainFeatures/grass   (66x240)
-    y =3312 .. 3664  TileSheets/bushes       (128x352)
+    y =1152 .. 2112  TerrainFeatures/tree{1,2,3}_{spring,summer,fall,winter}
+                     (12 sheets, 160 px tall, two per row in that order;
+                     winter sheets are 48 px wide)
+    y =2112 .. 2352  TerrainFeatures/grass   (66x240)
+    y =2352 .. 2704  TileSheets/bushes       (128x352)
 
 When TileSheets_fruitTrees.rgba is present (432x720) it is appended after the
-bushes at y=3664. The atlas then grows to 432 px wide because the fruit-tree
+bushes at y=2704. The atlas then grows to 432 px wide because the fruit-tree
 trunk column starts at x=384; the item/terrain rows are still written at their
 old x/y coordinates, only the row stride changes. Without that sheet the atlas
 keeps its 384x3664 shape and the fruit-tree sources clamp to nothing.
@@ -58,7 +58,9 @@ ITEMS_H = OBJECTS_H + TOOLS_H + WEAPONS_H
 
 # Terrain block (see render/terrain_art.nim for the matching constants).
 TREE_SHEET_H = 160
-TREE_BLOCK_H = 12 * TREE_SHEET_H
+TREE_SHEETS_PER_ROW = 2
+TREE_ROWS = 6
+TREE_BLOCK_H = TREE_ROWS * TREE_SHEET_H
 GRASS_H = 240
 BUSH_H = 352
 TERRAIN_H = TREE_BLOCK_H + GRASS_H + BUSH_H
@@ -116,11 +118,11 @@ def write_png(path, width, height, pixels):
         handle.write(chunk(b"IEND", b""))
 
 
-def blit(dst, dst_width, src_w, src_h, src, base_y):
-    """Copy a source sheet into dst at x=0, y=base_y, padding the rest."""
+def blit(dst, dst_width, src_w, src_h, src, base_y, base_x=0):
+    """Copy a source sheet into dst at (base_x, base_y), padding the rest."""
     for y in range(src_h):
         src_off = y * src_w * 4
-        dst_off = ((base_y + y) * dst_width) * 4
+        dst_off = ((base_y + y) * dst_width + base_x) * 4
         dst[dst_off : dst_off + src_w * 4] = src[src_off : src_off + src_w * 4]
 
 
@@ -141,8 +143,12 @@ def main():
         ("TileSheets_weapons.rgba", OBJECTS_H + TOOLS_H),
     ]
     if args.terrain:
+        # Two tree sheets per row: 12 sheets in 6 rows keeps the whole atlas
+        # under the 4096 per-axis limit (RHI_CONTRACT §8 R3).
         for i, name in enumerate(TREE_SHEETS):
-            sources.append((name, ITEMS_H + i * TREE_SHEET_H))
+            sources.append((name,
+                            ITEMS_H + (i // TREE_SHEETS_PER_ROW) * TREE_SHEET_H,
+                            (i % TREE_SHEETS_PER_ROW) * 144))
         sources.append(("TerrainFeatures_grass.rgba", ITEMS_H + TREE_BLOCK_H))
         sources.append(("TileSheets_bushes.rgba", ITEMS_H + TREE_BLOCK_H + GRASS_H))
         fruit_path = os.path.join(args.textures, "TileSheets_fruitTrees.rgba")
@@ -156,7 +162,9 @@ def main():
         height += FRUIT_TREE_H
         width = max(WIDTH, FRUIT_TREE_W)
     packed = bytearray(width * height * 4)
-    for name, base_y in sources:
+    for entry in sources:
+        name, base_y = entry[0], entry[1]
+        base_x = entry[2] if len(entry) > 2 else 0
         path = os.path.join(args.textures, name)
         if not os.path.exists(path) and name == "TerrainFeatures_tree3_summer.rgba":
             # Vanilla ships no tree3_summer.xnb; Tree falls back to its first
@@ -167,8 +175,8 @@ def main():
         src_width, src_height, pixels = read_sdvtex(path)
         if src_width > width or base_y + src_height > height:
             raise SystemExit(f"{name}: {src_width}x{src_height} does not fit the atlas")
-        blit(packed, width, src_width, src_height, pixels, base_y)
-        print(f"{name}: {src_width}x{src_height} at y={base_y}")
+        blit(packed, width, src_width, src_height, pixels, base_y, base_x)
+        print(f"{name}: {src_width}x{src_height} at ({base_x},{base_y})")
 
     os.makedirs(args.out, exist_ok=True)
     rgba_path = os.path.join(args.out, "Maps_itemIcons.rgba")

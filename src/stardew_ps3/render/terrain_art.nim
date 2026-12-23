@@ -41,8 +41,13 @@ const
   BushSheetWidth* = 128
   BushSheetHeight* = 352
 
+  ## Two sheets per row keep the atlas under the 4096 limit with the fruit
+  ## block appended (RHI_CONTRACT §8 R3).
+  TreeSheetsPerRow* = 2
+  TerrainAtlasTreeRows* = 6
   TerrainAtlasTreeBaseY* = TerrainAtlasItemBaseY
-  TerrainAtlasGrassY* = TerrainAtlasTreeBaseY + 12 * TreeSheetHeight
+  TerrainAtlasGrassY* = TerrainAtlasTreeBaseY +
+                        TerrainAtlasTreeRows * TreeSheetHeight
   TerrainAtlasBushY* = TerrainAtlasGrassY + GrassSheetHeight
   TerrainAtlasHeight* = TerrainAtlasBushY + BushSheetHeight
 
@@ -78,9 +83,16 @@ proc treeSpriteFamily*(treeType: string): int =
   of "3": 2
   else: 0
 
+proc treeSheetIndex(treeType: string, season: Season): int =
+  treeSpriteFamily(treeType) * 4 + seasonIndex(season)
+
 proc treeSheetY*(treeType: string, season: Season): int =
   TerrainAtlasTreeBaseY +
-    (treeSpriteFamily(treeType) * 4 + seasonIndex(season)) * TreeSheetHeight
+    (treeSheetIndex(treeType, season) div TreeSheetsPerRow) * TreeSheetHeight
+
+proc treeSheetX*(treeType: string, season: Season): int =
+  ## Column within the two-per-row tree block.
+  (treeSheetIndex(treeType, season) mod TreeSheetsPerRow) * TreeSheetWidth
 
 proc treeSheetWidth*(season: Season): int =
   ## tree1/2/3_winter are 48 px wide (leafless); the other seasons are 144.
@@ -105,7 +117,7 @@ proc treeGrowthSource*(tree: TreeState, season: Season,
   let y = treeSheetY(tree.treeType, season) + cell.y
   if y + cell.h > sheetHeight:
     return (0, 0, 0, 0)
-  (cell.x, y, cell.w, cell.h)
+  (treeSheetX(tree.treeType, season) + cell.x, y, cell.w, cell.h)
 
 proc treeGrowthDest*(tileX, tileY, growthStage: int): tuple[x, y, w, h: int] =
   ## Tree.draw positions the 16x16/16x32 cell at 4x with origin
@@ -134,7 +146,7 @@ proc treeCanopySource*(tree: TreeState, season: Season,
   let y = treeSheetY(tree.treeType, season)
   if y + 96 > sheetHeight:
     return (0, 0, 0, 0)
-  (x, y, 48, 96)
+  (treeSheetX(tree.treeType, season) + x, y, 48, 96)
 
 proc treeCanopyDest*(tileX, tileY: int): tuple[x, y, w, h: int] =
   ## Tree.draw at 4x with origin (24,96): destination (tile.X*64+32-96,
@@ -153,7 +165,7 @@ proc treeStumpSource*(tree: TreeState, season: Season,
   let y = treeSheetY(tree.treeType, season)
   if y + 32 > sheetHeight:
     return (0, 0, 0, 0)
-  (x, y, 16, 32)
+  (treeSheetX(tree.treeType, season) + x, y, 16, 32)
 
 proc treeStumpDest*(tileX, tileY: int): tuple[x, y, w, h: int] =
   ## Tree.draw at 4x, origin zero: destination (tile.X*64, tile.Y*64-64)
