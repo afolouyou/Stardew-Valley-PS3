@@ -89,6 +89,12 @@ type
     ## opens the overview and the five skill pedestals open one reward track.
     mapActionMasteryPedestal
     mapActionMasteryTrack
+    ## Wave 15. Appended after every wave-13 ordinal. MinecartTransport is the
+    ## Data/Minecarts menu (GameLocation.cs:10240-10321); Mine.json tiles carry
+    ## "MinecartTransport Default Mines". FixRaccoonStump is Forest's stump
+    ## action (Forest.cs:878-900).
+    mapActionMinecart
+    mapActionFixRaccoonStump
 
   MapAction* = object
     kind*: MapActionKind
@@ -106,6 +112,10 @@ type
     ## MagicWarp's optional fourth argument: the mail flag that must be in
     ## mailReceived for the warp to fire (GameLocation.cs:3676-3680).
     mailRequired*: string
+    ## MinecartTransport's second word: the destination id the cart omits so
+    ## the menu never offers where the player already stands
+    ## (GameLocation.ShowMineCartMenu excludeDestinationId, :10253).
+    excludeDestination*: string
 
 proc parseIntAt(parts: seq[string], index: int, value: var int): bool =
   if index >= parts.len:
@@ -325,6 +335,16 @@ proc parseMapAction*(value: string): MapAction =
   of "SkullDoor":
     # GameLocation.cs:9388-9408.
     result.kind = mapActionSkullDoor
+  of "MinecartTransport":
+    # MinecartTransport <network> [exclude]: GameLocation.cs:10240-10321.
+    result.kind = mapActionMinecart
+    if parts.len > 1:
+      result.targetName = parts[1]
+    if parts.len > 2:
+      result.excludeDestination = parts[2]
+  of "FixRaccoonStump":
+    # Forest.cs:878-900; the seed count and world state are host decisions.
+    result.kind = mapActionFixRaccoonStump
   else:
     result.kind = mapActionUnsupported
 

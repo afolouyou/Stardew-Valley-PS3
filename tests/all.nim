@@ -17,6 +17,7 @@ import ./wave14_weather_light
 import ./wave13_weather_fx
 import ./wave14_world_persist
 import ./wave15_objects
+import ./wave15_world
 import ./wave14_volcano
 import ./wave15_volcano
 import ./wave13_grandpa

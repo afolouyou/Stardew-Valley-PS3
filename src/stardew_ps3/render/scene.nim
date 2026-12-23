@@ -480,6 +480,7 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                         animals: openArray[AnimalDrawInfo] = [],
                         children: openArray[ChildDrawInfo] = [],
                         pets: openArray[PetDrawInfo] = [],
+                        extraObjects: openArray[MapObjectState] = [],
                         farmerWalkFrame = 1) =
   ## Vanilla sorts dynamic entities by fractional draw depth
   ## StandingPixel.Y / 10000 + drawLayerDisambiguator (Farmer.cs:6254-6260,
@@ -573,6 +574,17 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                           dirtIndex: -1, furnitureIndex: -1,
                           buildingIndex: -1, npcIndex: -1, objectIndex: i,
                           machineIndex: -1)
+  # Non-farm location objects (the Mountain quarry). They reuse the Object
+  # depth rule and are addressed after the farm list so objectIndex stays one
+  # flat index; the draw branch splits on state.farm.objects.len.
+  if extraObjects.len > 0 and view.bank[ObjectsSlot].width > 0:
+    for i, obj in extraObjects:
+      let footY = float(obj.tileY * 64 + 32)
+      entries.add Entry(depth: footY / DepthScale, order: 1,
+                        dirtIndex: -1, furnitureIndex: -1,
+                        buildingIndex: -1, npcIndex: -1,
+                        objectIndex: state.farm.objects.len + i,
+                        machineIndex: -1)
   # Wave 2 NPC draw. One entry per live character whose atlas row resolves;
   # depth is the tile-center Y plus NpcDepthBias so an NPC on the same row as
   # a crop draws behind it and ahead of furniture, matching vanilla's
@@ -766,7 +778,11 @@ proc drawCropsAndPlayer(view: var FarmView, state: GameSave,
                    0xFFD8A868'u32)
       continue
     if entry.objectIndex >= 0:
-      let obj = state.farm.objects[entry.objectIndex]
+      let obj =
+        if entry.objectIndex < state.farm.objects.len:
+          state.farm.objects[entry.objectIndex]
+        else:
+          extraObjects[entry.objectIndex - state.farm.objects.len]
       if obj.kind == pkTorch and obj.bigCraftable:
         # Same 16x32 big-craftable cell the machine path uses, drawn at 4x
         # with the sprite foot at the tile base (Object.cs:5500-5501).
@@ -981,6 +997,7 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
                      animals: openArray[AnimalDrawInfo] = [],
                      children: openArray[ChildDrawInfo] = [],
                      pets: openArray[PetDrawInfo] = [],
+                     extraObjects: openArray[MapObjectState] = [],
                      farmerWalkFrame = 1,
                      showHud = true) =
   view.quads.setLen(0)
@@ -998,7 +1015,8 @@ proc buildFarmScene*(view: var FarmView, world: FarmWorld,
     view.drawTerrainFills(world.state)
   view.drawCropsAndPlayer(world.state, showFarmFeatures,
                           showBuildings, showFurniture, npcs, machines,
-                          chests, animals, children, pets, farmerWalkFrame)
+                          chests, animals, children, pets, extraObjects,
+                          farmerWalkFrame)
   view.drawLayerGroup(world.map, "Front")
   view.drawLayerGroup(world.map, "AlwaysFront")
   if showHud:

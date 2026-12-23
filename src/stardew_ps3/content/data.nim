@@ -6,6 +6,7 @@ import std/[json, options, os, strutils, tables]
 import ../sim/calendar
 import ../sim/buffs
 import ../sim/gift_data
+import ../sim/minecart
 import ./building_data
 import ./equipment_data
 import ./[monster_data, weapon_data]
@@ -146,6 +147,9 @@ type
     weapons*: Table[string, WeaponData]
     ## Data/Buffs defaults for named food/drink buffs (Buff.cs:160-180).
     buffs*: Table[string, NamedBuffData]
+    ## Data/Minecarts networks keyed by id ("Default"). Empty when the dump
+    ## predates the table; every minecart then reports an unknown network.
+    minecarts*: Table[string, MinecartNetwork]
     ## JSON insertion order of Data/CraftingRecipes. Vanilla's CraftingPage
     ## iterates CraftingRecipe.craftingRecipes.Keys (CraftingPage.cs:113-118),
     ## so the menu wants the asset's own order instead of hash-table order.
@@ -424,6 +428,18 @@ proc mergeUniversal(dst: var GiftTastes, src: GiftTastes) =
   dst.dislikes.add src.dislikes
   dst.hates.add src.hates
   dst.neutral.add src.neutral
+
+proc loadMinecarts*(path: string): Table[string, MinecartNetwork] =
+  ## Data/Minecarts is optional at runtime: a missing dump leaves every
+  ## network unknown, exactly like an install without the asset.
+  result = initTable[string, MinecartNetwork]()
+  var stream: File
+  try:
+    stream = open(path, fmRead)
+  except IOError:
+    return
+  defer: stream.close()
+  result = parseMinecartNetworks(parseJson(stream.readAll()))
 
 proc loadGiftTastes*(path: string): GiftTable =
   ## gift_tastes.json is optional at runtime: an install without it simply has
@@ -718,6 +734,7 @@ proc loadContent*(dataDirectory: string, lazyShops = false): ContentData =
   result.monsters = loadMonsterTable(dataDirectory & "/monsters.json")
   result.weapons = loadWeaponTable(dataDirectory & "/weapons.json")
   result.buffs = loadBuffs(dataDirectory & "/buffs.json")
+  result.minecarts = loadMinecarts(dataDirectory & "/minecarts.json")
 
 proc cropForSeed*(content: ContentData, seedItemId: string): Option[CropData] =
   if content.crops.hasKey(seedItemId):

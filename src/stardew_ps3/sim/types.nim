@@ -5,7 +5,7 @@
 
 import std/options
 import ../content/[data, map]
-import ./[calendar, collision, crops, event_script, fishing, items, model, rng]
+import ./[calendar, collision, crops, event_script, fishing, items, model, quarry, rng]
 # FarmWorld carries FishingState, so hosts that import sim/world also see the
 # fishing vocabulary (phases, FishEntry) without a second import.
 export fishing
@@ -80,6 +80,9 @@ type
     swimming*: bool
     bathingClothes*: bool
     swimTimerMs*: int
+    ## Mountain quarry runtime: stones/ores/trees spawned by
+    ## Mountain.quarryDayUpdate (Mountain.cs:238-321). Not saved yet.
+    quarry*: QuarryState
 
   PlayerInput* = object
     up*: bool
