@@ -61,7 +61,8 @@ proc buildClimateQuads*(state: ClimateState, quads: var seq[SceneQuad],
                         screenW, screenH: int, light: LightRgb,
                         outdoors, rainingHere, mine: bool,
                         cursorsSlot, cursorsW, cursorsH: int,
-                        rainSlot = -1, rainTexW = 0, rainTexH = 0) =
+                        rainSlot = -1, rainTexW = 0, rainTexH = 0,
+                        cameraX = 0, cameraY = 0) =
   ## Fill `quads` with this frame's climate pass (it is cleared first).
   ##
   ## `light` is the composited colour from sim/lighting.compositedLight and
@@ -88,6 +89,23 @@ proc buildClimateQuads*(state: ClimateState, quads: var seq[SceneQuad],
     addBlendQuad(quads, 0, 0, screenW, screenH,
                  Overlay(color: 0xFFFFFF,
                          alpha: uint8(min(255.0, state.flash * 255.0))))
+  # --- lightning bolt (Utility.drawLightningBolt, Utility.cs:3291-3306) ---
+  # The bolt is a world-space temporary sprite, so it is drawn before the
+  # weather particles but scrolled by the camera. Nothing shows during the
+  # 200 ms delayBeforeAnimationStart.
+  if state.boltActive and state.boltDelayMs <= 0 and state.boltAlpha > 0.0:
+    let alpha = uint8(min(255.0, float(state.boltAlpha) * 255.0))
+    let srcX = 644
+    let srcY = 1078
+    let drawW = BoltSourceW * BoltScale
+    let drawH = BoltSourceH * BoltScale
+    let baseX = int(state.boltX) - drawW div 2 - cameraX
+    var segY = int(state.boltY) - drawH - cameraY
+    for i in 0 ..< state.boltSegments:
+      addSpriteQuad(quads, cursorsSlot, cursorsW, cursorsH,
+                    baseX, segY, drawW, drawH, srcX, srcY,
+                    BoltSourceW, BoltSourceH, alpha)
+      segY -= drawH
   # --- weather particles (outdoors only, drawWeather's IsOutdoors gate) --
   if not outdoors:
     return

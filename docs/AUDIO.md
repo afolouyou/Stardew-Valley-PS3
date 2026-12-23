@@ -178,6 +178,54 @@ Level 120 and the lobby stay silent (MineShaft.cs:3292). The separate mine-song
 playlist (`getMineSong`, MineShaft.cs:3315-3342) is not modelled yet: the
 backend has one music track, so the ambience layer wins.
 
+### Rain sound: what "loop" and "stop" mean here
+
+Vanilla has two independent rain layers:
+
+- `rain` is a **music loop**, chosen by `GameLocation.checkForMusic`
+  (GameLocation.cs:3398) and faded by the director's 0.01-per-update
+  envelope. `rain2` is **not** an audio cue; it is an NPC rain schedule
+  (`NPC.cs:5843`), so it is out of this lane.
+- `rainsound` is a **random one-shot**, played from
+  `GameLocation.Update`'s ambience roll at a 0.00015 chance per update
+  (GameLocation.cs:4238-4242). `sim/music_director.updateAmbience` already
+  reproduces that roll on the shared RNG and the host plays the staged
+  `rainsound_0..2.wav`.
+
+There is therefore no rain loop to stop: the one-shot simply stops being
+requested, and the music loop fades out through the director. The
+`climateSoundEvent` `csRainStop` transition is a no-op by design, and
+`csRainStart` only plays a single `rainsound` as an immediate ambience hint
+(the ABI cannot loop it).
+
+`bones_audio` exposes `ba_play(cue)`, `ba_music(name)` and the three global
+volume setters (bindings/audio.h); it has **no per-voice handle**, so the game
+cannot stop or duck one cue without changing the shared checkout. The
+proposed, minimal API addition is:
+
+```c
+int  ba_loop(int cue);            /* returns a voice handle, or -1 */
+void ba_stop(int handle);
+void ba_set_gain(int handle, float gain);
+```
+
+With that, `csRainStart` would start `ba_loop(rainsound)` once, `csRainStop`
+would `ba_stop` it, and thunder/rain could duck per-voice instead of touching
+the global SFX volume. Until the backend grows it, the port keeps the one-shot
+behavior described above.
+
+### Music coverage review
+
+The extractor writes the 12 seasonal playlist MP3s (`spring1..winter3`) from
+`LocationContexts.Default.Music`, but the port never plays them: the
+assetdump's `location_contexts.json` carries only the weather conditions, not
+the `Music` list, and `sim/music_director` has no playlist rotation. Outdoor
+tracks therefore come from `DayAmbience`/night/rain/mine rules. Beach, woods
+and island ambience (`ocean`, `woodsTheme`, `tropical_island_day_ambient`) are
+extracted by the extra cue set but also unused for the same reason: the sim
+has no location-specific ambience table. Filling that table is a future
+`LocationContexts` dump extension, not an audio-backend change.
+
 ## Staging and building
 
 The asset dump and the audio set are staged together:

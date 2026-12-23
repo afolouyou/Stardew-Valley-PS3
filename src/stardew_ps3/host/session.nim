@@ -8765,9 +8765,13 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
               machine.shakeTimer = 1000
               break
         # HoeDirt.performToolAction(null, 50, tile) kills the crop
-        # (HoeDirt.cs:768-778; Crop.Kill Crop.cs:824-828). Fruit trees and the
-        # bolt sprite are not modelled.
+        # (HoeDirt.cs:768-778; Crop.Kill Crop.cs:824-828). Fruit trees are
+        # still absent from the port's world model (only HoeDirt terrain is
+        # typed today), so the fruit-tree branch of the strike cannot fire;
+        # the countdown rule lives in climate_visual.fruitTreeLightningDayUpdate
+        # ready for when FruitTree lands.
         let terrainIndex = s.climate.struckTerrainIndex
+        var killedCropTile = (-1, -1)
         if terrainIndex >= 0 and
            terrainIndex < s.world.state.farm.terrain.len:
           var dirt = s.world.state.farm.terrain[terrainIndex]
@@ -8777,15 +8781,29 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
             crop.raisedSeeds = false
             dirt.crop = some(crop)
             s.world.state.farm.terrain[terrainIndex] = dirt
+            killedCropTile = (dirt.tileX, dirt.tileY)
+        # The bolt sprite only exists on the Farm (Farm.cs:1621). A charged rod
+        # wins over the terrain pick because the roll returns right after it.
+        if gLocation == locationFarm:
+          if s.climate.struckRodSet:
+            let p = lightningBoltPosition(ltRod, s.climate.struckRodX,
+                                          s.climate.struckRodY)
+            spawnLightningBolt(s.climate, p.x, p.y)
+          elif killedCropTile[0] >= 0:
+            let p = lightningBoltPosition(ltCrop, killedCropTile[0],
+                                          killedCropTile[1])
+            spawnLightningBolt(s.climate, p.x, p.y)
     case climateSoundEvent(previousSky, sky, outdoors)
     of csRainStart:
-      # sfxRainSound is the staged rain-ambience cue hook; on installs whose
-      # audio manifest lacks rainsound files the backend simply stays silent.
+      # One immediate rainsound hint on the rain transition; the recurring
+      # one-shots come from updateAmbient (GameLocation.cs:4238-4242). The
+      # backend has no loop handle, so this is not a looping ambience.
       s.playSfx(sfxRainSound)
     of csRainStop:
       # No-op by design: rainsound is a one-shot and bones_audio exposes no
-      # loop handle or stop call. Not re-triggering it is the whole stop; the
-      # rain music track fades out through the music director.
+      # per-voice stop or gain (only global volume setters). Not re-requesting
+      # it is the whole stop; the rain music track fades out through the music
+      # director. docs/AUDIO.md records the proposed ba_loop/ba_stop API.
       discard
     of csThunder, csThunderSmall, csNone:
       discard
@@ -8817,7 +8835,8 @@ proc drawFrame*(s: Session, commands: ptr RhiCmd, maxCommands: cint): cint =
                       gView.bank[CursorsSlot].height,
                       (if s.rainAtlasBound: RainOverlaySlot else: -1),
                       gView.bank[RainOverlaySlot].width,
-                      gView.bank[RainOverlaySlot].height)
+                      gView.bank[RainOverlaySlot].height,
+                      gView.cameraX, gView.cameraY)
     for quad in s.climateQuads:
       if count >= int(maxCommands):
         break

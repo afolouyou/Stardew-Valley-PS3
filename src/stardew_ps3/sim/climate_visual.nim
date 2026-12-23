@@ -33,6 +33,29 @@ const
     ## flash and its thunder). Vanilla's queue is unbounded, but two entries
     ## per strike and one strike per ten-minute step never exceed this.
 
+  BoltSourceW* = 37
+  BoltSourceH* = 57
+    ## LooseSprites/Cursors cell Utility.drawLightningBolt draws
+    ## (Utility.cs:3293 `new Rectangle(644, 1078, 37, 57)`).
+  BoltScale* = 4
+    ## Drawn at 4x (Utility.cs:3297 `scale: 4f`).
+  BoltSegmentPx* = BoltSourceH * BoltScale
+    ## 228 px vertical step between stacked bolt segments
+    ## (Utility.cs:3304 `position.Y -= sourceRect.Height * 4`).
+  BoltDelayMs* = 200
+    ## delayBeforeAnimationStart (Utility.cs:3301).
+  BoltAlphaFade* = 0.025
+    ## alphaFade per update (Utility.cs:3297); the sprite fades over 40 frames.
+  MaxBoltSegments* = 24
+    ## Stack cap: a 24-segment bolt already reaches 5472 px above the strike,
+    ## far past any map the port loads. Vanilla has no cap but adds one sprite
+    ## per 228 px.
+
+  FruitTreeLightningCountdown* = 4
+    ## Utility.cs:3467 sets struckByLightningCountdown to 4 on a struck
+    ## fruit tree; FruitTree.dayUpdate decrements it once per day
+    ## (FruitTree.cs:537-543).
+
 type
   SkyKind* = enum
     ## Today's sky as the renderer needs it. Derived from the persisted
@@ -124,6 +147,17 @@ type
     struckRodSet*: bool
     struckRodX*, struckRodY*: int
     struckTerrainIndex*: int
+    ## --- lightning bolt (Utility.drawLightningBolt, Utility.cs:3291-3306) ---
+    ## Vanilla appends one TemporaryAnimatedSprite per 228 px above the strike
+    ## position to the Farm's temporarySprites. The port keeps the same data
+    ## (world position, segment count, per-segment flip, fade) in the climate
+    ## state so it can be tested and drawn without the Farm's sprite list.
+    boltActive*: bool
+    boltX*, boltY*: float32   ## Strike position in WORLD pixels.
+    boltDelayMs*: int        ## Remaining delayBeforeAnimationStart.
+    boltAlpha*: float32      ## 1.0 then -0.025 per update once visible.
+    boltSegments*: int
+    boltFlip*: array[MaxBoltSegments, bool]
 
   ClimateSound* = enum
     ## Sound requests the pure layer can raise; the host maps them to the
@@ -356,6 +390,8 @@ proc updateRaindropPosition*(state: var ClimateState, viewportW, viewportH,
       drop.x = -64.0
     state.rain[i] = drop
 
+proc updateBolt*(state: var ClimateState, elapsedMs: int)
+
 proc updateClimate*(state: var ClimateState, sky: SkyKind, season: Season,
                     viewportW, viewportH, elapsedMs: int,
                     cameraDX = 0, cameraDY = 0) =
@@ -388,6 +424,80 @@ proc updateClimate*(state: var ClimateState, sky: SkyKind, season: Season,
   # DelayedAction.update runs after the flash decay so a flash that fires this
   # frame is not immediately halved.
   state.updatePendingEffects(elapsedMs)
+  state.updateBolt(elapsedMs)
+
+type LightningTargetKind* = enum
+  ## Which branch of Utility.performLightningUpdate created the bolt. The
+  ## bolt position differs per branch (Utility.cs:3454, :3471, :3482, :3487).
+  ltRod             ## charged lightning rod: tile * 64 + (32, 0)
+  ltFruitTree       ## struck fruit tree: tile * 64 + (32, -128)
+  ltCrop            ## killed crop: tile * 64 + (32, 0)
+  ltDestroyedTerrain ## removed terrain feature: tile * 64 + (32, -128)
+
+proc lightningBoltPosition*(kind: LightningTargetKind,
+                            tileX, tileY: int): tuple[x, y: float32] =
+  ## Farm.LightningStrikeEvent boltPosition per branch. The rod and killed-crop
+  ## bolts sit on the tile (Y offset 0); a fruit tree or destroyed terrain
+  ## feature draws from 128 px above the tile so the bolt reaches the canopy.
+  let baseX = float32(tileX * 64 + 32)
+  let baseY = float32(tileY * 64)
+  case kind
+  of ltRod, ltCrop: (baseX, baseY)
+  of ltFruitTree, ltDestroyedTerrain: (baseX, baseY - 128.0'f32)
+
+proc boltSegmentCount*(strikeY: float32): int =
+  ## Utility.drawLightningBolt's while loop (Utility.cs:3294-3305): start at
+  ## strikeY - 228 and keep stacking while the segment's top is still above
+  ## -228. Equivalent to ceil(strikeY / 228) clamped to [0, MaxBoltSegments].
+  if strikeY <= 0.0'f32:
+    return 0
+  var count = 0
+  var y = strikeY - float32(BoltSegmentPx)
+  while y > -float32(BoltSegmentPx) and count < MaxBoltSegments:
+    inc count
+    y -= float32(BoltSegmentPx)
+  count
+
+proc spawnLightningBolt*(state: var ClimateState, worldX, worldY: float32) =
+  ## Queue the bolt sprites drawLightningBolt would add. Each sprite is flipped
+  ## from Game1.random.NextBool() at creation (Utility.cs:3297); the port draws
+  ## from its private visual stream so the gameplay RNG is never shifted.
+  state.boltActive = true
+  state.boltX = worldX
+  state.boltY = worldY
+  state.boltDelayMs = BoltDelayMs
+  state.boltAlpha = 1.0'f32
+  state.boltSegments = boltSegmentCount(worldY)
+  for i in 0 ..< state.boltSegments:
+    state.boltFlip[i] = state.nextFloat() < 0.5'f32
+
+proc updateBolt*(state: var ClimateState, elapsedMs: int) =
+  ## One update of the bolt sprites: the shared delay counts down in real
+  ## milliseconds, then alpha drops by alphaFade per update (TemporaryAnimated
+  ## Sprite.update, TemporaryAnimatedSprite.cs:1733). When alpha reaches zero
+  ## every segment is invisible and the state deactivates.
+  if not state.boltActive:
+    return
+  if state.boltDelayMs > 0:
+    state.boltDelayMs -= elapsedMs
+    return
+  state.boltAlpha -= BoltAlphaFade
+  if state.boltAlpha <= 0.0'f32:
+    state.boltAlpha = 0.0'f32
+    state.boltActive = false
+
+proc fruitTreeLightningDayUpdate*(countdown: var int, fruitCount: var int) =
+  ## FruitTree.dayUpdate's struck branch (FruitTree.cs:537-543): a positive
+  ## countdown decrements once per day and clears the tree's fruit when it
+  ## reaches zero. A fruit tree is hit with countdown = 4 (Utility.cs:3467),
+  ## so the fruit is gone four in-game days later. Kept as a pure helper until
+  ## the port's world model grows FruitTree terrain features; nothing in
+  ## sim/ represents a fruit tree today, so this rule has no world to attach
+  ## to yet (the lightning roll only reaches HoeDirt crops).
+  if countdown > 0:
+    dec countdown
+    if countdown <= 0:
+      fruitCount = 0
 
 proc rollLightningStrike*(state: var ClimateState, uniqueId: uint64,
                           daysPlayed: int, timeOfDay: int,
