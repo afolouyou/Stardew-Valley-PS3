@@ -177,7 +177,8 @@ has the long form):
   repair action and map override are wired); Submarine/Mermaid/NightMarket and
   ClubSeller have their Yes/No confirmations; seasonal stock limits and the
   pure 4% NPC-buyer branch are implemented, but the NPC buyer's dialogue line
-  is not displayed yet and the Animal Catalogue book is not wired.
+  is not displayed yet. The Animal Catalogue is sold in the AnimalShop stock
+  (year 2) and its book effect is handled by `sim/books.nim`.
 - **Simulation depth:** dynamic MineShaft/VolcanoDungeon objects are not saved
   by vanilla (only mine stats are persisted); SlimeHutch slime balls/interior
   objects, AnimalHouse floor items and player-sold shop stock persist, while
