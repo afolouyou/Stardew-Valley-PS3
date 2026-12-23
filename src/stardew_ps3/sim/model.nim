@@ -358,6 +358,25 @@ type
     itemsFromPlayerToSell*: seq[ItemStack]
     itemsToStartSellingTomorrow*: seq[ItemStack]
 
+  ShopBuyer* = object
+    ## The NPC facts Game1.UpdateShopPlayerItemInventory reads through
+    ## Utility.GetRandomNpc: Data/Characters order, HomeRegion, the
+    ## CanCommentOnPurchasedShopItems override, Age and spouse state
+    ## (Game1.cs:8902-8948, Utility.cs:6024-6047).
+    name*: string
+    homeRegion*: string
+    canComment*: bool
+    canSocialize*: bool
+    age*: int              ## NPC.Age: 0 adult, 1 teen, 2 child
+    married*: bool
+
+  ShopBuyerComment* = object
+    ## One unit the 4% branch assigned to a commenting NPC. The line text is
+    ## resolved by the host (Data/ExtraDialogue); the pure layer only records
+    ## who bought which item.
+    npc*: string
+    item*: ItemStack
+
   GameSave* = object
     date*: GameDate
     farmer*: FarmerState
@@ -774,16 +793,35 @@ proc shopLocationDayUpdate*(entry: var ShopPlayerItems) =
       remaining.add item
   entry.itemsToStartSellingTomorrow = remaining
 
+proc pickCommentBuyer(buyers: openArray[ShopBuyer],
+                      rng: var CompatRandom): int =
+  ## Utility.GetRandomNpc (Utility.cs:6024-6047) over the Data/Characters
+  ## order: keep the buyers matching the shop predicate, draw an index, accept
+  ## it when it can socialize, otherwise drop it and redraw. -1 mirrors the
+  ## null return.
+  var candidates: seq[int] = @[]
+  for i, buyer in buyers:
+    if buyer.canComment or buyer.homeRegion == "Town":
+      candidates.add i
+  while candidates.len > 0:
+    let pick = int(rng.nextInt(int32(candidates.len)))
+    let index = candidates[pick]
+    if buyers[index].canSocialize:
+      return index
+    candidates.delete(pick)
+  -1
+
 proc updateShopPlayerItemInventory*(entry: var ShopPlayerItems,
-                                    rng: var CompatRandom): int =
-  ## The item half of Game1.UpdateShopPlayerItemInventory (Game1.cs:8902-8948):
-  ## each stocked unit may be "sold" to a passing NPC. Non-Objects are dropped.
-  ## The 4% NPC-comment branch is not modelled (the port has no NPC purchase
-  ## dialogue), but its NextDouble is still drawn so the stream advances like
-  ## vanilla; only the 15% silent sale consumes units. Returns units consumed.
-  ## Mirrors C#'s `for (i = 0; i < obj.Stack; i++)`: the bound re-reads the
-  ## shrinking stack and ConsumeStack returns null without mutating at 1, so a
-  ## multi-unit stack keeps its last unit after one pass.
+                                    rng: var CompatRandom,
+                                    buyers: openArray[ShopBuyer],
+                                    purchased: var HashSet[string],
+                                    comments: var seq[ShopBuyerComment]): int =
+  ## Game1.UpdateShopPlayerItemInventory (Game1.cs:8902-8948). Non-Objects are
+  ## dropped. The 4% branch picks a random NPC (consuming a unit when it is not
+  ## a child and not married), then the 15% silent-sale roll runs only when no
+  ## unit was consumed. Mirrors C#'s `for (i = 0; i < obj.Stack; i++)`: the
+  ## bound re-reads the shrinking stack and ConsumeStack returns null without
+  ## mutating at 1, so a multi-unit stack keeps its last unit after one pass.
   var index = entry.itemsFromPlayerToSell.len - 1
   while index >= 0:
     var item = entry.itemsFromPlayerToSell[index]
@@ -796,7 +834,22 @@ proc updateShopPlayerItemInventory*(entry: var ShopPlayerItems,
     while i < item.stack:
       var consumed = false
       if item.edibility != -300 and rng.nextDouble() < 0.04:
-        discard # NPC comment branch deferred; no unit is consumed here.
+        let buyerIndex = pickCommentBuyer(buyers, rng)
+        if buyerIndex >= 0:
+          let buyer = buyers[buyerIndex]
+          if buyer.age != 2 and not buyer.married:
+            # The line itself comes from getPurchasedItemDialogueForNPC; the
+            # host owns that text, so record the assignment here.
+            if buyer.name notin purchased:
+              purchased.incl buyer.name
+              comments.add ShopBuyerComment(npc: buyer.name, item: item)
+            if item.stack - 1 <= 0:
+              removeRow = true
+              inc result
+              break
+            item.stack -= 1
+            inc result
+            consumed = true
       if not consumed and rng.nextDouble() < 0.15:
         if item.stack - 1 <= 0:
           removeRow = true
@@ -811,17 +864,40 @@ proc updateShopPlayerItemInventory*(entry: var ShopPlayerItems,
       entry.itemsFromPlayerToSell[index] = item
     dec index
 
-proc advanceShopLocations*(state: var GameSave, rng: var CompatRandom): int =
-  ## Overnight ShopLocation pass: DayUpdate moves yesterday's sales onto the
-  ## shelf, then UpdateShopPlayerItemInventory lets them sell. Called after the
-  ## location DayUpdate on the morning stream (Game1.cs:8431 then :8446-8447).
+proc updateShopPlayerItemInventory*(entry: var ShopPlayerItems,
+                                    rng: var CompatRandom): int =
+  ## Roster-less overload: no NPC can be picked, so the 4% roll draws nothing
+  ## extra (GetRandomNpc returns null without a Next call) and only the 15%
+  ## silent sale consumes units.
+  let noBuyers: seq[ShopBuyer] = @[]
+  var purchased = initHashSet[string]()
+  var comments: seq[ShopBuyerComment]
+  updateShopPlayerItemInventory(entry, rng, noBuyers, purchased, comments)
+
+
+proc advanceShopLocations*(state: var GameSave, rng: var CompatRandom,
+                           buyers: openArray[ShopBuyer],
+                           comments: var seq[ShopBuyerComment]): int =
+  ## Overnight ShopLocation pass with an NPC roster. `comments` collects the
+  ## units the 4% branch assigned to a villager so the host can queue their
+  ## Data/ExtraDialogue line. purchased_item_npcs is shared between SeedShop
+  ## and FishShop, exactly like the HashSet in Game1.cs:8445.
+  var purchased = initHashSet[string]()
   for name in ["SeedShop", "FishShop"]:
     if not state.shopPlayerItems.hasKey(name):
       continue
     var entry = state.shopPlayerItems[name]
     shopLocationDayUpdate(entry)
-    result += updateShopPlayerItemInventory(entry, rng)
+    result += updateShopPlayerItemInventory(entry, rng, buyers, purchased,
+                                            comments)
     state.shopPlayerItems[name] = entry
+
+proc advanceShopLocations*(state: var GameSave, rng: var CompatRandom): int =
+  ## Without a roster no NPC comments; only the silent 15% sales consume.
+  let noBuyers: seq[ShopBuyer] = @[]
+  var comments: seq[ShopBuyerComment]
+  advanceShopLocations(state, rng, noBuyers, comments)
+
 
 proc recordPlayerSoldItem*(state: var GameSave, locationName: string,
                            item: ItemStack, units: int) =

@@ -81,7 +81,8 @@ proc shopEnv(world: FarmWorld): ShopConditionEnv =
 proc openShopSession*(session: var ShopSession, shopId: string,
                       world: FarmWorld, content: ContentData,
                       envOverride: Option[ShopConditionEnv] = none(
-                        ShopConditionEnv)): bool =
+                        ShopConditionEnv),
+                      ledger: ptr ShopStockLedger = nil): bool =
   ## Resolve the owner and stock for the date and knowledge, then start at the
   ## top of the list. False (and no visible menu) when the id is unknown,
   ## empty, closed by the owner's ClosedMessage, or has no stock.
@@ -123,6 +124,9 @@ proc openShopSession*(session: var ShopSession, shopId: string,
       if fallback.len > 0 and not fallback.startsWith("[LocalizedText"):
         session.welcome.add fallback
   session.entries = resolveShopStock(shopId, shop, content, env)
+  if ledger != nil:
+    applyShopStockLedger(session.entries, ledger[],
+                         shopId, $world.state.uniqueIdForThisGame)
   if session.entries.len == 0:
     return false
   session.open = true
@@ -166,7 +170,8 @@ proc shopContext*(session: ShopSession, world: FarmWorld,
       result.focusedStack = slot.get.stack
 
 proc tickShopSession*(session: var ShopSession, world: FarmWorld,
-                      input: ShopPageInput, modifier: ShopModifier): ShopEvent =
+                      input: ShopPageInput, modifier: ShopModifier,
+                      ledger: ptr ShopStockLedger = nil): ShopEvent =
   ## One shop tick: the pure page turns the input into an intent and the host
   ## applies it through sim/shop. Returns the event the host reacts to.
   let intent = tickShopPage(session.page, input,
@@ -208,8 +213,13 @@ proc tickShopSession*(session: var ShopSession, world: FarmWorld,
           session.page.stockCursor =
             min(session.page.stockCursor,
                 session.entries.len + session.buyback.len - 1)
-      elif entry.isRecipe:
-        world.state.farmer.knownRecipes.incl(entry.item.name)
+      else:
+        if ledger != nil and intent.slot < session.entries.len:
+          recordShopStockPurchase(ledger[], session.shopId,
+                                  $world.state.uniqueIdForThisGame,
+                                  session.entries[intent.slot])
+        if entry.isRecipe:
+          world.state.farmer.knownRecipes.incl(entry.item.name)
       if bought.held.isSome:
         # ShopMenu.cs:1352-1353: the purchase lives in the hand. Merge into an
         # existing hand stack; if the remainder cannot fit, put it in the bag

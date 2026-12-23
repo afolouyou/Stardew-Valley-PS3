@@ -281,6 +281,13 @@ type
     ## clam puzzle, free gift). Runtime only: vanilla keeps these on the
     ## location instances, not in the save.
     nightMarket*: NightMarketState
+    ## Pending Yes/No tile action (Submarine, Night Market painter/warper/gift,
+    ## club seller) while `question` is open. Cancelling clears it without
+    ## charging.
+    shopConfirm*: ShopConfirmKind
+    ## Remaining limited shop stock for the current day, the runtime mirror of
+    ## FarmerTeam.synchronizedShopStock (reset every morning).
+    shopStockLedger*: ShopStockLedger
     ## Simon crystal cave state (IslandWestCave1.cs:101-124, :276-420). The
     ## pure rules are sim/island; this holds the round between tiles.
     crystalPuzzle*: CrystalPuzzle
@@ -747,8 +754,14 @@ proc drawQuestionPrompt*(s: Session, commands: ptr RhiCmd,
                        px, py + panelH - cint(4), panelW, cint(4),
                        0xFFC8A060'u32))
   discard beginText(fontSprite)
-  let promptSize = vanillaScale(fontSprite, 2)
-  result = textCmds(commands, result, maxCommands, fontSprite,
+  # Vanilla's shop questions are full sentences ("I'm selling this painting
+  # for 1200g..."); the normal 2x sprite font would overflow the panel, so
+  # they use the small font at its native scale.
+  let shopTitle = s.shopConfirm != sckNone
+  let titleFont = if shopTitle: fontSmall else: fontSprite
+  let promptSize =
+    if shopTitle: vanillaScale(fontSmall, 1) else: vanillaScale(fontSprite, 2)
+  result = textCmds(commands, result, maxCommands, titleFont,
                     px + cint(24), py + cint(20), s.question.title,
                     cint(promptSize), 0xFFFFFFFF'u32)
   let labels = questionLabels(s.question)
@@ -1511,7 +1524,9 @@ proc openShopMenu*(s: Session, shopId: string) =
   ## Utility.TryOpenShopMenu: resolve the Data/Shops row, rebuild stock from
   ## the current date/gold and take over input until the player backs out.
   ensureShops(s.content, s.assetRoot & "/data")
-  if openShopSession(s.shop, shopId, s.world, s.content):
+  s.shopStockLedger.resetShopStockLedger(s.world.state.daysPlayed)
+  if openShopSession(s.shop, shopId, s.world, s.content,
+                     ledger = addr s.shopStockLedger):
     # Qi Gems live on the farmer (Farmer.cs:854-855); seed the shop's runtime
     # wallet from the typed save value.
     s.shop.qiGems = s.world.state.farmer.qiGems
@@ -1533,7 +1548,7 @@ proc handleShopInput*(s: Session, up, down, left, right, use, prevSlot, nextSlot
     s.shop, s.world,
     ShopPageInput(up: up, down: down, left: left, right: right,
                   confirm: use, secondary: secondary, back: back),
-    s.shopModifier)
+    s.shopModifier, addr s.shopStockLedger)
   # The session owns the rules; the host owns the cue and the status line,
   # exactly like the manual overlay did before the unification.
   case event.kind
@@ -2490,6 +2505,8 @@ proc tileOnSheet(map: GameMap, layer: string, x, y: int,
     return TileRef()
   tile
 
+proc openShopConfirm(s: Session, kind: ShopConfirmKind, key, fallback: string)
+
 proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
   ## Tile-index interactions of the Night Market content that are not Action
   ## properties: the Submarine's controls (Submarine.cs:88-108), the mermaid's
@@ -2504,26 +2521,16 @@ proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
     if s.nightMarket.submarine.doneUntilReset:
       s.showActionNotice("There is nothing left to see here today.")
     elif s.nightMarket.submarine.submerged:
-      if ascendSubmarine(s.nightMarket.submarine):
-        s.playSfx(sfxSelect)
-        s.showActionNotice("The submarine begins to ascend.")
+      if canAscendSubmarine(s.nightMarket.submarine):
+        s.openShopConfirm(sckAscend, "Submarine_AscendQuestion",
+                          "Shall I take us back up?")
       else:
         s.showActionNotice("The submarine is still underwater.")
     else:
-      var money = farmer.money
-      case boardSubmarine(s.nightMarket.submarine, money)
-      of sbBoarded:
-        s.world.state.farmer.money = money
-        s.playSfx(sfxCoin)
-        s.showActionNotice("The submarine dives... (" & $SubmarineTicketPrice &
-                           "g)")
-      of sbNoMoney:
-        s.showActionNotice("You need " & $SubmarineTicketPrice &
-                           "g for a ticket.")
-      of sbDone:
-        s.showActionNotice("There is nothing left to see here today.")
-      of sbAlreadySubmerged:
-        s.showActionNotice("The submarine is still underwater.")
+      # Submarine.cs:105: the prompt appears even when the player cannot pay;
+      # the Yes branch is what checks the 1000g.
+      s.openShopConfirm(sckSubmerge, "Submarine_SubmergeQuestion",
+                        "Want to take the deep-sea fishing tour? It'll cost ya 1,000g.")
     return true
   of locationMermaidHouse:
     let tile = tileOnSheet(s.world.map, "Buildings", x, y, "mermaid_tiles")
@@ -2558,11 +2565,9 @@ proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
       if not nightMarketShopOpen(gClock.timeOfDay):
         s.showActionNotice("The gift giver is closed until 5 pm.")
       elif not s.nightMarket.freeGiftTaken:
-        if s.addItemToInventory(initItemStack("Object",
-                                              NightMarketGiftItemId, 1)):
-          s.nightMarket.freeGiftTaken = true
-          s.playSfx(sfxCoin)
-          s.showActionNotice("You received a free gift.")
+        # BeachNightMarket.cs:75-82: the gift is a Yes/No question.
+        s.openShopConfirm(sckGiftGiver, "BeachNightMarket_GiftGiverQuestion",
+                          "Hello there! Care for a cup of coffee?")
       else:
         s.showActionNotice("You already received a gift today.")
       return true
@@ -2587,34 +2592,116 @@ proc tryNightMarketTileAction*(s: Session, x, y: int): bool =
         if mailKey in farmer.mail.received:
           s.showActionNotice("The painter has already sold this year's painting.")
         else:
-          var money = farmer.money
-          if buyPainting(money):
-            s.world.state.farmer.money = money
-            discard s.addItemToInventory(initItemStack("Furniture",
-              paintingFurnitureItemId(s.world.state.date.year, day), 1))
-            s.world.state.farmer.mail.received.add mailKey
-            s.playSfx(sfxCoin)
-            s.showActionNotice("You bought a painting.")
-          else:
-            s.showActionNotice("You need " & $NightMarketPaintingPrice &
-                               "g for a painting.")
+          # BeachNightMarket.cs:101: ask before charging 1200g.
+          s.openShopConfirm(sckPainter, "BeachNightMarket_PainterQuestion",
+                            "I'm selling this painting for 1200g. What do you say?")
       return true
     of 1285:
-      var money = farmer.money
-      if buyWarperWarp(money):
-        s.world.state.farmer.money = money
-        discard s.addItemToInventory(initItemStack("Object",
-                                                  NightMarketWarperItemId, 1))
-        s.playSfx(sfxCoin)
-        s.showActionNotice("The warper hands you a totem.")
-      else:
-        s.showActionNotice("You need " & $NightMarketWarperPrice & "g.")
+      # BeachNightMarket.cs:137-148: ask before charging 250g.
+      s.openShopConfirm(sckWarper, "BeachNightMarket_WarperQuestion",
+                        "I can send you home for 250g.")
       return true
     else:
       discard
   else:
     discard
   false
+
+proc shopPromptText(s: Session, key, fallback: string): string =
+  ## Strings/Locations:<key> through the shared localized-text resolver. The
+  ## fallback keeps the prompt readable on installs without the string dump.
+  let resolved = resolveLocalizedText(
+    "[LocalizedText Strings\\Locations:" & key & "]", s.content.strings)
+  if resolved.len == 0 or resolved.startsWith("[LocalizedText"):
+    fallback
+  else:
+    resolved
+
+proc openShopConfirm(s: Session, kind: ShopConfirmKind, key, fallback: string) =
+  ## createQuestionDialogue with a Yes/No response pair. The pending action
+  ## lives on the session so the shared question prompt can draw it.
+  s.shopConfirm = kind
+  s.question = openQuestion(qkShopConfirm, s.shopPromptText(key, fallback))
+  s.questionNavUpPrev = true
+  s.questionNavDownPrev = true
+  s.playSfx(sfxSelect)
+
+proc answerShopConfirm(s: Session) =
+  ## Run the pending Yes branch. Every check is repeated here because money,
+  ## mail and the gift flag can change while the prompt is open, exactly like
+  ## the vanilla answerDialogueAction branches.
+  let kind = s.shopConfirm
+  s.shopConfirm = sckNone
+  case kind
+  of sckNone:
+    discard
+  of sckSubmerge:
+    var money = s.world.state.farmer.money
+    case boardSubmarine(s.nightMarket.submarine, money)
+    of sbBoarded:
+      s.world.state.farmer.money = money
+      s.playSfx(sfxCoin)
+      s.showActionNotice("The submarine dives... (" & $SubmarineTicketPrice &
+                         "g)")
+    of sbNoMoney:
+      s.showActionNotice(s.shopPromptText("BusStop_NotEnoughMoneyForTicket",
+        "You don't have enough money for a ticket."))
+    of sbDone:
+      s.showActionNotice("There is nothing left to see here today.")
+    of sbAlreadySubmerged:
+      s.showActionNotice("The submarine is still underwater.")
+  of sckAscend:
+    if ascendSubmarine(s.nightMarket.submarine):
+      s.playSfx(sfxSelect)
+      s.showActionNotice("The submarine begins to ascend.")
+    else:
+      s.showActionNotice("The submarine is still underwater.")
+  of sckPainter:
+    let day = max(1, nightMarketDayOf(s.passiveFestivals,
+                                     s.world.state.date))
+    let mailKey = paintingMailKey(s.world.state.date.year, day)
+    if mailKey in s.world.state.farmer.mail.received:
+      s.showActionNotice("The painter has already sold this year's painting.")
+    elif s.world.state.farmer.money < int64(NightMarketPaintingPrice):
+      s.showActionNotice(s.shopPromptText("BusStop_NotEnoughMoneyForTicket",
+        "You don't have enough money for a ticket."))
+    else:
+      var money = s.world.state.farmer.money
+      discard buyPainting(money)
+      s.world.state.farmer.money = money
+      discard s.addItemToInventory(initItemStack("Furniture",
+        paintingFurnitureItemId(s.world.state.date.year, day), 1))
+      s.world.state.farmer.mail.received.add mailKey
+      s.playSfx(sfxCoin)
+      s.showActionNotice("You bought a painting.")
+  of sckWarper:
+    if s.world.state.farmer.money < int64(NightMarketWarperPrice):
+      s.showActionNotice(s.shopPromptText("BusStop_NotEnoughMoneyForTicket",
+        "You don't have enough money for a ticket."))
+    else:
+      var money = s.world.state.farmer.money
+      discard buyWarperWarp(money)
+      s.world.state.farmer.money = money
+      discard s.addItemToInventory(initItemStack("Object",
+                                                NightMarketWarperItemId, 1))
+      s.playSfx(sfxCoin)
+      s.showActionNotice("The warper hands you a totem.")
+  of sckGiftGiver:
+    if s.nightMarket.freeGiftTaken:
+      s.showActionNotice("You already received a gift today.")
+    elif s.addItemToInventory(initItemStack("Object",
+                                           NightMarketGiftItemId, 1)):
+      s.nightMarket.freeGiftTaken = true
+      s.playSfx(sfxCoin)
+      s.showActionNotice("You received a free gift.")
+  of sckClubSeller:
+    if clubSellerPurchase(s.world.state, s.content):
+      s.playSfx(sfxCoin)
+      s.showActionNotice("Bought the Statue Of Endless Fortune for 1,000,000g.")
+    elif s.world.state.farmer.money < int64(ClubSellerPrice):
+      s.showActionNotice("You need 1,000,000g for this item.")
+    else:
+      s.showActionNotice("Your inventory is full.")
 
 proc tryMapActionAt*(s: Session,
                      target: tuple[x, y: int]): bool =
@@ -2949,17 +3036,11 @@ proc tryMapActionAt*(s: Session,
         s.showActionNotice("You need 1000g for the starter Qi coins.")
     return true
   of mapActionClubSeller:
-    # GameLocation.cs:9969-9975 / :12254-12266: the confirmation dialogue's
-    # "I'll" branch charges 1,000,000g and hands over (BC)127. The port skips
-    # the yes/no prompt (like the other casino counters) and runs it directly.
-    # Vanilla has no single-purchase flag: only the money is checked.
-    if clubSellerPurchase(s.world.state, s.content):
-      s.playSfx(sfxCoin)
-      s.showActionNotice("Bought the Statue Of Endless Fortune for 1,000,000g.")
-    elif s.world.state.farmer.money < int64(ClubSellerPrice):
-      s.showActionNotice("You need 1,000,000g for this item.")
-    else:
-      s.showActionNotice("Your inventory is full.")
+    # GameLocation.cs:9969-9975 / :12254-12266: the club seller asks first.
+    # The Yes branch charges 1,000,000g and hands over (BC)127; cancelling
+    # charges nothing. Vanilla has no single-purchase flag.
+    s.openShopConfirm(sckClubSeller, "Club_ClubSeller",
+                      "Psst... I have a 'Statue of Endless Fortune' for sale... only 1,000,000g. What do you say?")
     return true
   of mapActionClubComputer:
     # GameLocation.cs:9965-9968: FarmerFile page.
@@ -7908,12 +7989,16 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
     case questionAction(s.question, confirm = use,
                         cancel = advanceDay or openCraft)
     of qaAccept:
-      if s.question.kind in {qkChildBirth, qkChildAdoption}:
+      if s.shopConfirm != sckNone:
+        s.answerShopConfirm()
+      elif s.question.kind in {qkChildBirth, qkChildAdoption}:
         discard children.answerChildQuestion(s.world.state, true,
                                              s.world.state.date)
         s.setStatus("A child is on the way")
       s.question.open = false
     of qaDecline:
+      # Cancelling a shop prompt charges nothing.
+      s.shopConfirm = sckNone
       s.question.open = false
       s.playSfx(sfxCancel)
     of qaNone:
@@ -9903,6 +9988,7 @@ proc loadSaveFromPath*(s: Session, path: string): bool =
   s.forge.open = false
   s.minigame.open = false
   s.question.open = false
+  s.shopConfirm = sckNone
   # Title sheets sit in the slots the world uploads next; drop them before
   # initSession rebinds the texture bank.
   s.releaseTitleAtlases()

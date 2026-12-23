@@ -53,6 +53,10 @@ type
     item*: ItemStack         ## purchasable template (price = native resale base)
     price*: int              ## gold per unit, after profit margins/modifiers
     stock*: int              ## remaining units; HighValueStock means unlimited
+    ## LimitedStockMode of the row: "Global" (default), "Player" or "None".
+    ## Decides whether the remaining stock survives reopening the menu
+    ## (SynchronizedShopStock.cs:16-90).
+    availableStockLimit*: string
     tradeItemId*: string     ## empty when the purchase is cash-only
     tradeItemAmount*: int    ## units of tradeItemId consumed per purchased unit
     currency*: int           ## ShopDef.Currency: 0 gold, 1 festival, 2 club, 4 Qi
@@ -518,9 +522,12 @@ proc resolveShopStock*(shopId: string, shop: ShopDef,
       value = applyQuantityModifiers(value, shop.priceModifiers, env)
     value = applyQuantityModifiers(value, def.priceModifiers, env)
     var stock = def.availableStock
+    var stockLimit = def.availableStockLimit
     if def.isRecipe:
       item.stack = 1
       stock = 1
+      # ShopBuilder.cs:67-73 forces LimitedStockMode.None for recipes.
+      stockLimit = "None"
     if stock < 0:
       stock = HighValueStock
     # Duplicate entry IDs append a counter suffix like vanilla's dedupe warn.
@@ -534,6 +541,7 @@ proc resolveShopStock*(shopId: string, shop: ShopDef,
       item: item,
       price: max(0, int(floor(value))),
       stock: stock,
+      availableStockLimit: stockLimit,
       tradeItemId: def.tradeItemId,
       tradeItemAmount: def.tradeItemAmount,
       currency: shop.currency,
@@ -853,3 +861,72 @@ proc clubSellerPurchase*(state: var GameSave, content: ContentData): bool =
   discard state.farmer.inventory.add(item)
   state.farmer.money -= int64(ClubSellerPrice)
   true
+
+# --- confirmation prompts ---------------------------------------------------
+
+type
+  ShopConfirmKind* = enum
+    ## Pending Yes/No tile action. Vanilla asks before spending in each of
+    ## these places; the port keeps the answer on the host session so a cancel
+    ## never charges.
+    sckNone
+    sckSubmerge       ## Submarine.cs:105, :119-134
+    sckAscend         ## Submarine.cs:109-116
+    sckPainter        ## BeachNightMarket.cs:101, :140-150
+    sckWarper         ## BeachNightMarket.cs:137-148
+    sckGiftGiver      ## BeachNightMarket.cs:75-82, :181-184
+    sckClubSeller     ## GameLocation.cs:9969-9975, :12254-12266
+
+# --- limited stock ledger ---------------------------------------------------
+
+type
+  ShopStockLedger* = object
+    ## Runtime mirror of FarmerTeam.synchronizedShopStock
+    ## (SynchronizedShopStock.cs:16-90). Limited rows keep their remaining
+    ## count while the player closes and reopens the menu; FarmerTeam.NewDay
+    ## clears it (FarmerTeam.cs:1532), so the ledger carries its day key.
+    dayKey*: int
+    remaining*: Table[string, int]
+
+proc limitedStockKey(shopId, playerKey: string, entry: StockEntry): string =
+  ## GetQualifiedSyncedKey (SynchronizedShopStock.cs:41-49). An empty limit
+  ## field means the enum default, LimitedStockMode.Global
+  ## (ItemStockInformation.cs:46).
+  case entry.availableStockLimit.toLowerAscii
+  of "none": ""
+  of "player": shopId & "/" & playerKey & "/" & entry.entryId
+  else: shopId & "/Global/" & entry.entryId
+
+proc resetShopStockLedger*(ledger: var ShopStockLedger, dayKey: int) =
+  ## FarmerTeam.NewDay clears the synchronized stock every morning
+  ## (FarmerTeam.cs:1532).
+  if ledger.dayKey != dayKey:
+    ledger.dayKey = dayKey
+    ledger.remaining.clear()
+
+proc applyShopStockLedger*(entries: var seq[StockEntry], ledger: ShopStockLedger,
+                           shopId, playerKey: string) =
+  ## UpdateLocalStockWithSyncedQuanitities (SynchronizedShopStock.cs:51-90):
+  ## override each limited row with the stored remainder and drop rows whose
+  ## remainder is zero.
+  var kept: seq[StockEntry] = @[]
+  for entry in entries.mitems:
+    let key = limitedStockKey(shopId, playerKey, entry)
+    if key.len > 0 and ledger.remaining.hasKey(key):
+      let left = ledger.remaining[key]
+      if left <= 0:
+        continue
+      if entry.stock != HighValueStock:
+        entry.stock = min(entry.stock, left)
+    kept.add entry
+  entries = kept
+
+proc recordShopStockPurchase*(ledger: var ShopStockLedger,
+                              shopId, playerKey: string, entry: StockEntry) =
+  ## OnItemPurchased (SynchronizedShopStock.cs:29-39): store the row's
+  ## remaining count after the purchase. Unlimited and unpinned rows are
+  ## ignored, exactly like Stock == int.MaxValue or mode None.
+  let key = limitedStockKey(shopId, playerKey, entry)
+  if key.len == 0 or entry.stock == HighValueStock:
+    return
+  ledger.remaining[key] = entry.stock
