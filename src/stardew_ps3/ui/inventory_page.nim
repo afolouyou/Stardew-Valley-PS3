@@ -35,6 +35,21 @@ const
   PortraitOffsetY* = 40 + 96 + 256 - 8 + 64
   PortraitWidth* = 64
   PortraitHeight* = 96
+  ## The portrait is more than its 64x96 click box. Vanilla draws the
+  ## LooseSprites/daybg backdrop 128x192 at (x+120, y+384) and the farmer on
+  ## top of it (InventoryPage.cs:867-881):
+  ##   backdrop: (x + 192 - 64 - 8, y + borderWidth + spaceToClearTopBorder
+  ##              + 256 - 8), drawn 1:1.
+  ##   farmer:   (x + 192 - 8 - 32, y + borderWidth + spaceToClearTopBorder
+  ##              + 320 - 32 - 8), FarmerRenderer.draw(..., scale: 2) and
+  ##              FarmerRenderer.cs:824 does `4f * scale`, i.e. 8x.
+  PortraitBackdropOffsetX* = 192 - 64 - 8
+  PortraitBackdropOffsetY* = 40 + 96 + 256 - 8
+  PortraitBackdropWidth* = 128
+  PortraitBackdropHeight* = 192
+  FarmerPortraitScale* = 8
+  FarmerPortraitOffsetX* = 192 - 8 - 32
+  FarmerPortraitOffsetY* = 40 + 96 + 320 - 32 - 8
   ## InventoryPage.cs:96: the can sits right of the 880 px shell.
   TrashOffsetXBase* = 576 + 32
   TrashOffsetY* = 40 + 96 + 192 + 64
@@ -142,6 +157,31 @@ proc columnLabel*(index: int): string =
   of 10: "-"
   of 11: "="
   else: $(index + 1)
+
+type
+  TextMeasure* = proc(text: string): int {.closure.}
+    ## Width of a string in the target unit (screen pixels for the renderer).
+
+proc fitText*(text: string, maxWidth: int, measure: TextMeasure): string =
+  ## Longest prefix of `text` that fits `maxWidth`, marking a cut with a
+  ## trailing '.'. Vanilla never draws a name over an equipment icon
+  ## (InventoryPage.cs:771-865 draws the item's own sprite); this is only the
+  ## port's fallback when that sprite sheet is not bound, so it must stay
+  ## inside the 64 px cell instead of overflowing into its neighbour.
+  if text.len == 0 or maxWidth <= 0:
+    return ""
+  if measure(text) <= maxWidth:
+    return text
+  result = text
+  while result.len > 0 and measure(result) > maxWidth:
+    result.setLen(result.len - 1)
+  if result.len == 0:
+    return ""
+  if result.len < text.len:
+    var dotted = result
+    dotted[^1] = '.'
+    if measure(dotted) <= maxWidth:
+      result = dotted
 
 proc formatWithCommas*(value: int64): string =
   ## Utility.getNumberWithCommas: group the decimal digits in threes.

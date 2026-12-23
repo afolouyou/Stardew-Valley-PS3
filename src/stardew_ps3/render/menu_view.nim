@@ -223,9 +223,12 @@ proc drawGameMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                 if selected: 0xFF3A2410'u32 else: 0xFF6A4A28'u32)
 
   # Page title sits just under the lifted tab strip and above the page body
-  # (pages start at PageTop = 150).
-  menuLabel(commands, result, maxCommands, ux + 32, uy + 84,
-            view.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
+  # (pages start at PageTop = 150). The Inventory page has no title in vanilla:
+  # the tab strip is its header (InventoryPage.cs:764 draws straight into the
+  # page), so the port does not add one there either.
+  if view.tab != gmInventory:
+    menuLabel(commands, result, maxCommands, ux + 32, uy + 84,
+              view.tab.gameMenuTabName, 2, 0xFF3A2410'u32)
   if view.noticeTicks > 0 and view.notice.len > 0:
     # The blocked-close notice lives above the footer so it never covers the
     # page rows.
