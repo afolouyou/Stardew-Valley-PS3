@@ -1267,6 +1267,40 @@ proc loadFarm(save: SaveDocument) =
         health: parseIntOr(childNamed(feature, "health"), 0))
       save.terrainFeatureNodes[(tileX, tileY)] = item
       continue
+    if featureKind == "FruitTree":
+      # Net fields serialized by XmlSerializer in declaration order
+      # (FruitTree.cs:52-118). Old saves may only have the obsolete treeType;
+      # treeId wins when both exist (:55-61).
+      var fruitTree = FruitTreeState(
+        tileX: tileX, tileY: tileY,
+        growthStage: parseIntOr(childNamed(feature, "growthStage"), 0),
+        treeId: nodeText(childNamed(feature, "treeId")),
+        daysUntilMature:
+          parseIntOr(childNamed(feature, "daysUntilMature"),
+                     FruitTreeDaysUntilMaturity),
+        growthRate: parseIntOr(childNamed(feature, "growthRate"), 1),
+        struckByLightningCountdown:
+          parseIntOr(childNamed(feature, "struckByLightningCountdown"), 0),
+        health: float(parseFloat64Or(childNamed(feature, "health"), 10.0)),
+        flipped: save_dom.parseBool(nodeText(childNamed(feature, "flipped"))),
+        stump: save_dom.parseBool(nodeText(childNamed(feature, "stump"))),
+        greenHouseTileTree: save_dom.parseBool(
+          nodeText(childNamed(feature, "greenHouseTileTree"))))
+      if fruitTree.treeId.len == 0:
+        fruitTree.treeId = nodeText(childNamed(feature, "treeType"))
+      let fruitNode = childNamed(feature, "fruit")
+      if not fruitNode.isNil:
+        for fruitItem in fruitNode:
+          if fruitItem.kind != xnElement:
+            continue
+          var id = nodeText(childNamed(fruitItem, "itemId"))
+          if id.len == 0:
+            id = nodeText(childNamed(fruitItem, "parentSheetIndex"))
+          if id.len > 0:
+            fruitTree.fruit.add id
+      save.state.farm.fruitTrees.add fruitTree
+      save.terrainFeatureNodes[(tileX, tileY)] = item
+      continue
     if featureKind != "HoeDirt":
       # Flooring or another unmodelled feature: its tile still blocks
       # overnight litter placement (GameLocation.cs:15298-15330).
@@ -3548,6 +3582,11 @@ proc initialGrass(save: SaveDocument, x, y: int): GrassState =
     if grass.tileX == x and grass.tileY == y: return grass
   GrassState(tileX: x, tileY: y)
 
+proc initialFruitTree(save: SaveDocument, x, y: int): FruitTreeState =
+  for tree in save.initialState.farm.fruitTrees:
+    if tree.tileX == x and tree.tileY == y: return tree
+  FruitTreeState(tileX: x, tileY: y)
+
 proc syncTerrainFeatures(save: SaveDocument) =
   ## Typed state is authoritative for HoeDirt, Tree, Grass and Bush.
   ## Overnight weeds can destroy a tilled tile (GameLocation.cs:15413-15426) and
@@ -3570,6 +3609,9 @@ proc syncTerrainFeatures(save: SaveDocument) =
   var liveBushes: Table[(int, int), BushState]
   for bush in save.state.farm.bushes:
     liveBushes[(bush.tileX, bush.tileY)] = bush
+  var liveFruitTrees: Table[(int, int), FruitTreeState]
+  for tree in save.state.farm.fruitTrees:
+    liveFruitTrees[(tree.tileX, tree.tileY)] = tree
   var removals: seq[XmlNode]
   for item in save.terrainNode:
     if item.kind != xnElement or item.tag != "item":
@@ -3620,6 +3662,43 @@ proc syncTerrainFeatures(save: SaveDocument) =
         continue
       let bush = liveBushes[(tileX, tileY)]
       discard setChildText(feature, "tileSheetOffset", $bush.tileSheetOffset)
+      continue
+    if kind == "FruitTree":
+      if not liveFruitTrees.hasKey((tileX, tileY)):
+        removals.add item
+        continue
+      let tree = liveFruitTrees[(tileX, tileY)]
+      let initial = save.initialFruitTree(tileX, tileY)
+      if tree.growthStage != initial.growthStage:
+        discard setChildText(feature, "growthStage", $tree.growthStage)
+      if tree.daysUntilMature != initial.daysUntilMature:
+        discard setChildText(feature, "daysUntilMature",
+                             $tree.daysUntilMature)
+      if tree.struckByLightningCountdown !=
+         initial.struckByLightningCountdown:
+        discard setChildText(feature, "struckByLightningCountdown",
+                             $tree.struckByLightningCountdown)
+      if tree.health != initial.health:
+        discard setChildText(feature, "health", $tree.health)
+      if tree.stump != initial.stump:
+        discard setChildText(feature, "stump", $tree.stump)
+      if tree.flipped != initial.flipped:
+        discard setChildText(feature, "flipped", $tree.flipped)
+      if tree.growthRate != initial.growthRate:
+        discard setChildText(feature, "growthRate", $tree.growthRate)
+      if tree.treeId != initial.treeId and tree.treeId.len > 0:
+        discard setChildText(feature, "treeId", tree.treeId)
+      if tree.fruit != initial.fruit:
+        # Only a changed tree is rewritten: harvest cleared it or a day added
+        # one. Untouched fruit payloads keep their full item XML verbatim.
+        var fruitNode = childNamed(feature, "fruit")
+        if fruitNode.isNil:
+          fruitNode = newElement("fruit")
+          feature.add fruitNode
+        while fruitNode.len > 0:
+          fruitNode.delete(fruitNode.len - 1)
+        for id in tree.fruit:
+          fruitNode.add createItemNode(initItemStack("Object", id, 1))
       continue
   for item in removals:
     var index = -1

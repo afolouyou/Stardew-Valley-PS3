@@ -111,8 +111,9 @@ type
     rodTiles*: seq[(int, int)]  ## Every (BC)9 rod on the Farm, save order.
     rodAvailable*: seq[bool]    ## heldObject == null at pick time.
     terrainCount*: int
-      ## Number of farm.terrainFeatures entries. The port types HoeDirt only;
-      ## trees/bushes are not in this count (documented approximation).
+      ## Number of farm.terrainFeatures entries: HoeDirt, trees, grass, bushes
+      ## and fruit trees (farm_day.terrainCount). The caller maps the picked
+      ## index back with farm_day.terrainPick.
 
   ClimateState* = object
     ## Everything the climate pass keeps between frames.
@@ -490,10 +491,9 @@ proc fruitTreeLightningDayUpdate*(countdown: var int, fruitCount: var int) =
   ## FruitTree.dayUpdate's struck branch (FruitTree.cs:537-543): a positive
   ## countdown decrements once per day and clears the tree's fruit when it
   ## reaches zero. A fruit tree is hit with countdown = 4 (Utility.cs:3467),
-  ## so the fruit is gone four in-game days later. Kept as a pure helper until
-  ## the port's world model grows FruitTree terrain features; nothing in
-  ## sim/ represents a fruit tree today, so this rule has no world to attach
-  ## to yet (the lightning roll only reaches HoeDirt crops).
+  ## so the fruit is gone four in-game days later. The Farm's terrain pick can
+  ## now land on a typed FruitTree (farm_day.terrainPick), and the day pass in
+  ## crops.updateDay runs this same countdown on the real tree state.
   if countdown > 0:
     dec countdown
     if countdown <= 0:

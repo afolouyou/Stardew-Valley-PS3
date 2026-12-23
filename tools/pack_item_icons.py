@@ -19,6 +19,12 @@ With --terrain the Farm's terrain-feature sheets are appended below them:
     y =3072 .. 3312  TerrainFeatures/grass   (66x240)
     y =3312 .. 3664  TileSheets/bushes       (128x352)
 
+When TileSheets_fruitTrees.rgba is present (432x720) it is appended after the
+bushes at y=3664. The atlas then grows to 432 px wide because the fruit-tree
+trunk column starts at x=384; the item/terrain rows are still written at their
+old x/y coordinates, only the row stride changes. Without that sheet the atlas
+keeps its 384x3664 shape and the fruit-tree sources clamp to nothing.
+
 No world slot is free on the Farm: render/scene binds slots 0..11 (four map
 sheets at 2..5, hoeDirt at 6), and slots 12..14 are the overlay pool that
 menus, rain and buff icons rebind (RHI_CONTRACT §8.3 R2). Sharing the already
@@ -56,6 +62,8 @@ TREE_BLOCK_H = 12 * TREE_SHEET_H
 GRASS_H = 240
 BUSH_H = 352
 TERRAIN_H = TREE_BLOCK_H + GRASS_H + BUSH_H
+FRUIT_TREE_H = 720
+FRUIT_TREE_W = 432
 HEIGHT = ITEMS_H + TERRAIN_H
 
 SEASONS = ["spring", "summer", "fall", "winter"]
@@ -137,8 +145,17 @@ def main():
             sources.append((name, ITEMS_H + i * TREE_SHEET_H))
         sources.append(("TerrainFeatures_grass.rgba", ITEMS_H + TREE_BLOCK_H))
         sources.append(("TileSheets_bushes.rgba", ITEMS_H + TREE_BLOCK_H + GRASS_H))
+        fruit_path = os.path.join(args.textures, "TileSheets_fruitTrees.rgba")
+        if os.path.exists(fruit_path):
+            sources.append(("TileSheets_fruitTrees.rgba", ITEMS_H + TERRAIN_H))
     height = HEIGHT if args.terrain else ITEMS_H
-    packed = bytearray(WIDTH * height * 4)
+    width = WIDTH
+    if args.terrain and os.path.exists(
+        os.path.join(args.textures, "TileSheets_fruitTrees.rgba")
+    ):
+        height += FRUIT_TREE_H
+        width = max(WIDTH, FRUIT_TREE_W)
+    packed = bytearray(width * height * 4)
     for name, base_y in sources:
         path = os.path.join(args.textures, name)
         if not os.path.exists(path) and name == "TerrainFeatures_tree3_summer.rgba":
@@ -147,18 +164,18 @@ def main():
             fallback = "TerrainFeatures_tree3_spring.rgba"
             print(f"{name}: missing, using {fallback}")
             path = os.path.join(args.textures, fallback)
-        width, src_height, pixels = read_sdvtex(path)
-        if width > WIDTH or base_y + src_height > height:
-            raise SystemExit(f"{name}: {width}x{src_height} does not fit the atlas")
-        blit(packed, WIDTH, width, src_height, pixels, base_y)
-        print(f"{name}: {width}x{src_height} at y={base_y}")
+        src_width, src_height, pixels = read_sdvtex(path)
+        if src_width > width or base_y + src_height > height:
+            raise SystemExit(f"{name}: {src_width}x{src_height} does not fit the atlas")
+        blit(packed, width, src_width, src_height, pixels, base_y)
+        print(f"{name}: {src_width}x{src_height} at y={base_y}")
 
     os.makedirs(args.out, exist_ok=True)
     rgba_path = os.path.join(args.out, "Maps_itemIcons.rgba")
     png_path = os.path.join(args.out, "Maps_itemIcons.png")
-    write_sdvtex(rgba_path, WIDTH, height, bytes(packed))
-    write_png(png_path, WIDTH, height, bytes(packed))
-    print(f"wrote {rgba_path} and {png_path} ({WIDTH}x{height})")
+    write_sdvtex(rgba_path, width, height, bytes(packed))
+    write_png(png_path, width, height, bytes(packed))
+    print(f"wrote {rgba_path} and {png_path} ({width}x{height})")
 
 
 if __name__ == "__main__":

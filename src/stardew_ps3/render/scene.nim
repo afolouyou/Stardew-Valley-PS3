@@ -541,6 +541,8 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
     tekGrass
     tekBush
     tekForage
+    tekFruitTree
+    tekFruitTreeCanopy
 
   type Entry = object
     depth: float64
@@ -673,6 +675,19 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
                         dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
                         npcIndex: -1, objectIndex: -1, machineIndex: -1,
                         terrainKind: tekBush, terrainIndex: i)
+    for i, tree in state.farm.fruitTrees:
+      # FruitTree.draw sorts the trunk at boundingBox.Bottom/10000 and the
+      # canopy 0.001 lower in depth (FruitTree.cs:1005, :1014, :1016).
+      entries.add Entry(depth: fruitTreeDepth(tree.tileX, tree.tileY), order: 1,
+                        dirtIndex: -1, furnitureIndex: -1, buildingIndex: -1,
+                        npcIndex: -1, objectIndex: -1, machineIndex: -1,
+                        terrainKind: tekFruitTree, terrainIndex: i)
+      if tree.fruitTreeIsGrown:
+        entries.add Entry(depth: fruitTreeCanopyDepth(tree.tileX, tree.tileY),
+                          order: 1, dirtIndex: -1, furnitureIndex: -1,
+                          buildingIndex: -1, npcIndex: -1, objectIndex: -1,
+                          machineIndex: -1, terrainKind: tekFruitTreeCanopy,
+                          terrainIndex: i)
     for i, f in state.farm.forage:
       entries.add Entry(depth: float(f.tileY * 64 + 32) / DepthScale,
                         order: 1, dirtIndex: -1, furnitureIndex: -1,
@@ -821,6 +836,43 @@ proc drawCropsAndPlayer*(view: var FarmView, state: GameSave,
           let dst = bushDest(bush, bush.tileX, bush.tileY)
           view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
                          src.x, src.y, src.w, src.h)
+      of tekFruitTree:
+        let tree = state.farm.fruitTrees[entry.terrainIndex]
+        if tree.growthStage < FruitTreeMaxStage:
+          let src = fruitTreeGrowthSource(tree, texH)
+          if src.w > 0:
+            let dst = fruitTreeGrowthDest(tree)
+            view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                           src.x, src.y, src.w, src.h)
+        else:
+          let shadow = fruitTreeShadowSource(tree, state.date.season, texH)
+          if shadow.w > 0:
+            let dst = fruitTreeShadowDest(tree)
+            view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                           shadow.x, shadow.y, shadow.w, shadow.h)
+          let src = fruitTreeTrunkSource(tree, state.date.season, texH)
+          if src.w > 0:
+            let dst = fruitTreeTrunkDest(tree)
+            view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                           src.x, src.y, src.w, src.h)
+      of tekFruitTreeCanopy:
+        let tree = state.farm.fruitTrees[entry.terrainIndex]
+        let stump = fruitTreeStumpSource(tree, texH)
+        if stump.w > 0:
+          let dst = fruitTreeStumpDest(tree)
+          view.addSprite(slot, dst.x - camX, dst.y - camY, dst.w, dst.h,
+                         stump.x, stump.y, stump.w, stump.h)
+        for i in 0 ..< fruitTreeFruitCount(tree):
+          let item = fruitTreeFruitItem(tree, i)
+          if item.len == 0:
+            continue
+          let source = objectSourceRect(item)
+          if source.isNone:
+            continue
+          let s = source.get
+          let pos = fruitTreeFruitPos(tree, i)
+          view.addSprite(slot, pos.x - camX, pos.y - camY, 64, 64,
+                         s.x, s.y, s.w, s.h)
       of tekForage:
         let f = state.farm.forage[entry.terrainIndex]
         let source = objectSourceRect(f.itemId)

@@ -121,6 +121,7 @@ type
     trees*: seq[TreeState]
     grasses*: seq[GrassState]
     bushes*: seq[BushState]
+    fruitTrees*: seq[FruitTreeState]
     forage*: seq[ForageState]
     ## Data/WildTrees rows for this farm's tree types. Runtime data loaded by
     ## the host; empty falls back to WildTreeData's defaults.
@@ -297,7 +298,10 @@ proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
                 isWater: proc(x, y: int): bool = nil,
                 treeCanSpread: proc(x, y: int): bool = nil,
                 onTreeSpread: proc(x, y: int, treeType: string) = nil,
-                timeOfDay = 600, uniqueIdForGame: uint64 = 0) =
+                timeOfDay = 600, uniqueIdForGame: uint64 = 0,
+                fruitTreeInSeason: proc(t: FruitTreeState): bool = nil,
+                fruitTreeGrowthBlocked: proc(t: FruitTreeState): bool = nil,
+                fruitTreeItem: proc(t: FruitTreeState): string = nil) =
   ## Farm.DayUpdate's terrain pass. Runs before the day's litter respawn and
   ## before the outdoor rain watering, matching Game1.cs's DayUpdate ordering.
   ## Trees/grass/bushes follow the HoeDirt loop (GameLocation.DayUpdate walks
@@ -327,6 +331,25 @@ proc updateDay*(farm: var FarmState, rng: var CompatRandom, season: Season,
   for bush in farm.bushes.mitems:
     bush.bushDayUpdate(season, dayOfMonth, daysPlayed,
                        sheltered = not outdoors)
+  # Fruit trees are terrain features too (GameLocation.DayUpdate walks the
+  # whole dictionary, GameLocation.cs:5065-5140). The optional callbacks
+  # supply the map/content answers the leaf module cannot know; without them
+  # the tree still matures and its lightning countdown still runs.
+  var fruitIndex = 0
+  while fruitIndex < farm.fruitTrees.len:
+    var tree = farm.fruitTrees[fruitIndex]
+    let inSeason = if fruitTreeInSeason.isNil: true
+                   else: fruitTreeInSeason(tree)
+    let winterHere = season == Winter and not farm.seedsIgnoreSeasons
+    let blocked = if fruitTreeGrowthBlocked.isNil: false
+                  else: fruitTreeGrowthBlocked(tree)
+    let item = if fruitTreeItem.isNil: "" else: fruitTreeItem(tree)
+    let day = tree.fruitTreeDayUpdate(rng, inSeason, winterHere, blocked, item)
+    if day.destroyed:
+      farm.fruitTrees.delete(fruitIndex)
+    else:
+      farm.fruitTrees[fruitIndex] = tree
+      inc fruitIndex
 
 # --- fertilizer -----------------------------------------------------------
 
@@ -486,18 +509,28 @@ proc bushIndexAt*(farm: FarmState, x, y: int): int =
       return i
   -1
 
+proc fruitTreeIndexAt*(farm: FarmState, x, y: int): int =
+  for i, tree in farm.fruitTrees:
+    if tree.tileX == x and tree.tileY == y:
+      return i
+  -1
+
 proc terrainFeatureAt*(farm: FarmState, x, y: int): bool =
   ## Any typed or untyped terrain feature on the tile, for placement checks.
   for dirt in farm.terrain:
     if dirt.tileX == x and dirt.tileY == y: return true
   farm.treeIndexAt(x, y) >= 0 or farm.grassIndexAt(x, y) >= 0 or
-    farm.bushIndexAt(x, y) >= 0 or farm.otherTerrainTiles.contains((x, y))
+    farm.bushIndexAt(x, y) >= 0 or farm.fruitTreeIndexAt(x, y) >= 0 or
+    farm.otherTerrainTiles.contains((x, y))
 
 proc blocksMovement*(farm: FarmState, x, y: int): bool =
-  ## GameLocation.isCollidingPosition's terrain-feature branch: trees and
-  ## bushes block, grass does not.
+  ## GameLocation.isCollidingPosition's terrain-feature branch: trees,
+  ## fruit trees and bushes block, grass does not.
   let tree = farm.treeIndexAt(x, y)
   if tree >= 0 and farm.trees[tree].treeBlocks:
+    return true
+  let fruitTree = farm.fruitTreeIndexAt(x, y)
+  if fruitTree >= 0 and farm.fruitTrees[fruitTree].fruitTreeBlocks:
     return true
   let bush = farm.bushIndexAt(x, y)
   if bush >= 0 and farm.bushes[bush].bushBlocks:

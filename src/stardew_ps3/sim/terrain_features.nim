@@ -97,6 +97,32 @@ type
     datePlanted*: int       ## Bush.datePlanted: age = DaysPlayed - datePlanted
                             ## (Bush.cs:118-126), used by the tea bush bloom.
 
+  FruitTreeState* = object
+    ## Typed view of one <FruitTree> terrain feature
+    ## (StardewValley.TerrainFeatures.FruitTree). The save layer keeps the
+    ## original DOM node, so unknown children (obsolete fields, modData, the
+    ## full fruit item payloads) round-trip untouched; this record carries
+    ## only the fields the port reads and writes.
+    tileX*, tileY*: int
+    growthStage*: int       ## growthStage (FruitTree.cs:52-53)
+    treeId*: string         ## treeId (FruitTree.cs:59-61), a Data/FruitTrees key
+    daysUntilMature*: int   ## daysUntilMature (FruitTree.cs:63-66), 28 at seed
+    growthRate*: int        ## growthRate (FruitTree.cs:117-118), default 1
+    struckByLightningCountdown*: int  ## FruitTree.cs:75-76
+    health*: float          ## health (FruitTree.cs:78-79), starts at 10
+    flipped*, stump*, greenHouseTileTree*: bool  ## FruitTree.cs:81-89
+    fruit*: seq[string]     ## fruit item ids, max 3 (FruitTree.cs:72-73)
+
+  FruitTreeDayResult* = object
+    destroyed*: bool        ## health <= -99: the caller removes the feature
+    newFruit*: bool
+
+  FruitTreeChopResult* = object
+    acted*: bool
+    destroyed*: bool
+    becameStump*: bool
+    drops*: seq[TerrainDrop]
+
   TreeChopResult* = object
     acted*: bool            ## the axe swing had an effect on this tile
     destroyed*: bool        ## the feature must be removed from the Farm
@@ -110,6 +136,10 @@ type
 
 const
   TreeMaxStage* = 5
+  ## FruitTree constants (FruitTree.cs:34-46).
+  FruitTreeMaxStage* = 4
+  FruitTreeMaxFruit* = 3
+  FruitTreeDaysUntilMaturity* = 28
   ## Data/WildTrees defaults used by Tree.dayUpdate when the entry omits the
   ## field (Tree.cs:912-913: `data?.GrowthChance ?? 0.2f`,
   ## `data?.FertilizedGrowthChance ?? 1f`, `data?.SeedSpreadChance ?? 0.15f`).
@@ -135,6 +165,7 @@ proc defaultWildTreeData*(treeType = "1"): WildTreeData =
 
 proc tile*(t: TreeState): tuple[x, y: int] = (t.tileX, t.tileY)
 proc tile*(g: GrassState): tuple[x, y: int] = (g.tileX, g.tileY)
+proc tile*(t: FruitTreeState): tuple[x, y: int] = (t.tileX, t.tileY)
 
 proc wildTreeData*(trees: WildTreeTable, treeType: string): WildTreeData =
   ## The Data/WildTrees row for a tree type, or WildTreeData's own defaults
@@ -485,3 +516,148 @@ proc bushChop*(bush: var BushState, axeUpgrade: int): TreeChopResult =
   if bush.health <= -1:
     result.destroyed = true
     result.drops.add TerrainDrop(itemId: "251", count: 1)
+
+# --- fruit trees -----------------------------------------------------------
+# StardewValley.TerrainFeatures.FruitTree (1.6.15): growth is day-count driven
+# (daysUntilMature), fruit is added in season and dropped by shake/axe, and an
+# axe fells the tree to a stump before removing it.
+
+proc fruitTreeBlocks*(t: FruitTreeState): bool =
+  ## FruitTree.isPassable (FruitTree.cs:438-441): only a tree at health
+  ## <= -99 (already gone) is walkable; every stage blocks.
+  t.health > -99.0
+
+proc fruitTreeIsGrown*(t: FruitTreeState): bool =
+  t.growthStage >= FruitTreeMaxStage
+
+proc fruitTreeStageToDays*(growthStage: int): int =
+  ## FruitTree.GrowthStageToDaysUntilMature (FruitTree.cs:576-590).
+  case min(growthStage, FruitTreeMaxStage)
+  of 4: 0
+  of 3: 7
+  of 2: 14
+  of 1: 21
+  else: 28
+
+proc fruitTreeDaysToStage*(daysUntilMature: int): int =
+  ## FruitTree.DaysUntilMatureToGrowthStage (FruitTree.cs:594-604).
+  for stage in countdown(FruitTreeMaxStage, 0):
+    if daysUntilMature <= fruitTreeStageToDays(stage):
+      return stage
+  0
+
+proc fruitTreeQuality*(t: FruitTreeState): int =
+  ## FruitTree.GetQuality (FruitTree.cs:346-359).
+  if t.struckByLightningCountdown > 0 or t.daysUntilMature >= 0:
+    return 0
+  case t.daysUntilMature div -112
+  of 0: 0
+  of 1: 1
+  of 2: 2
+  else: 4
+
+proc fruitTreeDayUpdate*(t: var FruitTreeState, rng: var CompatRandom,
+                         inSeason: bool, winterHere: bool,
+                         growthBlocked: bool,
+                         fruitItemId = ""): FruitTreeDayResult =
+  ## FruitTree.dayUpdate (FruitTree.cs:530-572) plus TryAddFruit
+  ## (:607-626) for the fields the port models.
+  ##
+  ## - health <= -99 destroys the feature (:533-536);
+  ## - a positive lightning countdown decrements and clears the fruit at zero
+  ##   (:537-544);
+  ## - a tree that is not growth-blocked (or is already mature) loses
+  ##   growthRate days of maturity, clamped at 28 (:545-558);
+  ## - a stump never bears fruit (:564-571), otherwise one fruit is added when
+  ##   the tree is mature, in season (or struck and not winter), has room and
+  ##   the Data/FruitTrees chance roll passes.
+  if t.health <= -99.0:
+    result.destroyed = true
+    return
+  if t.struckByLightningCountdown > 0:
+    dec t.struckByLightningCountdown
+    if t.struckByLightningCountdown <= 0:
+      t.fruit.setLen(0)
+  if not growthBlocked or t.daysUntilMature <= 0:
+    if t.daysUntilMature > FruitTreeDaysUntilMaturity:
+      t.daysUntilMature = FruitTreeDaysUntilMaturity
+    t.daysUntilMature -= max(1, t.growthRate)
+    t.growthStage = fruitTreeDaysToStage(t.daysUntilMature)
+  if t.stump:
+    t.fruit.setLen(0)
+  elif t.fruitTreeIsGrown and t.fruit.len < FruitTreeMaxFruit and
+       (inSeason or (t.struckByLightningCountdown > 0 and not winterHere)) and
+       fruitItemId.len > 0 and rng.nextBool(1.0):
+    # Default Data/FruitTrees rows have Chance 1: RandomExtensions.NextBool
+    # short-circuits at chance >= 1 and consumes no draw (crops.vanillaNextBool).
+    t.fruit.add fruitItemId
+    result.newFruit = true
+
+proc fruitTreeShake*(t: var FruitTreeState): seq[TerrainDrop] =
+  ## FruitTree.performUseAction -> shake (FruitTree.cs:222-231, :361-421):
+  ## only a stage>=3, non-stump tree shakes, and every fruit drops. A tree
+  ## under a lightning countdown drops rot (382) instead of its fruit
+  ## (:400-415). The leaf/shake animation draws are visual-only and skipped.
+  if t.growthStage < 3 or t.stump:
+    return
+  for id in t.fruit:
+    if t.struckByLightningCountdown > 0:
+      result.add TerrainDrop(itemId: "382", count: 1)
+    else:
+      result.add TerrainDrop(itemId: id, count: 1)
+  t.fruit.setLen(0)
+
+proc fruitTreeChop*(t: var FruitTreeState, axeUpgrade: int,
+                    season: Season): FruitTreeChopResult =
+  ## FruitTree.performToolAction for an axe (FruitTree.cs:708-958).
+  ##
+  ## - stage >= 4: an axe first drops every fruit (:729-767), then damages
+  ##   health by the axe table (:785-795); the first break turns the tree into
+  ##   a 5-health stump (:803-818), the second removes it with sap and one
+  ##   sapling of its treeId (:820-850);
+  ## - stage 3 sapling: any axe fells it (:853-911);
+  ## - stage 1-2: an axe/pick/hoe removes it (:913-937);
+  ## - stage 0 seed: an axe/pick/hoe removes it (:939-955).
+  result.acted = true
+  if t.health <= -99.0:
+    result.acted = false
+    return
+  if t.growthStage >= FruitTreeMaxStage:
+    if t.fruit.len > 0:
+      for id in t.fruit:
+        if t.struckByLightningCountdown > 0:
+          result.drops.add TerrainDrop(itemId: "382", count: 1)
+        else:
+          result.drops.add TerrainDrop(itemId: id, count: 1)
+      t.fruit.setLen(0)
+    let damage =
+      case axeUpgrade
+      of 0: 1.0
+      of 1: 1.25
+      of 2: 1.67
+      of 3: 2.5
+      of 4: 5.0
+      else: float(axeUpgrade + 1)
+    t.health -= damage
+    if t.health > 0.0:
+      return
+    if not t.stump:
+      t.stump = true
+      t.health = 5.0
+      result.becameStump = true
+    else:
+      t.health = -100.0
+      result.destroyed = true
+      result.drops.add TerrainDrop(itemId: "92", count: 1)   # Sap
+      if t.treeId.len > 0:
+        result.drops.add TerrainDrop(itemId: t.treeId, count: 1)
+  elif t.growthStage >= 3:
+    t.health -= 1.0
+    if t.health <= 0.0:
+      result.destroyed = true
+      if t.treeId.len > 0:
+        result.drops.add TerrainDrop(itemId: t.treeId, count: 1)
+  else:
+    result.destroyed = true
+    if t.treeId.len > 0:
+      result.drops.add TerrainDrop(itemId: t.treeId, count: 1)

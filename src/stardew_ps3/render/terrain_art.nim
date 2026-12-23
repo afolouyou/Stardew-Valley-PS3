@@ -15,6 +15,7 @@
 ## texture height so an atlas staged without terrain art simply emits nothing
 ## instead of sampling out of bounds.
 
+import std/math
 import ../sim/[calendar, rng, terrain_features]
 
 type
@@ -44,6 +45,17 @@ const
   TerrainAtlasGrassY* = TerrainAtlasTreeBaseY + 12 * TreeSheetHeight
   TerrainAtlasBushY* = TerrainAtlasGrassY + GrassSheetHeight
   TerrainAtlasHeight* = TerrainAtlasBushY + BushSheetHeight
+
+  ## TileSheets/fruitTrees (432x720) is appended after the bush block. The
+  ## atlas is 432 px wide from then on (the trunk column starts at x=384), so
+  ## the packed texture is wider than the 384 px item/terrain region. The
+  ## existing `TerrainAtlasHeight` stays the end of the bush block so every
+  ## older caller and test keeps its coordinates; fruit-tree sources live in
+  ## [FruitTreeAtlasY, TerrainAtlasExtendedHeight).
+  FruitTreeSheetWidth* = 432
+  FruitTreeSheetHeight* = 720
+  FruitTreeAtlasY* = TerrainAtlasHeight
+  TerrainAtlasExtendedHeight* = FruitTreeAtlasY + FruitTreeSheetHeight
 
 const
   ## Order the packer writes: tree type 1..3, season spring..winter.
@@ -280,3 +292,132 @@ proc bushDest*(bush: BushState, tileX, tileY: int): tuple[x, y, w, h: int] =
 proc bushDepth*(tileX, tileY: int): float64 =
   ## (boundingBox.Center.Y + 48)/10000 - tile.X/1000000 (Bush.cs:715).
   float64(tileY * 64 + 32 + 48) / 10000.0 - float64(tileX) / 1000000.0
+
+# --- fruit trees -----------------------------------------------------------
+# FruitTree.draw (FruitTree.cs:985-1045) reads one sheet, TileSheets/fruitTrees,
+# whose row is Data/FruitTrees TextureSpriteRow * 5 * 16. The 8 vanilla rows
+# (628..633, 69, 835) are 0..5, 7, 8; a tree with an unknown id falls back to
+# row 0, the documented approximation (the data table lives in content/, which
+# the render layer does not import).
+
+proc fruitTreeSpriteRow*(treeId: string): int =
+  ## Data/FruitTrees TextureSpriteRow for the vanilla fruit tree ids.
+  case treeId
+  of "628": 0
+  of "629": 1
+  of "630": 2
+  of "631": 3
+  of "632": 4
+  of "633": 5
+  of "69": 7
+  of "835": 8
+  else: 0
+
+proc fruitTreeSeasonX*(season: Season): int =
+  ## FruitTree.draw's cosmetic-season column offset: (12 + season * 3) * 16.
+  (12 + seasonIndex(season) * 3) * 16
+
+proc fruitTreeGrowthSource*(tree: FruitTreeState,
+                            sheetHeight = TerrainAtlasExtendedHeight): TerrainRect =
+  ## Growth stages 0..3 (FruitTree.cs:998-1004): 48x80 cells.
+  if tree.growthStage >= FruitTreeMaxStage:
+    return (0, 0, 0, 0)
+  let row = fruitTreeSpriteRow(tree.treeId)
+  let y = FruitTreeAtlasY + row * 5 * 16
+  if y + 80 > sheetHeight:
+    return (0, 0, 0, 0)
+  (min(tree.growthStage, 3) * 48, y, 48, 80)
+
+proc fruitTreeGrowthDest*(tree: FruitTreeState):
+    tuple[x, y, w, h: int] =
+  ## FruitTree.cs:1005 at 4x with origin (24,80): the 48x80 cell is anchored
+  ## at (tile.X*64+32, tile.Y*64+128) before the per-tile sway offset.
+  let swayX = int(clamp(sin(float64(tree.tileX) * 200.0 / (PI * 2.0)) * -16.0,
+                        -8.0, 64.0) / 2.0)
+  let swayY = int(clamp(sin(float64(tree.tileX) * 200.0 / (PI * 2.0)) * -16.0,
+                        -8.0, 64.0) / 2.0)
+  (tree.tileX * 64 + 32 + swayX - 24 * 4,
+   tree.tileY * 64 + 128 + swayY - 80 * 4, 48 * 4, 80 * 4)
+
+proc fruitTreeShadowSource*(tree: FruitTreeState, season: Season,
+                            sheetHeight = TerrainAtlasExtendedHeight): TerrainRect =
+  ## The ground patch behind a grown tree (FruitTree.cs:1014): 48x16.
+  if tree.growthStage < FruitTreeMaxStage or tree.stump:
+    return (0, 0, 0, 0)
+  let y = FruitTreeAtlasY + fruitTreeSpriteRow(tree.treeId) * 5 * 16 + 64
+  if y + 16 > sheetHeight:
+    return (0, 0, 0, 0)
+  (fruitTreeSeasonX(season), y, 48, 16)
+
+proc fruitTreeTrunkSource*(tree: FruitTreeState, season: Season,
+                           sheetHeight = TerrainAtlasExtendedHeight): TerrainRect =
+  ## The main canopy/trunk (FruitTree.cs:1016): 48x64.
+  if tree.growthStage < FruitTreeMaxStage or (tree.stump):
+    return (0, 0, 0, 0)
+  let y = FruitTreeAtlasY + fruitTreeSpriteRow(tree.treeId) * 5 * 16
+  if y + 64 > sheetHeight:
+    return (0, 0, 0, 0)
+  (fruitTreeSeasonX(season), y, 48, 64)
+
+proc fruitTreeStumpSource*(tree: FruitTreeState,
+                           sheetHeight = TerrainAtlasExtendedHeight): TerrainRect =
+  ## The trunk/stump foreground (FruitTree.cs:1020): (384, row*80+48, 48, 32).
+  if tree.growthStage < FruitTreeMaxStage:
+    return (0, 0, 0, 0)
+  let y = FruitTreeAtlasY + fruitTreeSpriteRow(tree.treeId) * 5 * 16 + 48
+  if y + 32 > sheetHeight:
+    return (0, 0, 0, 0)
+  (384, y, 48, 32)
+
+proc fruitTreeShadowDest*(tree: FruitTreeState): tuple[x, y, w, h: int] =
+  ## Origin (24,16) at (tile.X*64+32, tile.Y*64+64), 4x.
+  (tree.tileX * 64 - 64, tree.tileY * 64, 48 * 4, 16 * 4)
+
+proc fruitTreeTrunkDest*(tree: FruitTreeState): tuple[x, y, w, h: int] =
+  ## Origin (24,80) at (tile.X*64+32, tile.Y*64+64), 4x.
+  (tree.tileX * 64 - 64, tree.tileY * 64 - 256, 48 * 4, 64 * 4)
+
+proc fruitTreeStumpDest*(tree: FruitTreeState): tuple[x, y, w, h: int] =
+  ## Origin (24,32) at (tile.X*64+32, tile.Y*64+64), 4x.
+  (tree.tileX * 64 - 64, tree.tileY * 64 - 64, 48 * 4, 32 * 4)
+
+proc fruitTreeDepth*(tileX, tileY: int): float64 =
+  ## boundingBox.Bottom/10000 - tile.X/1e6 (FruitTree.cs:1005, :1016).
+  float64((tileY + 1) * 64) / 10000.0 - float64(tileX) / 1000000.0
+
+proc fruitTreeCanopyDepth*(tileX, tileY: int): float64 =
+  ## The canopy layer sorts 0.001 below the trunk base (FruitTree.cs:1016).
+  fruitTreeDepth(tileX, tileY) + 0.001
+
+proc fruitTreeShadowDepth*(): float64 =
+  ## The ground patch is at layer depth 1E-07 (FruitTree.cs:1014).
+  1E-07
+
+proc fruitTreeFruitCount*(tree: FruitTreeState): int =
+  ## At most three fruit sprites are drawn (FruitTree.cs:1022-1039).
+  min(tree.fruit.len, 3)
+
+proc fruitTreeFruitPos*(tree: FruitTreeState,
+                        index: int): tuple[x, y: int] =
+  ## Fruit sprite origins from FruitTree.cs:1027-1038, each a 16x16 object icon
+  ## at 4x (64x64 destination).
+  case index
+  of 0:
+    (tree.tileX * 64 - 64 + (tree.tileX * 200) mod 64 div 2,
+     tree.tileY * 64 - 192 - (tree.tileX mod 64) div 3)
+  of 1:
+    (tree.tileX * 64 + 32,
+     tree.tileY * 64 - 256 + (tree.tileX * 232) mod 64 div 3)
+  of 2:
+    (tree.tileX * 64 + (tree.tileX * 200) mod 64 div 3,
+     tree.tileY * 64 - 160 + (tree.tileX * 200) mod 64 div 3)
+  else: (0, 0)
+
+proc fruitTreeFruitItem*(tree: FruitTreeState, index: int): string =
+  ## A struck tree draws rot (382) instead of its fruit (FruitTree.cs:1024).
+  if index < 0 or index >= tree.fruit.len:
+    return ""
+  if tree.struckByLightningCountdown > 0:
+    "382"
+  else:
+    tree.fruit[index]
