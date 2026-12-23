@@ -432,7 +432,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2712 checks at the wave-18
+measurements are recorded in `docs/ACCEPTANCE.md` (2774 checks at the wave-18
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
