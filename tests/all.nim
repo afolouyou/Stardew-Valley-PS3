@@ -9840,3 +9840,4 @@ import ./wave18_craft_tab
 import ./wave18_organize
 import ./wave18_darkness
 import ./wave18_recipe_unlock
+import ./wave18_trapper_crabpot

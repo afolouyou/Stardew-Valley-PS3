@@ -624,7 +624,8 @@ proc drawCraftMenu*(s: Session, commands: ptr RhiCmd, count, maxCommands: cint):
     let name = s.craftRecipes[s.craftCursor]
     if s.content.craftingRecipes.hasKey(name):
       view.detailTitle = "Ingredients: " & name
-      for ing in s.content.craftingRecipes[name].ingredients:
+      for ing in effectiveIngredients(s.content.craftingRecipes[name],
+                                   s.world.state.farmer.professions):
         view.detailLines.add craft_view.CraftIngredientView(
           label: ingredientLabel(ing.itemId, s.content),
           owned: countMatching(s.world.state.farmer.inventory, ing.itemId,
@@ -1980,7 +1981,8 @@ proc rebuildCraftList*(s: Session) =
       continue
     s.craftRecipes.add name
     s.craftReady.add hasIngredients(s.world.state.farmer.inventory,
-                                   s.content.craftingRecipes[name], s.content)
+                                   s.content.craftingRecipes[name], s.content,
+                                   s.world.state.farmer.professions)
   s.clampCraftCursor()
 
 proc openCraftMenu*(s: Session) =
@@ -2010,7 +2012,8 @@ proc craftSelected*(s: Session) =
   # morning, Game1.cs:7854-7865); the port's equivalent is the world stream.
   let (outcome, crafted) = tryCraft(s.world.state.farmer.inventory, recipeName,
                                     s.content.craftingRecipes, s.content,
-                                    s.world.rng)
+                                    s.world.rng,
+                                    s.world.state.farmer.professions)
   case outcome
   of craftOk:
     s.playSfx(sfxCoin)

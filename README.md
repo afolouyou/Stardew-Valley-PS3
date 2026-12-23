@@ -183,9 +183,11 @@ has the long form):
   by vanilla (only mine stats are persisted); SlimeHutch slime balls/interior
   objects, AnimalHouse floor items and player-sold shop stock persist, while
   Beach/Forest/FarmCave objects remain runtime-only/DOM-only. Some profession
-  perks are partial (Acrobat special cooldown, Trapper crab-pot recipe; the
-  Tracker arrows are drawn as stair-step fills because rotated quads are not
-  supported); Volcano monsters draw real atlas sprites, Spiker's initial
+  perks are partial (Acrobat special cooldown; the Tracker arrows are drawn as
+  stair-step fills because rotated quads are not supported); the Trapper
+  profession now rewrites the Crab Pot recipe to 25 wood + 2 iron bars
+  (CraftingRecipe.cs:140-148). Volcano monsters draw real atlas sprites,
+  Spiker's initial
   direction comes from the Back tile, HotHead bombs hurt other monsters, and
   slingshot plus trinket projectiles resolve in the volcano. Every
   `ActionsOnApply` verb present in the staged Data/Buffs is supported by the

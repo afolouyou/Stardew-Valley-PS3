@@ -3,8 +3,9 @@
 ## or platform imports so host tests can exercise recipe resolution without
 ## RSX/audio.
 
-import std/[options, strutils, tables]
+import std/[options, sets, strutils, tables]
 import ./items
+import ./profession_effects
 import ./rng
 import ../content/data
 
@@ -109,15 +110,27 @@ proc ingredientLabel*(token: string, content: ContentData): string =
     return plainLabel(obj.get.displayName, obj.get.name)
   token
 
+proc effectiveIngredients*(recipe: CraftingRecipeData,
+                            professions: Professions): seq[tuple[itemId: string, count: int]] =
+  ## CraftingRecipe.cs:140-148: Trapper (profession 7) crafts the Crab Pot from
+  ## 25 wood + 2 iron bars instead of 40 wood + 3 copper bars.
+  if recipe.outputs.len > 0 and recipe.outputs[0].itemId == "710" and
+     professions.contains(PrTrapper):
+    result.add ("388", 25)
+    result.add ("334", 2)
+  else:
+    result = recipe.ingredients
+
 proc hasIngredients*(inventory: Inventory,
                      recipe: CraftingRecipeData,
-                     content: ContentData): bool =
+                     content: ContentData,
+                     professions: Professions = initHashSet[int]()): bool =
   ## Non-mutating probe: true when every (itemId, count) pair in the recipe
   ## can be satisfied by summing matching stacks across the inventory. Mirrors
   ## DoesFarmerHaveAdditionalIngredientsInInventory (CraftingRecipe.cs:335-356)
   ## with ItemMatchesForCrafting for the per-item test.
   var needed = initTable[string, int]()
-  for ing in recipe.ingredients:
+  for ing in effectiveIngredients(recipe, professions):
     discard needed.mgetOrPut(ing.itemId, 0)
     needed[ing.itemId] += ing.count
   for slot in inventory.slots:
@@ -133,14 +146,15 @@ proc hasIngredients*(inventory: Inventory,
 
 proc consumeIngredients*(inventory: var Inventory,
                          recipe: CraftingRecipeData,
-                         content: ContentData) =
+                         content: ContentData,
+                         professions: Professions = initHashSet[int]()) =
   ## Removes exactly the ingredient counts from the inventory. Caller must
   ## have verified hasIngredients first; this proc does not re-check and will
   ## silently skip missing stacks if called out of order. Mirrors
   ## CraftingRecipe.consumeIngredients (CraftingRecipe.cs:273-333) walking
   ## slots backwards and clearing emptied ones.
   var needed = initTable[string, int]()
-  for ing in recipe.ingredients:
+  for ing in effectiveIngredients(recipe, professions):
     discard needed.mgetOrPut(ing.itemId, 0)
     needed[ing.itemId] += ing.count
   for i in countdown(inventory.slots.len - 1, 0):
@@ -222,7 +236,8 @@ proc tryCraft*(inventory: var Inventory,
                recipeName: string,
                recipes: Table[string, CraftingRecipeData],
                content: ContentData,
-               rng: var CompatRandom): tuple[result: CraftResult, item: Option[ItemStack]] =
+               rng: var CompatRandom,
+               professions: Professions = initHashSet[int]()): tuple[result: CraftResult, item: Option[ItemStack]] =
   ## End-to-end craft attempt: validate recipe exists, check ingredients,
   ## probe inventory capacity, consume inputs, and produce output. Atomic —
   ## either fully succeeds or leaves the inventory untouched. Mirrors the
@@ -232,13 +247,13 @@ proc tryCraft*(inventory: var Inventory,
   if not recipes.hasKey(recipeName):
     return (craftUnknownRecipe, none(ItemStack))
   let recipe = recipes[recipeName]
-  if not hasIngredients(inventory, recipe, content):
+  if not hasIngredients(inventory, recipe, content, professions):
     return (craftMissingIngredients, none(ItemStack))
   let output = makeOutput(recipe, content, rng)
   if output.isNone:
     return (craftMissingIngredients, none(ItemStack))
   if not canAddAll(inventory, @[output.get]):
     return (craftInventoryFull, none(ItemStack))
-  consumeIngredients(inventory, recipe, content)
+  consumeIngredients(inventory, recipe, content, professions)
   discard add(inventory, output.get)
   (craftOk, output)
