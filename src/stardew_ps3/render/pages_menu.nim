@@ -633,7 +633,7 @@ proc drawMap(commands: ptr RhiCmd, index: var cint, maxCommands: cint,
 
 proc drawCollections(commands: ptr RhiCmd, index: var cint,
                      maxCommands: cint, menu: layout.Rect, pages: MenuPages,
-                     data: MenuData) =
+                     data: MenuData, items: MapAtlas = MapAtlas()) =
   let r = contentRect(menu)
   let small = vanillaScale(fontSmall, 1)
   if pages.collections.showPerfection:
@@ -691,9 +691,32 @@ proc drawCollections(commands: ptr RhiCmd, index: var cint,
     let focused = entryIndex == pages.collections.nav.cursor
     index = cint(row(commands, index, maxCommands, r.x, y, r.w,
                      PageRowHeight, focused))
-    label(commands, index, maxCommands, r.x + 12, y + 2,
+    var nameX = r.x + 12
+    if entry.itemId.len > 0 and items.width > 0:
+      let src = objectSourceRect(entry.itemId)
+      if src.isSome:
+        let cell = src.get
+        let mapped = spriteUv(cell.x, cell.y, cell.w, cell.h, items.width,
+                              items.height, RhiUvScale)
+        if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+          let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+          var command = table[int(index)]
+          command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha, items.slot)
+          command.x = int32(uiPx(nameX))
+          command.y = int32(uiPx(y + 4))
+          command.w = int32(uiSpan(0, 28))
+          command.h = int32(uiSpan(0, 28))
+          command.u0 = mapped.u0
+          command.v0 = mapped.v0
+          command.u1 = mapped.u1
+          command.v1 = mapped.v1
+          command.color = 0xFFFFFFFF'u32
+          table[int(index)] = command
+          inc index
+          nameX += 34
+    label(commands, index, maxCommands, nameX, y + 2,
           (if entry.got: "[x] " else: "[ ] ") &
-          fit(fontSmall, entry.name, r.w div 2, small),
+          fit(fontSmall, entry.name, r.w div 2 - (nameX - r.x) + 12, small),
           1, if entry.got: TextColor else: DimText)
     label(commands, index, maxCommands, r.x + r.w div 2 + 12, y + 2,
           fit(fontSmall, entry.detail, r.w div 2 - 24, small), 1, DimText)
@@ -1016,7 +1039,7 @@ proc drawMenuPages*(commands: ptr RhiCmd, count, maxCommands: cint,
   of gmPowers:
     drawPowers(commands, index, maxCommands, menu, pages, data)
   of gmCollections:
-    drawCollections(commands, index, maxCommands, menu, pages, data)
+    drawCollections(commands, index, maxCommands, menu, pages, data, items)
   of gmOptions:
     drawOptions(commands, index, maxCommands, menu, options)
   of gmExit:

@@ -70,3 +70,22 @@ suite "wave18 crafting tab icons":
     for c in record(false):
       check not (rhiKind(c.kind) == RhiKindTexturedQuadAlpha and
                  rhiCmdSlot(c.kind) == ObjectsSlot)
+
+suite "wave18 collections icons":
+  test "a collection row draws its item icon when the atlas is bound":
+    discard rhiInit(ScreenW, ScreenH, nil, 0)
+    var buffer = newSeq[RhiCmd](RhiMaxCommands)
+    let menu = layout.gameMenuRect(ScreenW, ScreenH)
+    var pages: MenuPages
+    pages.collections.tab = ctCrafting
+    let count = int(drawMenuPages(addr buffer[0], 0, cint(buffer.len),
+                                  gmCollections, pages, data(),
+                                  initMenuOptions(), menu, 0,
+                                  items = MapAtlas(slot: ObjectsSlot,
+                                    width: 384, height: 3664)))
+    var icons = 0
+    for i in 0 ..< count:
+      if rhiKind(buffer[i].kind) == RhiKindTexturedQuadAlpha and
+         rhiCmdSlot(buffer[i].kind) == ObjectsSlot:
+        inc icons
+    check icons >= 2

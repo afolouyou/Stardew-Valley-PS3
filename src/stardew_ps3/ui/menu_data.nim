@@ -271,7 +271,8 @@ proc buildCollections(save: GameSave, content: ContentData,
       name: name,
       detail: (if known: "Known" else: "Not learned") & "  (" &
               $recipe.ingredients.len & " ingredients)",
-      got: known)
+      got: known,
+      itemId: (if recipe.outputs.len > 0: recipe.outputs[0].itemId else: ""))
 
   var achievements = achievementDefs
   achievements.sort(proc(a, b: AchievementDef): int =
