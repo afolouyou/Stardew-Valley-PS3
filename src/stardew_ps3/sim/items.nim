@@ -51,6 +51,10 @@ type
     ## items. Runtime metadata only: the save keeps the original <color> node in
     ## the DOM, this field is what machine CopyColor copies.
     color*: string
+    ## Object.orderData (<orderData> net string, Object.cs:460-461). Vanilla
+    ## compares it in Item.canStackWith (:735-738) so items with different
+    ## order data never merge. Empty is the NetString default.
+    orderData*: string
 
   Inventory* = object
     slots*: seq[Option[ItemStack]]
@@ -140,8 +144,57 @@ proc qualifiedId*(item: ItemStack): string =
      "MilkPail", "Wand": "(T)" & item.itemId
   else: item.itemId
 
+const NonStackableCategory* = -22
+
+proc isObjectLike*(item: ItemStack): bool =
+  ## Types that derive from vanilla Object. Big craftables are Objects with a
+  ## flag (Item.cs:21-28); Mannequin/Wallpaper/Trinket are Object subclasses
+  ## in the decompilation even though the save keeps their own xsi:type.
+  item.itemType in ["Object", "BigCraftable", "Mannequin", "Wallpaper",
+                    "Trinket"]
+
+proc maximumStackSize*(item: ItemStack): int =
+  ## The concrete Item.maximumStackSize overrides the port can hold.
+  ## Object.cs:5677-5693: (O)79, (O)842, (O)911 and Category -22 (fishing
+  ## tackle, Object.cs:227) are single; every other Object is 999.
+  ## Tool.cs:1094-1097, MeleeWeapon.cs:354-357, Boots.cs:205-208,
+  ## Hat.cs:246-249, Clothing.cs:251-254 and Furniture.cs:1756-1759 return 1.
+  if item.isObjectLike:
+    if item.qualifiedId in ["(O)79", "(O)842", "(O)911"] or
+       item.category == NonStackableCategory:
+      return 1
+    return MaxItemStack
+  case item.itemType
+  of "Hoe", "Axe", "Pickaxe", "WateringCan", "FishingRod", "Pan", "Shears",
+     "MilkPail", "Wand", "MeleeWeapon", "Boots", "Hat", "Clothing", "Pants",
+     "Shirt", "Furniture":
+    1
+  else:
+    MaxItemStack
+
 proc sameItem*(a, b: ItemStack): bool =
-  a.qualifiedId == b.qualifiedId and a.quality == b.quality
+  ## Item.canStackWith (Item.cs:720-751): same runtime type, the same
+  ## ColoredObject color, both stackable, the same Object.orderData, quality,
+  ## qualified item id and name.
+  if a.itemType != b.itemType:
+    return false
+  # GetType() separates ColoredObject from Object; the port records a colored
+  # object by a non-empty color tag name.
+  if (a.color.len > 0) != (b.color.len > 0):
+    return false
+  if a.color.len > 0 and a.color != b.color:
+    return false
+  if maximumStackSize(a) <= 1 or maximumStackSize(b) <= 1:
+    return false
+  if isObjectLike(a) and isObjectLike(b) and a.orderData != b.orderData:
+    return false
+  if a.quality != b.quality:
+    return false
+  if a.qualifiedId != b.qualifiedId:
+    return false
+  if a.name != b.name:
+    return false
+  true
 
 proc wateringCanMax*(item: ItemStack): int =
   case item.upgradeLevel
@@ -169,24 +222,28 @@ proc sellToStorePrice*(item: ItemStack): int =
 
 proc add*(inventory: var Inventory, item: ItemStack): int =
   ## Adds as much of `item` as fits, merging into matching stacks first. Returns
-  ## the remainder that did not fit.
+  ## the remainder that did not fit. Each slot is capped at the item's
+  ## maximumStackSize (Item.cs:506-510, :236), so single-stack items occupy
+  ## one slot per unit instead of being packed to 999.
   var remaining = item.stack
   if remaining <= 0:
     return 0
   for slot in inventory.slots.mitems:
-    if slot.isSome and slot.get.sameItem(item) and slot.get.stack < MaxItemStack:
-      let space = MaxItemStack - slot.get.stack
-      let moved = min(space, remaining)
-      var merged = slot.get
-      merged.stack += moved
-      slot = some(merged)
-      remaining -= moved
-      if remaining == 0:
-        return 0
+    if slot.isSome and slot.get.sameItem(item):
+      let cap = maximumStackSize(slot.get)
+      if slot.get.stack < cap:
+        let moved = min(cap - slot.get.stack, remaining)
+        var merged = slot.get
+        merged.stack += moved
+        slot = some(merged)
+        remaining -= moved
+        if remaining == 0:
+          return 0
+  let cap = maximumStackSize(item)
   for slot in inventory.slots.mitems:
     if slot.isNone:
       var copy = item
-      copy.stack = min(remaining, MaxItemStack)
+      copy.stack = min(remaining, cap)
       slot = some(copy)
       remaining -= copy.stack
       if remaining == 0:
@@ -209,6 +266,9 @@ proc removeAt*(inventory: var Inventory, index: int): Option[ItemStack] =
   inventory.slots[index] = none(ItemStack)
 
 proc count*(inventory: Inventory, item: ItemStack): int =
+  ## Counting matches item identity (qualified id + quality), not stackability:
+  ## a tool or tackle is still "present" even though canStackWith rejects it.
   for slot in inventory.slots:
-    if slot.isSome and slot.get.sameItem(item):
+    if slot.isSome and slot.get.qualifiedId == item.qualifiedId and
+       slot.get.quality == item.quality:
       result += slot.get.stack

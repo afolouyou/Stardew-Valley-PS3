@@ -203,7 +203,8 @@ proc mergeHeld*(held: var Option[ItemStack], item: ItemStack): bool =
     held = some(item)
     return true
   var current = held.get
-  if current.sameItem(item) and current.stack + item.stack <= MaxItemStack:
+  if current.sameItem(item) and
+     current.stack + item.stack <= maximumStackSize(current):
     current.stack += item.stack
     held = some(current)
     return true

@@ -110,18 +110,24 @@ proc addItem*(items: var Inventory, item: ItemStack): Option[ItemStack] =
   for slot in items.slots.mitems:
     if leftover.stack <= 0:
       break
-    if slot.isSome and slot.get.sameItem(leftover) and
-       slot.get.stack < MaxItemStack:
-      let moved = min(MaxItemStack - slot.get.stack, leftover.stack)
-      var merged = slot.get
-      merged.stack += moved
-      slot = some(merged)
-      leftover.stack -= moved
+    if slot.isSome and slot.get.sameItem(leftover):
+      let cap = maximumStackSize(slot.get)
+      if slot.get.stack < cap:
+        let moved = min(cap - slot.get.stack, leftover.stack)
+        var merged = slot.get
+        merged.stack += moved
+        slot = some(merged)
+        leftover.stack -= moved
   if leftover.stack > 0:
+    let cap = maximumStackSize(leftover)
     for slot in items.slots.mitems:
       if slot.isNone:
-        slot = some(leftover)
-        return none(ItemStack)
+        var copy = leftover
+        copy.stack = min(leftover.stack, cap)
+        slot = some(copy)
+        leftover.stack -= copy.stack
+        if leftover.stack <= 0:
+          return none(ItemStack)
   if leftover.stack > 0:
     return some(leftover)
   none(ItemStack)
@@ -162,8 +168,9 @@ proc clickSlot*(inv: var Inventory, held: var Option[ItemStack], index: int,
       held = none(ItemStack)
     return true
   var target = slot.get
-  if moving.sameItem(target) and target.stack < MaxItemStack:
-    let space = MaxItemStack - target.stack
+  let targetCap = maximumStackSize(target)
+  if moving.sameItem(target) and target.stack < targetCap:
+    let space = targetCap - target.stack
     let moved = if one: min(1, min(space, moving.stack))
                 else: min(space, moving.stack)
     if moved > 0:
@@ -226,13 +233,14 @@ proc organize*(inv: var Inventory) =
   # Merge matching stacks, keeping the first occurrence.
   var i = 0
   while i < list.len:
-    if list[i].stack >= MaxItemStack:
+    let cap = maximumStackSize(list[i])
+    if list[i].stack >= cap:
       inc i
       continue
     var j = i + 1
     while j < list.len:
       if list[i].sameItem(list[j]):
-        let space = MaxItemStack - list[i].stack
+        let space = cap - list[i].stack
         let moved = min(space, list[j].stack)
         list[i].stack += moved
         list[j].stack -= moved
@@ -273,7 +281,7 @@ proc fillOutStacks*(chest, player: var Inventory): int =
     var stackable = false
     for slot in chest.slots:
       if slot.isSome and slot.get.sameItem(item) and
-         slot.get.stack < MaxItemStack:
+         slot.get.stack < maximumStackSize(slot.get):
         stackable = true
         break
     if not stackable:
@@ -283,8 +291,9 @@ proc fillOutStacks*(chest, player: var Inventory): int =
       if slot.isNone:
         if freeSlot == -1:
           freeSlot = i
-      elif slot.get.sameItem(item) and slot.get.stack < MaxItemStack:
-        let moved = min(MaxItemStack - slot.get.stack, item.stack)
+      elif slot.get.sameItem(item) and
+           slot.get.stack < maximumStackSize(slot.get):
+        let moved = min(maximumStackSize(slot.get) - slot.get.stack, item.stack)
         var merged = slot.get
         merged.stack += moved
         chest.slots[i] = some(merged)

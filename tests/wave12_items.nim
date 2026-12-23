@@ -46,7 +46,9 @@ suite "wave 12 items: containers round-trip":
     var doc = save
     # Fill a chest from the bag, then organize it, exactly like the menu.
     var bag = initInventory(2)
-    bag.slots[0] = some(initItemStack("Object", "24", 2))
+    var parsnip = initItemStack("Object", "24", 2)
+    parsnip.name = "Parsnip"  # canStackWith compares Name (Item.cs:747-750)
+    bag.slots[0] = some(parsnip)
     bag.slots[1] = some(initItemStack("Object", "25", 3))
     doc.state.chests[0].items.slots[1] = bag.slots[1]
     bag.slots[1] = none(ItemStack)
