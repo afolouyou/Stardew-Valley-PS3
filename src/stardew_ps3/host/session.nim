@@ -51,7 +51,7 @@ import ../sim/[animals, animal_shop, bathhouse, buffs, calendar, carpenter,
                enchantments, event_commands, fatigue,
                event_script, farmer_stats, festival, festival_days, food,
                forage, forge, geode, grandpa, island, items, lighting, mines,
-               mine_loot, machines,
+               mine_loot, machines, map_seat,
                mastery, minigames, marriage, model, movement, museum, music_director,
                minecart, quarry,
                night_market,
@@ -147,6 +147,16 @@ type
     errorStage*: int
     installRoot*: string
     assetRoot*: string
+    ## Map seats for the current map (sim/map_seat, MapSeat.cs). Rebuilt when
+    ## the Buildings layer or tilesheet metadata changes; sittingSeat is -1
+    ## when the farmer is not sitting. Occupancy is runtime-only, exactly like
+    ## MapSeat.sittingFarmers ([XmlIgnore]).
+    mapSeats*: seq[MapSeat]
+    seatMapHash*: uint32
+    seatHashValid*: bool
+    sittingSeat*: int
+    chairTiles*: Table[string, string]
+    chairTilesLoaded*: bool
     ## Data/Locations, Data/WildTrees and Data/FloorsAndPaths typed tables
     ## loaded once from <assetRoot>/data (content/world_data).
     worldData*: WorldData
@@ -484,6 +494,7 @@ proc newSession*(): Session =
     presentationHz: 60,
     screenWidth: DefaultScreenWidth,
     screenHeight: DefaultScreenHeight,
+    sittingSeat: -1,
     walkPhase: 1,
     autoRun: true,
     shopModifier: smOne,
@@ -7830,6 +7841,101 @@ proc stepNightMarket(s: Session, dtMs: int) =
   else:
     discard
 
+proc seatMapFingerprint(s: Session): uint32 =
+  ## Everything UpdateMapSeats reads: the Buildings layer tiles and the
+  ## tilesheet image/sheet width used to form the ChairTiles key.
+  var h = 2166136261'u32
+  template mix(value: uint32) =
+    h = (h xor value) * 16777619'u32
+  for c in s.world.map.name:
+    mix(uint32(ord(c)))
+  for sheet in s.world.map.tileSheets:
+    for c in sheet.image:
+      mix(uint32(ord(c)))
+    mix(uint32(sheet.sheetWidth))
+  let layerIndex = s.world.map.findLayer("Buildings")
+  if layerIndex >= 0:
+    let layer = s.world.map.layers[layerIndex]
+    mix(uint32(layer.width))
+    mix(uint32(layer.height))
+    for code in layer.tiles:
+      mix(cast[uint32](code))
+  h
+
+proc ensureMapSeats*(s: Session) =
+  ## Lazy GameLocation.UpdateMapSeats: Data/ChairTiles is read once, seats are
+  ## rebuilt only when the Buildings layer or tilesheet metadata changes.
+  if not s.chairTilesLoaded:
+    s.chairTilesLoaded = true
+    let path = s.assetRoot & "/data/chair_tiles.json"
+    if fileExists(path):
+      try:
+        s.chairTiles = parseChairTiles(readFile(path))
+      except CatchableError:
+        discard
+  let fingerprint = s.seatMapFingerprint
+  if s.seatHashValid and s.seatMapHash == fingerprint:
+    return
+  s.seatMapHash = fingerprint
+  s.seatHashValid = true
+  s.mapSeats = buildMapSeats(s.world.map, s.chairTiles)
+  s.sittingSeat = -1
+
+const LocalFarmerId* = 1'i64
+
+proc facingDirection(value: int): Direction =
+  case value
+  of 0: Up
+  of 1: Right
+  of 2: Down
+  else: Left
+
+proc trySitDown*(s: Session, tileX, tileY: int): bool =
+  ## GameLocation.checkAction's map-seat loop (GameLocation.cs:7917-7924):
+  ## a seat occupying the front tile and not blocked starts sitting.
+  s.ensureMapSeats()
+  let index = s.mapSeats.seatAtIndex(tileX, tileY)
+  if index < 0:
+    return false
+  # IsBlocked's NPC bounding-box test approximated by the seat box tiles: an
+  # NPC standing on a seat tile blocks it.
+  let bounds = s.mapSeats[index].getSeatBounds
+  for y in bounds.y ..< bounds.bottom:
+    for x in bounds.x ..< bounds.right:
+      if npcAtTile(s.npcHandle, s.world.map.name, x, y) >= 0:
+        return false
+  let standingX = float64(s.world.state.farmer.positionX) + 32.0
+  let standingY = float64(s.world.state.farmer.positionY) + 16.0
+  let position = s.mapSeats[index].addSittingFarmer(
+    LocalFarmerId, int(s.world.state.farmer.facing), standingX, standingY)
+  if position.isNone:
+    return false
+  s.sittingSeat = index
+  s.world.state.farmer.positionX = position.get.x * 64
+  s.world.state.farmer.positionY = position.get.y * 64
+  movement.setFacing(s.world,
+    facingDirection(s.mapSeats[index].getSittingDirection))
+  true
+
+proc standUp*(s: Session) =
+  ## Farmer.StopSitting (Farmer.cs:4565-4660): release the seat, then take the
+  ## first passable exit tile (front first, then the sorted neighbours).
+  if s.sittingSeat < 0 or s.sittingSeat >= s.mapSeats.len:
+    s.sittingSeat = -1
+    return
+  let index = s.sittingSeat
+  let direction = s.mapSeats[index].getSittingDirection
+  let targetX = float32(s.world.state.farmer.positionX) / 64.0
+  let targetY = float32(s.world.state.farmer.positionY) / 64.0
+  let candidates = s.mapSeats[index].exitCandidates(direction, targetX, targetY)
+  s.mapSeats[index].removeSittingFarmer(LocalFarmerId)
+  s.sittingSeat = -1
+  for candidate in candidates:
+    if movement.isTilePassable(s.world, candidate.x, candidate.y):
+      s.world.state.farmer.positionX = float32(candidate.x * 64)
+      s.world.state.farmer.positionY = float32(candidate.y * 64)
+      break
+
 proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, saveIt,
           advanceDay, openCraft, menu, craftTab, secondary: bool) =
   # Menus navigate on press edges; the world keeps using the held state. The
@@ -8502,6 +8608,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
   if saveIt:
     s.saveNow()
   if advanceDay:
+    if s.sittingSeat >= 0:
+      s.standUp()
     let previousSeason = s.world.state.date.season
     # The weatherReroll hook installed at boot re-rolls tomorrow's forecast
     # through vanilla's declarative condition ladder inside advanceToNextDay
@@ -8529,6 +8637,14 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
       rebindSeasonalView(s.world, false)
     else:
       s.refreshMusic()
+
+  # Farmer.IsSitting (Farmer.cs:7563-7582) clears every movement direction,
+  # and GameLocation.checkAction (:7677-7681) turns the next use press into
+  # standing up instead of any world action.
+  if s.sittingSeat >= 0:
+    if use:
+      s.standUp()
+    return
 
   var action = ActionResult(kind: actionNone)
   if use:
@@ -8614,6 +8730,8 @@ proc tick*(s: Session, up, down, left, right, use, useHeld, prevSlot, nextSlot, 
          s.breakQuarryAt(dialogueTarget.x, dialogueTarget.y):
       discard
     elif s.tryMapAction():
+      discard
+    elif s.trySitDown(dialogueTarget.x, dialogueTarget.y):
       discard
     elif doorAhead(s.world):
       beginDoorWarp(s.world)
@@ -10527,6 +10645,8 @@ proc tickSession*(s: Session, up, down, left, right, use, useHeld, prevSlot,
     advanceFade(s.world)
     return
   if warp != 0:
+    if s.sittingSeat >= 0:
+      s.standUp()
     switchLocation(s.world)
     advanceClockAndTickNpcs()
     return
