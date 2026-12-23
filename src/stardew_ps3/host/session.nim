@@ -6197,6 +6197,18 @@ proc museumView(s: Session): museum_view.MuseumView =
   case s.museumMenu.page
   of mpDonate:
     result.title = "Museum"
+    # Graphical donation grid: the saved pieces at their tiles plus the next
+    # free spot and the held item that would go there (LibraryMuseum.cs:552-555).
+    for tile, itemId in s.world.state.museum.pieces:
+      result.gridPieces.add (x: tile[0], y: tile[1], itemId: itemId)
+    let spot = freeDonationSpot(s.world.state.museum)
+    if spot.x >= 0:
+      result.freeSpot = some(spot)
+    if s.world.selectedItem.isSome:
+      result.heldItemId = s.world.selectedItem.get.itemId
+    result.objects = museum_view.MuseumTex(slot: ObjectsSlot,
+      width: gView.bank[ObjectsSlot].width,
+      height: gView.bank[ObjectsSlot].height)
     result.subtitle = "Donations: " & $s.world.state.museum.pieces.len &
       " / " & $s.museumTotalArtifacts()
     result.rows = s.museumDonatedRows()

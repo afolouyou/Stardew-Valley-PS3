@@ -5,12 +5,19 @@
 ## same chrome as the quest journal. Text-only, so it needs no texture slot
 ## beyond the font atlas the HUD already uses.
 
+import std/options
+
 import bones_rhi
 
+import ../sim/museum
 import ../ui/[museum_ui, ui_scale]
-import ./font
+import ./[font, scene, uv]
 
 type
+  MuseumTex* = object
+    ## One bound atlas; width 0 = not bound (flat fallback).
+    slot*, width*, height*: int
+
   MuseumView* = object
     screenWidth*, screenHeight*: int
     page*: MuseumPage
@@ -20,6 +27,14 @@ type
     selected*: int
     notice*: string
     footer*: string
+    ## Graphical donation grid (LibraryMuseum.getMuseumDonationBounds,
+    ## LibraryMuseum.cs:552-555: x 26, y 5, 22x13) for the donate page.
+    ## Drawn with the museum pieces already donated and a highlight on the
+    ## next free spot.
+    gridPieces*: seq[tuple[x, y: int, itemId: string]]
+    freeSpot*: Option[tuple[x, y: int]]
+    heldItemId*: string
+    objects*: MuseumTex
 
 proc drawMuseumMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                      view: MuseumView): cint =
@@ -46,6 +61,83 @@ proc drawMuseumMenu*(commands: ptr RhiCmd, count, maxCommands: cint,
                       px + cint(uiPx(24)), py + cint(uiPx(48)), view.subtitle,
                       cint(vanillaScale(fontSmall, 1)), 0xFFB0A898'u32)
   var y = py + cint(uiPx(78))
+  if view.page == mpDonate:
+    # The 22x13 donation grid at 28 px cells (616x364) fits the 820 panel.
+    const Cell = 28
+    const GridW = MuseumGridWidth * Cell
+    const GridH = MuseumGridHeight * Cell
+    let gx = int(px) + (int(panelW) - int(uiPx(GridW))) div 2
+    let gy = int(y)
+    result = cint(uiBlend(commands, int(result), int(maxCommands),
+                          cint(gx), cint(gy),
+                          cint(uiSpan(0, GridW)), cint(uiSpan(0, GridH)),
+                          0x40101010'u32))
+    for piece in view.gridPieces:
+      if not inDonationBounds(piece.x, piece.y):
+        continue
+      let cx = gx + uiPx((piece.x - MuseumGridX) * Cell)
+      let cy = gy + uiPx((piece.y - MuseumGridY) * Cell)
+      var drew = false
+      if view.objects.width > 0:
+        let src = objectSourceRect(piece.itemId)
+        if src.isSome:
+          let cell = src.get
+          let mapped = spriteUv(cell.x, cell.y, cell.w, cell.h,
+                               view.objects.width, view.objects.height,
+                               RhiUvScale)
+          if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+            let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+            var command = table[int(result)]
+            command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha,
+                                       view.objects.slot)
+            command.x = int32(cx)
+            command.y = int32(cy)
+            command.w = int32(uiSpan(0, Cell))
+            command.h = int32(uiSpan(0, Cell))
+            command.u0 = mapped.u0
+            command.v0 = mapped.v0
+            command.u1 = mapped.u1
+            command.v1 = mapped.v1
+            command.color = 0xFFFFFFFF'u32
+            table[int(result)] = command
+            inc result
+            drew = true
+      if not drew:
+        result = cint(uiFill(commands, int(result), int(maxCommands),
+                             cint(cx), cint(cy), cint(uiSpan(0, Cell)),
+                             cint(uiSpan(0, Cell)), 0x60C8A060'u32))
+    if view.freeSpot.isSome:
+      let spot = view.freeSpot.get
+      if inDonationBounds(spot.x, spot.y):
+        let cx = gx + uiPx((spot.x - MuseumGridX) * Cell)
+        let cy = gy + uiPx((spot.y - MuseumGridY) * Cell)
+        result = cint(uiBlend(commands, int(result), int(maxCommands),
+                             cint(cx), cint(cy), cint(uiSpan(0, Cell)),
+                             cint(uiSpan(0, Cell)), 0x80E0FFC0'u32))
+        if view.heldItemId.len > 0 and view.objects.width > 0:
+          let src = objectSourceRect(view.heldItemId)
+          if src.isSome:
+            let cell = src.get
+            let mapped = spriteUv(cell.x, cell.y, cell.w, cell.h,
+                                 view.objects.width, view.objects.height,
+                                 RhiUvScale)
+            if mapped.u1 > mapped.u0 and mapped.v1 > mapped.v0:
+              let table = cast[ptr UncheckedArray[RhiCmd]](commands)
+              var command = table[int(result)]
+              command.kind = rhiWithSlot(RhiKindTexturedQuadAlpha,
+                                         view.objects.slot)
+              command.x = int32(cx)
+              command.y = int32(cy)
+              command.w = int32(uiSpan(0, Cell))
+              command.h = int32(uiSpan(0, Cell))
+              command.u0 = mapped.u0
+              command.v0 = mapped.v0
+              command.u1 = mapped.u1
+              command.v1 = mapped.v1
+              command.color = 0xC0FFFFFF'u32
+              table[int(result)] = command
+              inc result
+    y = cint(gy + uiPx(GridH) + uiPx(10))
   for index, row in view.rows:
     let color =
       if index == view.selected: 0xFFFFE0A0'u32
