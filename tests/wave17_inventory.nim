@@ -84,8 +84,9 @@ suite "wave17 inventory: equipment focus":
     check moveFocus(6, 1, 0) == InventoryTrashFocus
     check moveFocus(InventoryTrashFocus, 0, -1) == InventoryCloseFocus
     check moveFocus(InventoryCloseFocus, 0, 1) == InventoryTrashFocus
-    # Moves with no neighbour clamp instead of jumping back to the grid.
-    check moveFocus(InventoryTrashFocus, 1, 0) == InventoryTrashFocus
+    # The organize button sits right of the trash can (InventoryPage.cs:103),
+    # so right from the trash reaches it; moves with no neighbour still clamp.
+    check moveFocus(InventoryTrashFocus, 1, 0) == InventoryOrganizeFocus
     check moveFocus(6, 0, 1) == 6
     # Left from a ring leaves the icon column back to the grid (-1).
     check moveFocus(0, -1, 0) == InventoryGridFocus

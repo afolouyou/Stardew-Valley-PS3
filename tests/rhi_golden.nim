@@ -327,9 +327,9 @@ suite "rhi golden: game menu inventory":
     # the old titled layout.
     # 221 -> 233: the shared cursor tooltip over the focused parsnip cell
     # (render/tooltip.nim: backdrop, top rule and the title/stack/type text),
-    # drawn last like IClickableMenu.drawHoverText. Still far below
-    # RhiMaxCommands.
-    check cmds.len == 233
+    # drawn last like IClickableMenu.drawHoverText. 233 -> 234: the organize
+    # button cell (InventoryPage.cs:103). Still far below RhiMaxCommands.
+    check cmds.len == 234
     check cmds.len < RhiMaxCommands
     # The four dim bands around the opaque panel, in draw order:
     # top, bottom, left, right (GameMenu.cs:489 equivalent).

@@ -291,6 +291,22 @@ proc drawTrash(view: InventoryView, commands: ptr RhiCmd, index: var cint,
   emitLabel(commands, index, maxCommands, ux + pos.x + 4,
             uy + pos.y + TrashHeight + 2, "Trash", 1, DimText)
 
+proc drawOrganize(view: InventoryView, commands: ptr RhiCmd, index: var cint,
+                  maxCommands: cint, ux, uy: int) =
+  ## InventoryPage.cs:103: 64x64 Cursors cell (162,440) at 4x, right of the
+  ## shell; focused it gets the same warm highlight as the other buttons.
+  let pos = organizePosition(layout.GameMenuWidth, layout.GameMenuHeight)
+  let x = uiPx(ux + pos.x)
+  let y = uiPx(uy + pos.y)
+  let size = uiSpan(0, 64)
+  if view.equipFocus == InventoryOrganizeFocus:
+    index = cint(uiBlend(commands, int(index), int(maxCommands),
+                        cint(x - 4), cint(y - 4), cint(size + 8),
+                        cint(size + 8), TrashFocus))
+  if view.cursors.width > 0:
+    emitSprite(commands, index, maxCommands, view.cursors,
+               int(x), int(y), size, size, 162, 440, 16, 16)
+
 proc drawClose(view: InventoryView, commands: ptr RhiCmd, index: var cint,
                maxCommands: cint, ux, uy: int) =
   let pos = closePosition(layout.GameMenuWidth)
@@ -392,6 +408,7 @@ proc drawInventoryPage*(commands: ptr RhiCmd, count, maxCommands: cint,
   view.drawPortrait(commands, result, maxCommands, ux, uy)
   view.drawInfo(commands, result, maxCommands, ux, uy)
   view.drawTrash(commands, result, maxCommands, ux, uy)
+  view.drawOrganize(commands, result, maxCommands, ux, uy)
   view.drawClose(commands, result, maxCommands, ux, uy)
   # Tooltip last so nothing paints over it.
   view.drawTooltip(commands, result, maxCommands, ux, uy)

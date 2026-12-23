@@ -88,15 +88,18 @@ const
   InventoryGridFocus* = -1
   InventoryTrashFocus* = EquipmentMenuSlots.len
   InventoryCloseFocus* = EquipmentMenuSlots.len + 1
+  ## InventoryPage.cs:103 organize button, to the right of the shell.
+  InventoryOrganizeFocus* = EquipmentMenuSlots.len + 2
 
 type
   InventoryFocusKind* = enum
-    ifkGrid, ifkEquipment, ifkTrash, ifkClose
+    ifkGrid, ifkEquipment, ifkTrash, ifkClose, ifkOrganize
 
 proc focusKind*(focus: int): InventoryFocusKind =
   if focus < 0: ifkGrid
   elif focus < EquipmentMenuSlots.len: ifkEquipment
   elif focus == InventoryTrashFocus: ifkTrash
+  elif focus == InventoryOrganizeFocus: ifkOrganize
   else: ifkClose
 
 proc focusSlot*(focus: int): Option[EquipmentSlot] =
@@ -125,19 +128,25 @@ proc trashPosition*(pageWidth: int): tuple[x, y: int] =
 proc closePosition*(pageWidth: int): tuple[x, y: int] =
   (pageWidth - CloseOffsetXFromRight, CloseOffsetY)
 
+proc organizePosition*(pageWidth, pageHeight: int): tuple[x, y: int] =
+  ## InventoryPage.cs:103: the organize button sits right of the shell at
+  ## (x + width, y + height / 3 - 64 + 8), a 64x64 Cursors cell.
+  (pageWidth, pageHeight div 3 - 64 + 8)
+
 const
   ## Vanilla neighbour table for the seven equipment icons plus trash and
   ## close, transcribed from the leftNeighborID/rightNeighborID/up/down fields
   ## in InventoryPage.cs:71-153. -1 means "back to the item grid" (the port
   ## treats the grid as the parent of every equipment component).
-  FocusUp*: array[EquipmentMenuSlots.len + 2, int] = [
-    0, 0, 1, 3, 3, 4, 7, InventoryCloseFocus, InventoryTrashFocus]
-  FocusDown*: array[EquipmentMenuSlots.len + 2, int] = [
-    1, 2, 2, 4, 5, 5, 6, 7, 7]
-  FocusLeft*: array[EquipmentMenuSlots.len + 2, int] = [
-    -1, -1, -1, 0, 1, 2, 3, 6, 7]
-  FocusRight*: array[EquipmentMenuSlots.len + 2, int] = [
-    3, 4, 5, 6, 6, 6, 7, 7, 8]
+  FocusUp*: array[EquipmentMenuSlots.len + 3, int] = [
+    0, 0, 1, 3, 3, 4, 7, InventoryCloseFocus, InventoryTrashFocus,
+    InventoryCloseFocus]
+  FocusDown*: array[EquipmentMenuSlots.len + 3, int] = [
+    1, 2, 2, 4, 5, 5, 6, 7, 7, InventoryTrashFocus]
+  FocusLeft*: array[EquipmentMenuSlots.len + 3, int] = [
+    -1, -1, -1, 0, 1, 2, 3, 6, 7, -1]
+  FocusRight*: array[EquipmentMenuSlots.len + 3, int] = [
+    3, 4, 5, 6, 6, 6, 7, InventoryOrganizeFocus, 8, InventoryOrganizeFocus]
 
 proc moveFocus*(focus, dCol, dRow: int): int =
   ## One pad step from an equipment/trash/close focus. Returns -1 when the
@@ -145,7 +154,7 @@ proc moveFocus*(focus, dCol, dRow: int): int =
   ## with no neighbour keeps the current focus (vanilla clamps, it never
   ## wraps).
   result = focus
-  if focus < 0 or focus > InventoryCloseFocus:
+  if focus < 0 or focus > InventoryOrganizeFocus:
     return
   if dRow > 0:
     result = FocusDown[focus]

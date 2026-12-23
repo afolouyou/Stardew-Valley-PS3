@@ -250,6 +250,14 @@ proc handle*(state: var GameMenuState, farmer: var FarmerState,
           state.notice = "That item cannot be discarded"
           state.noticeTicks = 60
           return gmaNone
+      of ifkOrganize:
+        # InventoryPage.cs:590-594: the organize button sorts the backpack
+        # through ItemGrabMenu.organizeItemsInList.
+        if input.confirm:
+          organize(farmer.inventory)
+          state.notice = "Inventory organized"
+          state.noticeTicks = 60
+          return gmaChanged
       of ifkClose:
         if input.confirm:
           if state.closeMenu(farmer.inventory):
