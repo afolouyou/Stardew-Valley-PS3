@@ -1322,6 +1322,16 @@ proc tickTrinketEffects(world: FarmWorld, dtMs: int) =
         continue
       let c = monster.center
       targets.add TrinketTarget(x: c.x, y: c.y)
+    if gVolcanoActive:
+      # The Volcano monsters are a separate list but the same trinket rule
+      # applies; without this the quiver never found a target inside the
+      # Volcano (Utility.findClosestMonsterWithinRange walks the location's
+      # monsters, and the VolcanoDungeon is the active location there).
+      for monster in gVolcanoMonsters:
+        if monster.dead or monster.health <= 0:
+          continue
+        let c = monster.volcanoMonsterCenter
+        targets.add TrinketTarget(x: c.x, y: c.y)
     let farmerX = int(world.state.farmer.positionX)
     let farmerY = int(world.state.farmer.positionY)
     gMinePlayerProjectiles.add gTrinketRuntime.tickTrinkets(
@@ -1648,6 +1658,62 @@ proc updateVolcanoPlayerProjectiles(world: FarmWorld, dtMs: int) =
     else:
       gVolcanoPlayerProjectiles.delete(pIndex)
 
+proc updateVolcanoTrinketProjectiles*(world: FarmWorld, dtMs: int) =
+  ## Magic Quiver / Ice Orb shots inside the Volcano. The trinket list is
+  ## shared with the mine (gMinePlayerProjectiles), so the shots spawned by
+  ## tickTrinketEffects against the Volcano targets are advanced and resolved
+  ## here against the Volcano monsters; the Volcano has no death animation and
+  ## grants XP/drops immediately, like updateVolcanoPlayerProjectiles.
+  updatePlayerProjectiles(gMinePlayerProjectiles, dtMs)
+  var pIndex = 0
+  while pIndex < gMinePlayerProjectiles.len:
+    var projectile = gMinePlayerProjectiles[pIndex]
+    if not projectile.alive:
+      gMinePlayerProjectiles.delete(pIndex)
+      continue
+    var mIndex = 0
+    while mIndex < gVolcanoMonsters.len and projectile.alive:
+      var monster = gVolcanoMonsters[mIndex]
+      if not monster.dead and monster.health > 0:
+        let box = monster.volcanoMonsterBox
+        if projectile.playerProjectileHitsBox(box.x, box.y, box.w, box.h):
+          if monster.kind == vmSpiker:
+            # Spiker.cs:92-95: even a projectile hit returns -1.
+            discard
+          elif monster.kind == vmLavaLurk and monster.submerged:
+            discard  # LavaLurk.cs:250-256
+          elif projectile.kind == ppkIceOrb:
+            # DebuffingProjectile.cs:148-162: keep the longer freeze.
+            if monster.stunMs < projectile.freezeMs - 1000:
+              monster.stunMs = projectile.freezeMs
+            gVolcanoMonsters[mIndex] = monster
+            projectile.pierceHit()
+          else:
+            let reduced = max(1, projectile.damage - monster.resilience)
+            monster.health -= reduced
+            if gTrinketRuntime.kind == tkFairyBox:
+              gTrinketRuntime.onTrinketDamageDealt(reduced)
+            if monster.health <= 0:
+              monster.dead = true
+              let death = volcanoMonsterDeath(
+                monster, world.rng,
+                slimeHutchBuilt = "slimeHutchBuilt" in
+                                  world.state.farmer.mail.received)
+              gainCombatXp(world, death.xp)
+              addVolcanoMonsterDrops(world, death)
+              applyRingSlay(world)
+              gVolcanoMonsters.delete(mIndex)
+              projectile.pierceHit()
+              continue          # the next monster shifted into mIndex
+            gVolcanoMonsters[mIndex] = monster
+            projectile.pierceHit()
+      inc mIndex
+    if projectile.alive:
+      gMinePlayerProjectiles[pIndex] = projectile
+      inc pIndex
+    else:
+      gMinePlayerProjectiles.delete(pIndex)
+
 proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
   ## Per-tick Volcano monster AI, projectiles, contact and bomb damage. Mirrors
   ## updateMineMonsters; rules live in sim/volcano.
@@ -1739,6 +1805,8 @@ proc updateVolcanoMonsters*(world: FarmWorld, dtMs: int) =
       continue
     inc projectileIndex
   updateVolcanoPlayerProjectiles(world, dtMs)
+  tickTrinketEffects(world, dtMs)
+  updateVolcanoTrinketProjectiles(world, dtMs)
 
 proc attackVolcanoMonsters*(world: FarmWorld, targetX, targetY: int): bool =
   ## Melee hit on the Volcano monsters in front of the farmer. Same weapon

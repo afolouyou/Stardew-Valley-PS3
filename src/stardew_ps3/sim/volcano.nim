@@ -1028,6 +1028,7 @@ type
     experience*: int
     drops*: seq[string]        ## objectsToDrop, rolled at construction
     invincibleMs*: int
+    stunMs*: int             ## Frozen by an Ice Orb (DebuffingProjectile.cs:139-164)
     dead*: bool
     hotHeadFuseMs*: int       ## -1 until a Hot Head is hit below 25 HP
     submerged*: bool         ## LavaLurk.State.Submerged blocks hits
@@ -1305,6 +1306,11 @@ proc updateVolcanoMonsterAI*(m: var VolcanoMonsterState, dtMs,
   m.animMs += dtMs
   if m.invincibleMs > 0:
     m.invincibleMs = max(0, m.invincibleMs - dtMs)
+  if m.stunMs > 0:
+    # Frozen monsters skip their behaviour while the stun lasts
+    # (DebuffingProjectile.cs:139-164 sets the freeze debuff).
+    m.stunMs = max(0, m.stunMs - dtMs)
+    return
   case m.kind
   of vmLavaLurk:
     # LavaLurk.behaviorAtGameTick (LavaLurk.cs:259-399).
