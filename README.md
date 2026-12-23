@@ -74,12 +74,15 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   simulation (including early-day guarantees, green rain, special charm luck
   and `@addDailyLuck`), fish ponds (occupants, requests, produce, pond
   fishing and typed persistence), fish splash points/frenzy, map seats
-  (sitting with per-seat occupancy/collision) and the eight festival dates.
+  (sitting with per-seat occupancy/collision) and the eight festival dates,
+  plus terrain collision speed changes (tall grass and grown crops,
+  Book_Grass; Grass.cs:214-220, HoeDirt.cs:353-365).
 - **Mining, combat and dungeons.** Generated Mines floors (stones, ores,
   ladders/shafts, elevators), mine monsters, combat/slingshot/projectiles,
   rings/trinkets/enchantments/forge, geodes, books; mine-node loot with
   profession rolls (Miner/Geologist/Excavator/Prospector) and charged tool
-  power; Skull Cavern area-121+ floors and SkullDoor/altar state; Volcano
+  power, coal carts that spill six coal and consume the level's cart count
+  (MineShaft.cs:3097-3105); Skull Cavern area-121+ floors and SkullDoor/altar state; Volcano
   Dungeon floors built from the extracted `VolcanoLayouts` texture with set
   pieces, lava cooling, chests/barrels/nodes, monster AI/damage/drops/XP
   (LavaLurk, HotHead, Tiger Slime, Spiker, Dwarvish Sentry), projectiles,
@@ -146,7 +149,12 @@ and the per-wave history in `docs/ACCEPTANCE.md` / `docs/WAVE_TRACKING.md`.
   with portrait strip/hearts/gift pips, animals page with real animal portraits,
   crafting grid with item icons, shops, shipping summary/sleep prompt,
   title/customization/load menus, cinema/mastery/levelup/forge/museum/
-  item-grab overlays, and cutscene/minigame views. One icon resolver serves
+  item-grab overlays, the vanilla PondQueryMenu (fish grid, needs, buttons and
+  confirmation), the museum donation grid, the cinema panel's poster and
+  concession icons, the health gauge from the Cursors frame cells, and
+  cutscene/minigame views. One shared cursor tooltip (`render/tooltip.nim`)
+  serves the inventory and can be reused by any menu; the dialogue box draws
+  the vanilla page arrow and friendship jewel. One icon resolver serves
   the hotbar, inventory and shop for objects, tools and weapons
   (`Maps/itemIcons` + `TileSheets/tools`). `nimble uicap` captures 720p/1080p
   references.
@@ -424,7 +432,7 @@ first use. The port does not emulate every PC subsystem or the PC save menu.
 ## Tests
 
 `nimble test` runs the host-side regression suite; current count and device
-measurements are recorded in `docs/ACCEPTANCE.md` (2613 checks at the wave-17
+measurements are recorded in `docs/ACCEPTANCE.md` (2712 checks at the wave-18
 milestone). It covers:
 
 - fixed-step timing at 30 and 60 presentation Hz, calendar rollover,
