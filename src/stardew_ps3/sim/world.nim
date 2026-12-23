@@ -79,14 +79,33 @@ proc movePlayer*(world: FarmWorld, direction: Direction,
                  distance: float64): bool =
   movement.movePlayer(world, direction, distance)
 
+proc movementContext*(world: FarmWorld,
+                      event: MovementContext = defaultMovementContext()):
+                      MovementContext =
+  ## The live inputs of Farmer.getMovementSpeed (Farmer.cs:8063-8090) the
+  ## world already knows: buffs/equipment, the tool charge, Book_Horse and the
+  ## event state a host passes in. Mountstate has no port equivalent yet, so
+  ## ridingHorse / mountAteCarrotToday stay false unless a caller supplies
+  ## them through `event`.
+  let farmer = world.state.farmer
+  result = event
+  result.speedBonus = farmer.effectiveSpeedBonus()
+  result.frozen = farmer.isFrozen()
+  result.canRun = not world.bathingClothes
+  result.usingTool = world.toolCharging
+  result.toolHoldElapsedMs = world.toolChargeMs
+  result.canReleaseTool = world.toolCharging
+  result.toolPower =
+    min(world.selectedItem.map(maxToolPower).get(0),
+        world.toolChargeMs div ToolChargeTierMs)
+  result.hasBookHorse = farmer.playerStats.getOrDefault("Book_Horse") != 0
+
 proc updateMovement*(world: FarmWorld, input: PlayerInput,
                      dt = FixedStepSeconds) =
   ## Farmer.getMovementSpeed reads addedSpeed from active buffs and equipped
-  ## gear and zeroes the step under the Frozen debuff (Farmer.cs:8063-8082).
-  let farmer = world.state.farmer
-  movement.updateMovement(world, input, dt,
-                          speedBonus = farmer.effectiveSpeedBonus(),
-                          frozen = farmer.isFrozen())
+  ## gear, the tool-strafe branch, Book_Horse, and zeroes the step under the
+  ## Frozen debuff outside events (Farmer.cs:8063-8090).
+  movement.updateMovement(world, input, dt, world.movementContext())
 
 proc useHoe*(world: FarmWorld, tx, ty: int): ActionResult =
   tools.useHoe(world, tx, ty)
@@ -188,8 +207,11 @@ proc fireSeasonChange*(world: FarmWorld, newSeason: Season) =
 # --- Tick dispatcher ----------------------------------------------------------
 
 proc step*(world: FarmWorld, input: PlayerInput,
-           dt = FixedStepSeconds): ActionResult =
+           dt = FixedStepSeconds,
+           event: MovementContext = MovementContext(canRun: true)): ActionResult =
   ## One fixed gameplay tick. Callers must not scale the step with render FPS.
+  ## `event` carries the host's event/mount state for Farmer.getMovementSpeed;
+  ## its tool fields are overwritten from the world.
   ## A fishing rod owns the tick while a cast is active, and consumes the use
   ## press when it is the selected tool (FishingRod.DoFunction, :383): the
   ## charge/cast/minigame run on this fixed step with the HELD button state.
@@ -205,6 +227,12 @@ proc step*(world: FarmWorld, input: PlayerInput,
   if world.toolCharging:
     if input.useHeld:
       world.toolChargeMs += int(dt * 1000.0)
+      # Farmer.Update still processes movement while strafing with a tool
+      # (Farmer.cs:8539, canStrafeForToolUse at :8563-8573); getMovementSpeed
+      # then returns the flat 2f (Farmer.cs:8065-8068).
+      let ctx = world.movementContext(event)
+      if canStrafeForToolUse(ctx):
+        movement.updateMovement(world, input, dt, ctx)
       return ActionResult(kind: actionNone)
     let cap = world.selectedItem.map(maxToolPower).get(0)
     let power = min(cap, world.toolChargeMs div ToolChargeTierMs)
@@ -227,4 +255,4 @@ proc step*(world: FarmWorld, input: PlayerInput,
     result = world.useSelectedItem(target.x, target.y)
     world.notice = result.message
     return
-  world.updateMovement(input, dt)
+  movement.updateMovement(world, input, dt, world.movementContext(event))
