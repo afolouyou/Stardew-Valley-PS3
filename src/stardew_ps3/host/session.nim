@@ -2756,7 +2756,7 @@ proc tryPanAction*(s: Session, tileX, tileY: int): bool =
 # map-action dispatch above it needs these two entry points.
 proc loadForgeData(s: Session)
 proc openAnimalShopMenu*(s: Session)
-proc openAnimalShopCounter*(s: Session)
+proc openAnimalShopCounter*(s: Session, counterX = -1, counterY = -1)
 proc openForgeStation*(s: Session, kind: ForgeStationKind)
 proc refreshSpecialOrderBoard(s: Session)
 # Forward declarations: the Caldera tile hook (tryMapAction) opens the forge
@@ -3707,7 +3707,7 @@ proc tryMapActionAt*(s: Session,
   # AnimalShop counter (GameLocation.cs:9890-9893 -> animalShop(tileLocation),
   # :11040): the response list opens first (Supplies/Purchase/[Adopt]/Leave).
   if action.name == "AnimalShop":
-    s.openAnimalShopCounter()
+    s.openAnimalShopCounter(target.x, target.y)
     return true
   # Movie theater tiles. The Town-Theater exterior (Buildings layer) has the
   # entrance/box office/posters; the MovieTheater interior has the doors, the
@@ -7745,10 +7745,48 @@ proc canAdoptPetFromMarnie*(s: Session): bool =
               marnieMail = "MarniePetAdoption" in s.world.state.farmer.mail.received or
                            "MarniePetRejectedAdoption" in s.world.state.farmer.mail.received)
 
-proc openAnimalShopCounter*(s: Session) =
+proc marnieCounterBehavior*(s: Session, counterX, counterY: int):
+    AnimalShopCounter =
+  ## GameLocation.animalShop's world state (GameLocation.cs:11040-11105):
+  ## Marnie's presence and tile, the catalogue, her island trip and Tuesday.
+  var present = false
+  var atCounter = false
+  var islandToday = false
+  if int(s.npcHandle) != -1:
+    for i in 0 ..< npcCount(s.npcHandle):
+      if npcName(s.npcHandle, i) != "Marnie":
+        continue
+      let loc = npcLocationName(s.npcHandle, i)
+      if loc == s.world.map.name:
+        present = true
+        let tx = npcTileX(s.npcHandle, i)
+        let ty = npcTileY(s.npcHandle, i)
+        # The counter tile is the one in front: Marnie stands one row above,
+        # on it or one column left (GameLocation.cs:11047-11050).
+        atCounter = (ty == counterY - 1) and
+                    (tx == counterX or tx == counterX - 1)
+      elif loc.startsWith("Island"):
+        islandToday = true
+  let catalogue = s.world.state.farmer.playerStats.getOrDefault(
+    "Book_AnimalCatalogue") != 0
+  counterBehavior(present, atCounter, islandToday, catalogue,
+                  s.eventDayOfWeek() == "Tue")
+
+proc openAnimalShopCounter*(s: Session, counterX = -1, counterY = -1) =
   ## The AnimalShop counter's response list (GameLocation.cs:11059-11065).
-  s.animalShopMenu.openAnimalShopMenu(s.canAdoptPetFromMarnie)
-  s.playSfx(sfxSelect)
+  case s.marnieCounterBehavior(counterX, counterY)
+  of accShopMenu:
+    s.animalShopMenu.openAnimalShopMenu(s.canAdoptPetFromMarnie)
+    s.playSfx(sfxSelect)
+  of accMoneyBox:
+    # Marnie is on the island: her money box line, then the shop
+    # (GameLocation.cs:11072-11078).
+    s.showActionNotice("Marnie's money box. The shop opens.")
+    s.openShopMenu("AnimalShop")
+  of accAbsent:
+    s.showActionNotice("Marnie is away on Tuesdays.")
+  of accNothing:
+    s.showActionNotice("Nobody is minding the counter.")
 
 proc openAnimalShopMenu*(s: Session) =
   s.loadFarmAnimals()
